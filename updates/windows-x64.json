@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.16",
+      "tag_name": "v1.1.0-pre.17",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.16",
-      "body": "统一部件和形状变换，新增结构雕刻。\n\n- 形状和部件工具共用移动、旋转和按格缩放，详情可编辑尺寸。\n- 雕刻支持圆头、软边、方头和堆积、挖减、平滑、涂色。左键拖动，Ctrl 反向，Shift 平滑。雕刻会把受影响的参数形状转为普通方块，可整笔撤销。\n- 结构缩略图按实际方块后台生成。调整两个大纲的滚动条、右侧边缘和工具图标。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.17",
+      "body": "雕刻工具与工作区改进。\n\n- 八种雕刻图标模式，新增按落笔高度抹平、削平、补平和侵蚀塌落。侵蚀根据局部支撑和暴露面模拟，悬空碎块落至下方表面。雕刻可能将参数部件转换为普通方块，可整笔撤销。\n- 详情材质显示预览，可点击换材质。\n- 大纲、详情与其他滚动区域常显滚动条，统一标题栏边线和按钮对齐。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.16-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.16/Worldbench-1.1.0-pre.16-setup.exe",
-          "size": 48346888,
-          "digest": "sha256:58474991e62f6ddceec434afd912ff4cc77349a12afd1170c6ac74a534b29438"
+          "name": "Worldbench-1.1.0-pre.17-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.17/Worldbench-1.1.0-pre.17-setup.exe",
+          "size": 48348520,
+          "digest": "sha256:0f855c3031769bdacde5182449f3d953c52117cda810b357a8a778ad88db0a88"
         },
         {
-          "name": "Worldbench-1.1.0-pre.16-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.16/Worldbench-1.1.0-pre.16-win-x64.zip",
-          "size": 61200853,
-          "digest": "sha256:a51affd56aef8af2e115f0d94243f436a37ad6303b65603cd191888ff41261cd"
+          "name": "Worldbench-1.1.0-pre.17-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.17/Worldbench-1.1.0-pre.17-win-x64.zip",
+          "size": 61203484,
+          "digest": "sha256:f9a0e4f77222b2fcbfc3377a4a8d037b5adf2d9389700d58d052ff8e8c64e883"
         }
       ]
     }
