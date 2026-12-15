@@ -42,9 +42,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "WorldbenchLibrary\*,*.wblib,library.json,library.lock"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Worldbench"; Filename: "{app}\Worldbench.exe"; WorkingDir: "{app}"
+Name: "{group}\Worldbench"; Filename: "{app}\Worldbench.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Worldbench.exe"; IconIndex: 0
 Name: "{group}\卸载 Worldbench"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Worldbench"; Filename: "{app}\Worldbench.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\Worldbench"; Filename: "{app}\Worldbench.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Worldbench.exe"; IconIndex: 0; Tasks: desktopicon
 
 [Registry]
 Root: HKA; Subkey: "Software\Classes\.wbench"; ValueType: string; ValueName: ""; ValueData: "Worldbench.Project"; Flags: uninsdeletevalue

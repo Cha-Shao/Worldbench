@@ -1194,6 +1194,13 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
         QTest::qWait(80);
     };
     scrollDown();
+    clickTool("builderAddModifier");
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/modifier-menu.png"),
+          "capture modifier menu");
+    QTest::keyClick(window, Qt::Key_Escape);
+    check(b->asset()->parts.back().modifiers.empty(), "dismiss modifier menu without changing the part");
+    clickTool("builderAddModifier");
     clickTool("builderAddArrayModifier");
     check(b->asset()->parts.back().modifiers.size() == 1 && b->asset()->blocks.size() == 128,
           "native add modifier produces array without new part");
@@ -1201,6 +1208,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     clickTool("modifierFold_0");
     check(!findTool(window->contentItem(), "builderArrayCount")->isVisible() &&
               b->asset()->blocks.size() == 128, "folding keeps array enabled");
+    clickTool("builderAddModifier");
     clickTool("builderAddMirrorModifier");
     check(b->asset()->parts.back().modifiers.size() == 2 && b->asset()->blocks.size() == 256,
           "native mirror stacked on array");

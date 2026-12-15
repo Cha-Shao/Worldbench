@@ -17,8 +17,61 @@ ColumnLayout {
         rightPadding: 0
     }
 
-    function add(type) {
-        editor.command("modifier", { id: part.id, operation: "add", type: type })
+    component ModifierIcon: Canvas {
+        required property bool mirror
+        property color ink: Theme.accent
+        implicitWidth: 18
+        implicitHeight: 18
+        onMirrorChanged: requestPaint()
+        onInkChanged: requestPaint()
+        onPaint: {
+            const c = getContext("2d")
+            c.reset()
+            c.scale(width / 20, height / 20)
+            c.lineWidth = 1.55
+            c.strokeStyle = ink
+            c.lineCap = "round"
+            c.lineJoin = "round"
+            c.beginPath()
+            if (mirror) {
+                c.moveTo(10, 1.5)
+                c.lineTo(10, 18.5)
+                for (const sign of [-1, 1]) {
+                    c.moveTo(10 + sign * 3, 4)
+                    c.lineTo(10 + sign * 3, 16)
+                    c.lineTo(10 + sign * 9, 16)
+                    c.closePath()
+                }
+            } else {
+                for (let i = 0; i < 3; ++i)
+                    c.rect(1 + i * 6.75, 5, 4, 10)
+            }
+            c.stroke()
+        }
+    }
+
+    component ModifierChoice: MenuItem {
+        id: choice
+        required property string kind
+        implicitHeight: 34
+        leftPadding: 10
+        rightPadding: 10
+        contentItem: RowLayout {
+            spacing: 10
+            ModifierIcon { mirror: choice.kind === "mirror" }
+            Label {
+                text: choice.text
+                color: Theme.text
+                Layout.fillWidth: true
+            }
+        }
+        background: Rectangle {
+            radius: Theme.radius
+            color: choice.highlighted ? Theme.selection : "transparent"
+        }
+        onTriggered: stack.editor.command("modifier", {
+            id: stack.part.id, operation: "add", type: kind
+        })
     }
 
     RowLayout {
@@ -31,16 +84,36 @@ ColumnLayout {
             color: stack.items.length === 8 ? Theme.warning : Theme.text
         }
         WorkbenchButton {
-            objectName: "builderAddArrayModifier"
-            text: "＋ 阵列"
+            id: addButton
+            objectName: "builderAddModifier"
+            text: "＋ 添加"
             enabled: stack.items.length < 8
-            onClicked: stack.add("array")
-        }
-        WorkbenchButton {
-            objectName: "builderAddMirrorModifier"
-            text: "＋ 镜像"
-            enabled: stack.items.length < 8
-            onClicked: stack.add("mirror")
+            checked: choices.visible
+            onClicked: choices.open()
+            Menu {
+                id: choices
+                width: 154
+                x: addButton.width - width
+                y: addButton.height + 3
+                margins: 6
+                padding: 4
+                popupType: Popup.Item
+                background: Rectangle {
+                    color: Theme.raised
+                    border.color: Theme.border
+                    radius: Theme.radius
+                }
+                ModifierChoice {
+                    objectName: "builderAddArrayModifier"
+                    kind: "array"
+                    text: "阵列"
+                }
+                ModifierChoice {
+                    objectName: "builderAddMirrorModifier"
+                    kind: "mirror"
+                    text: "镜像"
+                }
+            }
         }
     }
 
@@ -91,6 +164,13 @@ ColumnLayout {
                                 next[row.entry.id] = row.expanded
                                 stack.folded = next
                             }
+                        }
+                        ModifierIcon {
+                            mirror: row.mirror
+                            ink: row.entry.enabled ? Theme.accent : Theme.muted
+                            Layout.rightMargin: 4
+                            Layout.preferredWidth: 15
+                            Layout.preferredHeight: 15
                         }
                         Label {
                             Layout.fillWidth: true

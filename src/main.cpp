@@ -10,7 +10,9 @@
 #include <QIcon>
 #include <QJsonArray>
 #include <QMutex>
-#include <QPainter>
+#ifdef Q_OS_WIN
+#include <shlobj.h>
+#endif
 #include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -108,6 +110,22 @@ int main(int argc, char **argv) {
     palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor("#707070"));
     app.setPalette(palette);
     app.setWindowIcon(QIcon(":/worldbench.ico"));
+#ifdef Q_OS_WIN
+    // In-place ZIP updates keep the executable and shortcut paths unchanged.
+    // Ask Explorer to invalidate its cached icons once per artwork revision.
+    if (!isolatedAutomation && migrated.value("shellIconRevision").toInt() < 2) {
+        const auto exe = QDir::toNativeSeparators(app.applicationFilePath()).toStdWString();
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, exe.c_str(), nullptr);
+        for (const auto &desktop : QStandardPaths::standardLocations(QStandardPaths::DesktopLocation)) {
+            const auto link = QDir(desktop).filePath("Worldbench.lnk");
+            if (QFileInfo::exists(link))
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW,
+                               QDir::toNativeSeparators(link).toStdWString().c_str(), nullptr);
+        }
+        migrated.setValue("shellIconRevision", 2);
+    }
+#endif
     logPath = dataRoot + "/Worldbench.log";
     QFile old(logPath);
     if (old.size() > 2 * 1024 * 1024) {
