@@ -49,10 +49,28 @@ QPointF Viewport::projectPoint(QVector3D p, bool *visible) const {
         return {-10000, -10000};
     return {(q.x() / q.w() + 1) * width() * .5, (1 - q.y() / q.w()) * height() * .5};
 }
+bool Viewport::auxiliaryGizmo() const {
+    if (!m_builder)
+        return false;
+    const auto tool = m_builder->tool();
+    return tool == "block" || tool == "sculpt" || tool == "settings" || tool == "box";
+}
+int Viewport::gizmoMode() const {
+    return auxiliaryGizmo() && m_auxiliaryTool != m_builder->tool() ? -1 : m_gizmoMode;
+}
 void Viewport::setGizmoMode(int mode) {
+    if (m_builder && (m_gizmoDragging || m_builder->gestureActive() || m_builder->drawing() ||
+                      m_builderBox || m_builderHandleDrag))
+        return;
     if (m_gizmoDragging)
         finishGizmo();
-    m_gizmoMode = std::clamp(mode, 0, 2);
+    if (auxiliaryGizmo()) {
+        m_auxiliaryTool = mode < 0 ? QString() : m_builder->tool();
+        m_builderControlKey.clear();
+    }
+    if (mode >= 0)
+        m_gizmoMode = m_builder && m_builder->tool() == "pivot" ? 0 : std::clamp(mode, 0, 2);
+    m_gizmoHover = -1;
     emit cameraChanged();
 }
 QVector3D Viewport::gizmoScaleSigns(const QString &id) const {
@@ -75,7 +93,10 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
     if (m_builder) {
         QVector3D rotation, scale;
         if (!m_builder->transform(anchor, rotation, scale)) return false;
-        if (m_builder->tool() != "select" && m_builder->tool() != "shape" && m_builder->tool() != "pivot" && m_builder->tool() != "opening") return false;
+        if (auxiliaryGizmo() ? gizmoMode() < 0
+                             : m_builder->tool() != "select" && m_builder->tool() != "shape" &&
+                                   m_builder->tool() != "pivot" && m_builder->tool() != "opening")
+            return false;
         if (m_builder->tool() == "pivot" && m_gizmoMode != 0) return false;
         t = wb::TerrainInstance{}; t.id=m_builder->selected().value(0);t.name="建筑部件";
         t.x=qRound(anchor.x());t.y=qRound(anchor.y());t.z=qRound(anchor.z());

@@ -122,6 +122,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     wb::CreationState m_creation;
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
+    uint64_t m_buildingCommit = 0;
     wb::MeshPtr m_ghost;
     QMatrix4x4 m_ghostMatrix;
     std::map<wb::MeshPtr, QMatrix4x4, std::owner_less<wb::MeshPtr>> m_objectTransforms,
@@ -404,6 +405,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_builderSelectionMatrix = v->builderSelectionMatrix();
         m_buildingMesh = v->buildingMesh();
         m_buildingMatrix = v->buildingMatrix();
+        m_buildingCommit = v->buildingCommit();
         m_matrix = v->viewProjection();
         m_shadowQuality = v->shadowQuality();
         m_ghost = v->ghostMesh();
@@ -803,6 +805,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                     bindings(m_shadowUniform[i].get(), m_white.get(), m_nearest.get(), false);
         }
         stageScene(updates);
+        if (m_buildingCommit && m_scene && m_scene->sourceRevision >= m_buildingCommit)
+            m_buildingMesh.reset();
         const bool seaPreview = m_scene && (m_seaEditing || m_desiredSea != m_scene->seaSurface);
         if (seaPreview) {
             const auto area = m_scene->worldArea;

@@ -135,6 +135,9 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderRightTimer.stop();
     m_builder = builder;
     ++m_builderSelectionRequest;
+    m_auxiliaryTool.clear();
+    m_sculptCommit = 0;
+    m_sculptHold.reset();
     m_builderSelectionMesh.reset();
     m_builderSelectionPending = false;
     m_builderSelectionRevision = ~uint64_t(0);
@@ -148,6 +151,12 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderSolid.clear();
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
+            if (m_auxiliaryTool != m_builder->tool() || m_builderOffsetAssetId != m_builder->assetId())
+                m_auxiliaryTool.clear();
+            if (m_builderOffsetAssetId != m_builder->assetId()) {
+                m_sculptHold.reset();
+                m_sculptCommit = 0;
+            }
             if (!m_builder->gestureActive() || m_builder->tool() != "sculpt") {
                 m_strokeMode.clear();
                 m_sculptPath.clear();
@@ -270,9 +279,22 @@ bool Viewport::dropShape(QString type, QPointF point, bool commit) {
 
 void Viewport::finishSculpt(bool cancel) {
     if (m_strokeMode.isEmpty()) return;
+    // endGesture synchronously invalidates the live worker. Keep its last
+    // drawable frame until the committed inspector scene reaches the GPU.
+    auto last = m_buildingMesh;
+    auto matrix = m_buildingMatrix;
+    const auto offset = m_builder ? m_builder->worldOffset() : QVector3D();
+    const auto revision = m_editor ? m_editor->revision() : 0;
     m_strokeMode.clear();
     m_sculptPath.clear();
-    if (m_builder) m_builder->endGesture(cancel);
+    if (m_builder)
+        m_builder->endGesture(cancel);
+    if (!cancel && last && m_builder && m_editor && m_editor->revision() > revision) {
+        m_sculptCommit = m_editor->revision();
+        m_sculptHold = std::move(last);
+        matrix.translate(m_builder->worldOffset() - offset);
+        m_sculptHoldMatrix = matrix;
+    }
     requestBuildingPreview();
     update();
 }
@@ -381,6 +403,9 @@ bool Viewport::builderPress(QMouseEvent *e) {
     }
     if (e->button() != Qt::LeftButton)
         return false;
+    if (auxiliaryGizmo() && gizmoMode() >= 0 && !m_builder->drawing() &&
+        e->modifiers() == Qt::NoModifier && pressGizmo(e->position()))
+        return true;
     if (m_builder->tool() == "sculpt") {
         if (m_builder->gestureActive()) return true;
         m_builder->beginGesture();
@@ -406,7 +431,7 @@ bool Viewport::builderPress(QMouseEvent *e) {
         return builderClick(e->position(), e->button(), e->modifiers());
     if (pressBuilderHandle(e->position()))
         return true;
-    if (!e->modifiers().testFlag(Qt::ShiftModifier) && pressGizmo(e->position()))
+    if (!auxiliaryGizmo() && !e->modifiers().testFlag(Qt::ShiftModifier) && pressGizmo(e->position()))
         return true;
     if (m_builder->tool() == "box" || m_builder->tool() == "select" ||
         m_builder->tool() == "shape") {

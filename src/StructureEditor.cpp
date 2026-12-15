@@ -817,7 +817,7 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
         return;
     d->current = *m_gesture;
     m_gestureEvaluated = false;
-    if (!m_cells.empty() && m_tool == "select")
+    if (!m_cells.empty() && m_tool != "pivot" && m_tool != "opening")
         m_selected = {extractCells(d->current, true, true)};
     QVector3D move;
     for (int k = 0; k < 3; ++k)
@@ -1072,7 +1072,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         if (mode == "move" && m_gesture)
             next = *m_gesture;
         Brush stamp{mode, brush, material, radius, strength / 100.f, data.value("invert").toBool()};
-        stamp.lowest = qRound(a.modelOrigin.y());
+        stamp.lowest = std::min(0, qRound(a.modelOrigin.y()));
         stamp.occupied.reserve(a.blocks.size());
         for (const auto &b : a.blocks)
             stamp.occupied[cell(a.modelOrigin + QVector3D(b.x, b.y, b.z))] = &b;
@@ -1112,9 +1112,14 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                     stamp.surface(c, n, start);
                 else
                     stamp.volume(c, n, motion);
-                if (stamp.changes.size() > Brush::maxChanges)
+                if (stamp.changes.size() + stamp.erosion.size() > Brush::maxChanges)
                     return fail("请分段雕刻");
             }
+        }
+        if (mode == "erode") {
+            stamp.settleErosion();
+            if (stamp.changes.size() > Brush::maxChanges)
+                return fail("请分段雕刻");
         }
         if (stamp.changes.empty())
             return mode == "move" && m_gesture ? apply(std::move(next), false) : true;

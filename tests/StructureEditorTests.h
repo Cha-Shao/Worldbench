@@ -804,6 +804,33 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     av->builderView("top");
     QTest::qWait(80);
     const auto strokeBefore = b->asset()->toJson();
+    for (const auto &tool : {"block", "sculpt", "box", "settings"}) {
+        b->select(basePart);
+        clickTool(QString("builderTool_") + tool);
+        av->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_E);
+        check(b->tool() == tool && av->gizmoMode() == 1, "rotate retains editing context");
+        clickTool("builderTransform2");
+        check(b->tool() == tool && av->gizmoMode() == 2, "scale toolbar retains editing context");
+        QTest::keyClick(window, Qt::Key_W);
+        auto overlay = av->gizmoOverlay();
+        auto axes = overlay["axes"].toList();
+        check(b->tool() == tool && av->gizmoMode() == 0 && !axes.empty(), "move in current tool");
+        auto edge = axes.value(0).toMap()["points"].toList().constLast().toMap();
+        QPointF center(overlay["cx"].toDouble(), overlay["cy"].toDouble());
+        auto arm = QPointF(edge["x"].toDouble(), edge["y"].toDouble()) - center;
+        auto start = av->mapToScene(center + arm * .85).toPoint();
+        auto end = av->mapToScene(center + arm * 1.8).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(window, end, 40);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, end);
+        check(b->tool() == tool && b->asset()->parts.back().position.x() != 0 &&
+              b->asset()->blocks.size() == 64, "drag moves part without applying brush");
+        b->undo();
+        check(b->asset()->toJson() == strokeBefore, "one undo for move");
+        QTest::keyClick(window, Qt::Key_Q);
+        check(b->tool() == tool && av->gizmoOverlay()["axes"].toList().empty(), "Q hides auxiliary gizmo");
+    }
     clickTool("builderTool_sculpt");
     for (const auto &tip : {"soft","box","round"}) {
         clickTool(QString("tip_")+tip);
@@ -832,8 +859,16 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(QTest::qWaitFor([&]{return av->buildingMesh() && !av->buildingPreviewBusy();},5000),
           "continuous sculpt shows actual voxel preview");
     window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/sculpt.png");
+    const auto lastStrokeMesh = av->buildingMesh();
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, strokeEnd);
     check(b->asset()->blocks.size() < 63, "continuous carve removes multiple cells");
+    auto commit = av->editor()->revision();
+    check(av->renderMetrics()->renderedSourceRevision.load() >= commit ||
+              (av->buildingMesh() == lastStrokeMesh && av->buildingCommit() == commit),
+          "release retains the visible stroke while the inspector rebuilds");
+    check(QTest::qWaitFor([&] { return av->renderMetrics()->renderedSourceRevision.load() >= commit &&
+                                      !av->buildingMesh(); }, 10000),
+          "the committed frame takes over from the sculpt preview");
     b->undo();
     check(b->asset()->toJson() == strokeBefore, "one undo restores entire parametric shape");
     clickTool("sculpt_move");

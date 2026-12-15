@@ -53,13 +53,21 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantList builderOverlay() const;
     std::vector<wb::Vertex> builderGroundVertices() const;
     QVariantMap builderControlGizmo() const;
-    wb::MeshPtr buildingMesh() const { return m_buildingMesh; }
+    bool holdingSculpt() const {
+        return m_sculptCommit && m_metrics->renderedSourceRevision.load() < m_sculptCommit;
+    }
+    wb::MeshPtr buildingMesh() const {
+        return m_buildingMesh || !holdingSculpt() ? m_buildingMesh : m_sculptHold;
+    }
+    uint64_t buildingCommit() const { return m_buildingMesh ? 0 : m_sculptCommit; }
     wb::MeshPtr builderSelectionMesh() const { return m_builderSelectionMesh; }
     QMatrix4x4 builderSelectionMatrix() const { return m_builderSelectionMatrix; }
     bool builderSelectionBusy() const {
         return m_builderSelectionWatcher.isRunning() || m_builderSelectionPending;
     }
-    QMatrix4x4 buildingMatrix() const { return m_buildingMatrix; }
+    QMatrix4x4 buildingMatrix() const {
+        return m_buildingMesh || !holdingSculpt() ? m_buildingMatrix : m_sculptHoldMatrix;
+    }
     bool buildingPreviewBusy() const { return m_buildingWatcher.isRunning() || m_buildingPending; }
     Q_INVOKABLE void clearBuilderSelection();
     Q_INVOKABLE void builderView(const QString &view);
@@ -102,7 +110,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantMap gizmoOverlay() const;
     QVariantList creationOverlay() const;
     Q_INVOKABLE bool dropAsset(const QString &id, double x, double y);
-    int gizmoMode() const { return m_gizmoMode; }
+    int gizmoMode() const;
+    bool auxiliaryGizmo() const;
     Q_INVOKABLE void setGizmoMode(int mode);
     bool gizmoDragging() const { return m_gizmoDragging; }
     bool snapEnabled() const { return m_snapEnabled; }
@@ -202,6 +211,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
     uint64_t m_buildingRequest = 0, m_buildingSession = 0;
+    wb::MeshPtr m_sculptHold;
+    QMatrix4x4 m_sculptHoldMatrix;
+    uint64_t m_sculptCommit = 0;
     bool m_buildingPending = false;
     std::optional<wb::StructurePart> m_buildingRecipe;
     std::optional<wb::StructurePart> m_dropShape;
@@ -255,6 +267,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D gizmoScaleSigns(const QString &id) const;
     bool creationGizmo(wb::TerrainInstance &transform, QVector3D &anchor, QString &kind) const;
     int m_gizmoMode = 0, m_gizmoAxis = -1, m_gizmoHover = -1;
+    QString m_auxiliaryTool;
     bool m_gizmoDragging = false;
     QPointF m_gizmoStart, m_gizmoScreenCenter, m_gizmoScreenAxis;
     QPointF m_gizmoPlaneU, m_gizmoPlaneV, m_gizmoLast;

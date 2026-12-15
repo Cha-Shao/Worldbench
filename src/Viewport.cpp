@@ -74,7 +74,13 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_stampClock.start();
     m_timer.start();
     m_metricsTimer.setInterval(500);
-    connect(&m_metricsTimer, &QTimer::timeout, this, &Viewport::metricsChanged);
+    connect(&m_metricsTimer, &QTimer::timeout, this, [this] {
+        if (m_sculptCommit && !holdingSculpt()) {
+            m_sculptHold.reset();
+            m_sculptCommit = 0;
+        }
+        emit metricsChanged();
+    });
     m_metricsTimer.start();
     QSettings settings;
     m_snapEnabled = settings.value("input/transformSnap", false).toBool();
@@ -787,7 +793,7 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         e->accept();
         return;
     }
-    if (m_builder && m_builder->tool() == "block" && !m_builder->drawing() && !m_altNav &&
+    if (!m_gizmoDragging && m_builder && m_builder->tool() == "block" && !m_builder->drawing() && !m_altNav &&
         !m_buttons.testFlag(Qt::RightButton) && !m_buttons.testFlag(Qt::MiddleButton)) {
         updateBuilderHover(e->position());
         e->accept();
@@ -912,6 +918,10 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         e->ignore();
         return;
     }
+    if (m_builderRightPending && !e->isAutoRepeat() &&
+        (e->key() == Qt::Key_W || e->key() == Qt::Key_A || e->key() == Qt::Key_S || e->key() == Qt::Key_D ||
+         e->key() == Qt::Key_Q || e->key() == Qt::Key_E))
+        beginBuilderNavigation();
     if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
         if (m_builder->tool() == "sculpt" && (matchesShortcut(e, m_editor->shortcut("brushSmaller")) ||
                                               matchesShortcut(e, m_editor->shortcut("brushLarger")))) {
@@ -928,6 +938,8 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
                 e->accept();
                 return;
             }
+            if (auxiliaryGizmo() && gizmoMode() >= 0)
+                setGizmoMode(-1);
             finishSculpt(true);
             m_builderRightPending = false;
             m_builderRightTimer.stop();
@@ -974,10 +986,15 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             e->accept();
             return;
         }
-        if (e->key() == Qt::Key_W || e->key() == Qt::Key_E || e->key() == Qt::Key_R) {
-            if (m_builder->tool() != "shape" && m_builder->tool() != "pivot" && m_builder->tool() != "opening")
-                m_builder->setTool("select");
-            setGizmoMode(e->key() == Qt::Key_W ? 0 : e->key() == Qt::Key_E ? 1 : 2);
+        if (e->key() == Qt::Key_Q && !e->modifiers() && auxiliaryGizmo()) {
+            setGizmoMode(-1);
+            e->accept();
+            return;
+        }
+        const bool translate = matchesShortcut(e, m_editor->shortcut("translateGizmo"));
+        const bool rotate = matchesShortcut(e, m_editor->shortcut("rotateGizmo"));
+        if (translate || rotate || matchesShortcut(e, m_editor->shortcut("scaleGizmo"))) {
+            setGizmoMode(translate ? 0 : rotate ? 1 : 2);
             e->accept();
             return;
         }

@@ -5,6 +5,8 @@
 #include <cmath>
 #include <map>
 #include <unordered_map>
+#include <set>
+#include <unordered_set>
 
 namespace wb::sculpt {
 using Cell = std::tuple<int, int, int>;
@@ -55,7 +57,8 @@ struct Brush {
     };
     std::unordered_map<Cell, const StructureBlock *, Hash> occupied;
     std::map<Cell, QString> changes;
-    int lowest = 4096;
+    std::unordered_set<Cell, Hash> erosion;
+    int lowest = 0;
     static constexpr int maxChanges = 200000;
 
     const StructureBlock *at(QVector3D p) const {
@@ -81,6 +84,89 @@ struct Brush {
     bool accepts(QVector3D p, float amount) const {
         auto [x, y, z] = cell(p);
         return amount >= 1 || (amount > 0 && qHashMulti(0, x, y, z) % 1000 < amount * 1000);
+    }
+
+    // Propagate support up pillars at zero cost. Each horizontal step costs
+    // one unit of span. An isolated slab cannot support itself through a loop.
+    void settleErosion() {
+        if (erosion.empty())
+            return;
+        const int span = 1 + int((1.f - strength) * 4.f);
+        // Only columns close enough to reach the brush can contribute.
+        int minX = 100000, minZ = 100000, maxX = -100000, maxZ = -100000, top = lowest;
+        for (auto [x, y, z] : erosion) {
+            minX = std::min(minX, x - span);
+            maxX = std::max(maxX, x + span);
+            minZ = std::min(minZ, z - span);
+            maxZ = std::max(maxZ, z + span);
+            top = std::max(top, y);
+        }
+        std::unordered_set<Cell, Hash> supported;
+        std::vector<Cell> frontier, next;
+        for (const auto &[key, block] : occupied) {
+            auto [x, y, z] = key;
+            if (x >= minX && x <= maxX && z >= minZ && z <= maxZ &&
+                (y == lowest || !block->nbt.isEmpty()))
+                frontier.push_back(key);
+        }
+        for (int step = 0; step <= span && !frontier.empty(); ++step) {
+            next.clear();
+            for (auto [x, y, z] : frontier) {
+                while (y <= top && occupied.contains({x, y, z}) && supported.emplace(x, y, z).second) {
+                    if (step < span)
+                        for (auto dir : {axis(0), -axis(0), axis(2), -axis(2)}) {
+                            auto side = cell(QVector3D(x, y, z) + dir);
+                            if (occupied.contains(side) && !supported.contains(side))
+                                next.push_back(side);
+                        }
+                    ++y;
+                }
+            }
+            frontier.swap(next);
+        }
+
+        // Resolve each column from the bottom. A deposit can occupy a vacated
+        // source, even if the original material there happened to be identical.
+        std::map<Cell, QString> falling;
+        for (const auto &key : erosion)
+            if (!supported.contains(key))
+                falling.emplace(key, occupied.at(key)->state);
+        // Keep the previous corner weathering for exposed, grounded tops.
+        // A side slide must start in empty air and cannot displace a deposit.
+        for (auto key : std::set<Cell>(erosion.begin(), erosion.end())) {
+            auto p = point(key);
+            if (p.y() <= lowest || !supported.contains(key) || !at(p - axis(1)) || at(p + axis(1)))
+                continue;
+            QVector3D slide;
+            int sides = 0;
+            for (auto dir : {axis(0), -axis(0), axis(2), -axis(2)}) {
+                if (at(p + dir))
+                    ++sides;
+                else if (slide.isNull() && !at(p + dir - axis(1)))
+                    slide = dir;
+            }
+            if (!slide.isNull() && (sides < 2 || (sides == 2 && strength >= .8f))) {
+                if (falling.try_emplace(cell(p + slide), occupied.at(key)->state).second)
+                    changes[key] = {};
+            }
+        }
+        for (const auto &[key, state] : falling) {
+            auto [x, y, z] = key;
+            int dst = y;
+            while (dst > lowest) {
+                Cell below{x, dst - 1, z};
+                auto change = changes.find(below);
+                if (change != changes.end() ? !change->second.isEmpty() : occupied.contains(below))
+                    break;
+                --dst;
+            }
+            if (dst == y)
+                continue;
+            if (occupied.contains(key))
+                changes[key] = {};
+            if (dst > lowest)
+                changes[{x, dst, z}] = state;
+        }
     }
 
     // Rasterize the tangent disk along the dominant axis. Each column uses the
@@ -222,6 +308,11 @@ struct Brush {
                     }
                     if (dist > 0 && !accepts(p, w * strength))
                         continue;
+                    if (mode == "erode") {
+                        if (b)
+                            erosion.insert(cell(p));
+                        continue;
+                    }
                     if (mode == "add" || mode == "carve") {
                         if (!b && mode == "add")
                             write(p, material);
@@ -267,33 +358,6 @@ struct Brush {
                                     if (!at(dst))
                                         write(dst, b->state);
                                 }
-                    } else if (mode == "erode" && b) {
-                        bool supported = at(p - axis(1));
-                        int sides = neighbours - int(supported) - int(at(p + axis(1)) != nullptr);
-                        if (sides > 2 || (sides == 2 && strength < .8f) ||
-                            (supported && (at(p + axis(1)) || p.y() <= lowest)))
-                            continue;
-                        auto dst = p;
-                        if (supported) {
-                            for (auto dir : {axis(0), -axis(0), axis(2), -axis(2)})
-                                if (!at(p + dir) && !at(p + dir - axis(1))) {
-                                    dst += dir;
-                                    break;
-                                }
-                            if (dst == p)
-                                continue;
-                        }
-                        while (dst.y() > lowest && !at(dst - axis(1))) {
-                            auto slot = changes.find(cell(dst - axis(1)));
-                            if (slot != changes.end() && !slot->second.isEmpty())
-                                break;
-                            dst -= axis(1);
-                        }
-                        if (dst.y() == p.y())
-                            continue;
-                        write(p);
-                        if (dst.y() > lowest)
-                            write(dst, b->state);
                     }
                 }
     }

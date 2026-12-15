@@ -299,7 +299,7 @@ Item {
                                                     ["flatten","抹平","以起笔面为准削凸补凹"],["trim","削平","只削去凸起，Ctrl 补平"],
                                                     ["fill","补平","从已有表面补到起笔面，Ctrl 削平"],["polish","抛光","按邻近表面修整起伏"],
                                                     ["add","堆积","填入所选材质，Ctrl 挖减"],["carve","挖减","挖去笔刷范围，Ctrl 堆积"],
-                                                    ["paint","涂色","替换表面材质"],["erode","侵蚀","风化凸角，碎块下落堆积"]]
+                                                    ["paint","涂色","替换表面材质"],["erode","侵蚀","侵蚀失去支撑的区域，碎块遇到下方结构会堆积，落空则溶解"]]
                                             readonly property int active: Math.max(0, model.findIndex(m => m[0] === builder.options.sculptMode))
                                             delegate: ViewportIconButton {
                                                 required property var modelData
@@ -1124,13 +1124,13 @@ Item {
                                 required property int index
                                 objectName: "builderTransform" + index
                                 glyph: modelData.glyph
-                                hint: root.activeTool === "block" && modelData.key === "replace" ? "右键只替换相交方块，不填空气；左键始终减去。" : modelData.hint
+                                readonly property bool auxiliary: ["box", "block", "sculpt", "settings"].includes(builder.tool)
+                                hint: modelData.hint + (auxiliary ? " · 拖动选中内容，Q 收起手柄" : "")
+                                enabled: builder.tool !== "pivot" || index === 0
                                 checkable: true
                                 checked: root.buildingViewport.gizmoMode === index
                                 onClicked: {
-                                    if (builder.tool !== "pivot" && builder.tool !== "opening" && builder.tool !== "shape")
-                                        builder.tool = "select";
-                                    root.buildingViewport.gizmoMode = index;
+                                    root.buildingViewport.setGizmoMode(auxiliary && root.buildingViewport.gizmoMode === index ? -1 : index);
                                     root.buildingViewport.forceActiveFocus();
                                 }
                             }
