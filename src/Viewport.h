@@ -159,6 +159,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     uint64_t m_builderBoxRevision = 0;
     bool m_builderPointerInside = false;
     QTimer m_builderRightTimer;
+    QElapsedTimer m_builderRightElapsed;
     bool m_builderRightPending = false;
     QPointF m_builderRightStart, m_builderRightGlobal;
     QString m_builderRightAsset;

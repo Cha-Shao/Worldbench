@@ -219,6 +219,7 @@ bool Viewport::builderPress(QMouseEvent *e) {
         m_builderRightStart = e->position();
         m_builderRightGlobal = e->globalPosition();
         m_builderRightAsset = m_builder->assetId();
+        m_builderRightElapsed.start();
         m_builderRightTimer.start();
         return true;
     }

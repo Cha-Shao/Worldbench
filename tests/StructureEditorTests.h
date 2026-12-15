@@ -960,6 +960,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->options()["blockShape"] == "cylinder", "block preset icons select independent block recipe");
     auto subtractTool = findTool(window->contentItem(), "builderMode_subtract");
     check(!subtractTool || !subtractTool->isVisible(), "block toolbar omits subtract switch");
+    window->requestActivate();
+    av->forceActiveFocus();
+    check(QTest::qWaitFor([&] { return window->isActive() && av->hasActiveFocus(); }, 5000),
+          "block preview viewport has keyboard focus");
     auto bp = advancedProject({.5f, 4, .5f}), ep = advancedProject({2.5f, 4, 2.5f});
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, bp);
     QTest::mouseMove(window, ep, 40);

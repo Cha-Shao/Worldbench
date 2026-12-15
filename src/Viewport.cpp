@@ -709,7 +709,10 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     if (m_builderRightPending && e->button() == Qt::RightButton) {
         m_builderRightPending = false;
         m_builderRightTimer.stop();
-        if (m_builder && m_builder->tool() == "block" && m_builder->assetId() == m_builderRightAsset)
+        // A busy GUI may deliver release before the long-press timer.
+        if (m_builder && m_builder->tool() == "block" && m_builder->assetId() == m_builderRightAsset &&
+            m_builderRightElapsed.elapsed() < m_builderRightTimer.interval() &&
+            QLineF(e->position(), m_builderRightStart).length() < 6)
             builderClick(e->position(), e->button(), e->modifiers());
         e->accept();
         return;
