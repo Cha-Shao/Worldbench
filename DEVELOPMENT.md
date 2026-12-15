@@ -1,6 +1,6 @@
 # Worldbench 开发文档
 
-> **1.1.0-pre.18 候选，见 §12.30。** 唯一当期测试单 TESTING.md（CB），稳定版 1.0.0。
+> **已发布 1.1.0-pre.18，源码 60ca266，39/39 回归通过，见 §12.30。** 唯一当期测试单 TESTING.md（CB），稳定版 1.0.0。
 
 > 项目 Content 与共享素材库使用相同文件夹管理方式；共享素材复制到项目后独立保存。旧工程及旧库兼容保留。pre.15 UT 已按收到新反馈归档，不追认整轮通过。
 
@@ -1389,4 +1389,4 @@ P1表示可能丢失数据或阻断正常使用，P2表示局部功能/流程错
 - 结构雕刻参考 Maxon 的 [Sculpting Brushes](https://help.maxon.net/zbr/en-us/Content/html/user-guide/3d-modeling/sculpting/sculpting-brushes/sculpting-brushes.html) 和 [Planar、Trim、Polish](https://help.maxon.net/zbr/en-us/Content/html/user-guide/3d-modeling/hard-surface/planar-trim-polish/planar-trim-polish.html)，按方块体积实现。标准、黏土、膨胀、移动、捏合、扭转、刻线、平滑、抹平、削平、补平、抛光、堆积、挖减、涂色、侵蚀共 16 种。方向相关模式提供方块面、曲面估算和视角三种方向。平面笔刷锁定起笔面。移动以原始体积为准，每次最多 32 格。小半径或低强度受整格取样影响，建议用半径 4 至 8 格测试变形。
 - 圆头、软边、方头使用图标和悬停说明，X/Y/Z 可组合绕资产枢轴对称。Ctrl 配合支持反向的笔刷，Shift 在落笔时临时平滑，Alt 保持视口环绕。Ctrl 加滚轮调半径，Shift 加滚轮调强度，Esc 取消。落笔仍可能将受影响的参数部件转为普通方块，支持整笔撤销。侵蚀保持重力方向。
 - MCP 的 creation/model/sculpt 支持 normal、anchor、delta、invert、symmetry。省略方向时默认为 +Y，plane 兼容原高度参数，在其他方向指定主轴坐标。GUI 和 MCP 共用计算。
-- 定向测试覆盖网格分区、内部面剔除、缓存、刷头、拖动取消、六向平面笔刷和斜向切面。隔离打开 232912 方块的本地副本检查近景，58 个有内容的分区在远处全部简化，靠近桥面后 28 个恢复原始网格。发布回归与升级待核对，CB 待用户验收。
+- 定向测试覆盖网格分区、内部面剔除、缓存、刷头、拖动取消、六向平面笔刷和斜向切面。隔离打开 232912 方块的本地副本检查近景，58 个有内容的分区在远处全部简化，靠近桥面后 28 个恢复原始网格。已发布 [1.1.0-pre.18](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.18)，源码 60ca266，更新清单 8367865。完整版回归 39/39，pre.17 隔离升级、安装后 MCP、公开下载和程序哈希校验通过。CB 待用户验收。
