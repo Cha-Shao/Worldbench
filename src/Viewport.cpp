@@ -495,6 +495,7 @@ void Viewport::updatePreviewDetail() {
     }
 }
 void Viewport::resetCamera() {
+    m_focusedPlacement.clear();
     stopInput();
     const auto &w = m_editor->world();
     if (m_editor->inspectionOnly() && !w.heights.instances.empty()) {
@@ -555,6 +556,7 @@ QString Viewport::renderText() const {
                .arg(m_metrics->objectLods.load());
 }
 void Viewport::frameWorld() {
+    m_focusedPlacement.clear();
     if (!m_editor)
         return;
     stopInput();
@@ -589,6 +591,7 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent *e) {
     QQuickRhiItem::mouseDoubleClickEvent(e);
 }
 void Viewport::focusTarget() {
+    m_focusedPlacement.clear();
     m_velocity = {};
     if (!m_editor)
         return;
@@ -599,10 +602,13 @@ void Viewport::focusTarget() {
         if (p.id == id)
             for (const auto &a : w.creation.assets)
                 if (a.id == p.assetId) {
-                    const auto transform = wb::placementMatrix(p);
                     span = {float(a.width), float(a.height), float(a.depth)};
-                    center = transform.map(span * .5f - a.pivot);
-                    span *= p.scale;
+                    center = p.position;
+                    m_focusedPlacement = id;
+                    // Fit the farthest corner even for a pivot at the tree root.
+                    for (int k = 0; k < 3; ++k)
+                        span[k] = 2 * std::max(std::abs(a.pivot[k]), std::abs(span[k] - a.pivot[k])) *
+                                  std::abs(p.scale[k]);
                 }
     for (const auto &v : w.creation.volumes)
         if (v.id == id) {
@@ -658,7 +664,11 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         if (m_sculpting && m_editor)
             m_editor->endStroke();
         m_sculpting = false;
-        if (!wasNavigating && m_editor) {
+        if (!m_focusedPlacement.isEmpty() && m_editor &&
+            (m_editor->selectedNode() != m_focusedPlacement ||
+             QVector3D::dotProduct(m_pivot - m_camera, forward()) <= .01f))
+            m_focusedPlacement.clear();
+        if (!wasNavigating && m_editor && m_focusedPlacement.isEmpty()) {
             // Freeze a pivot on the view axis for this gesture. Picking at the cursor
             // forces the camera to realign on the first orbit delta and causes a snap.
             const auto direction = forward();
@@ -1117,6 +1127,7 @@ void Viewport::tick() {
             displacement = target * dt;
         }
         if (!displacement.isNull()) {
+            m_focusedPlacement.clear();
             m_camera += displacement;
             changedCamera();
         }
@@ -1219,6 +1230,7 @@ void Viewport::navigate(float dx, float dy) {
     if (m_buttons.testFlag(Qt::MiddleButton) ||
         (m_buttons.testFlag(Qt::LeftButton) && m_buttons.testFlag(Qt::RightButton))) {
         QVector3D move = (-right() * dx + QVector3D(0, 1, 0) * dy) * (distance * .0015f * scale);
+        m_focusedPlacement.clear();
         m_camera += move;
         m_pivot += move;
     } else if (m_altNav && m_buttons.testFlag(Qt::RightButton))
@@ -1228,6 +1240,8 @@ void Viewport::navigate(float dx, float dy) {
         m_pitch = std::clamp(m_pitch - dy * float(m_sensitivity), -89.f, 89.f);
         if (m_altNav)
             m_camera = m_pivot - forward() * radius;
+        else
+            m_focusedPlacement.clear();
     }
     changedCamera();
 }
@@ -1262,6 +1276,7 @@ void Viewport::applyCamera(const QJsonObject &a) {
         return;
     }
     stopInput();
+    m_focusedPlacement.clear();
     m_camera = camera;
     m_yaw = yaw;
     m_pitch = pitch;
@@ -1277,6 +1292,7 @@ void Viewport::jumpTo(int x, int z) {
     const auto &w = m_editor->world();
     x = std::clamp(x, w.originX, w.originX + w.width - 1);
     z = std::clamp(z, w.originZ, w.originZ + w.depth - 1);
+    m_focusedPlacement.clear();
     m_pivot = {x + .5f, float(w.height(x, z) + 1), z + .5f};
     m_camera = m_pivot - QVector3D(-.5f, -.6f, -.65f).normalized() * 75;
     const auto f = (m_pivot - m_camera).normalized();

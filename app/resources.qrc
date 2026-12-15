@@ -1,4 +1,7 @@
 <RCC><qresource prefix="/">
+<file alias="worldbench.ico">icons/worldbench.ico</file>
+<file alias="worldbench.png">icons/worldbench.png</file>
+<file alias="ModifierStack.qml">qml/ModifierStack.qml</file>
 <file alias="main.qml">qml/main.qml</file>
 <file alias="ToolRail.qml">qml/ToolRail.qml</file>
 <file alias="SettingsPanel.qml">qml/SettingsPanel.qml</file>

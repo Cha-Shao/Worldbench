@@ -290,6 +290,36 @@ int main(int argc, char **argv) {
                       "semantic handle changes real voxels without invalid geometry");
             }
         }
+        for (bool down : {false, true}) {
+            wb::StructurePart cylinder;
+            check(wb::shapePart("cylinder", {8, 8, 8}, "minecraft:stone", false, 1, cylinder, error),
+                  "cylinder fixture");
+            if (down) {
+                cylinder.shapeVertices = wb::shapeSurface(cylinder).vertices;
+                for (auto &v : cylinder.shapeVertices)
+                    v.setY(8 - v.y());
+            }
+            for (int axis : {1, 0, 2}) {
+                auto controls = wb::shapeControls(cylinder);
+                QVector3D step;
+                step[axis] = (down && axis == 1) ? -2 : 2;
+                cylinder = wb::moveShapeControl(cylinder, controls[axis == 1 ? 2 : axis / 2], step);
+                check(wb::regenerateShape(cylinder, error) && cylinder.shapeSize[axis] == 10 &&
+                          cylinder.shape == "cylinder", "resize both cylinder orientations");
+            }
+            wb::StructurePart savedCylinder;
+            check(wb::StructurePart::fromJson(cylinder.toJson(), savedCylinder, error) &&
+                      savedCylinder == cylinder && wb::shapeControls(savedCylinder).size() == 3,
+                  "cylinder controls survive serialization");
+            cylinder.rotation = {0, 90, 0};
+            cylinder.scale = {2, 1, 1};
+            check(wb::resizeModelPart(cylinder, {1, 2, 3}, {12, 14, 32}, error) &&
+                      cylinder.shape == "cylinder" && cylinder.shapeSize == QVector3D(16, 14, 12) &&
+                      wb::shapeControls(cylinder).size() == 3, "posed resize retains cylinder");
+            const auto unchanged = cylinder;
+            check(!wb::resizeModelPart(cylinder, {}, {12, 14, 31}, error) && cylinder == unchanged,
+                  "fractional posed resize rejected atomically");
+        }
         auto widerCone = wb::moveShapeControl(cone, wb::shapeControls(cone)[0], {4, 0, 0});
         check(wb::shapeSurface(widerCone).vertices.back() == cone.shapeVertices.back(),
               "changing cone base preserves eccentric apex");
@@ -338,6 +368,38 @@ int main(int argc, char **argv) {
                   arraySource.blocks.size() == 8,
               "array is non-destructive");
         check(wb::partBounds(evaluated).second.x() == 6, "relative array uses source width");
+        {
+            auto stacked = arraySource;
+            wb::StructureModifier mirror;
+            mirror.id = "mirror";
+            mirror.type = "mirror";
+            mirror.axis = "z";
+            stacked.modifiers.push_back(mirror);
+            check(wb::evaluateModifiers(stacked, evaluated, error) && evaluated.blocks.size() == 48 &&
+                      wb::partBounds(evaluated).second == QVector3D(6, 2, 4), "array then Z mirror");
+            check(wb::StructurePart::fromJson(stacked.toJson(), restored, error) && restored == stacked,
+                  "mirror stack roundtrip");
+            stacked.modifiers.back().axis = "y";
+            check(!wb::evaluateModifiers(stacked, evaluated, error), "unsupported mirror axis");
+            wb::StructurePart stairs;
+            check(wb::shapePart("cuboid", {1, 1, 1}, "minecraft:oak_stairs[facing=north]", false,
+                                1, stairs, error), "directional mirror fixture");
+            stairs.modifiers = {mirror};
+            check(wb::evaluateModifiers(stairs, evaluated, error) && evaluated.blocks.size() == 2 &&
+                      evaluated.blocks[1].state.contains("south"), "mirror direction");
+            wb::StructureAsset grid;
+            wb::StructurePart base, cut;
+            check(wb::shapePart("cuboid", {20, 20, 20}, "minecraft:stone", false, 1, base, error) &&
+                      wb::shapePart("cuboid", {10, 20, 20}, "minecraft:dirt", false, 1, cut, error),
+                  "dense composition fixtures");
+            base.position = {-10, 0, 0};
+            grid.parts = {base, cut};
+            QStringList owners{base.id};
+            check(wb::composeParts(grid, error, &owners) && grid.blocks.size() == 4000 &&
+                      grid.blocks[3999].x == 9 && grid.modelOrigin.x() == -10, "last writer selection");
+            grid.parts.back().subtract = true;
+            check(wb::composeParts(grid, error) && grid.blocks.size() == 4000, "dense subtraction");
+        }
         arraySource.modifiers[0].enabled = false;
         check(wb::evaluateModifiers(arraySource, evaluated, error) && evaluated.blocks == arraySource.blocks,
               "disabled modifier shows source");

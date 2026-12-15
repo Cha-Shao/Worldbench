@@ -1176,9 +1176,22 @@ int main(int argc, char **argv) {
                   << std::endl;
         call("camera", {{"position", QJsonArray{65, 85, 105}}, {"yaw", -32}, {"pitch", -15}});
         editor.setSelectedNode(placedId);
-        viewport->focusTarget();
-        check((viewport->orbitPivot() - largeTree->center).length() < 2,
-              "focus centers transformed selected mesh");
+        viewport->forceActiveFocus();
+        QTest::keyClick(viewport->window(), Qt::Key_F);
+        const QVector3D treeAnchor(0, 25, 0);
+        check(viewport->orbitPivot() == treeAnchor, "F centers selected instance pivot");
+        const auto orbitPoint = viewport->mapToScene({viewport->width() / 2, viewport->height() / 2}).toPoint();
+        for (int i = 0; i < 2; ++i) {
+            auto beforeOrbit = viewport->camera();
+            QTest::mousePress(viewport->window(), Qt::LeftButton, Qt::AltModifier, orbitPoint);
+            QTest::mouseEvent(QTest::MouseMove, viewport->window(), Qt::NoButton, Qt::AltModifier,
+                              orbitPoint + QPoint(40, 8), 40);
+            QTest::mouseRelease(viewport->window(), Qt::LeftButton, Qt::AltModifier, orbitPoint);
+            check(viewport->orbitPivot() == treeAnchor && viewport->camera() != beforeOrbit &&
+                      std::abs((viewport->camera() - treeAnchor).length() -
+                               (beforeOrbit - treeAnchor).length()) < .01f,
+                  "repeated Alt orbits retain selected pivot and radius");
+        }
         capture("tree-scale-eight");
         for (int frame = 0; frame < 4; ++frame) {
             call("camera",

@@ -107,18 +107,7 @@ int main(int argc, char **argv) {
     palette.setColor(QPalette::Disabled, QPalette::Text, QColor("#707070"));
     palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor("#707070"));
     app.setPalette(palette);
-    QPixmap logo(64, 64);
-    logo.fill(Qt::transparent);
-    {
-        QPainter painter(&logo);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor("#73d6df"), 2));
-        painter.setBrush(QColor("#2a7288"));
-        painter.drawRoundedRect(QRectF(2, 2, 60, 60), 12, 12);
-        painter.setPen(QPen(QColor("#effcff"), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter.drawPolyline(QPolygonF{{14, 19}, {22, 46}, {32, 27}, {42, 46}, {50, 19}});
-    }
-    app.setWindowIcon(QIcon(logo));
+    app.setWindowIcon(QIcon(":/worldbench.ico"));
     logPath = dataRoot + "/Worldbench.log";
     QFile old(logPath);
     if (old.size() > 2 * 1024 * 1024) {

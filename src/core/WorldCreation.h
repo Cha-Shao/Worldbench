@@ -110,6 +110,7 @@ struct StructureModifier {
     bool enabled = true, relative = true, constant = false;
     int count = 2;
     QVector3D relativeOffset{1, 0, 0}, constantOffset;
+    QString axis = "x";
     bool operator==(const StructureModifier &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, StructureModifier &, QString &);

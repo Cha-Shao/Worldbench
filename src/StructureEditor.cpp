@@ -242,6 +242,14 @@ void StructureEditor::setTool(const QString &tool) {
         endGesture(true);
     if (m_boxGesture)
         endBoxGesture(true);
+    if (tool == "shape" && m_tool != tool && m_selected.size() == 1 && asset())
+        for (const auto &p : asset()->parts)
+            if (p.id == m_selected.front() && !p.shape.isEmpty()) {
+                m_options["shape"] = p.shape;
+                m_options["sides"] = p.shapeSides;
+                m_options["stepDepth"] = p.shapeStepDepth;
+                break;
+            }
     m_tool = tool;
     ++m_revision;
     emit changed();
@@ -1033,6 +1041,10 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         if (op == "add") {
             wb::StructureModifier m;
             m.id = fresh();
+            m.type = data.value("type", "array").toString();
+            m.axis = data.value("axis", "x").toString();
+            if (m.type != "array" && m.type != "mirror")
+                return fail("未知修改器");
             it->modifiers.push_back(m);
         } else {
             auto &mods = it->modifiers;
@@ -1044,7 +1056,11 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             auto index = size_t(at - mods.begin());
             if (op == "remove")
                 mods.erase(at);
-            else if (op == "move") {
+            else if (op == "duplicate") {
+                auto copy = *at;
+                copy.id = fresh();
+                mods.insert(at + 1, std::move(copy));
+            } else if (op == "move") {
                 int destination = int(index) + data.value("direction").toInt();
                 if (destination < 0 || destination >= int(mods.size()))
                     return fail("修改器顺序超限");
@@ -1063,7 +1079,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             } else if (op == "update") {
                 auto json = at->toJson();
                 for (auto key :
-                     {"enabled", "count", "relative", "constant", "relativeOffset", "constantOffset"})
+                     {"enabled", "axis", "count", "relative", "constant", "relativeOffset", "constantOffset"})
                     if (data.contains(key))
                         json[key] = QJsonValue::fromVariant(data[key]);
                 wb::StructureModifier m;

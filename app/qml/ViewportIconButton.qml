@@ -36,6 +36,10 @@ WorkbenchButton {
     else if(shape==="wall"){c.rect(2,3,20,18);c.moveTo(2,9);c.lineTo(22,9);c.moveTo(2,15);c.lineTo(22,15);c.moveTo(9,3);c.lineTo(9,9);c.moveTo(16,9);c.lineTo(16,15)}
     else {c.moveTo(2,15);c.lineTo(15,6);c.lineTo(23,11);c.lineTo(10,21);c.closePath();c.moveTo(7,12);c.lineTo(15,17)}
     c.stroke()
+   }else if(root.glyph==="duplicate"){
+    c.rect(8,8,12,12);c.moveTo(5,15);c.lineTo(4,15);c.lineTo(4,4);c.lineTo(15,4);c.lineTo(15,5);c.stroke()
+   }else if(root.glyph==="close"){
+    c.moveTo(6,6);c.lineTo(18,18);c.moveTo(18,6);c.lineTo(6,18);c.stroke()
    }else if(root.glyph==="cursor"){
     c.moveTo(5,2);c.lineTo(20,13);c.lineTo(13,14);c.lineTo(10,22);c.closePath();c.stroke()
    }else if(root.glyph==="cube"||root.glyph==="blockAdd"||root.glyph==="blockRemove"){

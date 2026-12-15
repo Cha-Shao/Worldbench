@@ -174,6 +174,19 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             model("undo")
             check(len(bridge.call("creation", {"action": "model_inspect"})["parts"][-1]["modifiers"]) == 1, "undo restores modifier recipe")
             model("modifier", {"operation": "remove", "id": part_id, "modifierId": array_id})
+            model("modifier", {"operation":"add","id":part_id,"type":"mirror","axis":"z"})
+            mirrored = bridge.call("creation", {"action":"model_inspect"})
+            mirror_id = mirrored["parts"][-1]["modifiers"][0]["id"]
+            check(mirrored["blocks"] == 196, "real bridge mirror")
+            model("modifier", {"operation":"duplicate","id":part_id,"modifierId":mirror_id})
+            second = bridge.call("creation", {"action":"model_inspect"})["parts"][-1]["modifiers"][1]["id"]
+            model("modifier", {"operation":"update","id":part_id,"modifierId":second,"axis":"x"})
+            model("modifier", {"operation":"move","id":part_id,"modifierId":second,"direction":-1})
+            reordered = bridge.call("creation", {"action":"model_inspect"})
+            check(reordered["blocks"] == 392 and reordered["parts"][-1]["modifiers"][0]["id"] == second,
+                  "duplicate and reorder mirror")
+            for key in [second, mirror_id]:
+                model("modifier", {"operation":"remove","id":part_id,"modifierId":key})
             model("select", {"id": part_id})
             model("pivot", {"position": [1, 2, 3]})
             part_pivot = bridge.call("creation", {"action": "model_inspect"})

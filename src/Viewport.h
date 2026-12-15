@@ -275,6 +275,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void endRawInput();
     Editor *m_editor = nullptr;
     QVector3D m_camera{80, 65, 100}, m_pivot{0, 20, 0};
+    QString m_focusedPlacement;
     QVector3D m_velocity;
     bool m_flightInertia = true;
     float m_yaw = -38.66f, m_pitch = -19.36f, m_speed = 35;

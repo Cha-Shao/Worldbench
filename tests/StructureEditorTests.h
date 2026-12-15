@@ -866,7 +866,51 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to + QPoint(0, -40));
     check(!b->drawing() && b->asset()->parts.size() == partCount + 1,
           "constrained native shape commits once");
+    const auto originalCylinder = b->asset()->parts.back();
+    check(originalCylinder.shape == "cylinder", "draw creates parametric cylinder");
+    clickTool("builderTool_select");
+    b->setOption("shape", "cuboid");
+    av->builderView("front");
+    QTest::qWait(80);
+    auto cylinderHandle = [&](QString key) {
+        for (const auto &item : av->builderOverlay()) {
+            const auto h = item.toMap();
+            if (h["key"] == originalCylinder.id + ":" + key)
+                return h;
+        }
+        return QVariantMap{};
+    };
+    const auto cylinderTop = cylinderHandle("top");
+    check(!cylinderTop.isEmpty(), "cylinder top in part mode");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      av->mapToScene({cylinderTop["x"].toDouble(), cylinderTop["y"].toDouble()}).toPoint());
+    QPoint topAxis;
+    for (auto item : av->builderControlGizmo()["axes"].toList()) {
+        auto axis = item.toMap();
+        if (axis["axis"].toInt() == 1) {
+            auto end = axis["points"].toList().last().toMap();
+            topAxis = av->mapToScene({end["x"].toDouble(), end["y"].toDouble()}).toPoint();
+        }
+    }
+    check(!topAxis.isNull(), "cylinder Y axis available");
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, topAxis);
+    QTest::mouseMove(window, topAxis - QPoint(0, 45), 50);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, topAxis - QPoint(0, 45));
+    clickTool("builderTool_shape");
+    auto adjusted = b->asset()->parts.back();
+    window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/cylinder-result.png");
+    check(adjusted.shape == "cylinder" && adjusted.shapeSize.y() != originalCylinder.shapeSize.y() &&
+              b->options()["shape"] == "cylinder" && !cylinderHandle("size0").isEmpty() &&
+              !cylinderHandle("size2").isEmpty() && !cylinderHandle("top").isEmpty() &&
+              cylinderHandle("f01").isEmpty(), "return to cylinder after dragging in part mode");
     b->undo();
+    check(b->asset()->parts.back() == originalCylinder, "cylinder drag undoes in one step");
+    b->redo();
+    check(b->asset()->parts.back() == adjusted, "cylinder recipe redo");
+    b->undo();
+    b->undo();
+    av->builderView("top");
+    QTest::qWait(80);
     b->setOption("shape", "wall");
     from = advancedProject({-3, 0, -3});
     to = advancedProject({-1, 0, -1});
@@ -1150,6 +1194,14 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->asset()->parts.back().modifiers.size() == 1 && b->asset()->blocks.size() == 128,
           "native add modifier produces array without new part");
     auto modifierId = b->asset()->parts.back().modifiers.front().id;
+    clickTool("modifierFold_0");
+    check(!findTool(window->contentItem(), "builderArrayCount")->isVisible() &&
+              b->asset()->blocks.size() == 128, "folding keeps array enabled");
+    clickTool("builderAddMirrorModifier");
+    check(b->asset()->parts.back().modifiers.size() == 2 && b->asset()->blocks.size() == 256,
+          "native mirror stacked on array");
+    b->undo();
+    clickTool("modifierFold_0");
     write("modifier",
           {{"id", modifierPart}, {"modifierId", modifierId}, {"operation", "update"}, {"count", 3}});
     check(b->asset()->blocks.size() == 192 && b->asset()->parts.size() == 2,

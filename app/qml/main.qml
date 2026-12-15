@@ -172,13 +172,12 @@ ApplicationWindow {
             anchors.leftMargin: 12
             anchors.rightMargin: 6
             spacing: 9
-            Rectangle {
-                Layout.preferredWidth: 22
-                Layout.preferredHeight: 22
-                radius: 3
-                color: "#2a7288"
-                border.color: Theme.accent
-                Text { anchors.centerIn: parent; text: "W"; color: Theme.text; font.bold: true; font.pixelSize: 15 }
+            Image {
+                source: "qrc:/worldbench.png"
+                sourceSize: Qt.size(48, 48)
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 24
+                fillMode: Image.PreserveAspectFit
             }
             Text {
                 text: win.title

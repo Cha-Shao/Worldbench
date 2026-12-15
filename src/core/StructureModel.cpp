@@ -102,6 +102,8 @@ bool voxelAir(const QString &s) {
 }
 } // namespace
 QJsonObject StructureModifier::toJson() const {
+    if (type == "mirror")
+        return {{"id", id}, {"type", type}, {"enabled", enabled}, {"axis", axis}};
     return {{"id", id},
             {"type", type},
             {"enabled", enabled},
@@ -122,6 +124,15 @@ bool StructureModifier::fromJson(const QJsonObject &o, StructureModifier &out, Q
     m.id = o["id"].toString();
     m.type = o["type"].toString();
     m.enabled = o["enabled"].toBool(true);
+    if (m.type == "mirror") {
+        m.axis = o["axis"].toString();
+        if (m.id.isEmpty() || m.id.size() > 128 || (m.axis != "x" && m.axis != "z")) {
+            error = "镜像轴须为 X 或 Z";
+            return false;
+        }
+        out = m;
+        return true;
+    }
     m.count = o["count"].toInt();
     m.relative = o["relative"].toBool();
     m.constant = o["constant"].toBool();
@@ -171,6 +182,43 @@ bool evaluateModifiers(const StructurePart &source, StructurePart &result, QStri
         ids.insert(m.id);
         if (!m.enabled)
             continue;
+        if (m.type == "mirror") {
+            if (result.blocks.size() > ModelBlockLimit / 2 || !result.entities.empty()) {
+                error = "镜像最多支持100万源方块，暂不支持实体";
+                return false;
+            }
+            const bool x = m.axis == "x";
+            int edge = -4096;
+            for (const auto &b : result.blocks)
+                edge = std::max(edge, (x ? b.x : b.z) + 1);
+            const size_t count = result.blocks.size();
+            result.blocks.reserve(count * 2);
+            QHash<QString, QString> reflected;
+            for (size_t i = 0; i < count; ++i) {
+                auto b = result.blocks[i];
+                if (!b.nbt.isEmpty()) {
+                    error = "镜像暂不支持带 NBT 的方块";
+                    return false;
+                }
+                auto &coordinate = x ? b.x : b.z;
+                coordinate = 2 * edge - 1 - coordinate;
+                if (std::abs(coordinate) > 4096) {
+                    error = "镜像超出工作区";
+                    return false;
+                }
+                if (!reflected.contains(b.state)) {
+                    BlockState state;
+                    if (!parseCreationBlock(b.state, state, error))
+                        return false;
+                    reflected.insert(b.state, transformStructureState(state, 0, x, !x).label());
+                }
+                b.state = reflected.value(b.state);
+                result.blocks.push_back(std::move(b));
+            }
+            result.shape.clear();
+            result.shapeVertices.clear();
+            continue;
+        }
         if (result.blocks.size() * size_t(m.count) > ModelBlockLimit ||
             result.entities.size() * size_t(m.count) > 16384) {
             error = "阵列超过建筑预算";
@@ -186,11 +234,13 @@ bool evaluateModifiers(const StructurePart &source, StructurePart &result, QStri
         for (int k = 0; k < 3; ++k)
             offset[k] = std::round((m.relative ? size[k] * m.relativeOffset[k] : 0) +
                                    (m.constant ? m.constantOffset[k] : 0));
-        auto blocks = result.blocks;
-        auto entities = result.entities;
+        const size_t blocks = result.blocks.size(), entities = result.entities.size();
+        result.blocks.reserve(blocks * m.count);
+        result.entities.reserve(entities * m.count);
         for (int i = 1; i < m.count; ++i) {
             auto delta = offset * i;
-            for (auto b : blocks) {
+            for (size_t j = 0; j < blocks; ++j) {
+                auto b = result.blocks[j];
                 b.x += qRound(delta.x());
                 b.y += qRound(delta.y());
                 b.z += qRound(delta.z());
@@ -198,9 +248,10 @@ bool evaluateModifiers(const StructurePart &source, StructurePart &result, QStri
                     error = "阵列超出工作区";
                     return false;
                 }
-                result.blocks.push_back(b);
+                result.blocks.push_back(std::move(b));
             }
-            for (auto e : entities) {
+            for (size_t j = 0; j < entities; ++j) {
+                auto e = result.entities[j];
                 e.position += delta;
                 result.entities.push_back(e);
             }
@@ -508,9 +559,101 @@ bool validModel(const StructureAsset &a, QString &error) {
     }
     return true;
 }
+namespace {
+// For ordinary translated shapes a cell only needs its last owner's index.
+// Traversing the grid in XYZ order preserves the general composer's ordering.
+std::optional<bool> composeSimple(StructureAsset &a, QString &error, const QStringList *selected) {
+    std::vector<StructurePart> parts;
+    QVector3D low(1e9, 1e9, 1e9), high(-1e9, -1e9, -1e9);
+    size_t visits = 0;
+    for (const auto &source : a.parts) {
+        if (!source.entities.empty() || !source.rotation.isNull() || source.scale != QVector3D(1, 1, 1))
+            return {};
+        StructurePart p;
+        if (!evaluateModifiers(source, p, error))
+            return false;
+        if (!p.visible || p.blocks.empty())
+            continue;
+        if ((visits += p.blocks.size()) > ModelBlockLimit * 4)
+            return {};
+        const auto &state = p.blocks[0].state;
+        if (voxelAir(state) || state.contains('[') ||
+            std::any_of(p.blocks.begin(), p.blocks.end(), [&](const auto &b) {
+                return b.state != state || !b.nbt.isEmpty();
+            }))
+            return {};
+        BlockState parsed;
+        if (!parseCreationBlock(state, parsed, error) || parsed.label() != state || pairedOffset(parsed))
+            return {};
+        const auto bounds = partBounds(p);
+        for (int k = 0; k < 3; ++k) {
+            low[k] = std::min(low[k], bounds.first[k]);
+            high[k] = std::max(high[k], bounds.second[k]);
+        }
+        parts.push_back(std::move(p));
+    }
+    if (parts.empty() || visits < 4096)
+        return {};
+    for (int k = 0; k < 3; ++k) {
+        low[k] = std::floor(low[k] + .001f);
+        high[k] = std::ceil(high[k] - .001f);
+    }
+    const auto extent = high - low;
+    const int nx = int(extent.x()), ny = int(extent.y()), nz = int(extent.z());
+    if (nx <= 0 || ny <= 0 || nz <= 0 || nx > 512 || ny > 384 || nz > 512 ||
+        nx * ny * nz > 16000000 || size_t(nx * ny * nz) > visits * 16)
+        return {};
+    std::vector<uint16_t> owners(size_t(nx) * ny * nz);
+    size_t occupied = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const auto &p = parts[i];
+        const auto offset = p.position - low;
+        for (const auto &b : p.blocks) {
+            int x = b.x + int(offset.x()), y = b.y + int(offset.y()), z = b.z + int(offset.z());
+            if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz)
+                return {};
+            auto &owner = owners[(x * ny + y) * nz + z];
+            if (owner && p.subtract)
+                --occupied;
+            else if (!owner && !p.subtract)
+                ++occupied;
+            owner = p.subtract ? 0 : uint16_t(i + 1);
+        }
+        if (occupied > ModelBlockLimit) {
+            error = "合成建筑超过200万方块预算";
+            return false;
+        }
+    }
+    if (!occupied)
+        return {};
+    if (selected)
+        for (auto &p : parts)
+            p.visible = selected->contains(p.id);
+    SharedValues<StructureBlock> blocks;
+    blocks.reserve(occupied);
+    size_t index = 0;
+    for (int x = 0; x < nx; ++x)
+        for (int y = 0; y < ny; ++y)
+            for (int z = 0; z < nz; ++z) {
+                const auto owner = owners[index++];
+                if (owner && parts[owner - 1].visible)
+                    blocks.push_back({x, y, z, parts[owner - 1].blocks[0].state});
+            }
+    a.blocks = std::move(blocks);
+    a.entities.clear();
+    a.pivot += a.modelOrigin - low;
+    a.modelOrigin = low;
+    a.width = nx;
+    a.height = ny;
+    a.depth = nz;
+    return true;
+}
+} // namespace
 bool composeParts(StructureAsset &a, QString &error, const QStringList *selectedParts) try {
     if (!validModel(a, error))
         return false;
+    if (auto simple = composeSimple(a, error, selectedParts))
+        return *simple;
     using Key = std::tuple<int, int, int>;
     std::map<Key, StructureBlock> cells;
     std::set<Key> selectedCells;
@@ -694,11 +837,19 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
         size.setY(1);
     if (shape == "wall")
         size.setZ(1);
+    const bool box = shape == "cuboid" || shape == "block" || shape == "wall" || shape == "floor";
+    const bool cylinder = shape == "cylinder", ellipsoid = shape == "ellipsoid";
     auto contains = [&](int x, int y, int z) {
         if (x < 0 || y < 0 || z < 0 || x >= size.x() || y >= size.y() || z >= size.z())
             return false;
+        if (box)
+            return true;
         double nx = (x + .5) / size.x() * 2 - 1, ny = (y + .5) / size.y() * 2 - 1,
                nz = (z + .5) / size.z() * 2 - 1;
+        if (cylinder)
+            return nx * nx + nz * nz <= 1;
+        if (ellipsoid)
+            return nx * nx + ny * ny + nz * nz <= 1;
         double level = (y + .5) / size.y(), radius = 1. - level;
         double centerX = int(size.x()) % 2 ? 0. : 1. / size.x(),
                centerZ = int(size.z()) % 2 ? 0. : 1. / size.z();
@@ -729,10 +880,6 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
             return (x + .5) / size.x() <= (z + 1.) / size.z();
         if (shape == "dome")
             return nx * nx + nz * nz + level * level <= 1;
-        if (shape == "cylinder")
-            return nx * nx + nz * nz <= 1;
-        if (shape == "ellipsoid")
-            return nx * nx + ny * ny + nz * nz <= 1;
         if (shape == "slope")
             return (y + .5) / size.y() <= (z + 1.) / size.z();
         if (shape == "stairs")
@@ -748,6 +895,8 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
     p.shapeHollow = hollow;
     p.shapeThickness = thickness;
     p.shapeSides = sides;
+    if (!hollow)
+        p.blocks.reserve(size_t(size.x()) * int(size.y()) * int(size.z()));
     for (int y = 0; y < int(size.y()); ++y)
         for (int z = 0; z < int(size.z()); ++z)
             for (int x = 0; x < int(size.x()); ++x) {
@@ -904,13 +1053,32 @@ bool resizeModelPart(StructurePart &part, QVector3D position, QVector3D size, QS
         return false;
     }
     auto p = part;
-    if (!p.shape.isEmpty() && p.rotation == QVector3D() && p.scale == QVector3D(1, 1, 1)) {
+    if (!p.shape.isEmpty()) {
+        // Orthogonal rotations permute the extents. Keep the local recipe and pose.
+        const auto inverse = partMatrix(p).inverted();
+        auto local = inverse.mapVector(size);
+        for (int k = 0; k < 3; ++k) {
+            local[k] = std::abs(local[k]);
+            if (std::abs(local[k] - std::round(local[k])) > .001f || local[k] < .999f) {
+                error = "目标尺寸须为当前缩放倍数的整数倍";
+                return false;
+            }
+            local[k] = std::round(local[k]);
+        }
+        size = local;
         for (auto &v : p.shapeVertices)
             for (int k = 0; k < 3; ++k)
                 v[k] *= size[k] / p.shapeSize[k];
         p.shapeSize = size;
         if (!regenerateShape(p, error))
             return false;
+        if (p.rotation != QVector3D() || p.scale != QVector3D(1, 1, 1)) {
+            auto lower = partBounds(p).first;
+            for (int k = 0; k < 3; ++k)
+                p.position[k] += position[k] - std::round(lower[k]);
+            part = std::move(p);
+            return true;
+        }
     } else {
         if (!bakePart(p, error))
             return false;

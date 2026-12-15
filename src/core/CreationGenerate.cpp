@@ -481,15 +481,20 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (int64_t(a->blocks.size()) * sx * sy * sz > 2000000)
                     throw std::runtime_error("缩放结构超过生成预算");
                 writes.reserve(a->blocks.size() * sx * sy * sz);
+                QString previousState;
+                Block value = Air;
                 for (auto &b : a->blocks) {
                     if (air(b.state))
                         continue;
-                    BlockState state;
-                    QString e;
-                    if (!parseCreationBlock(b.state, state, e))
-                        throw std::runtime_error(e.toStdString());
-                    auto transformed = transformStructureState(state, turn, mx, mz);
-                    Block value = a->placement == "carve" ? Air : block(transformed.label());
+                    if (previousState != b.state || previousState.isEmpty()) {
+                        BlockState state;
+                        QString e;
+                        if (!parseCreationBlock(b.state, state, e))
+                            throw std::runtime_error(e.toStdString());
+                        auto transformed = transformStructureState(state, turn, mx, mz);
+                        value = a->placement == "carve" ? Air : block(transformed.label());
+                        previousState = b.state;
+                    }
                     for (int yy = 0; yy < sy; ++yy)
                         for (int zz = 0; zz < sz; ++zz)
                             for (int xx = 0; xx < sx; ++xx) {

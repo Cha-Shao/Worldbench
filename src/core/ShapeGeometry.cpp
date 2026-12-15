@@ -328,7 +328,7 @@ std::vector<ShapeControl> shapeControls(const StructurePart &p) {
         auto point = s * .5f;
         point[axis] = s[axis];
         if (p.shape != "ellipsoid" && axis != 1)
-            point.setY(0);
+            point.setY(p.shape == "cylinder" ? mesh.vertices.front().y() : 0);
         add("size" + QString::number(axis), "size", point, axis, 1 << axis);
     };
     auto top = [&](QString action, int axes = 7) {
@@ -405,6 +405,25 @@ StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &
     auto p = source;
     auto mesh = shapeSurface(p);
     auto s = p.shapeSize;
+    if (p.shape == "cylinder" && c.action == "vertices" && !c.indices.empty()) {
+        const float oldHeight = mesh.vertices[c.indices.front()].y();
+        const float base = mesh.vertices.front().y();
+        if (oldHeight < base) {
+            const float h = std::clamp(std::round(base - oldHeight - d.y()), 1.f, 384.f);
+            QVector3D shift(0, base - h, 0);
+            p.position += partMatrix(p).mapVector(shift);
+            p.shapeSize.setY(h);
+            for (auto &v : mesh.vertices)
+                v -= shift;
+            d.setY(base - h - oldHeight);
+        } else if (oldHeight > 0) {
+            const float h = std::clamp(std::round(oldHeight + d.y()), 1.f, 384.f);
+            d.setY(h - oldHeight);
+            p.shapeSize.setY(h);
+            if (p.shapeVertices.empty() && d.x() == 0 && d.z() == 0)
+                return p;
+        }
+    }
     if (c.action == "size" || c.action == "height" || c.action == "min" || c.action == "max") {
         int k = c.action == "height" ? 1 : c.axis;
         float n = std::clamp(s[k] + (c.action == "min" ? -d[k] : d[k]), 1.f, k == 1 ? 384.f : 512.f);
@@ -413,8 +432,10 @@ StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &
             shift[k] = s[k] - n;
             p.position += partMatrix(p).mapVector(shift);
         }
-        p.shapeSize[k] = n;
+        p.shapeSize[k] = std::round(n);
         snapShapeDimensions(p);
+        if (p.shape == "cylinder" && p.shapeVertices.empty())
+            return p;
         if ((p.shape == "cone" || p.shape == "cylinder" || p.shape == "dome") && k != 1) {
             auto old = mesh.vertices;
             int count = int(old.size());
@@ -433,7 +454,8 @@ StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &
                 float t = p.shape == "cylinder" ? (i >= count / 2 ? 1.f : 0.f)
                           : p.shape == "cone"   ? (i == count - 1 ? 1.f : 0.f)
                                                 : std::clamp(old[i].y() / s.y(), 0.f, 1.f);
-                mesh.vertices[i][k] = old[i][k] * ratio + topCenter[k] * t * (1 - ratio);
+                mesh.vertices[i][k] = old[i][k] * ratio +
+                    (p.shape == "cylinder" ? topCenter[k] - s[k] * .5f : topCenter[k]) * t * (1 - ratio);
             }
             p.shapeVertices = mesh.vertices;
         } else if (!p.shapeVertices.empty())

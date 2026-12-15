@@ -433,17 +433,27 @@ bool validateCreation(const CreationState &s, QString &error) {
             return fail("工程结构数据超过200万方块预算");
         if (!QStringList{"place", "carve", "ignore", "cave"}.contains(a.placement))
             return fail("未知资产写入类别");
+        const int volume = a.width * a.height * a.depth;
+        const bool dense = volume <= 32 * a.blocks.size();
+        std::vector<bool> occupied(dense ? volume : 0);
         QSet<quint64> seen;
+        QString previous;
         for (auto &b : a.blocks) {
             if (b.x < 0 || b.y < 0 || b.z < 0 || b.x >= a.width || b.y >= a.height || b.z >= a.depth)
                 return fail("结构方块超出包围盒");
             quint64 k = (quint64(b.y) * a.depth + b.z) * a.width + b.x;
-            if (seen.contains(k))
+            if (dense ? occupied[k] : seen.contains(k))
                 return fail("结构含重复坐标");
-            seen.insert(k);
-            BlockState block;
-            if (!parseCreationBlock(b.state, block, error))
-                return false;
+            if (dense)
+                occupied[k] = true;
+            else
+                seen.insert(k);
+            if (previous.isEmpty() || previous != b.state) {
+                BlockState block;
+                if (!parseCreationBlock(b.state, block, error))
+                    return false;
+                previous = b.state;
+            }
             if (!b.nbt.isEmpty()) {
                 nbtBytes += b.nbt.size();
                 try {
