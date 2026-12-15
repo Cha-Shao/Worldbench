@@ -801,6 +801,8 @@ void Editor::resetHistory() {
     m_parameterPending.reset();
     m_creationStart.reset();
     m_thumbnailCache.clear();
+    ++m_thumbnailGeneration;
+    m_pendingThumbnails.clear();
     m_regionControl.reset();
     m_regionId.clear();
     m_regionState = "idle";

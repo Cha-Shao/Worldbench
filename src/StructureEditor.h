@@ -115,6 +115,10 @@ class StructureEditor : public QObject {
     QVector3D m_normal{0, 1, 0};
     QVariantMap m_options{{"shape", "cuboid"},
                           {"blockShape", "block"},
+                          {"brush", "round"},
+                          {"sculptMode", "add"},
+                          {"brushRadius", 3},
+                          {"brushStrength", 65},
                           {"height", 4},
                           {"sides", 6},
                           {"sound", true},

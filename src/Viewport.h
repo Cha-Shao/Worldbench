@@ -157,6 +157,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D builderPoint(QPointF p, bool add, bool plane = false, QVector3D *normal = nullptr) const;
     std::pair<QVector3D, QVector3D> builderGround() const;
     bool builderPress(QMouseEvent *event);
+    QVariantList m_sculptPath;
+    QString m_strokeMode;
+    void sampleSculpt(QPointF point);
+    void finishSculpt(bool cancel);
     uint64_t m_builderBoxRevision = 0;
     bool m_builderPointerInside = false;
     QTimer m_builderRightTimer;

@@ -41,14 +41,20 @@ Item {
         {
             id: "shape",
             name: "形状工具",
-            icon: "cube",
+            icon: "primitives",
             hint: "拖动下方形状到视口，松手创建。选中后拖控制柄调整外形，在右侧更换材质或添加修改器。"
         },
         {
             id: "block",
             name: "方块编辑",
-            icon: "blockAdd",
+            icon: "cube",
             hint: "单方块：左键敲除、右键短按放置。结构：左键三次减去、右键三次添加，高度可向上或向下；替换仅影响右键。右键长按或拖动转向，Esc 放弃预览。"
+        },
+        {
+            id: "sculpt",
+            name: "结构雕刻",
+            icon: "sculpt",
+            hint: "左键拖动雕刻，Ctrl 临时反向，Shift 平滑，Esc 取消。一笔可撤销。雕刻会将受影响的形状和修改器转为普通方块。"
         },
         {
             id: "box",
@@ -275,6 +281,61 @@ Item {
                                     Layout.rightMargin: 12
                                     Layout.bottomMargin: 16
                                     spacing: 8
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    visible: root.activeTool === "sculpt"
+                                    spacing: 8
+                                    SectionTitle { text: "雕刻模式" }
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: 2
+                                        Repeater {
+                                            model: [["add","堆积"],["carve","挖减"],["smooth","平滑"],["paint","涂色"]]
+                                            delegate: WorkbenchButton {
+                                                required property var modelData
+                                                objectName: "sculpt_" + modelData[0]
+                                                Layout.fillWidth: true
+                                                text: modelData[1]
+                                                checked: builder.options.sculptMode === modelData[0]
+                                                onClicked: builder.setOption("sculptMode", modelData[0])
+                                            }
+                                        }
+                                    }
+                                    SectionTitle { text: "笔刷" }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Repeater {
+                                            model: [["round","圆头"],["soft","软边"],["box","方头"]]
+                                            delegate: WorkbenchButton {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                text: modelData[1]
+                                                checked: builder.options.brush === modelData[0]
+                                                onClicked: builder.setOption("brush", modelData[0])
+                                            }
+                                        }
+                                    }
+                                    Repeater {
+                                        model: [["brushRadius","半径"," 格",16],["brushStrength","强度","%",100]]
+                                        delegate: ColumnLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            spacing: 2
+                                            Label {
+                                                color: Theme.text
+                                                text: modelData[1] + "    " + builder.options[modelData[0]] + modelData[2]
+                                            }
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                from: 1
+                                                to: modelData[3]
+                                                stepSize: 1
+                                                value: builder.options[modelData[0]]
+                                                onMoved: builder.setOption(modelData[0], Math.round(value))
+                                            }
+                                        }
+                                    }
+                                }
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
@@ -747,7 +808,7 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        visible: ["block", "box"].includes(root.activeTool)
+                                        visible: ["block", "box"].includes(root.activeTool) || (root.activeTool === "sculpt" && ["add","paint"].includes(builder.options.sculptMode))
                                         SectionTitle {
                                             text: (root.activeTool === "select" || root.activeTool === "box") ? "替换材质" : "绘制材质"
                                         }
@@ -1007,7 +1068,7 @@ Item {
                                 checkable: true
                                 checked: root.buildingViewport.gizmoMode === index
                                 onClicked: {
-                                    if (builder.tool !== "pivot" && builder.tool !== "opening")
+                                    if (builder.tool !== "pivot" && builder.tool !== "opening" && builder.tool !== "shape")
                                         builder.tool = "select";
                                     root.buildingViewport.gizmoMode = index;
                                     root.buildingViewport.forceActiveFocus();
@@ -1093,6 +1154,14 @@ Item {
                                 c.reset();
                                 let faces = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6]];
                                 for (let b of boxes) {
+                                    if (b.brush) {
+                                        c.strokeStyle = b.color
+                                        c.lineWidth = 1.5
+                                        c.beginPath()
+                                        c.arc(b.x, b.y, b.radius, 0, Math.PI * 2)
+                                        c.stroke()
+                                        continue
+                                    }
                                     if (b.rectangle) {
                                         c.strokeStyle = "#7bd9ec";
                                         c.strokeRect(...b.rectangle);
@@ -1202,7 +1271,7 @@ Item {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.margins: 8
-                            text: (builder.tool === "block" ? "左键减去 / 右键添加 · 右键长按转向" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
+                            text: (builder.tool === "sculpt" ? "拖动雕刻 · Ctrl 反向 · Shift 平滑 · Esc 取消" : builder.tool === "block" ? "左键减去 / 右键添加 · 右键长按转向" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
                             color: Theme.secondary
                             font.pixelSize: 11
                         }
@@ -1230,7 +1299,7 @@ Item {
                             id: partRow
                             required property int index
                             readonly property var modelData: partList.rows[index] || ({})
-                            width: ListView.view.width
+                            width: partList.rowWidth
                             implicitHeight: 30
                             rightPadding: 38
                             highlighted: modelData.selected
@@ -1426,10 +1495,10 @@ Item {
                                         max: 360
                                     },
                                     {
-                                        key: "scale",
-                                        name: "缩放",
+                                        key: root.selectedPart.shape ? "shapeSize" : "scale",
+                                        name: root.selectedPart.shape ? "尺寸 / 格" : "缩放",
                                         min: 1,
-                                        max: 16
+                                        max: root.selectedPart.shape ? 512 : 16
                                     }
                                 ]
                                 delegate: ColumnLayout {
@@ -1476,7 +1545,7 @@ Item {
                                                             id: root.selectedPart.id
                                                         };
                                                         data[transformInfo.key] = v;
-                                                        builder.command("transform", data);
+                                                        builder.command(transformInfo.key === "shapeSize" ? "shapeSize" : "transform", data);
                                                     }
                                                 }
                                             }

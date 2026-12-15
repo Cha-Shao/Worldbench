@@ -147,6 +147,10 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderSolid.clear();
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
+            if (!m_builder->gestureActive() || m_builder->tool() != "sculpt") {
+                m_strokeMode.clear();
+                m_sculptPath.clear();
+            }
             if (m_builder->tool() != "shape" || m_dropAsset != m_builder->assetId())
                 m_dropShape.reset();
             if (m_builderRightPending &&
@@ -263,6 +267,35 @@ bool Viewport::dropShape(QString type, QPointF point, bool commit) {
     return ok;
 }
 
+void Viewport::finishSculpt(bool cancel) {
+    if (m_strokeMode.isEmpty()) return;
+    m_strokeMode.clear();
+    m_sculptPath.clear();
+    if (m_builder) m_builder->endGesture(cancel);
+    requestBuildingPreview();
+    update();
+}
+void Viewport::sampleSculpt(QPointF point) {
+    if (!m_builder || m_strokeMode.isEmpty() || !contains(point)) return;
+    updateBuilderHover(point);
+    const bool add = m_strokeMode == "add";
+    if (!(add ? m_builderHoverValid : m_builderEraseValid)) {
+        m_sculptPath.clear();
+        return;
+    }
+    const auto center = add ? m_builderHoverCell : m_builderEraseCell;
+    const auto last = m_sculptPath.isEmpty() ? center : m_sculptPath.last().value<QVector3D>();
+    if (!m_sculptPath.isEmpty() && center == last) return;
+    const int length = std::max(1, int(std::ceil((center-last).length())));
+    QVariantList points;
+    for (int i = length > 32 ? length : 1; i <= length; ++i) {
+        auto v = last + (center-last) * (float(i)/length);
+        points.append(QVariant(QVariantList{qRound(v.x()),qRound(v.y()),qRound(v.z())}));
+    }
+    m_sculptPath = {QVariant::fromValue(center)};
+    if (!m_builder->command("sculpt", {{"mode", m_strokeMode}, {"points", points}}))
+        finishSculpt(true);
+}
 bool Viewport::builderPress(QMouseEvent *e) {
     if (e->modifiers().testFlag(Qt::AltModifier) || e->button() == Qt::MiddleButton ||
         m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton))
@@ -278,6 +311,16 @@ bool Viewport::builderPress(QMouseEvent *e) {
     }
     if (e->button() != Qt::LeftButton)
         return false;
+    if (m_builder->tool() == "sculpt") {
+        if (m_builder->gestureActive()) return true;
+        m_builder->beginGesture();
+        m_strokeMode = m_builder->options()["sculptMode"].toString();
+        if (e->modifiers().testFlag(Qt::ShiftModifier)) m_strokeMode = "smooth";
+        else if (e->modifiers().testFlag(Qt::ControlModifier))
+            m_strokeMode = m_strokeMode == "carve" ? "add" : "carve";
+        sampleSculpt(e->position());
+        return true;
+    }
     if (m_builder->tool() == "block" || m_builder->drawing())
         return builderClick(e->position(), e->button(), e->modifiers());
     if (pressBuilderHandle(e->position()))
@@ -598,6 +641,23 @@ QVariantList Viewport::builderOverlay() const {
         hi.setY(lo.y() + m_builder->options()["boxHeight"].toInt());
         box(lo, hi, {}, "#ffd76c", false, "selection-preview");
     }
+    if (m_builder->tool() == "sculpt") {
+        auto options = m_builder->options();
+        auto mode = m_strokeMode.isEmpty() ? options["sculptMode"].toString() : m_strokeMode;
+        bool add = mode == "add";
+        if (add ? m_builderHoverValid : m_builderEraseValid) {
+            auto center = (add ? m_builderHoverCell : m_builderEraseCell) + QVector3D(.5f,.5f,.5f);
+            float r = options["brushRadius"].toInt() - .5f;
+            const auto color = mode == "carve" ? "#ff8877" : mode == "smooth" ? "#72ccea" : "#9de9b7";
+            if (options["brush"] == "box")
+                box(center-QVector3D(r,r,r),center+QVector3D(r,r,r),{},color,false,"brush");
+            else {
+                auto c = projectPoint(center + offset);
+                result.append(QVariantMap{{"brush", true}, {"x", c.x()}, {"y", c.y()}, {"color", color},
+                    {"radius", QLineF(c,projectPoint(center+offset+viewProjection().inverted().mapVector({1,0,0}).normalized()*r)).length()}});
+            }
+        }
+    }
     if (m_builder->tool() == "block") {
         if (m_builderHoverValid)
             box(m_builderHoverCell, m_builderHoverCell + QVector3D(1, 1, 1), {}, "#a7e8b8", false,
@@ -837,9 +897,11 @@ bool Viewport::pressBuilderHandle(QPointF point) {
                         m_builderHandleLo = b.first;
                         m_builderHandleHi = b.second;
                         if (!part.shape.isEmpty()) {
-                            m_builderHandlePart = part;
-                            m_builderOriginalPart = part;
-                            m_builderOriginalVertices = wb::shapeSurface(part).vertices;
+                    m_builderOriginalPart = part;
+                    QString error;
+                    if (!wb::normalizeShapeScale(m_builderOriginalPart, error)) return true;
+                    m_builderHandlePart = m_builderOriginalPart;
+                    m_builderOriginalVertices = wb::shapeSurface(m_builderOriginalPart).vertices;
                         }
                     }
                 m_builder->beginGesture();
@@ -1069,7 +1131,10 @@ void Viewport::requestBuildingPreview() {
     requestBuilderSelection();
     std::optional<wb::StructurePart> recipe;
     if (m_builder && m_builder->asset()) {
-        if (m_dropShape)
+        if (!m_strokeMode.isEmpty()) {
+            recipe.emplace();
+            recipe->id = "sculpt-preview";
+        } else if (m_dropShape)
             recipe = m_dropShape;
         else if (m_builderHandleDrag && m_builderHandlePart)
             recipe = m_builderHandlePart;
@@ -1119,6 +1184,7 @@ void Viewport::launchBuildingPreview() {
     auto request = m_buildingRequest;
     auto session = m_buildingSession;
     const bool edit = m_builderHandleDrag;
+    const bool sculpt = !m_strokeMode.isEmpty();
     const bool blockEdit = m_builder->tool() == "block";
     options["replace"] = blockEdit && m_builder->drawingReplace();
     if (!edit) {
@@ -1129,11 +1195,16 @@ void Viewport::launchBuildingPreview() {
     }
     m_buildingWatcher.setFuture(QtConcurrent::run([part = std::move(part), asset = std::move(asset),
                                                    world = std::move(world), options, offset, request,
-                                                   session, edit, blockEdit]() mutable {
+                                                   session, edit, blockEdit, sculpt]() mutable {
         BuildingPreviewResult r;
         r.request = request;
         r.session = session;
         try {
+            if (sculpt) {
+                r.mesh = wb::buildAssetGhost(std::move(world), asset, {});
+                r.matrix.translate(asset.modelOrigin + offset);
+                return r;
+            }
             auto before = asset;
             if (edit && part.shape.isEmpty()) {
                 auto it = std::find_if(asset.parts.begin(), asset.parts.end(),

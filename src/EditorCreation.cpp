@@ -1029,7 +1029,8 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                 if (store.entries().contains(id)) {
                     error = "同一标识的资产已在共享库中，保留现有版本"; id.clear();
                 } else {
-                    auto row = libraryRow(payload, id); row["thumbnail"] = renderLibraryThumbnail(payload, id);
+                    auto row = libraryRow(payload, id);
+                    if (row["collection"] != "assets") row["thumbnail"] = renderLibraryThumbnail(payload, id);
                     if (!store.put(row, libraryPayload(payload, id), {}, error)) id.clear();
                 }
             }

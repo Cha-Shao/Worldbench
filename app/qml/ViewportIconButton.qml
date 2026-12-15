@@ -21,6 +21,13 @@ WorkbenchButton {
     else if(root.glyph==="mode_frame"){c.rect(2,7,14,14);c.rect(8,2,14,14);c.moveTo(2,7);c.lineTo(8,2);c.moveTo(16,21);c.lineTo(22,16);c.moveTo(2,21);c.lineTo(8,16);c.moveTo(16,7);c.lineTo(22,2)}
     else {c.rect(2,3,13,14);c.rect(9,9,13,13);c.moveTo(12,16);c.lineTo(20,16);if(root.glyph==="mode_replace"){c.moveTo(17,13);c.lineTo(20,16);c.lineTo(17,19)}}
     c.stroke()
+   }else if(root.glyph==="primitives"){
+    c.moveTo(12,2);c.lineTo(17,10);c.lineTo(7,10);c.closePath()
+    c.rect(2,13,8,8);c.moveTo(22,17);c.arc(18,17,4,0,Math.PI*2);c.stroke()
+   }else if(root.glyph==="sculpt"){
+    c.moveTo(9,14);c.lineTo(18,3);c.bezierCurveTo(20,1,23,4,21,6);c.lineTo(11,16);c.closePath()
+    c.moveTo(9,14);c.bezierCurveTo(3,13,6,19,2,21);c.bezierCurveTo(7,22,12,20,11,16)
+    c.moveTo(15,19);c.lineTo(22,19);c.stroke()
    }else if(root.glyph.indexOf("shape_")===0){
     var shape=root.glyph.slice(6)
     if(shape==="cuboid"){c.rect(3,7,13,13);c.rect(8,2,13,13);c.moveTo(3,7);c.lineTo(8,2);c.moveTo(16,20);c.lineTo(21,15)}

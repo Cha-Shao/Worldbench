@@ -717,6 +717,12 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         e->accept();
         return;
     }
+    if (!m_strokeMode.isEmpty() && e->button() == Qt::LeftButton) {
+        sampleSculpt(e->position());
+        finishSculpt(false);
+        e->accept();
+        return;
+    }
     if (m_builderHandleDrag && e->button() == Qt::LeftButton) {
         moveBuilderHandle(e->position(), e->modifiers().testFlag(Qt::ShiftModifier));
         finishBuilderHandle();
@@ -764,6 +770,11 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
             e->accept();
             return;
         }
+    }
+    if (!m_strokeMode.isEmpty()) {
+        sampleSculpt(e->position());
+        e->accept();
+        return;
     }
     if (m_builderHandleDrag) {
         moveBuilderHandle(e->position(), e->modifiers().testFlag(Qt::ShiftModifier));
@@ -897,6 +908,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
                 e->accept();
                 return;
             }
+            finishSculpt(true);
             m_builderRightPending = false;
             m_builderRightTimer.stop();
             finishBuilderHandle(true);
@@ -943,7 +955,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             return;
         }
         if (e->key() == Qt::Key_W || e->key() == Qt::Key_E || e->key() == Qt::Key_R) {
-            if (m_builder->tool() != "pivot" && m_builder->tool() != "opening")
+            if (m_builder->tool() != "shape" && m_builder->tool() != "pivot" && m_builder->tool() != "opening")
                 m_builder->setTool("select");
             setGizmoMode(e->key() == Qt::Key_W ? 0 : e->key() == Qt::Key_E ? 1 : 2);
             e->accept();
@@ -1058,6 +1070,7 @@ void Viewport::keyReleaseEvent(QKeyEvent *e) {
     e->accept();
 }
 void Viewport::stopInput() {
+    finishSculpt(true);
     m_builderRightPending = false;
     m_builderRightTimer.stop();
     finishBuilderHandle(true);

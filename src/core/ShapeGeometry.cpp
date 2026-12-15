@@ -401,6 +401,28 @@ std::vector<ShapeControl> shapeControls(const StructurePart &p) {
     }
     return out;
 }
+bool normalizeShapeScale(StructurePart &part, QString &error) {
+    if (part.shape.isEmpty()) return true;
+    QVector3D factor(std::abs(part.scale.x()), std::abs(part.scale.y()), std::abs(part.scale.z()));
+    if (factor == QVector3D(1, 1, 1)) return true;
+    for (int k = 0; k < 3; ++k)
+        if (factor[k] <= 0 || !std::isfinite(factor[k]) ||
+            std::round(part.shapeSize[k] * factor[k]) > (k == 1 ? 384 : 512)) {
+            error = "形状缩放后超出尺寸范围";
+            return false;
+        }
+    auto p = part;
+    const auto pivot = partPivot(p);
+    for (int k=0; k<3; ++k)
+        p.shapeSize[k] = std::round(p.shapeSize[k] * factor[k]);
+    for (auto &v : p.shapeVertices) v *= factor;
+    p.pivot = pivot * factor;
+    p.customPivot = true;
+    p.scale /= factor;
+    if (!regenerateShape(p, error)) return false;
+    part = std::move(p);
+    return true;
+}
 StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &c, QVector3D d, bool proportional) {
     // Constrain diameters in local coordinates, including rotated parts.
     if (proportional && c.action == "size" &&

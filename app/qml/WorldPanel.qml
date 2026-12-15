@@ -52,7 +52,7 @@ Pane {
      required property bool nodeActive
      id:node
      enabled:!editor.regionBusy
-     width:ListView.view.width;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNodes.includes(nodeId)
+     width:sceneList.rowWidth;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNodes.includes(nodeId)
      background:Rectangle { color:parent.highlighted?Theme.selection:parent.hovered?Theme.hover:"transparent" }
      contentItem:RowLayout {
       spacing:8

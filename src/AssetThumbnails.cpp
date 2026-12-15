@@ -1,5 +1,7 @@
 #include "Editor.h"
 #include <QBuffer>
+#include <QtConcurrent>
+#include <QBitArray>
 #include <QPainter>
 #include <algorithm>
 #include <cmath>
@@ -95,30 +97,39 @@ QImage blockSprite(const wb::AssetLibrary *lib, const QString &name) {
     return image;
 }
 void drawStructure(QPainter &p, const wb::StructureAsset &asset, const wb::AssetLibrary *lib) {
-    const int step = std::max(1, (std::max({asset.width, asset.height, asset.depth}) + 29) / 30);
-    const int w = (asset.width + step - 1) / step, h = (asset.height + step - 1) / step,
-              d = (asset.depth + step - 1) / step;
-    std::vector<QString> cells(w * h * d);
+    const int w = asset.width, h = asset.height, d = asset.depth;
+    if (w <= 0 || h <= 0 || d <= 0 || w > 512 || h > 384 || d > 512) return;
+    // Keep sparse structures at voxel resolution. A bit per cell bounds the visibility test.
+    QBitArray occupied(w * h * d);
     auto index = [&](int x, int y, int z) { return (y * d + z) * w + x; };
-    for (const auto &b : asset.blocks)
-        if (!b.state.endsWith(":air") && !b.state.endsWith("_air"))
-            cells[index(b.x / step, b.y / step, b.z / step)] = b.state;
-    QCache<QString, QImage> sprites(128);
+    std::vector<const wb::StructureBlock *> visible;
+    for (const auto &b : asset.blocks) {
+        if (b.x < 0 || b.y < 0 || b.z < 0 || b.x >= w || b.y >= h || b.z >= d ||
+            b.state.endsWith(":air") || b.state.endsWith("_air")) continue;
+        occupied.setBit(index(b.x, b.y, b.z));
+        visible.push_back(&b);
+    }
+    std::erase_if(visible, [&](const auto *b) {
+        const auto x = b->x, y = b->y, z = b->z;
+        return x+1 < w && y+1 < h && z+1 < d && occupied.testBit(index(x+1,y,z)) &&
+               occupied.testBit(index(x,y+1,z)) && occupied.testBit(index(x,y,z+1));
+    });
+    std::sort(visible.begin(), visible.end(), [&](auto a, auto b) {
+        return index(a->x,a->y,a->z) < index(b->x,b->y,b->z);
+    });
+    QCache<QString, QImage> sprites(256);
     const double scale = std::min(146. / (w + d), 80. / (.45 * (w + d) + h));
     const auto side = 128 * scale / 36;
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    for (int y = 0; y < h; ++y)
-        for (int z = 0; z < d; ++z)
-            for (int x = 0; x < w; ++x) {
-                const auto &name = cells[index(x, y, z)];
-                if (name.isEmpty())
-                    continue;
+    for (const auto *block : visible) {
+        const auto &name = block->state;
+        const auto x = block->x, y = block->y, z = block->z;
                 if (!sprites.contains(name))
                     sprites.insert(name, new QImage(blockSprite(lib, name)));
                 double px = 80 + scale * (x - z - (w - d) * .5),
                        py = 45 + scale * (.45 * (x + z) - y - .225 * (w + d) + h * .5);
                 p.drawImage(QRectF(px - side * .5, py - side * .5, side, side), *sprites.object(name));
-            }
+    }
 }
 void drawTerrain(QPainter &p, const wb::TerrainInstance &terrain) {
     auto mesh = wb::buildTerrainAssetPreview(terrain, 40);
@@ -210,6 +221,55 @@ void drawGraph(QPainter &p, const wb::PcgGraph &graph, const wb::PcgVolume &volu
         }
 }
 } // namespace
+QString Editor::requestStructureThumbnail(const QString &id, const QString &key) {
+    if (id.isEmpty()) return {};
+    const QString cacheKey = "detail/" + id + "/" + key;
+    if (auto cached = m_thumbnailCache.object(cacheKey)) return *cached;
+    if (m_pendingThumbnails.contains(cacheKey)) return {};
+    const auto generation = m_thumbnailGeneration;
+    const auto catalog = m_sharedCatalog;
+    const auto path = m_sharedLibraryPath;
+    const auto lib = m_world.assets;
+    const bool shared = !m_inspectionOnly && catalog["entries"].toObject().contains(id) &&
+                        catalog["entries"].toObject()[id].toObject()["record"].toString() == key;
+    wb::StructureAsset source;
+    if (!shared) {
+        for (const auto &a : m_world.creation.assets)
+            if (a.id == id) { source = a; break; }
+        if (source.id.isEmpty()) return {};
+        source.parts.clear();
+    }
+    m_pendingThumbnails.insert(cacheKey);
+    auto watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [=, this] {
+        watcher->deleteLater();
+        if (generation != m_thumbnailGeneration) return;
+        m_pendingThumbnails.remove(cacheKey);
+        const auto url = watcher->result();
+        m_thumbnailCache.insert(cacheKey, new QString(url));
+        emit structureThumbnailReady(id, key, url);
+    });
+    static QThreadPool pool;
+    pool.setMaxThreadCount(2);
+    watcher->setFuture(QtConcurrent::run(&pool, [source = std::move(source), shared, lib, catalog, path, id] {
+        try {
+            wb::World snapshot;
+            if (shared) {
+                wb::SharedLibrary store(path);
+                store.catalog = catalog;
+                QString error;
+                if (!store.load(id, snapshot, error))
+                    return catalog["entries"].toObject()[id].toObject()["thumbnail"].toString();
+            } else {
+                snapshot.creation.assets.push_back(source);
+            }
+            snapshot.assets = lib;
+            return Editor::renderLibraryThumbnail(snapshot, id);
+        } catch (...) { return QString{}; }
+    }));
+    return {};
+}
+
 QString Editor::assetThumbnail(const QString &id, const QString &key) const {
     const QString cacheKey = id + "/" + key;
     if (auto cached = m_thumbnailCache.object(cacheKey))
@@ -228,9 +288,13 @@ QString Editor::assetThumbnail(const QString &id, const QString &key) const {
 }
 
 QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id) {
-    QImage image(160, 90, QImage::Format_ARGB32_Premultiplied);
+    const bool structure = std::any_of(world.creation.assets.begin(), world.creation.assets.end(),
+                                       [&](const auto &a) { return a.id == id; });
+    const int density = structure ? 4 : 1;
+    QImage image(160 * density, 90 * density, QImage::Format_ARGB32_Premultiplied);
     image.fill(QColor("#20282a"));
     QPainter painter(&image);
+    painter.scale(density, density);
     for (const auto &a : world.creation.assets)
         if (a.id == id)
             drawStructure(painter, a, world.assets.get());

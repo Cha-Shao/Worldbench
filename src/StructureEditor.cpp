@@ -94,7 +94,7 @@ bool StructureEditor::fail(const QString &error) {
 }
 QVector3D StructureEditor::worldOffset() const {
     auto d = draft();
-    return d ? QVector3D(-d->center.x(), -63 - std::min(0.f, d->current.asset.modelOrigin.y()),
+    return d ? QVector3D(-d->center.x(), -63 - std::min(0.f, (m_gesture && m_tool == "sculpt" ? m_gesture->asset : d->current.asset).modelOrigin.y()),
                          -d->center.z())
              : QVector3D();
 }
@@ -125,7 +125,7 @@ QVariantMap StructureEditor::state() const {
                                  {"subtract", p.subtract},
                                  {"shape", p.shape},
                                  {"material", p.blocks.empty() ? QString() : p.blocks[0].state},
-                                 {"shapeSize", vec(p.shapeSize)},
+                                 {"shapeSize", vec(p.shapeSize * QVector3D(std::abs(p.scale.x()), std::abs(p.scale.y()), std::abs(p.scale.z())))},
                                  {"shapeSides", p.shapeSides},
                                  {"shapeStepDepth", p.shapeStepDepth},
                                  {"shapeVertices", controlVertices(p.shapeVertices)},
@@ -234,7 +234,7 @@ QString StructureEditor::create(const QString &name, const QString &category) {
     return a.id;
 }
 void StructureEditor::setTool(const QString &tool) {
-    if (!QStringList{"select", "shape", "block", "pivot", "opening", "inside", "paint", "push", "box", "face",
+    if (!QStringList{"select", "shape", "block", "sculpt", "pivot", "opening", "inside", "paint", "push", "box", "face",
                      "settings"}
              .contains(tool))
         return;
@@ -258,6 +258,8 @@ void StructureEditor::setTool(const QString &tool) {
 void StructureEditor::setOption(const QString &key, const QVariant &value) {
     if (!m_options.contains(key))
         return;
+    if (key == "brushRadius" && (value.toInt() < 1 || value.toInt() > 16)) return;
+    if (key == "brushStrength" && (value.toInt() < 1 || value.toInt() > 100)) return;
     if (m_drawing && (key == "shape" || key == "blockShape"))
         drawEnd(true);
     m_options[key] = value;
@@ -722,6 +724,15 @@ void StructureEditor::endGesture(bool cancel) {
     m_selected = before.selected;
     emit m_owner->placementChanged();
     if (!cancel && candidate != before.snapshot) {
+        if (!evaluated && !pivotOnly) {
+            QString error;
+            for (auto &p : candidate.asset.parts)
+                if (selectedAfter.contains(p.id) && !wb::normalizeShapeScale(p, error)) {
+                    fail(error);
+                    candidate = before.snapshot;
+                    break;
+                }
+        }
         if (apply(std::move(candidate), !evaluated && !pivotOnly)) {
             previewBuilt = !evaluated && !pivotOnly;
             m_cells.clear();
@@ -852,14 +863,16 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
                             90) *
                         90);
                     p.rotation[k] = std::remainder(p.rotation[k], 360.f);
-                    float sign = p.scale[k] < 0 ? -1 : 1;
-                    p.scale[k] =
-                        sign *
-                        std::clamp(
-                            float(std::round(
-                                std::abs(p.scale[k]) *
-                                delta.value(QStringList{"scaleX", "scaleY", "scaleZ"}[k], 1).toDouble())),
-                            1.f, 16.f);
+                const float sign = p.scale[k] < 0 ? -1.f : 1.f;
+                const auto ratio = delta.value(QStringList{"scaleX","scaleY","scaleZ"}[k], 1).toDouble();
+                if (!p.shape.isEmpty() && p.shapeSize[k] > 0) {
+                    // Snap the resulting diameter/extent, not the multiplier. A six-block
+                    // shape can shrink to five or grow to seven in either editor mode.
+                    const auto extent = std::round(p.shapeSize[k] * std::abs(p.scale[k]) * ratio);
+                    p.scale[k] = sign * float(std::clamp(extent, 1., k == 1 ? 384. : 512.)) / p.shapeSize[k];
+                } else {
+                    p.scale[k] = sign * float(std::clamp(std::round(std::abs(p.scale[k]) * ratio), 1., 16.));
+                }
                 }
                 // Preserve the same part pivot under the new linear transform.
                 p.position += pivot + move - wb::partMatrix(p).map(localPivot);
@@ -984,7 +997,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
     }
     auto next = d->current;
     auto &a = next.asset;
-    for (const auto &key : {"position", "size", "rotation", "scale", "offset"})
+    for (const auto &key : {"position", "size", "shapeSize", "rotation", "scale", "offset"})
         if (data.contains(key)) {
             auto values = QJsonArray::fromVariantList(data[key].toList());
             if (values.size() != 3)
@@ -1019,6 +1032,80 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         std::none_of(a.parts.begin(), a.parts.end(), [&](auto &p) { return chosen(p.id); }) &&
         std::none_of(next.markers.begin(), next.markers.end(), [&](auto &m) { return chosen(m.id); }))
         return fail("请先选择有效的部件、方块或开口");
+    if (action == "sculpt") {
+        const auto mode = data.value("mode", m_options["sculptMode"]).toString();
+        const auto brush = data.value("brush", m_options["brush"]).toString();
+        const int radius = data.value("radius", m_options["brushRadius"]).toInt();
+        const int strength = data.value("strength", m_options["brushStrength"]).toInt();
+        const auto points = data["points"].toList();
+        const auto material = data.value("state", m_options["state"]).toString();
+        if (radius < 1 || radius > 16 || strength < 1 || strength > 100 || points.empty() ||
+            points.size() > 256 || !QStringList{"add","carve","smooth","paint"}.contains(mode) ||
+            !QStringList{"round","box","soft"}.contains(brush))
+            return fail("雕刻笔刷参数无效");
+        wb::BlockState parsed;
+        if ((mode == "add" || mode == "paint") &&
+            (!wb::parseCreationBlock(material, parsed, error) || wb::pairedOffset(parsed) ||
+             material.endsWith(":air") || material.endsWith("_air")))
+            return fail("请为雕刻选择单格实体材质");
+        using Cell = std::tuple<int,int,int>;
+        std::map<Cell, const wb::StructureBlock *> occupied;
+        for (const auto &b : a.blocks)
+            occupied[{b.x + qRound(a.modelOrigin.x()), b.y + qRound(a.modelOrigin.y()),
+                      b.z + qRound(a.modelOrigin.z())}] = &b;
+        std::set<Cell> touched;
+        wb::StructurePart add, cut;
+        add.id = fresh();
+        cut.id = fresh();
+        add.name = cut.name = "雕刻";
+        add.editOperation = cut.editOperation = cut.subtract = true;
+        const float reach = radius - .5f;
+        for (const auto &point : points) {
+            auto coords = QJsonArray::fromVariantList(point.toList());
+            if (coords.size() != 3) return fail("雕刻中心需要三个坐标");
+            for (auto n : coords)
+                if (!n.isDouble() || n.toInt(5000) < -4096 || n.toInt(5000) > 4096)
+                    return fail("雕刻中心必须是有效的整数坐标");
+            for (int dy = 1-radius; dy < radius; ++dy)
+            for (int dz = 1-radius; dz < radius; ++dz)
+            for (int dx = 1-radius; dx < radius; ++dx) {
+                const auto distance = brush == "box" ? float(std::max({std::abs(dx),std::abs(dy),std::abs(dz)}))
+                                                     : std::sqrt(float(dx*dx + dy*dy + dz*dz));
+                if (distance > reach) continue;
+                const int x = coords[0].toInt()+dx, y = coords[1].toInt()+dy, z = coords[2].toInt()+dz;
+                float weight = strength;
+                if (brush == "soft") weight *= 1.f - distance / reach;
+                // A stable spatial threshold prevents flicker or frame-rate dependent buildup.
+                const Cell key{x,y,z};
+                if (distance > 0 && qHashMulti(0, x, y, z) % 100 >= weight) continue;
+                if (!touched.insert(key).second) continue;
+                if (touched.size() > 200000) return fail("请分段雕刻");
+                const auto it = occupied.find(key);
+                const bool solid = it != occupied.end();
+                if (solid && !it->second->nbt.isEmpty()) continue;
+                if (mode == "smooth") {
+                    int count = 0;
+                    QString state;
+                    for (auto [i,j,k] : {Cell{1,0,0}, Cell{-1,0,0}, Cell{0,1,0}, Cell{0,-1,0},
+                                         Cell{0,0,1}, Cell{0,0,-1}}) {
+                        auto other = occupied.find({x+i,y+j,z+k});
+                        if (other != occupied.end()) {
+                            ++count;
+                            if (other->second->nbt.isEmpty()) state = other->second->state;
+                        }
+                    }
+                    if (!solid && count >= 4 && !state.isEmpty()) add.blocks.push_back({x,y,z,state});
+                    if (solid && count <= 2) cut.blocks.push_back({x,y,z,"minecraft:stone"});
+                } else if (mode == "carve" && solid) cut.blocks.push_back({x,y,z,"minecraft:stone"});
+                else if ((mode == "add" && !solid) || (mode == "paint" && solid))
+                    add.blocks.push_back({x,y,z,material});
+            }
+        }
+        if (cut.blocks.empty() && add.blocks.empty()) return true;
+        if (!cut.blocks.empty()) a.parts.push_back(std::move(cut));
+        if (!add.blocks.empty()) a.parts.push_back(std::move(add));
+        return apply(std::move(next), true, id);
+    }
     if (action == "settings") {
         if (data.contains("category")) {
             a.category = data["category"].toString();
@@ -1094,12 +1181,21 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                 return fail("修改器操作无效");
         }
         return apply(std::move(next));
-    } else if (action == "shapeParameters" || action == "shapeVertices" || action == "shapeRecipe") {
+    } else if (action == "shapeSize" || action == "shapeParameters" || action == "shapeVertices" || action == "shapeRecipe") {
         auto id = data.value("id", m_selected.value(0)).toString();
         auto it = std::find_if(a.parts.begin(), a.parts.end(), [&](const auto &p) { return p.id == id; });
         if (it == a.parts.end() || it->shape.isEmpty())
             return fail("该部件没有可编辑的形状配方");
-        if (action == "shapeRecipe") {
+        if (action == "shapeSize") {
+            if (!wb::normalizeShapeScale(*it, error)) return fail(error);
+            const auto dims = vector(data["shapeSize"]);
+            for (int k=0; k<3; ++k)
+                if (dims[k] < 1 || dims[k] > (k == 1 ? 384 : 512) || dims[k] != std::round(dims[k]))
+                    return fail("形状尺寸需要有效的整数格数");
+            for (auto &v : it->shapeVertices) v *= dims / it->shapeSize;
+            it->shapeSize = dims;
+        } else if (action == "shapeRecipe") {
+            if (!wb::normalizeShapeScale(*it, error)) return fail(error);
             it->shapeSize = vector(data["size"], it->shapeSize);
             it->position = vector(data["position"], it->position);
             it->shapeVertices.clear();
@@ -1272,6 +1368,13 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                     p.position += pivot + requestedMove - wb::partMatrix(p).map(localPivot);
                     for (int k = 0; k < 3; ++k)
                         p.position[k] = std::round(p.position[k]);
+                    if (data.contains("scale")) {
+                        for (int k=0; k<3; ++k)
+                            if (p.scale[k] != std::round(p.scale[k]) || std::abs(p.scale[k]) > 16 ||
+                                p.scale[k] == 0 || (k == 1 && p.scale[k] < 0))
+                                return fail("部件缩放倍数无效");
+                        if (!wb::normalizeShapeScale(p, error)) return fail(error);
+                    }
                 }
             }
     } else if (action == "copy" || action == "array") {

@@ -216,7 +216,26 @@ Rectangle {
                             }
                             Image {
                                 anchors.fill:parent;fillMode:Image.PreserveAspectFit
-                                visible:!card.modelData.isFolder;source:card.modelData.isFolder?"":editor.assetThumbnail(card.modelData.id,card.modelData.previewKey)
+                                id: thumbnail
+                                visible: !card.modelData.isFolder
+                                smooth: true
+                                mipmap: true
+                                asynchronous: true
+                                readonly property string assetId: card.modelData.id || ""
+                                readonly property string version: card.modelData.previewKey || ""
+                                readonly property bool structure: card.modelData.collection === "assets"
+                                property string completed: ""
+                                onAssetIdChanged: completed = ""
+                                onVersionChanged: completed = ""
+                                source: !visible ? "" : structure ? (completed || editor.requestStructureThumbnail(assetId, version))
+                                                                 : editor.assetThumbnail(assetId, version)
+                                Connections {
+                                    target: editor
+                                    function onStructureThumbnailReady(id, key, url) {
+                                        if (thumbnail.assetId === id && thumbnail.version === key)
+                                            thumbnail.completed = url
+                                    }
+                                }
                             }
                         }
                         Text {text:card.modelData.name;width:parent.width;elide:Text.ElideRight;color:Theme.text;font.pixelSize:12}

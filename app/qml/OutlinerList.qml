@@ -7,7 +7,8 @@ ListView {
     interactive: false
     boundsBehavior: Flickable.StopAtBounds
     currentIndex: -1
-    ScrollBar.vertical: ScrollBar {}
+    readonly property real rowWidth: Math.max(0, width - Math.max(14, rail.width + 4))
+    ScrollBar.vertical: ScrollBar { id: rail }
     function scrollTo(y) {
         contentY = Math.max(originY, Math.min(originY + Math.max(0, contentHeight - height), y))
     }

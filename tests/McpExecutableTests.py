@@ -162,6 +162,10 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             draft = bridge.call("creation", {"action": "model_inspect"})
             check(draft["blocks"] == 98 and draft["modified"], "executable builds editable modular draft")
             part_id = draft["parts"][-1]["id"]
+            model("sculpt", {"points":[[0,0,0]],"radius":1,"strength":100,"mode":"carve","brush":"round"})
+            check(bridge.call("creation", {"action":"model_inspect"})["blocks"] == 97, "one cell carve")
+            model("undo")
+            check(bridge.call("creation", {"action":"model_inspect"})["blocks"] == 98, "undo sculpt stroke")
             model("modifier", {"operation":"add", "id":part_id, "type":"frame"})
             framed = bridge.call("creation", {"action":"model_inspect"})
             check(framed["blocks"] == 44, "frame edges on hollow source")

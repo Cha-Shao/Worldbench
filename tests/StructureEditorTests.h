@@ -668,7 +668,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::qWait(100);
     QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
     b->setTool("select");
-    for (auto tool : {"shape", "block", "box", "pivot", "opening", "settings", "select"}) {
+    for (auto tool : {"shape", "block", "sculpt", "box", "pivot", "opening", "settings", "select"}) {
         clickTool("builderTool_" + QString(tool));
         check(b->tool() == tool && toolsPanel->isVisible() == (QString(tool) != "select"),
               "selection tool stays compact while other tools open parameters");
@@ -803,6 +803,27 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     };
     av->builderView("top");
     QTest::qWait(80);
+    const auto strokeBefore = b->asset()->toJson();
+    clickTool("builderTool_sculpt");
+    clickTool("sculpt_carve");
+    b->setOption("brushRadius", 1);
+    b->setOption("brushStrength", 100);
+    av->builderView("top");
+    QTest::qWait(120);
+    auto strokeStart = advancedProject({.5f,4,.5f});
+    auto strokeEnd = advancedProject({2.5f,4,.5f});
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, strokeStart);
+    QTest::mouseMove(window, strokeEnd, 40);
+    check(QTest::qWaitFor([&]{return av->buildingMesh() && !av->buildingPreviewBusy();},5000),
+          "continuous sculpt shows actual voxel preview");
+    window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/sculpt.png");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, strokeEnd);
+    check(b->asset()->blocks.size() < 63, "continuous carve removes multiple cells");
+    b->undo();
+    check(b->asset()->toJson() == strokeBefore, "one undo restores entire parametric shape");
+    clickTool("builderTool_shape");
+    av->builderView("top");
+    QTest::qWait(100);
     auto dragIcon = [&](QString type, QPoint target) {
         QTest::qWait(70);
         auto icon = findTool(window->contentItem(), "builderShape_" + type);
@@ -1112,8 +1133,21 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check((wb::partMatrix(findPart(basePart)).map(localPivot) - pivot).length() < .001f,
           "rotation and scale preserve the part pivot exactly");
     b->endGesture();
+    auto committed = findPart(basePart);
+    check(committed.scale == QVector3D(1,1,1) &&
+          committed.shapeSize.x() == originalPart.shapeSize.x()*2 &&
+          (wb::partMatrix(committed).map(wb::partPivot(committed))-pivot).length()<.001f,
+          "part scale becomes editable shape dimensions with the same pivot");
     b->undo();
     check(findPart(basePart) == originalPart, "pivot transform undoes exactly");
+    b->setTool("shape");
+    b->beginGesture();
+    b->previewTransform({{"scaleX", .75}});
+    b->endGesture();
+    check(findPart(basePart).shapeSize.x() == std::round(originalPart.shapeSize.x() * .75) &&
+              findPart(basePart).scale.x() == 1, "shape gizmo scales to individual voxel steps");
+    b->undo();
+    b->setTool("select");
     write("shape", {{"shape", "pyramid"},
                     {"position", QJsonArray{0, 0, 9}},
                     {"size", QJsonArray{8, 8, 8}},

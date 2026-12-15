@@ -390,6 +390,15 @@ ApplicationWindow {
             }
         }
     }
+    // Cover the dock frame's outer seam at the client edge.
+    Rectangle {
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 1
+        color: Theme.window
+        z: 40
+    }
     DropArea {
         objectName:"projectDropArea";anchors.fill:parent;z:50
         onEntered:function(drag){drag.accepted=!editor.assetBusy&&!editor.exportBusy&&editor.acceptsProjectDrop(drag.urls)}

@@ -623,11 +623,20 @@ int main(int argc, char **argv) {
             log.blocks.push_back({0, 0, 0, "minecraft:oak_log[axis=y]"});
             auto path = jsonFile("thumbnail-log.wbasset", {{"asset", log.toJson()}});
             check(editor.importStructureAsset(QUrl::fromLocalFile(path)), "import one textured block");
-            const auto uri = editor.assetThumbnail(log.id, "test");
+            QString previewKey;
+            for (auto item : editor.libraryAssets())
+                if (item.toMap()["id"].toString() == log.id)
+                    previewKey = item.toMap()["previewKey"].toString();
+            QString uri;
+            check(!previewKey.isEmpty() && QTest::qWaitFor([&] {
+                uri = editor.requestStructureThumbnail(log.id, previewKey);
+                return !uri.isEmpty();
+            }, 10000), "background structure thumbnail enters cache");
             const auto thumbnail = QImage::fromData(QByteArray::fromBase64(uri.section(',', 1).toLatin1()));
+            check(thumbnail.size() == QSize(640,360), "detailed structure card");
             QSet<QRgb> colors;
-            for (int y = 33; y < 43; ++y)
-                for (int x = 67; x < 76; ++x)
+            for (int y = 33 * thumbnail.height()/90; y < 43 * thumbnail.height()/90; ++y)
+                for (int x = 67 * thumbnail.width()/160; x < 76 * thumbnail.width()/160; ++x)
                     colors.insert(thumbnail.pixel(x, y));
             check(colors.size() > 5, "actual JAR texels vary inside one face");
             check(thumbnail.save(out + "/BI-oak-log.png"), "capture textured oak block thumbnail");

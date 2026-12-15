@@ -75,7 +75,7 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
     if (m_builder) {
         QVector3D rotation, scale;
         if (!m_builder->transform(anchor, rotation, scale)) return false;
-        if (m_builder->tool() != "select" && m_builder->tool() != "pivot" && m_builder->tool() != "opening") return false;
+        if (m_builder->tool() != "select" && m_builder->tool() != "shape" && m_builder->tool() != "pivot" && m_builder->tool() != "opening") return false;
         if (m_builder->tool() == "pivot" && m_gizmoMode != 0) return false;
         t = wb::TerrainInstance{}; t.id=m_builder->selected().value(0);t.name="建筑部件";
         t.x=qRound(anchor.x());t.y=qRound(anchor.y());t.z=qRound(anchor.z());

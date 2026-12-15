@@ -284,7 +284,7 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
         auto row = libraryRow(after, id);
         if (row.isEmpty())
             continue;
-        row["thumbnail"] = renderLibraryThumbnail(after, id);
+        if (row["collection"] != "assets") row["thumbnail"] = renderLibraryThumbnail(after, id);
         if (!existing.isEmpty()) {
             row["folder"] = existing["folder"];
             row["name"] = existing["name"];
@@ -702,7 +702,7 @@ bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, cons
         if (content.entries().contains(id))
             continue;
         auto row = libraryRow(sources, id);
-        row["thumbnail"] = renderLibraryThumbnail(sources, id);
+        if (row["collection"] != "assets") row["thumbnail"] = renderLibraryThumbnail(sources, id);
         auto f = row["folder"].toString();
         QString prefix;
         for (auto part : f.split('/', Qt::SkipEmptyParts)) {

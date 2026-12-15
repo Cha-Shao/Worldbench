@@ -99,6 +99,7 @@ class Editor : public QObject {
     StructureEditor *structureEditor();
     QVariantList libraryAssets() const;
     Q_INVOKABLE QString assetThumbnail(const QString &id, const QString &key) const;
+    Q_INVOKABLE QString requestStructureThumbnail(const QString &id, const QString &key);
     Q_PROPERTY(QStringList libraryFolders READ libraryFolders NOTIFY changed)
     QStringList libraryFolders() const;
     Q_PROPERTY(QString libraryPath READ libraryPath NOTIFY changed)
@@ -367,6 +368,7 @@ class Editor : public QObject {
     Q_INVOKABLE bool renderFullMap(const QUrl &path, int width = 1280, int height = 720, int samples = 4);
     Q_INVOKABLE void cancelFullRender();
   signals:
+    void structureThumbnailReady(const QString &id, const QString &key, const QString &url);
     void changed();
     void placementChanged();
     void shortcutsChanged();
@@ -440,6 +442,8 @@ class Editor : public QObject {
     static QJsonObject libraryRow(const wb::World &world, const QString &id);
     QString m_inspectionId;
     mutable QCache<QString, QString> m_thumbnailCache{256};
+    QSet<QString> m_pendingThumbnails;
+    quint64 m_thumbnailGeneration = 0;
     std::shared_ptr<const wb::CaveAnalysis> cachedCaveAnalysis(const QString &id, bool retryCancelled = false);
     std::shared_ptr<const wb::CaveAnalysis> m_caveCache;
     wb::StructureAsset m_caveAsset;
