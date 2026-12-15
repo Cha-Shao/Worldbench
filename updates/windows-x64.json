@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.17",
+      "tag_name": "v1.1.0-pre.18",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.17",
-      "body": "雕刻工具与工作区改进。\n\n- 八种雕刻图标模式，新增按落笔高度抹平、削平、补平和侵蚀塌落。侵蚀根据局部支撑和暴露面模拟，悬空碎块落至下方表面。雕刻可能将参数部件转换为普通方块，可整笔撤销。\n- 详情材质显示预览，可点击换材质。\n- 大纲、详情与其他滚动区域常显滚动条，统一标题栏边线和按钮对齐。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.18",
+      "body": "大型结构近景与全向雕刻。\n\n- 大型建筑分区切换精度，镜头靠近时恢复原始方块和材质。\n- 结构编辑器提供 16 种雕刻笔刷，新增标准、黏土、膨胀、移动、捏合、扭转、刻线和抛光。抹平、削平和补平沿落笔平面工作。\n- 支持方块面、曲面、视角方向，三轴对称，图标刷头。Ctrl 加滚轮调半径，Shift 加滚轮调强度，Shift 临时平滑，Esc 取消。雕刻可能将参数部件转为普通方块，支持整笔撤销。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.17-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.17/Worldbench-1.1.0-pre.17-setup.exe",
-          "size": 48348520,
-          "digest": "sha256:0f855c3031769bdacde5182449f3d953c52117cda810b357a8a778ad88db0a88"
+          "name": "Worldbench-1.1.0-pre.18-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.18/Worldbench-1.1.0-pre.18-setup.exe",
+          "size": 48362928,
+          "digest": "sha256:398fe23d8dad805d4bf63b35529990dc9b236ab12aebf499b436d4306423ca18"
         },
         {
-          "name": "Worldbench-1.1.0-pre.17-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.17/Worldbench-1.1.0-pre.17-win-x64.zip",
-          "size": 61203484,
-          "digest": "sha256:f9a0e4f77222b2fcbfc3377a4a8d037b5adf2d9389700d58d052ff8e8c64e883"
+          "name": "Worldbench-1.1.0-pre.18-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.18/Worldbench-1.1.0-pre.18-win-x64.zip",
+          "size": 61223565,
+          "digest": "sha256:41617d4c0ed9c885be9027ee9554c6a0c90fd36ae226f81c663ee1564d8ea9c9"
         }
       ]
     }
