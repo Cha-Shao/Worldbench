@@ -41,7 +41,7 @@ Dialog {
   }
   ListView {
    id:ranges;objectName:"themeRanges";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:7;model:bands;enabled:enabledBox.checked
-   ScrollBar.vertical:ScrollBar{}
+   ScrollBar.vertical: WorkbenchScrollBar {}
    delegate:RowLayout {
     required property int index
     required property string name
@@ -92,7 +92,7 @@ Dialog {
    Timer{id:searchTimer;interval:160;onTriggered:picker.catalog=editor.blockCatalog(search.text)}
    ListView {
     id:materials;objectName:"themeMaterialList";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:picker.catalog
-    ScrollBar.vertical:ScrollBar{}
+    ScrollBar.vertical: WorkbenchScrollBar {}
     delegate:ItemDelegate {
      required property var modelData
      objectName:"themeMaterialRow_"+modelData.name

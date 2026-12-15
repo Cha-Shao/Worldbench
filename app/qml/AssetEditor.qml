@@ -259,6 +259,7 @@ Item {
                             color: Theme.border
                         }
                         ScrollView {
+                            ScrollBar.vertical: WorkbenchScrollBar {}
                             id: left
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -285,17 +286,24 @@ Item {
                                     Layout.fillWidth: true
                                     visible: root.activeTool === "sculpt"
                                     spacing: 8
-                                    SectionTitle { text: "雕刻模式" }
+                                    SectionTitle { text: "雕刻模式  ·  " + sculptModes.model[sculptModes.active][1] }
                                     GridLayout {
                                         Layout.fillWidth: true
-                                        columns: 2
+                                        columns: 4
                                         Repeater {
-                                            model: [["add","堆积"],["carve","挖减"],["smooth","平滑"],["paint","涂色"]]
-                                            delegate: WorkbenchButton {
+                                            id: sculptModes
+                                            model: [["add","堆积","向外添加材质"],["carve","挖减","移除笔刷内方块"],
+                                                    ["smooth","平滑","柔化棱角并填补凹点"],["paint","涂色","只替换已有方块材质"],
+                                                    ["flatten","抹平","以落笔高度削高填低"],["trim","削平","只削去落笔高度以上的部分"],
+                                                    ["fill","补平","从下方已有表面向上填至落笔高度"],["erode","侵蚀","风化凸角，悬空碎块下落堆积"]]
+                                            readonly property int active: Math.max(0, model.findIndex(m => m[0] === builder.options.sculptMode))
+                                            delegate: ViewportIconButton {
                                                 required property var modelData
                                                 objectName: "sculpt_" + modelData[0]
                                                 Layout.fillWidth: true
-                                                text: modelData[1]
+                                                Layout.preferredHeight: 34
+                                                glyph: "brush_" + modelData[0]
+                                                hint: modelData[1] + " · " + modelData[2]
                                                 checked: builder.options.sculptMode === modelData[0]
                                                 onClicked: builder.setOption("sculptMode", modelData[0])
                                             }
@@ -1372,6 +1380,7 @@ Item {
                         color: Theme.border
                     }
                     ScrollView {
+                        ScrollBar.vertical: WorkbenchScrollBar {}
                         id: detailsScroll
                         objectName: "builderDetailsScroll"
                         contentWidth: availableWidth
@@ -1412,6 +1421,41 @@ Item {
                                 visible: !!root.selectedPart.id && (root.viewState.selection || []).length === 1
                                 enabled: !!root.selectedPart.material
                                 text: "材质   " + (root.selectedPart.material || "空部件").replace("minecraft:", "")
+                                Layout.preferredHeight: 44
+                                property var swatch: ({})
+                                function refreshPreview() {
+                                    const key = (root.selectedPart.material || "").split("[")[0]
+                                    partMaterial.swatch = key ? (root.controller.blockCatalog(key).find(m => m.name === key) || {}) : {}
+                                }
+                                onTextChanged: refreshPreview()
+                                Component.onCompleted: refreshPreview()
+                                Connections {
+                                    target: root.controller
+                                    function onCatalogChanged() { partMaterial.refreshPreview() }
+                                }
+                                contentItem: RowLayout {
+                                    spacing: 8
+                                    Rectangle {
+                                        Layout.preferredWidth: 30
+                                        Layout.preferredHeight: 30
+                                        color: partMaterial.swatch.color || Theme.panel
+                                        radius: 2
+                                        Image {
+                                            objectName: "partMaterialPreview"
+                                            anchors.fill: parent
+                                            source: partMaterial.swatch.thumbnail || ""
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: false
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        color: Theme.text
+                                        text: partMaterial.text
+                                        elide: Text.ElideRight
+                                    }
+                                    Label { text: "▾"; color: Theme.muted }
+                                }
                                 onClicked: partPicker.open()
                                 Popup {
                                     id: partPicker

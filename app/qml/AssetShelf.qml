@@ -172,7 +172,7 @@ Rectangle {
                         id:folderList
                         Layout.fillWidth:true;Layout.fillHeight:true;clip:true
                         model:[null,""].concat(root.visibleFolders())
-                        ScrollBar.vertical:ScrollBar{}
+                        ScrollBar.vertical: WorkbenchScrollBar {}
                         delegate:ItemDelegate {
                             id:folderRow;required property var modelData;width:ListView.view.width;height:26
                             leftPadding:8+(modelData?modelData.split("/").length*10:0)
@@ -202,7 +202,7 @@ Rectangle {
                 clip:true;cellWidth:150;cellHeight:142
                 onContentYChanged: root.tooltipCard = null
                 model:root.expanded?root.items():[]
-                ScrollBar.vertical:ScrollBar{}
+                ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate:Rectangle {
                     id:card;required property var modelData;objectName:"libraryCard-"+modelData.id
                     width:140;height:132;radius:3;color:drag.hovered?Theme.hover:Theme.panel;border.color:drag.dragging?Theme.accent:Theme.border

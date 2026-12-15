@@ -16,6 +16,7 @@
 <file alias="TerrainPanel.qml">qml/TerrainPanel.qml</file>
 <file alias="WorldPanel.qml">qml/WorldPanel.qml</file>
 <file alias="OutlinerList.qml">qml/OutlinerList.qml</file>
+<file alias="WorkbenchScrollBar.qml">qml/WorkbenchScrollBar.qml</file>
 <file alias="ViewportPane.qml">qml/ViewportPane.qml</file>
 <file alias="ViewportIconButton.qml">qml/ViewportIconButton.qml</file>
 <file alias="SurfaceThemeDialog.qml">qml/SurfaceThemeDialog.qml</file>

@@ -46,7 +46,7 @@ ColumnLayout {
         Layout.preferredHeight: 240
         clip: true
         model: root.catalog
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: WorkbenchScrollBar {}
         delegate: ItemDelegate {
             required property var modelData
             objectName: "materialChoice_" + modelData.name

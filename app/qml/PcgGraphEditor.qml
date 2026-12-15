@@ -52,8 +52,8 @@ Item {
     SplitView.fillWidth:true;color:Theme.field
     Flickable {
      id:canvasView;objectName:"pcgCanvas";anchors.fill:parent;clip:true;contentWidth:2400;contentHeight:1600;boundsBehavior:Flickable.StopAtBounds
-     ScrollBar.horizontal:ScrollBar{}
-     ScrollBar.vertical:ScrollBar{}
+     ScrollBar.horizontal: WorkbenchScrollBar {}
+     ScrollBar.vertical: WorkbenchScrollBar {}
      Canvas {
       id:wires;width:2400;height:1600
       onPaint:{let c=getContext("2d");c.reset();c.strokeStyle=Theme.raised;c.lineWidth=1;for(let x=0;x<width;x+=24){c.beginPath();c.moveTo(x,0);c.lineTo(x,height);c.stroke()}for(let y=0;y<height;y+=24){c.beginPath();c.moveTo(0,y);c.lineTo(width,y);c.stroke()}
@@ -90,6 +90,7 @@ Item {
     Label {anchors.centerIn:parent;visible:!root.graph.id;text:"创建或选择一个 PCG 图";color:Theme.muted}
    }
    ScrollView {
+       ScrollBar.vertical: WorkbenchScrollBar {}
     id:nodeDetailsScroll
     SplitView.preferredWidth:285;SplitView.minimumWidth:240;clip:true;contentWidth:availableWidth
     ColumnLayout {

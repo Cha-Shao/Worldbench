@@ -16,7 +16,29 @@ WorkbenchButton {
   id:icon
   onPaint:{
    var c=getContext("2d");c.reset();c.translate(width/2-12,height/2-12);c.strokeStyle=root.checked?Theme.text:Theme.text;c.fillStyle=c.strokeStyle;c.lineWidth=1.6;c.lineCap="round";c.lineJoin="round";c.beginPath()
-   if(root.glyph.indexOf("mode_")===0){
+   if(root.glyph.indexOf("brush_")===0){
+    var mode=root.glyph.slice(6)
+    if(mode==="add" || mode==="carve"){
+     c.moveTo(2,16);c.lineTo(6,16);c.quadraticCurveTo(12,mode==="add"?3:27,18,16);c.lineTo(22,16)
+     c.moveTo(9,5);c.lineTo(15,5)
+     if(mode==="add"){c.moveTo(12,2);c.lineTo(12,8)}
+    }else if(mode==="smooth"){
+     c.moveTo(2,8);c.lineTo(7,4);c.lineTo(12,9);c.lineTo(17,4);c.lineTo(22,8)
+     c.moveTo(2,17);c.bezierCurveTo(8,8,16,24,22,15)
+    }else if(mode==="paint"){
+     c.moveTo(3,11);c.lineTo(11,3);c.lineTo(19,11);c.lineTo(11,19);c.closePath()
+     c.moveTo(4,11);c.lineTo(18,11);c.moveTo(7,2);c.lineTo(11,7)
+     c.moveTo(20,15);c.bezierCurveTo(14,23,26,23,20,15)
+    }else if(mode==="erode"){
+     c.moveTo(2,20);c.lineTo(7,20);c.lineTo(7,10);c.lineTo(12,10);c.lineTo(12,4);c.lineTo(2,4)
+     c.rect(16,6,3,3);c.rect(12,13,3,3);c.rect(18,18,3,3)
+    }else{
+     c.moveTo(2,12);c.lineTo(22,12)
+     if(mode!=="fill"){c.moveTo(12,2);c.lineTo(12,9);c.moveTo(8,5);c.lineTo(12,9);c.lineTo(16,5)}
+     if(mode!=="trim"){c.moveTo(12,22);c.lineTo(12,15);c.moveTo(8,19);c.lineTo(12,15);c.lineTo(16,19)}
+    }
+    c.stroke()
+   }else if(root.glyph.indexOf("mode_")===0){
     if(root.glyph==="mode_hollow"){c.rect(2,2,20,20);c.rect(7,7,10,10)}
     else if(root.glyph==="mode_frame"){c.rect(2,7,14,14);c.rect(8,2,14,14);c.moveTo(2,7);c.lineTo(8,2);c.moveTo(16,21);c.lineTo(22,16);c.moveTo(2,21);c.lineTo(8,16);c.moveTo(16,7);c.lineTo(22,2)}
     else {c.rect(2,3,13,14);c.rect(9,9,13,13);c.moveTo(12,16);c.lineTo(20,16);if(root.glyph==="mode_replace"){c.moveTo(17,13);c.lineTo(20,16);c.lineTo(17,19)}}

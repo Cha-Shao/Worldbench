@@ -166,6 +166,20 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(bridge.call("creation", {"action":"model_inspect"})["blocks"] == 97, "one cell carve")
             model("undo")
             check(bridge.call("creation", {"action":"model_inspect"})["blocks"] == 98, "undo sculpt stroke")
+            def stroke(mode, point, radius=1, **options):
+                model("sculpt", {"points":[point], "radius":radius, "strength":100,
+                                 "mode":mode, "brush":"box", **options})
+                return bridge.call("creation", {"action":"model_inspect"})["blocks"]
+            check(stroke("add", [2,7,2]) == 99, "suspended debris above roof")
+            check(stroke("erode", [2,7,2]) == 99, "erosion deposits debris on support")
+            check(stroke("carve", [2,5,2]) == 98, "debris landed directly on roof")
+            for _ in range(3): model("undo")
+            check(stroke("flatten", [2,4,2], 2, plane=3) == 89, "flatten clips roof to plane")
+            model("undo")
+            check(stroke("fill", [2,4,2], 2, plane=5) == 107, "raise supported columns")
+            model("undo")
+            check(stroke("trim", [2,4,2], 2, plane=3) == 89, "trim roof")
+            model("undo")
             model("modifier", {"operation":"add", "id":part_id, "type":"frame"})
             framed = bridge.call("creation", {"action":"model_inspect"})
             check(framed["blocks"] == 44, "frame edges on hollow source")

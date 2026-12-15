@@ -87,6 +87,7 @@ Pane {
    }
   }
   ScrollView {
+      ScrollBar.vertical: WorkbenchScrollBar {}
    id:details;objectName:"sceneDetailsScroll"
    SplitView.fillHeight:true;SplitView.minimumHeight:200;clip:true;contentWidth:availableWidth
    ColumnLayout {

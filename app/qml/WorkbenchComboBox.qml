@@ -21,6 +21,6 @@ ComboBox {
   y:control.height-1;width:control.width;padding:3
   implicitHeight:Math.min(contentItem.implicitHeight+6,320)
   background:Rectangle{color:Theme.panel;border.color:Theme.border;radius:3}
-  contentItem:ListView {clip:true;implicitHeight:contentHeight;model:control.popup.visible?control.delegateModel:null;currentIndex:control.highlightedIndex;ScrollIndicator.vertical:ScrollIndicator{}}
+  contentItem:ListView {clip:true;implicitHeight:contentHeight;model:control.popup.visible?control.delegateModel:null;currentIndex:control.highlightedIndex;ScrollBar.vertical:WorkbenchScrollBar{}}
  }
 }

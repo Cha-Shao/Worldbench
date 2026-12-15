@@ -171,8 +171,6 @@ ApplicationWindow {
         height: visible ? 32 : 0
         visible: Qt.platform.os === "windows"
         color: Theme.window
-        border.color: Theme.border
-        border.width: 1
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 12
@@ -359,6 +357,7 @@ ApplicationWindow {
             Layout.preferredWidth: 256; Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
             ScrollView {
+                ScrollBar.vertical: WorkbenchScrollBar {}
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth
                 Column{width:brushScroll.availableWidth;ToolPanel{width:parent.width;visible:editor.tool<=5} SelectionPanel{width:parent.width;visible:editor.tool===6}}
             }
@@ -462,6 +461,7 @@ ApplicationWindow {
             Label { text: "当前版本：" + updater.currentVersion; color: Theme.muted }
             BusyIndicator { running: updater.checking; visible: running; Layout.alignment: Qt.AlignHCenter }
             ScrollView {
+                ScrollBar.vertical: WorkbenchScrollBar {}
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 TextArea {
                     text: updater.updateAvailable ? updater.releaseNotes : ""
@@ -496,6 +496,7 @@ ApplicationWindow {
             WorkbenchCheckBox { text: "允许本机 LLM 客户端操作当前编辑器"; checked: editor.mcpEnabled; onToggled: editor.mcpEnabled = checked }
             Label { text: "启用后复制下方 stdio 配置到支持 MCP 的客户端。配置仅对本次启用有效。\nLLM 可读取、填方块、雕刻、撤销、移动相机及截图；不提供任意代码执行。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; color: Theme.secondary }
             ScrollView {
+                ScrollBar.vertical: WorkbenchScrollBar {}
                 Layout.fillWidth: true; Layout.preferredHeight: 230; clip: true
                 TextArea { text: editor.mcpConfiguration; readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.family: "Consolas"; font.pixelSize: 12 }
             }

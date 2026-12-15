@@ -108,6 +108,7 @@ Item {
         }
         Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.border }
         ScrollView {
+            ScrollBar.vertical: WorkbenchScrollBar {}
             id: contentScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -218,7 +219,9 @@ Item {
                         contentItem: Item { implicitHeight: 8; Rectangle { width: parent.width * resourceProgress.visualPosition; height: parent.height; color: Theme.accent; radius: 4 } }
                     }
                     Label { visible: editor.assetBusy; text: "解析进度 " + editor.assetProgress + "% · 可以移动或关闭此窗口，后台任务会继续"; color: Theme.secondary; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20 }
-                    ScrollView { visible: editor.assetLog.length > 0; Layout.fillWidth: true; Layout.preferredHeight: 180; Layout.leftMargin: 20; Layout.rightMargin: 20; clip: true
+                    ScrollView {
+                        ScrollBar.vertical: WorkbenchScrollBar {}
+                        visible: editor.assetLog.length > 0; Layout.fillWidth: true; Layout.preferredHeight: 180; Layout.leftMargin: 20; Layout.rightMargin: 20; clip: true
                         TextArea { objectName: "resourceLiveLog"; text: editor.assetLog; readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.pixelSize: 11; color: Theme.secondary; background: Rectangle { color: "#151f2a" }
                             onTextChanged: cursorPosition = length
                         }

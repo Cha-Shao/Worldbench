@@ -805,6 +805,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::qWait(80);
     const auto strokeBefore = b->asset()->toJson();
     clickTool("builderTool_sculpt");
+    for (const auto &mode : {"flatten", "trim", "fill", "erode"}) {
+        clickTool(QString("sculpt_") + mode);
+        check(b->options()["sculptMode"].toString() == mode, "sculpt icon selects mode");
+    }
     clickTool("sculpt_carve");
     b->setOption("brushRadius", 1);
     b->setOption("brushStrength", 100);
@@ -875,6 +879,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
                       stoneChoice->mapToScene({stoneChoice->width() / 2, stoneChoice->height() / 2}).toPoint());
     check(b->asset()->parts.back().blocks[0].state == "minecraft:stone" &&
               b->asset()->parts.back().shape == "cylinder", "part material preserves editable cylinder");
+    auto detailTile = findTool(window->contentItem(), "partMaterialPreview");
+    check(detailTile && detailTile->isVisible() && !detailTile->property("source").toUrl().isEmpty() &&
+              detailTile->property("source").toUrl() == QUrl(editor.blockCatalog("stone")[0].toMap()["thumbnail"].toString()),
+          "part details show the selected catalog texture");
     b->undo();
     check(b->asset()->parts.back() == originalCylinder, "one undo restores cylinder material");
     clickTool("builderTool_select");

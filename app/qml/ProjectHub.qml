@@ -29,7 +29,7 @@ Rectangle {
             RowLayout{Layout.fillWidth:true;Label{text:"最近项目";font.pixelSize:24;color:Theme.text}Item{Layout.fillWidth:true}Label{text:editor.recentProjects.length+" 个项目";color:Theme.muted}}
             ListView {
                 objectName:"recentProjects";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:8;model:editor.recentProjects
-                ScrollBar.vertical:ScrollBar{}
+                ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate:Rectangle {
                     required property var modelData;width:ListView.view.width;height:94;color:open.hovered?Theme.hover:Theme.panel;border.color:Theme.border;radius:6
                     RowLayout {anchors.fill:parent;anchors.margins:14;spacing:16

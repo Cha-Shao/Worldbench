@@ -59,7 +59,7 @@ QJsonArray toolList() {
         "modifier(id,operation=add/duplicate/update/remove/move/"
         "apply,type=array|mirror|hollow|frame|subtract|replace,thickness,axis=x|z,modifierId,count,enabled,relative,constant,relativeOffset,constantOffset,direction), "
         "mirror(axis=0/2), merge, material(state), "
-        "sculpt(points:[[x,y,z]],mode:add/carve/smooth/paint,brush:round/box/soft,radius:1..16,"
+        "sculpt(points:[[x,y,z]],mode:add/carve/smooth/paint/flatten/trim/fill/erode,plane:optional integer Y (default first point),brush:round/box/soft,radius:1..16,"
         "strength:1..100,state): integer model coordinates, commits one undoable stroke. "
         "blockShape(shape,position,size,subtract,replace): voxel edit folded into initial part, no new "
         "outliner part. "

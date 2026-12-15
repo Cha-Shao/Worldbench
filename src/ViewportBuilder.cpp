@@ -284,6 +284,7 @@ void Viewport::sampleSculpt(QPointF point) {
         return;
     }
     const auto center = add ? m_builderHoverCell : m_builderEraseCell;
+    if (m_sculptPlane == 5000) m_sculptPlane = qRound(center.y());
     const auto last = m_sculptPath.isEmpty() ? center : m_sculptPath.last().value<QVector3D>();
     if (!m_sculptPath.isEmpty() && center == last) return;
     const int length = std::max(1, int(std::ceil((center-last).length())));
@@ -293,7 +294,7 @@ void Viewport::sampleSculpt(QPointF point) {
         points.append(QVariant(QVariantList{qRound(v.x()),qRound(v.y()),qRound(v.z())}));
     }
     m_sculptPath = {QVariant::fromValue(center)};
-    if (!m_builder->command("sculpt", {{"mode", m_strokeMode}, {"points", points}}))
+    if (!m_builder->command("sculpt", {{"mode", m_strokeMode}, {"points", points}, {"plane", m_sculptPlane}}))
         finishSculpt(true);
 }
 bool Viewport::builderPress(QMouseEvent *e) {
@@ -314,6 +315,7 @@ bool Viewport::builderPress(QMouseEvent *e) {
     if (m_builder->tool() == "sculpt") {
         if (m_builder->gestureActive()) return true;
         m_builder->beginGesture();
+        m_sculptPlane = 5000;
         m_strokeMode = m_builder->options()["sculptMode"].toString();
         if (e->modifiers().testFlag(Qt::ShiftModifier)) m_strokeMode = "smooth";
         else if (e->modifiers().testFlag(Qt::ControlModifier))
@@ -648,7 +650,7 @@ QVariantList Viewport::builderOverlay() const {
         if (add ? m_builderHoverValid : m_builderEraseValid) {
             auto center = (add ? m_builderHoverCell : m_builderEraseCell) + QVector3D(.5f,.5f,.5f);
             float r = options["brushRadius"].toInt() - .5f;
-            const auto color = mode == "carve" ? "#ff8877" : mode == "smooth" ? "#72ccea" : "#9de9b7";
+            const auto color = mode == "erode" ? "#ffba69" : mode == "carve" ? "#ff8877" : mode == "smooth" ? "#72ccea" : "#9de9b7";
             if (options["brush"] == "box")
                 box(center-QVector3D(r,r,r),center+QVector3D(r,r,r),{},color,false,"brush");
             else {
