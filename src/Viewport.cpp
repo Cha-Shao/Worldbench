@@ -836,6 +836,17 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
 }
 void Viewport::wheelEvent(QWheelEvent *e) {
     const float steps = e->angleDelta().y() / 120.f;
+    if (m_builder && m_builder->tool() == "sculpt" && m_buttons == Qt::NoButton &&
+        (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
+        const bool strength = e->modifiers().testFlag(Qt::ShiftModifier);
+        const auto key = strength ? "brushStrength" : "brushRadius";
+        m_builder->setOption(
+            key, std::clamp(m_builder->options()[key].toInt() + qRound(steps * (strength ? 5 : 1)), 1,
+                            strength ? 100 : 16));
+        updateBuilderHover(e->position());
+        e->accept();
+        return;
+    }
     if (m_buttons.testFlag(Qt::RightButton))
         m_speed = std::clamp(m_speed * std::pow(1.25f, steps), 1.f, 8000.f);
     else
@@ -902,6 +913,15 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         return;
     }
     if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
+        if (m_builder->tool() == "sculpt" && (matchesShortcut(e, m_editor->shortcut("brushSmaller")) ||
+                                              matchesShortcut(e, m_editor->shortcut("brushLarger")))) {
+            const int step = matchesShortcut(e, m_editor->shortcut("brushSmaller")) ? -1 : 1;
+            m_builder->setOption("brushRadius",
+                                 std::clamp(m_builder->options()["brushRadius"].toInt() + step, 1, 16));
+            updateBuilderHover(m_pointer);
+            e->accept();
+            return;
+        }
         if (e->key() == Qt::Key_Escape) {
             if (m_dropShape) {
                 dropShape({}, {});

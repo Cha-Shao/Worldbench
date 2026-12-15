@@ -1,4 +1,5 @@
 #include "StructureEditor.h"
+#include "SculptBrush.h"
 #include "Editor.h"
 #include <QJsonArray>
 #include <QUuid>
@@ -1040,124 +1041,99 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         const auto points = data["points"].toList();
         const auto material = data.value("state", m_options["state"]).toString();
         if (radius < 1 || radius > 16 || strength < 1 || strength > 100 || points.empty() ||
-            points.size() > 256 || !QStringList{"add","carve","smooth","paint","flatten","trim","fill","erode"}.contains(mode) ||
-            !QStringList{"round","box","soft"}.contains(brush))
+            points.size() > 256 ||
+            !QStringList{"add", "carve", "smooth", "paint", "flatten", "trim", "fill", "erode", "standard",
+                         "clay", "inflate", "move", "pinch", "twist", "crease", "polish"}
+                 .contains(mode) ||
+            !QStringList{"round", "box", "soft"}.contains(brush))
             return fail("雕刻笔刷参数无效");
         wb::BlockState parsed;
         if ((mode == "add" || mode == "paint") &&
             (!wb::parseCreationBlock(material, parsed, error) || wb::pairedOffset(parsed) ||
              material.endsWith(":air") || material.endsWith("_air")))
             return fail("请为雕刻选择单格实体材质");
-        using Cell = std::tuple<int,int,int>;
-        std::map<Cell, const wb::StructureBlock *> occupied;
+        using namespace wb::sculpt;
+        QVector3D normal(0, 1, 0), anchor, drag;
+        if (data.contains("normal") &&
+            (!readVector(data["normal"], normal, false) || normal.lengthSquared() < 1e-8f))
+            return fail("雕刻方向必须是非零三维向量");
+        normal.normalize();
+        if (!readVector(data.value("anchor", points.first()), anchor))
+            return fail("落笔位置无效");
+        if (data.contains("plane")) {
+            int plane = QJsonValue::fromVariant(data["plane"]).toInt(5000);
+            if (plane < -4096 || plane > 4096)
+                return fail("雕刻平面超出范围");
+            anchor[major(normal)] = float(plane);
+        }
+        if (mode == "move" &&
+            (points.size() != 1 || !readVector(data["delta"], drag, false) || drag.length() > 32.01f))
+            return fail("移动笔刷需要一个中心和不超过 32 格的位移");
+        if (mode == "move" && m_gesture)
+            next = *m_gesture;
+        Brush stamp{mode, brush, material, radius, strength / 100.f, data.value("invert").toBool()};
+        stamp.lowest = qRound(a.modelOrigin.y());
+        stamp.occupied.reserve(a.blocks.size());
         for (const auto &b : a.blocks)
-            occupied[{b.x + qRound(a.modelOrigin.x()), b.y + qRound(a.modelOrigin.y()),
-                      b.z + qRound(a.modelOrigin.z())}] = &b;
-        std::set<Cell> touched;
+            stamp.occupied[cell(a.modelOrigin + QVector3D(b.x, b.y, b.z))] = &b;
+        const auto mirror = data.value("symmetry", m_options["symmetry"]).toString();
+        if (!QStringList{"", "x", "y", "z", "xy", "xz", "yz", "xyz"}.contains(mirror))
+            return fail("雕刻对称轴无效");
+        int mask =
+            int(mirror.contains('x')) | (int(mirror.contains('y')) << 1) | (int(mirror.contains('z')) << 2);
+        const auto pivot = a.modelOrigin + a.pivot;
+        const bool surfaceMode = planar(mode) || mode == "standard" || mode == "clay" || mode == "paint" ||
+                                 mode == "polish" || mode == "crease";
+        size_t visits = 0;
+        for (const auto &value : points) {
+            QVector3D p;
+            if (!readVector(value, p))
+                return fail("雕刻中心必须是有效的整数坐标");
+            for (int flags = 0; flags < 8; ++flags) {
+                if ((flags & mask) != flags)
+                    continue;
+                auto c = p, n = normal, start = anchor, motion = drag;
+                // Reflection reverses handedness for a rotational deformation.
+                if (mode == "twist")
+                    stamp.invert = data.value("invert").toBool() !=
+                                   (flags == 1 || flags == 2 || flags == 4 || flags == 7);
+                for (int k = 0; k < 3; ++k)
+                    if (flags & (1 << k)) {
+                        c[k] = std::round(2 * pivot[k] - c[k]);
+                        start[k] = std::round(2 * pivot[k] - start[k]);
+                        n[k] = -n[k];
+                        motion[k] = -motion[k];
+                    }
+                int width = 2 * radius - 1;
+                visits += size_t(width) * width * width;
+                if (visits > 8500000)
+                    return fail("请分段雕刻");
+                if (surfaceMode)
+                    stamp.surface(c, n, start);
+                else
+                    stamp.volume(c, n, motion);
+                if (stamp.changes.size() > Brush::maxChanges)
+                    return fail("请分段雕刻");
+            }
+        }
+        if (stamp.changes.empty())
+            return mode == "move" && m_gesture ? apply(std::move(next), false) : true;
         wb::StructurePart add, cut;
         add.id = fresh();
         cut.id = fresh();
         add.name = cut.name = "雕刻";
         add.editOperation = cut.editOperation = cut.subtract = true;
-        const float reach = radius - .5f;
-        const bool level = mode == "flatten" || mode == "trim" || mode == "fill";
-        int plane = QJsonValue::fromVariant(data.value("plane", points.first().toList().value(1))).toInt(5000);
-        if (level && (plane < -4096 || plane > 4096))
-            return fail("抹平高度无效");
-        std::set<Cell> deposits;
-        const int lowest = qRound(a.modelOrigin.y());
-        for (const auto &point : points) {
-            auto coords = QJsonArray::fromVariantList(point.toList());
-            if (coords.size() != 3) return fail("雕刻中心需要三个坐标");
-            for (auto n : coords)
-                if (!n.isDouble() || n.toInt(5000) < -4096 || n.toInt(5000) > 4096)
-                    return fail("雕刻中心必须是有效的整数坐标");
-            for (int dy = 1-radius; dy < radius; ++dy)
-            for (int dz = 1-radius; dz < radius; ++dz)
-            for (int dx = 1-radius; dx < radius; ++dx) {
-                        const int vertical = level ? 0 : dy;
-                const auto distance = brush == "box" ? float(std::max({std::abs(dx),std::abs(vertical),std::abs(dz)}))
-                                                     : std::sqrt(float(dx*dx + vertical*vertical + dz*dz));
-                if (distance > reach) continue;
-                const int x = coords[0].toInt()+dx, y = coords[1].toInt()+dy, z = coords[2].toInt()+dz;
-                        if (level && std::abs(y - plane) >= radius) continue;
-                float weight = strength;
-                if (brush == "soft") weight *= 1.f - distance / reach;
-                // A stable spatial threshold prevents flicker or frame-rate dependent buildup.
-                const Cell key{x,y,z};
-                if (distance > 0 && qHashMulti(0, x, level ? plane : y, z) % 100 >= weight) continue;
-                if (!touched.insert(key).second) continue;
-                if (touched.size() > 200000) return fail("请分段雕刻");
-                const auto it = occupied.find(key);
-                const bool solid = it != occupied.end();
-                if (solid && !it->second->nbt.isEmpty()) continue;
-                        if (level) {
-                            if (solid && y > plane && mode != "fill")
-                                cut.blocks.push_back({x,y,z,"minecraft:stone"});
-                            if (!solid && y <= plane && mode != "trim") {
-                                // Copy only from the local floor. Don't bridge open air or clone block entities.
-                                for (int h = y - 1; h >= plane - radius; --h) {
-                                    auto floor = occupied.find({x,h,z});
-                                    if (floor == occupied.end()) continue;
-                                    if (floor->second->nbt.isEmpty())
-                                        add.blocks.push_back({x,y,z,floor->second->state});
-                                    break;
-                                }
-                            }
-                        } else if (mode == "erode") {
-                            if (!solid) continue;
-                            const bool supported = occupied.contains({x,y-1,z});
-                            int sides = 0;
-                            for (auto [i,k] : {std::pair{1,0}, {-1,0}, {0,1}, {0,-1}})
-                                sides += occupied.contains({x+i,y,z+k});
-                            // Keep foundations and enclosed walls. Exposed corners weather first.
-                            if (supported && (sides > 2 || occupied.contains({x,y+1,z}))) continue;
-                            if (!supported && sides >= 3) continue;
-                            if (sides == 2 && strength < 80) continue;
-                            int dropX = x, dropZ = z;
-                            if (supported) {
-                                if (y <= lowest) continue;
-                                bool found = false;
-                                for (auto [i,k] : {std::pair{1,0}, {-1,0}, {0,1}, {0,-1}}) {
-                                    if (occupied.contains({x+i,y,z+k}) || occupied.contains({x+i,y-1,z+k}))
-                                        continue;
-                                    dropX += i;
-                                    dropZ += k;
-                                    found = true;
-                                    break;
-                                }
-                                if (!found) continue;
-                            }
-                            int h = y;
-                            while (h > lowest && !occupied.contains({dropX,h-1,dropZ}) &&
-                                   !deposits.contains({dropX,h-1,dropZ})) --h;
-                            if (h == y) continue;
-                            cut.blocks.push_back({x,y,z,"minecraft:stone"});
-                            if (h > lowest) {
-                                deposits.insert({dropX,h,dropZ});
-                                add.blocks.push_back({dropX,h,dropZ,it->second->state});
-                            }
-                        } else if (mode == "smooth") {
-                    int count = 0;
-                    QString state;
-                    for (auto [i,j,k] : {Cell{1,0,0}, Cell{-1,0,0}, Cell{0,1,0}, Cell{0,-1,0},
-                                         Cell{0,0,1}, Cell{0,0,-1}}) {
-                        auto other = occupied.find({x+i,y+j,z+k});
-                        if (other != occupied.end()) {
-                            ++count;
-                            if (other->second->nbt.isEmpty()) state = other->second->state;
-                        }
-                    }
-                    if (!solid && count >= 4 && !state.isEmpty()) add.blocks.push_back({x,y,z,state});
-                    if (solid && count <= 2) cut.blocks.push_back({x,y,z,"minecraft:stone"});
-                } else if (mode == "carve" && solid) cut.blocks.push_back({x,y,z,"minecraft:stone"});
-                else if ((mode == "add" && !solid) || (mode == "paint" && solid))
-                    add.blocks.push_back({x,y,z,material});
-            }
+        for (const auto &[key, state] : stamp.changes) {
+            auto [x, y, z] = key;
+            if (state.isEmpty())
+                cut.blocks.push_back({x, y, z, "minecraft:stone"});
+            else
+                add.blocks.push_back({x, y, z, state});
         }
-        if (cut.blocks.empty() && add.blocks.empty()) return true;
-        if (!cut.blocks.empty()) a.parts.push_back(std::move(cut));
-        if (!add.blocks.empty()) a.parts.push_back(std::move(add));
+        if (!cut.blocks.empty())
+            a.parts.push_back(std::move(cut));
+        if (!add.blocks.empty())
+            a.parts.push_back(std::move(add));
         return apply(std::move(next), true, id);
     }
     if (action == "settings") {

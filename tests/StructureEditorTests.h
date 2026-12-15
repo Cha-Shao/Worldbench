@@ -805,10 +805,21 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::qWait(80);
     const auto strokeBefore = b->asset()->toJson();
     clickTool("builderTool_sculpt");
-    for (const auto &mode : {"flatten", "trim", "fill", "erode"}) {
+    for (const auto &tip : {"soft","box","round"}) {
+        clickTool(QString("tip_")+tip);
+        check(b->options()["brush"].toString()==tip,"sculpt tip icon changes footprint");
+    }
+    for (const auto &mode : {"standard","clay","inflate","pinch","twist","crease","polish","move",
+                             "flatten","trim","fill","erode"}) {
         clickTool(QString("sculpt_") + mode);
         check(b->options()["sculptMode"].toString() == mode, "sculpt icon selects mode");
     }
+    clickTool("symmetry_x");
+    clickTool("symmetry_z");
+    check(b->options()["symmetry"].toString()=="xz","combine mirror axes");
+    clickTool("symmetry_x");
+    clickTool("symmetry_z");
+    check(b->options()["symmetry"].toString().isEmpty(),"disable both mirrors");
     clickTool("sculpt_carve");
     b->setOption("brushRadius", 1);
     b->setOption("brushStrength", 100);
@@ -825,6 +836,16 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->asset()->blocks.size() < 63, "continuous carve removes multiple cells");
     b->undo();
     check(b->asset()->toJson() == strokeBefore, "one undo restores entire parametric shape");
+    clickTool("sculpt_move");
+    b->setOption("brushRadius", 2);
+    av->builderView("top");
+    QTest::qWait(100);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, strokeStart);
+    QTest::mouseMove(window, strokeStart-QPoint(80,0), 40);
+    check(b->asset()->toJson()!=strokeBefore, "drag outside silhouette deforms volume");
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,strokeStart-QPoint(80,0));
+    check(b->asset()->toJson()==strokeBefore, "escape cancels local deformation");
     clickTool("builderTool_shape");
     av->builderView("top");
     QTest::qWait(100);

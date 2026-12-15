@@ -178,6 +178,40 @@ int main(int argc, char **argv) {
             check(edited[0].mesh->opaque.size() != meshes[0].mesh->opaque.size(),
                   "manual carve honored by independent asset mesh");
         }
+        {
+            WorldOptions wide = options;
+            wide.width = wide.depth = 256;
+            auto placed = World::create(wide);
+            auto asset = tree();
+            asset.width = 161;
+            asset.depth = asset.height = 1;
+            asset.pivot = {80,0,0};
+            asset.blocks.clear();
+            for (int x = 0; x < 161; ++x)
+                asset.blocks.push_back({x,0,0,"minecraft:stone"});
+            AssetPreset instance;
+            instance.id = "long-wall";
+            instance.assetId = asset.id;
+            instance.position = {0,42,0};
+            placed.creation.assets = {asset};
+            placed.creation.presets = {instance};
+            check(placed.rebuildCreation(error), "long wall fixture");
+            MeshScene cached;
+            cached.worldArea = QRect(placed.originX, placed.originZ, placed.width, placed.depth);
+            cached.assets = placed.assets;
+            cached.objects = buildCreationMeshes(placed, 1);
+            check(cached.objects.size() == 6, "independent 32-column LOD sections");
+            size_t vertices = 0;
+            for (const auto &o : cached.objects) {
+                vertices += o.mesh->opaque.size();
+                check(o.ownerId == instance.id && !o.lods.empty(), "same owner and distant geometry");
+            }
+            check(vertices == (161*4+2)*6, "section seams cull internal faces");
+            auto reused = buildCreationMeshes(placed, 2, nullptr, &cached);
+            check(reused.size() == cached.objects.size(), "reuse every section");
+            for (size_t i = 0; i < reused.size(); ++i)
+                check(reused[i].mesh == cached.objects[i].mesh, "reuse corresponding tile");
+        }
         world.creation.graphs.push_back(graph);
         world.creation.volumes.push_back(
             {"volume", "Paint", graph.id, {-16, 0, -16}, {16, 64, 16}, 0, 7, true, true});

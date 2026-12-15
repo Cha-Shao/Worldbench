@@ -54,7 +54,7 @@ Item {
             id: "sculpt",
             name: "结构雕刻",
             icon: "sculpt",
-            hint: "左键拖动雕刻，Ctrl 临时反向，Shift 平滑，Esc 取消。一笔可撤销。雕刻会将受影响的形状和修改器转为普通方块。"
+            hint: "左键雕刻，Shift 临时平滑，Esc 取消。雕刻会将受影响的形状和修改器转为普通方块。"
         },
         {
             id: "box",
@@ -292,10 +292,14 @@ Item {
                                         columns: 4
                                         Repeater {
                                             id: sculptModes
-                                            model: [["add","堆积","向外添加材质"],["carve","挖减","移除笔刷内方块"],
-                                                    ["smooth","平滑","柔化棱角并填补凹点"],["paint","涂色","只替换已有方块材质"],
-                                                    ["flatten","抹平","以落笔高度削高填低"],["trim","削平","只削去落笔高度以上的部分"],
-                                                    ["fill","补平","从下方已有表面向上填至落笔高度"],["erode","侵蚀","风化凸角，悬空碎块下落堆积"]]
+                                            model: [["standard","标准","沿表面推起，Ctrl 压入"],["clay","黏土","平顶堆塑，Ctrl 刮除"],
+                                                    ["inflate","膨胀","沿周围暴露面扩张，Ctrl 收缩"],["move","移动","按住并拖拽局部体积"],
+                                                    ["pinch","捏合","向笔心收紧，Ctrl 撑开"],["twist","扭转","绕笔心旋转，Ctrl 反转"],
+                                                    ["crease","刻线","刻出细槽，Ctrl 拉出棱线"],["smooth","平滑","柔化棱角并补凹点"],
+                                                    ["flatten","抹平","以起笔面为准削凸补凹"],["trim","削平","只削去凸起，Ctrl 补平"],
+                                                    ["fill","补平","从已有表面补到起笔面，Ctrl 削平"],["polish","抛光","按邻近表面修整起伏"],
+                                                    ["add","堆积","填入所选材质，Ctrl 挖减"],["carve","挖减","挖去笔刷范围，Ctrl 堆积"],
+                                                    ["paint","涂色","替换表面材质"],["erode","侵蚀","风化凸角，碎块下落堆积"]]
                                             readonly property int active: Math.max(0, model.findIndex(m => m[0] === builder.options.sculptMode))
                                             delegate: ViewportIconButton {
                                                 required property var modelData
@@ -309,17 +313,65 @@ Item {
                                             }
                                         }
                                     }
-                                    SectionTitle { text: "笔刷" }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: sculptModes.model[sculptModes.active][2]
+                                        color: Theme.secondary
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 12
+                                    }
+                                    SectionTitle { text: "刷头" }
                                     RowLayout {
                                         Layout.fillWidth: true
                                         Repeater {
                                             model: [["round","圆头"],["soft","软边"],["box","方头"]]
+                                            delegate: ViewportIconButton {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                objectName: "tip_" + modelData[0]
+                                                glyph: "tip_" + modelData[0]
+                                                hint: modelData[1]
+                                                Layout.preferredHeight: 34
+                                                checked: builder.options.brush === modelData[0]
+                                                onClicked: builder.setOption("brush", modelData[0])
+                                            }
+                                        }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        visible: !["add","carve","erode","inflate","smooth","move"].includes(builder.options.sculptMode)
+                                        Label { text: "方向"; color: Theme.secondary }
+                                        Repeater {
+                                            model: [["face","方块面"],["surface","曲面"],["view","视角"]]
                                             delegate: WorkbenchButton {
                                                 required property var modelData
                                                 Layout.fillWidth: true
+                                                leftPadding: 3
+                                                rightPadding: 3
                                                 text: modelData[1]
-                                                checked: builder.options.brush === modelData[0]
-                                                onClicked: builder.setOption("brush", modelData[0])
+                                                checked: builder.options.brushDirection === modelData[0]
+                                                onClicked: builder.setOption("brushDirection", modelData[0])
+                                            }
+                                        }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label { text: "对称"; color: Theme.secondary }
+                                        Repeater {
+                                            model: ["x","y","z"]
+                                            delegate: WorkbenchButton {
+                                                required property string modelData
+                                                Layout.fillWidth: true
+                                                text: modelData.toUpperCase()
+                                                checked: builder.options.symmetry.includes(modelData)
+                                                objectName: "symmetry_" + modelData
+                                                ToolTip.text: "沿资产枢轴对称雕刻"
+                                                ToolTip.visible: hovered
+                                                onClicked: {
+                                                    const axes = builder.options.symmetry
+                                                    builder.setOption("symmetry", checked ? axes.replace(modelData,"")
+                                                        : (axes+modelData).split("").sort().join(""))
+                                                }
                                             }
                                         }
                                     }
@@ -1165,9 +1217,21 @@ Item {
                                     if (b.brush) {
                                         c.strokeStyle = b.color
                                         c.lineWidth = 1.5
-                                        c.beginPath()
-                                        c.arc(b.x, b.y, b.radius, 0, Math.PI * 2)
-                                        c.stroke()
+                                for (const scale of (b.soft ? [1, .55] : [1])) {
+                                    c.beginPath()
+                                    c.globalAlpha = scale
+                                    for (let i=0; i<b.outline.length; ++i) {
+                                        const p = b.outline[i]
+                                        const x = b.x + (p.x-b.x)*scale, y = b.y + (p.y-b.y)*scale
+                                        if (i) c.lineTo(x,y)
+                                        else c.moveTo(x,y)
+                                    }
+                                    c.closePath()
+                                    c.stroke()
+                                }
+                                c.globalAlpha = 1
+                                c.fillStyle = b.color
+                                c.fillRect(b.x-1,b.y-1,2,2)
                                         continue
                                     }
                                     if (b.rectangle) {
@@ -1279,7 +1343,7 @@ Item {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.margins: 8
-                            text: (builder.tool === "sculpt" ? "拖动雕刻 · Ctrl 反向 · Shift 平滑 · Esc 取消" : builder.tool === "block" ? "左键减去 / 右键添加 · 右键长按转向" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
+                            text: (builder.tool === "sculpt" ? "Shift 平滑 · Ctrl+滚轮 半径 · Shift+滚轮 强度 · Esc 取消" : builder.tool === "block" ? "左键减去 / 右键添加 · 右键长按转向" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
                             color: Theme.secondary
                             font.pixelSize: 11
                         }

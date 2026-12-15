@@ -114,7 +114,7 @@ void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> 
     float achieved = 0;
     size_t count = meshopt_simplify(
         outputIndices.data(), indices.data(), indices.size(), &v[0].x, v.size(), sizeof(Vertex),
-        std::max(size_t(36), size_t(indices.size() * ratio) / 3 * 3), error, 0, &achieved);
+        std::max(size_t(36), size_t(indices.size() * ratio) / 3 * 3), error, meshopt_SimplifyLockBorder, &achieved);
     if (count < 3) {
         outputIndices = indices;
         count = indices.size();
@@ -184,7 +184,7 @@ MeshPtr nextLevel(const MeshPtr &previous, float ratio, float tolerance) {
     float error = 0;
     auto count = meshopt_simplify(
         mesh->opaqueIndices.data(), indices.data(), indices.size(), &src[0].x, src.size(), sizeof(Vertex),
-        std::max(size_t(24), size_t(indices.size() * ratio) / 3 * 3), tolerance, 0, &error);
+        std::max(size_t(24), size_t(indices.size() * ratio) / 3 * 3), tolerance, meshopt_SimplifyLockBorder, &error);
     if (count < 3 || count >= indices.size())
         return previous;
     mesh->opaqueIndices.resize(count);
@@ -240,11 +240,11 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
             it->second = w.height(x, z);
         return w.blockAtHeight(x, y, z, it->second);
     };
-    QHash<QString, const MeshScene::Object *> cached;
+    QHash<QString, std::vector<const MeshScene::Object *>> cached;
     if (previousScene && previousScene->assets == w.assets &&
         previousScene->worldArea == QRect(w.originX, w.originZ, w.width, w.depth))
         for (const auto &object : previousScene->objects)
-            cached.insert(object.id, &object);
+            cached[object.id].push_back(&object);
     std::map<size_t, const MeshScene::Object *> reused;
     auto translate = [](MeshPtr src, QVector3D offset) -> MeshPtr {
         if (offset.isNull())
@@ -264,8 +264,6 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     for (size_t i = 0; i < keys.size(); ++i) {
         if (keys[i].empty())
             continue;
-        auto mesh = std::make_shared<ChunkMesh>();
-        mesh->revision = revision;
         std::sort(keys[i].begin(), keys[i].end());
         const auto &object = w.generated->objects[i];
         const auto root = object.placement.position;
@@ -275,48 +273,82 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         shape->reserve(keys[i].size());
         for (auto key : keys[i])
             shape->emplace_back(int64_t(key) - origin, w.generated->cells.at(key));
-        const auto *old = cached.value(object.id);
-        if (old && old->shape && *shape == *old->shape &&
-            old->placement.assetId == object.placement.assetId) {
-            auto entry = *old;
-            entry.ownerId = object.ownerId;
-            entry.placement = object.placement;
-            auto delta = root - old->placement.position;
-            if (delta == QVector3D(qRound(delta.x()), qRound(delta.y()), qRound(delta.z()))) {
-                entry.mesh = translate(entry.mesh, delta);
-                account(entry.mesh);
-                entry.lods.resize(1);
-                entry.lods.front() = translate(entry.lods.front(), delta);
-                account(entry.lods.front());
-                reused.emplace(result.size(), old);
-                result.push_back(std::move(entry));
+        // All sections share one shape key: a change on either side of a seam
+        // invalidates both neighbours, and whole-instance moves can reuse every section.
+        const auto found = cached.constFind(object.id);
+        if (found != cached.cend()) {
+            const auto *old = found->front();
+            const auto delta = root - old->placement.position;
+            if (old->shape && *shape == *old->shape && old->placement.assetId == object.placement.assetId &&
+                delta == QVector3D(qRound(delta.x()), qRound(delta.y()), qRound(delta.z()))) {
+                for (const auto *section : *found) {
+                    auto entry = *section;
+                    entry.ownerId = object.ownerId;
+                    entry.placement = object.placement;
+                    entry.mesh = translate(entry.mesh, delta);
+                    account(entry.mesh);
+                    entry.lods.resize(1);
+                    entry.lods.front() = translate(entry.lods.front(), delta);
+                    account(entry.lods.front());
+                    reused.emplace(result.size(), section);
+                    result.push_back(std::move(entry));
+                }
                 continue;
             }
         }
+        int x0 = w.width + w.originX, z0 = w.depth + w.originZ;
+        int x1 = w.originX, z1 = w.originZ;
         for (auto key : keys[i]) {
             int x, y, z;
             w.decode(key, x, y, z);
-            auto ownNeighbor = [&](int nx, int ny, int nz) -> Block {
-                if (!w.contains(nx, ny, nz))
-                    return Air;
-                const auto neighborKey = w.key(nx, ny, nz);
-                const auto owner = w.generated->objectCells.get(neighborKey);
-                return owner && *owner == i && !w.explicitOverride(neighborKey) ? sample(nx, ny, nz) : Air;
-            };
-            // Complete exterior faces remain available while a cached object
-            // moves away from terrain or another object. Depth testing hides
-            // the contact faces in the committed scene.
-            cellMesh(w, *mesh, x, y, z, sample(x, y, z), ownNeighbor);
+            x0 = std::min(x0, x);
+            x1 = std::max(x1, x);
+            z0 = std::min(z0, z);
+            z1 = std::max(z1, z);
         }
-        if (mesh->opaque.empty() && mesh->transparent.empty() && mesh->water.empty())
-            continue;
-        bounds(*mesh);
-        account(mesh);
-        MeshScene::Object entry{object.id, object.ownerId, object.placement, mesh, {}, std::move(shape)};
-        auto first = simplify(w, mesh, .28f, .027f);
-        account(first);
-        entry.lods.push_back(std::move(first));
-        result.push_back(std::move(entry));
+        const bool tiled = x1 - x0 >= 64 || z1 - z0 >= 64;
+        std::map<std::pair<int, int>, std::vector<uint64_t>> sections;
+        if (tiled) {
+            for (auto key : keys[i]) {
+                int x, y, z;
+                w.decode(key, x, y, z);
+                sections[{(x - x0) / 32, (z - z0) / 32}].push_back(key);
+            }
+        } else {
+            sections[{0, 0}] = std::move(keys[i]);
+        }
+        size_t originalBytes = 0;
+        for (const auto &[section, cells] : sections) {
+            auto mesh = std::make_shared<ChunkMesh>();
+            mesh->revision = revision;
+            for (auto key : cells) {
+                int x, y, z;
+                w.decode(key, x, y, z);
+                auto ownNeighbor = [&](int nx, int ny, int nz) -> Block {
+                    if (!w.contains(nx, ny, nz))
+                        return Air;
+                    const auto neighborKey = w.key(nx, ny, nz);
+                    const auto owner = w.generated->objectCells.get(neighborKey);
+                    return owner && *owner == i && !w.explicitOverride(neighborKey) ? sample(nx, ny, nz) : Air;
+                };
+                // Complete exterior faces remain available while a cached object
+                // moves away from terrain or another object. Depth testing hides
+                // the contact faces in the committed scene.
+                cellMesh(w, *mesh, x, y, z, sample(x, y, z), ownNeighbor);
+            }
+            if (mesh->opaque.empty() && mesh->transparent.empty() && mesh->water.empty())
+                continue;
+            bounds(*mesh);
+            originalBytes += bytes(mesh);
+            if (originalBytes > 128ull * 1024 * 1024)
+                throw std::runtime_error("单资产显示网格超过128MiB预算");
+            account(mesh);
+            MeshScene::Object entry{object.id, object.ownerId, object.placement, mesh, {}, shape};
+            auto first = simplify(w, mesh, .28f, .027f);
+            account(first);
+            entry.lods.push_back(std::move(first));
+            result.push_back(std::move(entry));
+        }
     }
     // Reserve the original mesh and first distant mesh for every object before
     // spending the remaining preview budget on optional finer LOD transitions.

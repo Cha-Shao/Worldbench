@@ -1,4 +1,5 @@
 #include "Viewport.h"
+#include "SculptBrush.h"
 #include <QCursor>
 #include <QMouseEvent>
 #include <QPolygonF>
@@ -275,8 +276,63 @@ void Viewport::finishSculpt(bool cancel) {
     requestBuildingPreview();
     update();
 }
+QVector3D Viewport::brushNormal() const {
+    const auto face = m_builderFaceNormal.isNull() ? QVector3D(0, 1, 0) : m_builderFaceNormal;
+    const auto options = m_builder->options();
+    if (options["brushDirection"] == "view")
+        return -forward();
+    if (options["brushDirection"] != "surface" || !m_builderEraseValid)
+        return face;
+    // Estimate the local slope from nearby occupied voxels, without depending
+    // on the low resolution screen mesh or scanning every part of the asset.
+    const auto &world = m_editor->pickWorld();
+    const auto center = m_builderEraseCell + m_builder->worldOffset();
+    const int r = std::clamp(options["brushRadius"].toInt(), 2, 5);
+    QVector3D sum;
+    for (int x = -r; x <= r; ++x)
+        for (int y = -r; y <= r; ++y)
+            for (int z = -r; z <= r; ++z) {
+                QVector3D d(x, y, z);
+                if (d.lengthSquared() > r * r)
+                    continue;
+                const auto p = center + d;
+                if (world.contains(p.x(), p.y(), p.z()) &&
+                    world.generated->cells.contains(world.key(p.x(), p.y(), p.z())))
+                    sum -= d * (1 - d.lengthSquared() / (r * r + 1));
+            }
+    const auto normal = sum.normalized();
+    return QVector3D::dotProduct(normal, face) > .2f ? normal : face;
+}
+
 void Viewport::sampleSculpt(QPointF point) {
-    if (!m_builder || m_strokeMode.isEmpty() || !contains(point)) return;
+    if (!m_builder || m_strokeMode.isEmpty() || !contains(point))
+        return;
+    const auto list = [](QVector3D p) { return QVariantList{p.x(), p.y(), p.z()}; };
+    if (m_strokeMode == "move" && !m_sculptNormal.isNull()) {
+        // Intersect both cursor rays with the same camera-facing plane. Drag
+        // remains active even when the pointer leaves the original silhouette.
+        const auto inv = viewProjection().inverted();
+        const auto origin = m_sculptAnchor + m_builder->worldOffset() + QVector3D(.5f, .5f, .5f);
+        auto onPlane = [&](QPointF pos) {
+            auto ray = (inv * QVector4D(pos.x() / width() * 2 - 1, 1 - pos.y() / height() * 2, 1, 1))
+                           .toVector3DAffine() -
+                       m_camera;
+            return ray * (QVector3D::dotProduct(origin - m_camera, forward()) /
+                          QVector3D::dotProduct(ray, forward()));
+        };
+        auto drag = onPlane(point) - onPlane(m_sculptStart);
+        if (drag.length() > 32)
+            drag = drag.normalized() * 32;
+        if (drag == m_sculptDrag)
+            return;
+        m_sculptDrag = drag;
+        if (!m_builder->command("sculpt", {{"mode", "move"},
+                                           {"points", QVariantList{QVariant(list(m_sculptAnchor))}},
+                                           {"delta", list(drag)},
+                                           {"normal", list(m_sculptNormal)}}))
+            finishSculpt(true);
+        return;
+    }
     updateBuilderHover(point);
     const bool add = m_strokeMode == "add";
     if (!(add ? m_builderHoverValid : m_builderEraseValid)) {
@@ -284,17 +340,30 @@ void Viewport::sampleSculpt(QPointF point) {
         return;
     }
     const auto center = add ? m_builderHoverCell : m_builderEraseCell;
-    if (m_sculptPlane == 5000) m_sculptPlane = qRound(center.y());
+    if (m_sculptNormal.isNull()) {
+        m_sculptAnchor = center;
+        m_sculptNormal = brushNormal();
+        m_sculptStart = point;
+        if (m_strokeMode == "move")
+            return;
+    } else if (!wb::sculpt::planar(m_strokeMode)) {
+        m_sculptNormal = brushNormal();
+    }
     const auto last = m_sculptPath.isEmpty() ? center : m_sculptPath.last().value<QVector3D>();
-    if (!m_sculptPath.isEmpty() && center == last) return;
-    const int length = std::max(1, int(std::ceil((center-last).length())));
+    if (!m_sculptPath.isEmpty() && center == last)
+        return;
+    const int length = std::max(1, int(std::ceil((center - last).length())));
     QVariantList points;
     for (int i = length > 32 ? length : 1; i <= length; ++i) {
-        auto v = last + (center-last) * (float(i)/length);
-        points.append(QVariant(QVariantList{qRound(v.x()),qRound(v.y()),qRound(v.z())}));
+        auto v = last + (center - last) * (float(i) / length);
+        points.append(QVariant(QVariantList{qRound(v.x()), qRound(v.y()), qRound(v.z())}));
     }
     m_sculptPath = {QVariant::fromValue(center)};
-    if (!m_builder->command("sculpt", {{"mode", m_strokeMode}, {"points", points}, {"plane", m_sculptPlane}}))
+    if (!m_builder->command("sculpt", {{"mode", m_strokeMode},
+                                       {"points", points},
+                                       {"anchor", list(m_sculptAnchor)},
+                                       {"normal", list(m_sculptNormal)},
+                                       {"invert", m_sculptInverse}}))
         finishSculpt(true);
 }
 bool Viewport::builderPress(QMouseEvent *e) {
@@ -315,11 +384,21 @@ bool Viewport::builderPress(QMouseEvent *e) {
     if (m_builder->tool() == "sculpt") {
         if (m_builder->gestureActive()) return true;
         m_builder->beginGesture();
-        m_sculptPlane = 5000;
+        m_sculptNormal = m_sculptDrag = {};
+        m_sculptInverse = e->modifiers().testFlag(Qt::ControlModifier);
         m_strokeMode = m_builder->options()["sculptMode"].toString();
-        if (e->modifiers().testFlag(Qt::ShiftModifier)) m_strokeMode = "smooth";
-        else if (e->modifiers().testFlag(Qt::ControlModifier))
-            m_strokeMode = m_strokeMode == "carve" ? "add" : "carve";
+        if (e->modifiers().testFlag(Qt::ShiftModifier))
+            m_strokeMode = "smooth";
+        else if (m_sculptInverse) {
+            if (m_strokeMode == "carve")
+                m_strokeMode = "add";
+            else if (m_strokeMode == "add")
+                m_strokeMode = "carve";
+            else if (m_strokeMode == "trim")
+                m_strokeMode = "fill";
+            else if (m_strokeMode == "fill")
+                m_strokeMode = "trim";
+        }
         sampleSculpt(e->position());
         return true;
     }
@@ -650,14 +729,37 @@ QVariantList Viewport::builderOverlay() const {
         if (add ? m_builderHoverValid : m_builderEraseValid) {
             auto center = (add ? m_builderHoverCell : m_builderEraseCell) + QVector3D(.5f,.5f,.5f);
             float r = options["brushRadius"].toInt() - .5f;
-            const auto color = mode == "erode" ? "#ffba69" : mode == "carve" ? "#ff8877" : mode == "smooth" ? "#72ccea" : "#9de9b7";
-            if (options["brush"] == "box")
-                box(center-QVector3D(r,r,r),center+QVector3D(r,r,r),{},color,false,"brush");
-            else {
-                auto c = projectPoint(center + offset);
-                result.append(QVariantMap{{"brush", true}, {"x", c.x()}, {"y", c.y()}, {"color", color},
-                    {"radius", QLineF(c,projectPoint(center+offset+viewProjection().inverted().mapVector({1,0,0}).normalized()*r)).length()}});
+            const auto color = mode == "erode"                                         ? "#ffba69"
+                               : mode == "carve" || mode == "trim" || mode == "crease" ? "#ff8877"
+                               : mode == "smooth" || mode == "polish"                  ? "#72ccea"
+                                                                                       : "#9de9b7";
+            const auto n = m_strokeMode.isEmpty() || m_sculptNormal.isNull() ? brushNormal() : m_sculptNormal;
+            if (!m_strokeMode.isEmpty() && !m_sculptNormal.isNull()) {
+                if (wb::sculpt::planar(mode))
+                    center -=
+                        n * QVector3D::dotProduct(center - m_sculptAnchor - QVector3D(.5f, .5f, .5f), n);
+                if (mode == "move")
+                    center += m_sculptDrag * (options["brushStrength"].toFloat() / 100.f);
             }
+            const auto t =
+                QVector3D::crossProduct(n, wb::sculpt::axis((wb::sculpt::major(n) + 1) % 3)).normalized();
+            const auto b = QVector3D::crossProduct(n, t);
+            const bool square = options["brush"] == "box";
+            QVariantList outline;
+            for (int i = 0; i < (square ? 4 : 48); ++i) {
+                const float angle = float(i) * 6.2831853f / 48;
+                const float u = square ? (i == 0 || i == 3 ? -1.f : 1.f) : std::cos(angle);
+                const float v = square ? (i < 2 ? -1.f : 1.f) : std::sin(angle);
+                const auto p = projectPoint(center + offset + n * .5f + r * (u * t + v * b));
+                outline.append(QVariantMap{{"x", p.x()}, {"y", p.y()}});
+            }
+            auto c = projectPoint(center + offset + n * .5f);
+            result.append(QVariantMap{{"brush", true},
+                                      {"outline", outline},
+                                      {"x", c.x()},
+                                      {"y", c.y()},
+                                      {"soft", options["brush"] == "soft"},
+                                      {"color", color}});
         }
     }
     if (m_builder->tool() == "block") {

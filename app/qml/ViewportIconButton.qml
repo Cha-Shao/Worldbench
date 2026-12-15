@@ -16,9 +16,41 @@ WorkbenchButton {
   id:icon
   onPaint:{
    var c=getContext("2d");c.reset();c.translate(width/2-12,height/2-12);c.strokeStyle=root.checked?Theme.text:Theme.text;c.fillStyle=c.strokeStyle;c.lineWidth=1.6;c.lineCap="round";c.lineJoin="round";c.beginPath()
-   if(root.glyph.indexOf("brush_")===0){
+   if(root.glyph.indexOf("tip_")===0){
+    if(root.glyph==="tip_box") c.rect(4,4,16,16)
+    else c.arc(12,12,8.5,0,Math.PI*2)
+    c.stroke()
+    if(root.glyph==="tip_soft"){
+     for(var rad=7;rad>0;rad-=2){c.beginPath();c.globalAlpha=.22;c.arc(12,12,rad,0,Math.PI*2);c.fill()}
+     c.globalAlpha=1
+    }else{
+     c.globalAlpha=.27;c.fill();c.globalAlpha=1
+    }
+   }else if(root.glyph.indexOf("brush_")===0){
     var mode=root.glyph.slice(6)
-    if(mode==="add" || mode==="carve"){
+    if(mode==="standard"){
+     c.moveTo(2,18);c.bezierCurveTo(9,18,7,9,12,9);c.bezierCurveTo(17,9,15,18,22,18)
+     c.moveTo(9,5);c.lineTo(12,2);c.lineTo(15,5)
+    }else if(mode==="clay"){
+     c.moveTo(2,18);c.lineTo(6,18);c.lineTo(9,10);c.lineTo(15,10);c.lineTo(18,18);c.lineTo(22,18)
+     c.moveTo(6,6);c.lineTo(18,6);c.moveTo(8,14);c.lineTo(16,14)
+    }else if(mode==="inflate"){
+     c.arc(12,12,6,0,Math.PI*2)
+     for(var j=0;j<4;j++){c.moveTo(12,2);c.lineTo(12,4);c.translate(12,12);c.rotate(Math.PI/2);c.translate(-12,-12)}
+    }else if(mode==="move"){
+     for(var j=0;j<4;j++){c.moveTo(12,12);c.lineTo(12,2);c.moveTo(9,5);c.lineTo(12,2);c.lineTo(15,5);c.translate(12,12);c.rotate(Math.PI/2);c.translate(-12,-12)}
+    }else if(mode==="twist"){
+     for(var j=0;j<=64;j++){var a=j*.17,r=j*.15;c.lineTo(12+Math.cos(a)*r,12+Math.sin(a)*r)}
+    }else if(mode==="pinch"){
+     c.moveTo(12,4);c.lineTo(12,20)
+     for(var j=0;j<2;j++){c.moveTo(2,12);c.lineTo(9,12);c.moveTo(6,9);c.lineTo(9,12);c.lineTo(6,15);c.translate(24,0);c.scale(-1,1)}
+    }else if(mode==="crease"){
+     c.moveTo(2,8);c.lineTo(8,8);c.lineTo(12,19);c.lineTo(16,8);c.lineTo(22,8)
+     c.moveTo(12,3);c.lineTo(12,10)
+    }else if(mode==="polish"){
+     c.moveTo(3,19);c.lineTo(21,19);c.moveTo(2,13);c.lineTo(9,8);c.lineTo(13,13);c.lineTo(18,11)
+     c.moveTo(18,2);c.lineTo(18,8);c.moveTo(15,5);c.lineTo(21,5)
+    }else if(mode==="add" || mode==="carve"){
      c.moveTo(2,16);c.lineTo(6,16);c.quadraticCurveTo(12,mode==="add"?3:27,18,16);c.lineTo(22,16)
      c.moveTo(9,5);c.lineTo(15,5)
      if(mode==="add"){c.moveTo(12,2);c.lineTo(12,8)}

@@ -868,19 +868,26 @@ class Renderer final : public QQuickRhiItemRenderer {
                 const auto &object = m_scene->objects[i];
                 QMatrix4x4 transform = objectTransform(object);
                 auto mesh = object.mesh;
-                const float distance = std::max(1.f, (transform.map(mesh->center) - m_camera).length());
-                // Perspective projected geometric error: never simplify the terrain.
-                const float pixels = renderTarget()->pixelSize().height() * .866f / distance;
-                // A mesh changes as a unit. Use its entire transformed footprint so a
-                // building straddling the detail boundary cannot stay exact over far terrain.
-                const auto area = QRectF(m_scene->exactArea).adjusted(-.001, -.001, .001, .001);
-                bool inside = !m_scene->exactArea.isEmpty();
+                // Use the closest point on each transformed section, including tilted instances.
+                QVector3D lo(1e9f, 1e9f, 1e9f), hi = -lo;
                 for (float x : {mesh->lower.x(), mesh->upper.x()})
-                    for (float z : {mesh->lower.z(), mesh->upper.z()}) {
-                        const auto corner = transform.map(QVector3D(x, mesh->center.y(), z));
-                        inside &= area.contains(QPointF(corner.x(), corner.z()));
-                    }
-                const bool exact = m_inspection || inside;
+                    for (float y : {mesh->lower.y(), mesh->upper.y()})
+                        for (float z : {mesh->lower.z(), mesh->upper.z()}) {
+                            const auto corner = transform.map(QVector3D(x, y, z));
+                            for (int axis = 0; axis < 3; ++axis) {
+                                lo[axis] = std::min(lo[axis], corner[axis]);
+                                hi[axis] = std::max(hi[axis], corner[axis]);
+                            }
+                        }
+                QVector3D nearest;
+                for (int axis = 0; axis < 3; ++axis)
+                    nearest[axis] = std::clamp(m_camera[axis], lo[axis], hi[axis]);
+                const float distance = std::max(1.f, (nearest - m_camera).length());
+                const float pixels = renderTarget()->pixelSize().height() * .866f / distance;
+                const QRectF footprint(lo.x(), lo.z(), hi.x() - lo.x(), hi.z() - lo.z());
+                const bool exact =
+                    m_inspection || (!m_scene->exactArea.isEmpty() &&
+                                     (footprint.intersects(QRectF(m_scene->exactArea)) || distance < 32.f));
                 const float scaling = std::max({transform.column(0).toVector3D().length(),
                                                 transform.column(1).toVector3D().length(),
                                                 transform.column(2).toVector3D().length()});
@@ -889,16 +896,20 @@ class Renderer final : public QQuickRhiItemRenderer {
                     for (const auto &lod : object.lods)
                         if (lod->surfaceError * pixels * scaling < std::clamp(distance / 120.f, 1.5f, 5.f))
                             mesh = lod;
-                } else if (object.ownerId == object.placement.id && m_selectedIds.contains(object.ownerId)) {
-                    extraSelections.emplace_back(mesh, transform);
                 }
                 objectTriangles += int(mesh->opaqueIndices.empty() ? mesh->opaque.size() / 3
                                                                    : mesh->opaqueIndices.size() / 3);
                 objectTriangles += int((mesh->transparent.size() + mesh->water.size()) / 3);
                 objectLods += mesh != object.mesh;
-                if (object.ownerId == m_selectedId && object.placement.id == m_selectedId) {
-                    selected = mesh;
-                    selectedTransform = transform;
+                if (object.ownerId == object.placement.id &&
+                    (m_selectedIds.contains(object.ownerId) || object.ownerId == m_selectedId) &&
+                    wb::visibleMesh(*mesh, m_matrix * transform)) {
+                    if (!selected && object.ownerId == m_selectedId) {
+                        selected = mesh;
+                        selectedTransform = transform;
+                    } else {
+                        extraSelections.emplace_back(mesh, transform);
+                    }
                 }
                 m_objectTransforms[mesh] = transform;
             }

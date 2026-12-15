@@ -1453,7 +1453,9 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
                                                    [&](const auto &o) { return o.id == moved.id; });
                         // Keep cluster member indices stable. New or fully occluded objects use the regular
                         // scene builder.
-                        if (object == scene->objects.end() || object->shape->size() > 8192)
+                        if (object == scene->objects.end() || object->shape->size() > 8192 ||
+                            std::count_if(scene->objects.begin(), scene->objects.end(),
+                                          [&](const auto &o) { return o.id == moved.id; }) != 1)
                             return false;
                         auto replacements =
                             wb::buildCreationMeshes(m_world, m_meshSerial + 1, nullptr, nullptr, moved.id);
