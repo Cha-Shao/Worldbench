@@ -20,10 +20,9 @@ Pane {
     Label{text:"场景大纲";font.bold:true;color:Theme.text;Layout.fillWidth:true}
     WorkbenchButton {text:"+ 全局雕刻层";onClicked:editor.addSculptLayer();enabled:!editor.assetBusy}
    }
-   ListView {
+   OutlinerList {
     id:sceneList;objectName:"sceneNodeList"
     Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-    ScrollBar.vertical:ScrollBar{}
     // Mutate stable rows by ID instead of replacing a QVariantList on every
     // editor notification (including mesh completion), which resets scrolling.
     model:ListModel{id:sceneModel}
@@ -45,16 +44,6 @@ Pane {
      }
      if(sceneModel.count>nodes.length)sceneModel.remove(nodes.length,sceneModel.count-nodes.length)
     }
-    MouseArea {
-     anchors.fill:parent;anchors.rightMargin:14;z:10;preventStealing:true
-     property int pressedRow:-1
-     property real pressY:0
-     property real startY:0
-     onPressed: function(mouse) { sceneList.cancelFlick(); pressedRow=sceneList.indexAt(mouse.x,mouse.y+sceneList.contentY);pressY=mouse.y;startY=sceneList.contentY }
-     onPositionChanged:function(mouse){if(pressed && Math.abs(mouse.y-pressY)>5)sceneList.contentY=Math.max(0,Math.min(sceneList.contentHeight-sceneList.height,startY+pressY-mouse.y))}
-     onReleased:function(mouse){if(Math.abs(mouse.y-pressY)>5||pressedRow<0||pressedRow>=sceneModel.count)return;const row=sceneModel.get(pressedRow);if(mouse.x>width-36)editor.setNodeVisible(row.nodeId,!row.nodeVisible);else editor.selectedNode=row.nodeId}
-     onWheel:function(wheel){sceneList.cancelFlick();const dy=wheel.pixelDelta.y!==0?wheel.pixelDelta.y:wheel.angleDelta.y/3;sceneList.contentY=Math.max(0,Math.min(Math.max(0,sceneList.contentHeight-sceneList.height),sceneList.contentY-dy));wheel.accepted=true}
-    }
     delegate:ItemDelegate{
      required property string nodeId
      required property string nodeName
@@ -63,7 +52,7 @@ Pane {
      required property bool nodeActive
      id:node
      enabled:!editor.regionBusy
-     width:ListView.view.width;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNode===nodeId
+     width:ListView.view.width;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNodes.includes(nodeId)
      background:Rectangle { color:parent.highlighted?Theme.selection:parent.hovered?Theme.hover:"transparent" }
      contentItem:RowLayout {
       spacing:8
@@ -73,8 +62,13 @@ Pane {
       }
       Text{text:node.nodeName;Layout.fillWidth:true;elide:Text.ElideRight;color:node.nodeVisible?Theme.text:Theme.muted;font.pixelSize:12}
      }
-     onPressed: { if (sceneList.moving) sceneList.cancelFlick() }
-     onClicked:editor.selectedNode=nodeId
+     MouseArea {
+      anchors.fill: parent
+      anchors.rightMargin: 32
+      onPressed: sceneList.cancelFlick()
+      onClicked: mouse => editor.selectSceneNode(node.nodeId, !!(mouse.modifiers & Qt.ShiftModifier))
+     }
+     onClicked: editor.selectedNode = nodeId
      WorkbenchButton {
       id:eyeButton
       objectName:"eye_"+node.nodeId

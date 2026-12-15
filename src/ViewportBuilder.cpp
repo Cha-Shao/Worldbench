@@ -181,11 +181,11 @@ void Viewport::setBuilder(StructureEditor *builder) {
 std::pair<QVector3D, QVector3D> Viewport::builderGround() const {
     auto a = m_builder->asset();
     auto pivot = a->pivot + a->modelOrigin;
-    const float margin = std::clamp(float(std::max(a->width, a->depth)) * .15f, 4.f, 32.f);
-    return {{std::min(a->modelOrigin.x(), pivot.x()) - margin, pivot.y(),
-             std::min(a->modelOrigin.z(), pivot.z()) - margin},
-            {std::max(a->modelOrigin.x() + a->width, pivot.x() + 1) + margin, pivot.y(),
-             std::max(a->modelOrigin.z() + a->depth, pivot.z() + 1) + margin}};
+    const float margin = std::ceil(std::clamp(float(std::max(a->width, a->depth)) * .15f, 4.f, 32.f));
+    return {{std::floor(std::min(a->modelOrigin.x(), pivot.x())) - margin, pivot.y(),
+             std::floor(std::min(a->modelOrigin.z(), pivot.z())) - margin},
+            {std::ceil(std::max(a->modelOrigin.x() + a->width, pivot.x() + 1)) + margin, pivot.y(),
+             std::ceil(std::max(a->modelOrigin.z() + a->depth, pivot.z() + 1)) + margin}};
 }
 QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane, QVector3D *normal) const {
     const auto invalid = QVector3D(std::numeric_limits<float>::quiet_NaN(), 0, 0);
@@ -282,7 +282,7 @@ bool Viewport::builderPress(QMouseEvent *e) {
         return builderClick(e->position(), e->button(), e->modifiers());
     if (pressBuilderHandle(e->position()))
         return true;
-    if (pressGizmo(e->position()))
+    if (!e->modifiers().testFlag(Qt::ShiftModifier) && pressGizmo(e->position()))
         return true;
     if (m_builder->tool() == "box" || m_builder->tool() == "select" ||
         m_builder->tool() == "shape") {
@@ -877,7 +877,7 @@ bool Viewport::pressBuilderHandle(QPointF point) {
     m_builderControlKey.clear();
     return false;
 }
-void Viewport::moveBuilderHandle(QPointF point) {
+void Viewport::moveBuilderHandle(QPointF point, bool proportional) {
     if (!m_builderHandleDrag)
         return;
     auto world = m_builderHandleAnchor + m_builder->worldOffset();
@@ -912,7 +912,7 @@ void Viewport::moveBuilderHandle(QPointF point) {
         control.axis = m_builderControl["axis"].toInt();
         for (auto i : m_builderControl["indices"].toList())
             control.indices.push_back(i.toInt());
-        m_builderHandlePart = wb::moveShapeControl(m_builderOriginalPart, control, local);
+        m_builderHandlePart = wb::moveShapeControl(m_builderOriginalPart, control, local, proportional);
     } else {
         m_builderHandlePreviewLo = m_builderHandleLo;
         m_builderHandlePreviewHi = m_builderHandleHi;
@@ -1025,23 +1025,14 @@ std::vector<wb::Vertex> Viewport::builderGroundVertices() const {
     auto add = [&](QVector3D p) {
         out.push_back({p.x(), p.y() + .002f, p.z(), 0, 1, 0, .47f, .58f, .65f, .36f, -1, -1});
     };
-    int step = std::max(1, int(std::ceil(std::max(hi.x() - lo.x(), hi.z() - lo.z()) / 24)));
-    for (float x = std::ceil(lo.x() / step) * step; x < hi.x(); x += step) {
+    for (float x = lo.x(); x <= hi.x(); ++x) {
         add({x, lo.y(), lo.z()});
         add({x, lo.y(), hi.z()});
     }
-    for (float z = std::ceil(lo.z() / step) * step; z < hi.z(); z += step) {
+    for (float z = lo.z(); z <= hi.z(); ++z) {
         add({lo.x(), lo.y(), z});
         add({hi.x(), lo.y(), z});
     }
-    add(lo);
-    add({hi.x(), lo.y(), lo.z()});
-    add({hi.x(), lo.y(), lo.z()});
-    add(hi);
-    add(hi);
-    add({lo.x(), lo.y(), hi.z()});
-    add({lo.x(), lo.y(), hi.z()});
-    add(lo);
     return out;
 }
 void Viewport::initializeBuildingPreview() {
@@ -1082,6 +1073,14 @@ void Viewport::requestBuildingPreview() {
             recipe = m_dropShape;
         else if (m_builderHandleDrag && m_builderHandlePart)
             recipe = m_builderHandlePart;
+        else if (m_builderHandleDrag && m_builderHandleShape) {
+            // A baked/imported part has no parametric recipe. Queue its target bounds,
+            // then resample the original blocks on the same worker as shape previews.
+            recipe.emplace();
+            recipe->id = m_builderHandleId;
+            recipe->position = m_builderHandlePreviewLo;
+            recipe->shapeSize = m_builderHandlePreviewHi - m_builderHandlePreviewLo;
+        }
         else if (m_builder->drawing())
             recipe = m_builder->drawingPart();
     }
@@ -1136,9 +1135,14 @@ void Viewport::launchBuildingPreview() {
         r.session = session;
         try {
             auto before = asset;
-            if (!wb::regenerateShape(part, r.error))
+            if (edit && part.shape.isEmpty()) {
+                auto it = std::find_if(asset.parts.begin(), asset.parts.end(),
+                                       [&](const auto &p) { return p.id == part.id; });
+                if (it == asset.parts.end() || !wb::resizeModelPart(*it, part.position, part.shapeSize, r.error))
+                    return r;
+            } else if (!wb::regenerateShape(part, r.error)) {
                 return r;
-            if (edit) {
+            } else if (edit) {
                 for (auto &p : asset.parts)
                     if (p.id == part.id)
                         p = part;

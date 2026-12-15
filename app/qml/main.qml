@@ -121,7 +121,13 @@ ApplicationWindow {
         return item && (typeof item.selectAll === "function" || typeof item.inputMethodComposing === "boolean")
     }
     Shortcut {sequence:win.shortcut("clearSelection");enabled:win.inScene&&!win.editingText()&&!editor.commandBusy;onActivated:if(!editor.commandBusy)editor.clearSelection()}
-    Shortcut {sequence:win.shortcut("deleteTerrain");enabled:win.inScene&&!win.editingText()&&!editor.commandBusy&&!editor.exportBusy&&editor.terrainDetails.valid;onActivated:if(!editor.commandBusy)editor.removeTerrain()}
+    Shortcut {
+        sequence: win.shortcut("deleteTerrain")
+        enabled: win.inScene && !win.editingText() && !editor.commandBusy && !editor.exportBusy &&
+                 editor.selectedNodes.length === 1 && (editor.terrainDetails.valid ||
+                 (editor.layerDetails.id === editor.selectedNode && editor.layerDetails.removable))
+        onActivated: editor.deleteSceneNode()
+    }
     property url pendingProject: ""
     function requestProjectDrop(urls) {
         if (!editor.acceptsProjectDrop(urls)) return false

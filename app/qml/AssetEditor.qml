@@ -1213,22 +1213,23 @@ Item {
                     SplitView.minimumWidth: 200
                     spacing: 0
                     Label {
-                        text: "部件大纲"
+                        text: "结构大纲"
                         font.bold: true
                         Layout.margins: 12
                     }
-                    ListView {
+                    OutlinerList {
                         id: partList
                         objectName: "builderPartList"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumHeight: 120
                         clip: true
-                        model: root.viewState.parts || []
-                        ScrollBar.vertical: ScrollBar {}
+                        readonly property var rows: root.viewState.parts || []
+                        model: rows.length
                         delegate: ItemDelegate {
                             id: partRow
-                            required property var modelData
+                            required property int index
+                            readonly property var modelData: partList.rows[index] || ({})
                             width: ListView.view.width
                             implicitHeight: 30
                             rightPadding: 38
@@ -1266,15 +1267,21 @@ Item {
                                     font.pixelSize: 12
                                 }
                             }
-                            onClicked: {
-                                // Selection rebuilds the model and can destroy this delegate.
-                                const targetId = modelData.id;
-                                const targetBuilder = root.builder;
-                                const targetViewport = root.buildingViewport;
-                                targetBuilder.tool = "select";
-                                targetBuilder.selectFromUi(targetId);
-                                targetViewport.forceActiveFocus();
+                            function choose(toggle) {
+                                const targetId = modelData.id
+                                const targetBuilder = root.builder
+                                const targetViewport = root.buildingViewport
+                                targetBuilder.tool = "select"
+                                targetBuilder.select(targetId, toggle)
+                                targetViewport.forceActiveFocus()
                             }
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.rightMargin: 32
+                                onPressed: partList.cancelFlick()
+                                onClicked: mouse => partRow.choose(!!(mouse.modifiers & Qt.ShiftModifier))
+                            }
+                            onClicked: choose(false)
                             ViewportIconButton {
                                 objectName: "partVisible_" + partRow.modelData.id
                                 anchors.right: parent.right

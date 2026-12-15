@@ -2251,6 +2251,25 @@ int main(int argc, char **argv) {
         check(std::abs(list->property("contentY").toReal() - scrollBefore) < 1,
               "history and unrelated notifications retain outliner scroll");
         check(win->grabWindow().save("test-output/outliner-stable-0.13.0.png"), "capture scrolled outliner");
+        const auto listPoint = list->mapToScene({55, 45}).toPoint();
+        for (int i = 0; i < 30; ++i) {
+            QWheelEvent wheel(listPoint, win->mapToGlobal(listPoint), {}, {0,-120}, Qt::NoButton,
+                              Qt::NoModifier, Qt::ScrollUpdate, false);
+            QCoreApplication::sendEvent(win, &wheel);
+        }
+        QTest::qWait(100);
+        const auto bottom = list->property("originY").toReal() +
+                            list->property("contentHeight").toReal() - list->height();
+        check(std::abs(list->property("contentY").toReal() - bottom) < 1, "wheel stops at last scene row");
+        auto oldCount = editor.world().heights.layers.size();
+        editor.addSculptLayer();
+        const auto layerId = editor.selectedNode();
+        QTest::qWait(80);
+        QTest::keyClick(win, Qt::Key_Delete);
+        check(editor.world().heights.layers.size() == oldCount &&
+                  editor.world().heights.layerIndex(layerId) < 0, "Delete removes selected sculpt layer");
+        editor.undo();
+        check(editor.world().heights.layerIndex(layerId) > 0, "undo restores deleted layer");
         std::cout << "PASS " << checks << " UI integration checks; mesh settle " << elapsed.elapsed()
                   << " ms\n";
         win->hide();

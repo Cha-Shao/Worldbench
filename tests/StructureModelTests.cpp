@@ -50,6 +50,15 @@ int main(int argc, char **argv) {
             }
             check(wb::StructurePart::fromJson(valid, parsedPart, error), "old parts without optional switches remain readable");
         }
+        for (const auto &kind : {"cylinder", "cone", "dome", "ellipsoid"}) {
+            wb::StructurePart round;
+            check(wb::shapePart(kind, {8, 6, 4}, "minecraft:stone", false, 1, round, error),
+                  "unequal starting diameters");
+            auto control = wb::shapeControls(round).front();
+            auto linked = wb::moveShapeControl(round, control, {2, 0, 0}, true);
+            check(linked.shapeSize == QVector3D(10, round.shape == "ellipsoid" ? 10 : 6, 10) &&
+                      wb::regenerateShape(linked, error), "Shift links only appropriate local diameters");
+        }
         wb::StructureAsset a;
         a.id = "building";
         a.name = "Building";

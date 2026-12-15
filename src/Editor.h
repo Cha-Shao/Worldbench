@@ -78,6 +78,7 @@ class Editor : public QObject {
     Q_PROPERTY(QString mcpConfiguration READ mcpConfiguration NOTIFY changed)
     Q_PROPERTY(QString mcpActivity READ mcpActivity NOTIFY changed)
     Q_PROPERTY(QString selectedNode READ selectedNode WRITE setSelectedNode NOTIFY changed)
+    Q_PROPERTY(QStringList selectedNodes READ selectedNodes NOTIFY changed)
     Q_PROPERTY(bool terrainSolo READ terrainSolo WRITE setTerrainSolo NOTIFY changed)
     Q_PROPERTY(QObject *cameraController READ cameraController NOTIFY changed)
     Q_PROPERTY(int exactRadiusChunks READ exactRadiusChunks WRITE setExactRadiusChunks NOTIFY changed)
@@ -231,6 +232,9 @@ class Editor : public QObject {
     QString mcpActivity() const;
     QString selectedNode() const { return m_selectedNode; }
     void setSelectedNode(const QString &node);
+    QStringList selectedNodes() const;
+    Q_INVOKABLE void selectSceneNode(const QString &id, bool toggle);
+    Q_INVOKABLE void deleteSceneNode();
     QObject *cameraController() const { return m_cameraController; }
     Q_PROPERTY(int terrainMemoryPercent READ terrainMemoryPercent WRITE setTerrainMemoryPercent NOTIFY changed)
     Q_PROPERTY(double physicalMemoryGiB READ physicalMemoryGiB CONSTANT)
@@ -536,6 +540,7 @@ class Editor : public QObject {
     std::unique_ptr<McpServer> m_mcp;
     uint64_t m_revision = 1, m_resourceRevision = 0, m_savedResourceRevision = 0;
     QString m_selectedNode = "terrain-foundation";
+    QStringList m_secondaryNodes;
     QPointer<QObject> m_cameraController;
     bool m_restoringAssets = false;
     bool m_rememberDefault = false;

@@ -83,6 +83,12 @@ class Renderer final : public QQuickRhiItemRenderer {
     QMatrix4x4 m_builderSelectionMatrix;
     bool m_builderActive = false;
     QString m_selectedId;
+    QStringList m_selectedIds;
+    struct MaskDraw {
+        std::unique_ptr<QRhiBuffer> uniform;
+        std::unique_ptr<QRhiShaderResourceBindings> bindings;
+    };
+    std::vector<MaskDraw> m_extraMasks;
     wb::MeshPtr m_proxy, m_seaPreview;
     float m_desiredSea = 0;
     bool m_seaEditing = false;
@@ -199,6 +205,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_maskPipe.reset();
         m_occlusionPipe.reset();
         m_outlinePipe.reset();
+        m_extraMasks.clear();
         m_maskBindings = bindings(m_maskUniform.get(), m_atlas.get(), m_atlasSampler.get(), false);
         m_occlusionBindings = bindings(m_occlusionUniform.get(), m_atlas.get(), m_atlasSampler.get(), false);
         m_mainBindings = bindings(m_uniform.get(), m_atlas.get(), m_atlasSampler.get());
@@ -371,12 +378,12 @@ class Renderer final : public QQuickRhiItemRenderer {
         };
         for (const auto &v : m_creation.volumes)
             if (v.visible) {
-                box(v.min, v.max, v.id == m_selectedId, v.id == m_selectedId ? 1.f : .85f, v.orientation());
+                box(v.min, v.max, m_selectedIds.contains(v.id), m_selectedIds.contains(v.id) ? 1.f : .85f, v.orientation());
                 const float inset = std::min(
                     {v.transition, (v.max.x() - v.min.x()) * .475f, (v.max.z() - v.min.z()) * .475f});
                 if (inset > 0)
                     box(v.min + QVector3D(inset, 0, inset), v.max - QVector3D(inset, 0, inset),
-                        v.id == m_selectedId, .45f, v.orientation());
+                        m_selectedIds.contains(v.id), .45f, v.orientation());
             }
         if (viewport.hasGhostBounds())
             box(viewport.ghostMin(), viewport.ghostMax(), true, .85f, viewport.ghostBoundsPose());
@@ -416,6 +423,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_stageMeshes.clear();
             }
             m_selectedId = v->editor()->selectedNode();
+            m_selectedIds = v->editor()->selectedNodes();
             m_proxy = v->selectionProxy();
             m_creation = v->editor()->renderCreation();
             updateBounds(*v);
@@ -820,6 +828,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         wb::MeshPtr selected;
         QMatrix4x4 selectedTransform;
+        std::vector<std::pair<wb::MeshPtr, QMatrix4x4>> extraSelections;
         m_objectTransforms.clear();
         int objectTriangles = 0, objectLods = 0;
         int batches = 0;
@@ -840,6 +849,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                          (mesh->upper - mesh->lower).length() * .5f);
                 const float pixels = renderTarget()->pixelSize().height() * .866f / distance;
                 if (distance < 80.f || mesh->surfaceError * pixels > std::clamp(distance / 120.f, 1.5f, 5.f))
+                    continue;
+                if (std::any_of(cluster.members.begin(), cluster.members.end(), [&](auto i) {
+                        return m_selectedIds.contains(m_scene->objects[i].placement.id);
+                    }))
                     continue;
                 for (auto i : cluster.members)
                     grouped[i] = true;
@@ -876,6 +889,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                     for (const auto &lod : object.lods)
                         if (lod->surfaceError * pixels * scaling < std::clamp(distance / 120.f, 1.5f, 5.f))
                             mesh = lod;
+                } else if (object.ownerId == object.placement.id && m_selectedIds.contains(object.ownerId)) {
+                    extraSelections.emplace_back(mesh, transform);
                 }
                 objectTriangles += int(mesh->opaqueIndices.empty() ? mesh->opaque.size() / 3
                                                                    : mesh->opaqueIndices.size() / 3);
@@ -907,6 +922,13 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (m_builderActive) {
             selected = m_buildingMesh ? wb::MeshPtr{} : m_builderSelection;
             selectedTransform = m_builderSelectionMatrix;
+        }
+        if (m_builderActive || m_buildingMesh)
+            extraSelections.clear();
+        if (!selected && !extraSelections.empty()) {
+            selected = extraSelections.back().first;
+            selectedTransform = extraSelections.back().second;
+            extraSelections.pop_back();
         }
         if (m_ghost)
             m_objectTransforms[m_ghost] = m_ghostMatrix;
@@ -1026,6 +1048,21 @@ class Renderer final : public QQuickRhiItemRenderer {
             selected.reset();
         if (selected) {
             retained.insert(selected);
+            std::erase_if(extraSelections, [&](const auto &entry) { return !upload(entry.first, updates); });
+            m_extraMasks.resize(extraSelections.size());
+            for (size_t i = 0; i < extraSelections.size(); ++i) {
+                const auto &[mesh, transform] = extraSelections[i];
+                retained.insert(mesh);
+                auto &mask = m_extraMasks[i];
+                if (!mask.uniform) {
+                    mask.uniform.reset(rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
+                    if (!mask.uniform->create())
+                        qFatal("Selection uniforms");
+                    mask.bindings = bindings(mask.uniform.get(), m_atlas.get(), m_atlasSampler.get(), false);
+                }
+                auto matrix = rhi()->clipSpaceCorrMatrix() * m_matrix * transform;
+                updates->updateDynamicBuffer(mask.uniform.get(), 0, 64, matrix.constData());
+            }
             if (!m_selectionMask.target ||
                 m_selectionMask.color->pixelSize() != renderTarget()->pixelSize()) {
                 m_outlinePipe.reset();
@@ -1198,11 +1235,16 @@ class Renderer final : public QQuickRhiItemRenderer {
                 }
             }
             cb->setGraphicsPipeline(m_maskPipe.get());
-            cb->setShaderResources(m_maskBindings.get());
-            const auto &c = m_chunks.at(selected);
-            draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount);
-            draw(cb, c.transparent.get(), c.transparentCount);
-            draw(cb, c.water.get(), c.waterCount);
+            auto drawMask = [&](const auto &mesh, auto *resources) {
+                cb->setShaderResources(resources);
+                const auto &c = m_chunks.at(mesh);
+                draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount);
+                draw(cb, c.transparent.get(), c.transparentCount);
+                draw(cb, c.water.get(), c.waterCount);
+            };
+            drawMask(selected, m_maskBindings.get());
+            for (size_t i = 0; i < extraSelections.size(); ++i)
+                drawMask(extraSelections[i].first, m_extraMasks[i].bindings.get());
             cb->endPass();
         }
         cb->beginPass(renderTarget(), QColor("#202c3b"), {1, 0});

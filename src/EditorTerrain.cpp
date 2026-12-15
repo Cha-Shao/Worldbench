@@ -13,10 +13,43 @@ int Editor::selectedTerrainIndex() const {
     return -1;
 }
 void Editor::setSelectedNode(const QString &id) {
+    selectSceneNode(id, false);
+}
+QStringList Editor::selectedNodes() const {
+    auto ids = m_secondaryNodes;
+    if (!m_selectedNode.isEmpty())
+        ids.append(m_selectedNode);
+    return ids;
+}
+void Editor::deleteSceneNode() {
+    if (commandBusy() || exportBusy() || selectedNodes().size() != 1)
+        return;
+    if (m_world.heights.layerIndex(m_selectedNode) > 0) {
+        removeSculptLayer();
+        return;
+    }
+    auto detail = creationDetails();
+    if (detail["valid"].toBool())
+        creationEdit("remove", {{"kind", detail["kind"]}, {"id", detail["id"]}});
+    else if (terrainDetails()["valid"].toBool())
+        removeTerrain();
+}
+void Editor::selectSceneNode(const QString &clicked, bool toggle) {
     if (regionBusy() || m_creationBusy)
         return;
-    if (id == m_selectedNode)
+    if (toggle && clicked.isEmpty())
         return;
+    auto ids = toggle ? selectedNodes() : QStringList{};
+    if (!clicked.isEmpty() && !ids.removeAll(clicked))
+        ids.append(clicked);
+    const QString id = ids.isEmpty() ? QString{} : ids.takeLast();
+    if (id == m_selectedNode) {
+        if (ids != m_secondaryNodes) {
+            m_secondaryNodes = ids;
+            emit changed();
+        }
+        return;
+    }
     bool creationNode = false;
     for (auto value : sceneNodes())
         if (value.toMap()["id"].toString() == id)
@@ -31,6 +64,7 @@ void Editor::setSelectedNode(const QString &id) {
     endTerrainEdit();
     endStroke();
     endEnvironmentEdit();
+    m_secondaryNodes = ids;
     m_selectedNode = id;
     const int targetIndex = selectedTerrainIndex();
     if (id == "terrain-foundation" || m_world.heights.layerIndex(id) >= 0 ||

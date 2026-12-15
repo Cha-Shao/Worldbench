@@ -37,7 +37,6 @@ class StructureEditor : public QObject {
     Q_INVOKABLE bool isModified(const QString &id) const;
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
-    Q_INVOKABLE void selectFromUi(const QString &id);
     bool gestureActive() const { return bool(m_gesture) || bool(m_boxGesture); }
     uint64_t revision() const { return m_revision; }
     Q_INVOKABLE void select(const QString &id, bool toggle = false);

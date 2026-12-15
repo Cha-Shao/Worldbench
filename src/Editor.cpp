@@ -807,6 +807,7 @@ void Editor::resetHistory() {
     m_regionError.clear();
     m_regionChanged = m_regionClipped = 0;
     m_regionRevision = m_regionResultRevision = 0;
+    m_secondaryNodes.clear();
     m_selectedNode = m_world.heights.activeTarget;
     m_terrainSolo = false;
     m_soloWorld.reset();
@@ -1125,7 +1126,10 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
     if (command.terrainAfter || command.layersAfter) {
         if (m_selectedNode != "terrain-foundation" && selectedTerrainIndex() < 0 && m_world.heights.layerIndex(m_selectedNode) < 0 &&
             !m_selectedNode.startsWith("environment"))
+        {
+            m_secondaryNodes.clear();
             m_selectedNode = m_world.heights.activeTarget = "terrain-foundation";
+        }
         if (command.terrainBefore && command.terrainAfter) {
             // Index changes also matter because replace/min/max composition is ordered.
             const auto &a = *command.terrainBefore, &b = *command.terrainAfter;

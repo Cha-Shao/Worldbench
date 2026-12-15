@@ -1,6 +1,5 @@
 #include "StructureEditor.h"
 #include "Editor.h"
-#include <QGuiApplication>
 #include <QJsonArray>
 #include <QUuid>
 #include <QtConcurrent>
@@ -393,9 +392,6 @@ void StructureEditor::preview() {
     if (reframe)
         emit inspector->worldReset();
     emit previewChanged();
-}
-void StructureEditor::selectFromUi(const QString &id) {
-    select(id, QGuiApplication::keyboardModifiers().testFlag(Qt::ShiftModifier));
 }
 void StructureEditor::select(const QString &id, bool toggle) {
     if (m_gesture)

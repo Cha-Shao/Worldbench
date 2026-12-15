@@ -701,7 +701,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_stampClock.restart();
     } else if (e->button() == Qt::LeftButton && m_editor && m_editor->tool() == -1 &&
                !m_editor->inspectionOnly() && m_editor->placementAsset().isEmpty()) {
-        m_editor->setSelectedNode(pickCreation(e->position()));
+        m_editor->selectSceneNode(pickCreation(e->position()), e->modifiers().testFlag(Qt::ShiftModifier));
     }
     e->accept();
 }
@@ -718,7 +718,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         return;
     }
     if (m_builderHandleDrag && e->button() == Qt::LeftButton) {
-        moveBuilderHandle(e->position());
+        moveBuilderHandle(e->position(), e->modifiers().testFlag(Qt::ShiftModifier));
         finishBuilderHandle();
         e->accept();
         return;
@@ -766,7 +766,7 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         }
     }
     if (m_builderHandleDrag) {
-        moveBuilderHandle(e->position());
+        moveBuilderHandle(e->position(), e->modifiers().testFlag(Qt::ShiftModifier));
         e->accept();
         return;
     }
@@ -992,13 +992,10 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         }
     }
     if (matchesShortcut(e, m_editor->shortcut("deleteTerrain")) && !m_editor->commandBusy() &&
-        !m_editor->exportBusy() &&
-        (m_editor->terrainDetails()["valid"].toBool() || m_editor->creationDetails()["valid"].toBool())) {
-        auto detail = m_editor->creationDetails();
-        if (detail["valid"].toBool())
-            m_editor->creationEdit("remove", {{"kind", detail["kind"]}, {"id", detail["id"]}});
-        else
-            m_editor->removeTerrain();
+        !m_editor->exportBusy() && m_editor->selectedNodes().size() == 1 &&
+        (m_editor->terrainDetails()["valid"].toBool() || m_editor->creationDetails()["valid"].toBool() ||
+         m_editor->world().heights.layerIndex(m_editor->selectedNode()) > 0)) {
+        m_editor->deleteSceneNode();
         e->accept();
         return;
     }
@@ -1430,7 +1427,7 @@ QVariantList Viewport::creationOverlay() const {
                                    {"name", name},
                                    {"x", c.x()},
                                    {"y", c.y()},
-                                   {"selected", id == m_editor->selectedNode()},
+                                   {"selected", m_editor->selectedNodes().contains(id)},
                                    {"kind", kind}};
     };
     if (m_ghostVolume && (!m_ghostVisible || !m_ghostMesh))

@@ -145,7 +145,7 @@ QVariantMap Viewport::gizmoOverlay() const {
                                        {"x", screen.x()},
                                        {"y", screen.y()},
                                        {"enabled", i.enabled},
-                                       {"selected", i.id == m_editor->selectedNode()}});
+                                       {"selected", m_editor->selectedNodes().contains(i.id)}});
         if (i.id == m_editor->selectedNode() && (visible || m_gizmoDragging)) {
             selected = &i;
             center = position;

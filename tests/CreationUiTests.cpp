@@ -1399,6 +1399,13 @@ int main(int argc, char **argv) {
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           viewport->mapToScene({viewport->width() / 2, viewport->height() / 2}).toPoint());
         check(editor.selectedNode() == placedId, "clicking tree trunk selects the placed structure");
+        editor.setSelectedNode(volume.id);
+        const auto treePoint = viewport->mapToScene({viewport->width()/2, viewport->height()/2}).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, treePoint);
+        check(editor.selectedNodes() == QStringList{volume.id, placedId}, "Shift picks another instance");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, treePoint);
+        check(editor.selectedNodes() == QStringList{volume.id}, "Shift removes only that instance");
+        editor.setSelectedNode(placedId);
         call("camera", {{"position", QJsonArray{105, 100, 140}}, {"yaw", -36}, {"pitch", -27}});
         const auto worldX = direction(viewport->gizmoOverlay(), 0);
         viewport->setGizmoMode(2);

@@ -212,7 +212,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D m_builderHandleLo, m_builderHandleHi, m_builderHandlePreviewLo, m_builderHandlePreviewHi;
     QVariantList builderHandles() const;
     bool pressBuilderHandle(QPointF point);
-    void moveBuilderHandle(QPointF point);
+    void moveBuilderHandle(QPointF point, bool proportional);
     void finishBuilderHandle(bool cancel = false);
     void updateBuilderHeight(QPointF point);
     QString pickBuilderBox(QPointF point) const;

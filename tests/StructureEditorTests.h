@@ -549,6 +549,13 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     clickTool("builderPart_" + firstPartId);
     check(b->selected().contains(firstPartId) && b->tool() == "select",
           "compact outliner row selects its component");
+    auto secondRow = findTool(window->contentItem(), "builderPart_" + b->asset()->parts.front().id);
+    check(secondRow && secondRow->isVisible(), "other part in structure outliner");
+    auto otherRowPoint = secondRow->mapToScene({50, secondRow->height()/2}).toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, otherRowPoint);
+    check(b->selected().size() == 2 && b->selected().contains(firstPartId), "Shift appends outliner part");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, otherRowPoint);
+    check(b->selected() == QStringList{firstPartId}, "Shift toggles off only the clicked part");
     clickTool("builderTool_box");
     check(b->selectionBox("add", {{"position", QVariantList{0, 0, 0}}, {"size", QVariantList{2, 3, 2}}}) &&
               b->selectionBox("add", {{"position", QVariantList{3, 0, 3}}, {"size", QVariantList{2, 3, 2}}}),
@@ -876,6 +883,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(!topAxis.isNull(), "cylinder Y axis available");
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, topAxis);
     QTest::mouseMove(window, topAxis - QPoint(0, 45), 50);
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000) &&
+              b->asset()->parts.back() == originalCylinder, "part mode previews before release");
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, topAxis - QPoint(0, 45));
     clickTool("builderTool_shape");
     auto adjusted = b->asset()->parts.back();
@@ -889,6 +898,30 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->redo();
     check(b->asset()->parts.back() == adjusted, "cylinder recipe redo");
     b->undo();
+    av->builderView("top");
+    QTest::qWait(80);
+    auto radial = cylinderHandle("size0");
+    check(!radial.empty(), "cylinder has local X diameter handle");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      av->mapToScene({radial["x"].toDouble(), radial["y"].toDouble()}).toPoint());
+    QPoint radiusAxis;
+    for (auto item : av->builderControlGizmo()["axes"].toList()) {
+        auto axis = item.toMap();
+        if (axis["axis"].toInt() == 0) {
+            auto end = axis["points"].toList().last().toMap();
+            radiusAxis = av->mapToScene({end["x"].toDouble(), end["y"].toDouble()}).toPoint();
+        }
+    }
+    check(!radiusAxis.isNull(), "diameter drag axis");
+    auto radiusEnd = radiusAxis + QPoint(70, 0);
+    QTest::mousePress(window, Qt::LeftButton, Qt::ShiftModifier, radiusAxis);
+    QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, Qt::ShiftModifier, radiusEnd, 40);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::ShiftModifier, radiusEnd);
+    auto circular = b->asset()->parts.back().shapeSize;
+    check(circular.x() != originalCylinder.shapeSize.x() && circular.x() == circular.z() &&
+              circular.y() == originalCylinder.shapeSize.y(), "Shift preserves round base without changing height");
+    b->undo();
+    check(b->asset()->parts.back() == originalCylinder, "undo round drag");
     b->undo();
     av->builderView("top");
     QTest::qWait(80);
@@ -1214,6 +1247,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->asset()->parts.back().modifiers.empty() && b->asset()->blocks.size() == 192 &&
               b->asset()->parts.back().blocks.size() == 192,
           "native apply bakes array into existing component");
+    auto grid = modifierViewport->builderGroundVertices();
+    check(grid.size() >= 4, "visible ground grid");
+    for (size_t i = 2; i < grid.size() && grid[i].x == grid[i+1].x; i += 2)
+        check(grid[i].x == grid[i-2].x + 1, "ground line at each block");
     b->undo();
     check(b->asset()->toJson() == modifierSnapshot, "baking undoes as one operation");
     auto partPivotBefore = wb::partPivot(b->asset()->parts.back());

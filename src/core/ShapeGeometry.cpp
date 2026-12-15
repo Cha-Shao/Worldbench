@@ -401,7 +401,26 @@ std::vector<ShapeControl> shapeControls(const StructurePart &p) {
     }
     return out;
 }
-StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &c, QVector3D d) {
+StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &c, QVector3D d, bool proportional) {
+    // Constrain diameters in local coordinates, including rotated parts.
+    if (proportional && c.action == "size" &&
+        (source.shape == "ellipsoid" || ((c.axis == 0 || c.axis == 2) &&
+         (source.shape == "cylinder" || source.shape == "cone" || source.shape == "dome")))) {
+        const bool sphere = source.shape == "ellipsoid";
+        const float diameter = std::clamp(std::round(source.shapeSize[c.axis] + d[c.axis]),
+                                          1.f, sphere ? 384.f : 512.f);
+        auto result = source;
+        for (int axis = 0; axis < 3; ++axis) {
+            if ((!sphere && axis == 1) || result.shapeSize[axis] == diameter)
+                continue;
+            auto linked = c;
+            linked.axis = axis;
+            QVector3D delta;
+            delta[axis] = diameter - result.shapeSize[axis];
+            result = moveShapeControl(result, linked, delta);
+        }
+        return result;
+    }
     auto p = source;
     auto mesh = shapeSurface(p);
     auto s = p.shapeSize;
