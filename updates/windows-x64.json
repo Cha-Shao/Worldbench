@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.13",
+      "tag_name": "v1.1.0-pre.14",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.13",
-      "body": "图标与修改器菜单改进。\n\n- 统一应用和桌面的透明底方块 W，首次正常启动时通知 Windows 刷新图标。\n- 修改器栏只保留一个添加按钮，点击后可从菜单选择阵列和镜像。菜单与修改器层使用一致的类型图标。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.14",
+      "body": "形状工具重构、地形反相与远景过滤调整。\n\n- 形状从工具栏拖入视口，松手创建独立部件。用控制柄调整，右下角详情可更换材质。\n- 修改器添加菜单新增空心、框架、减去和替换。方块工具保留原操作。\n- 地形实例支持反相，以低点加 Y 偏移为基准将山峰变成凹坑。\n- 同步预览过滤设置，减轻斜视和远处重复纹理的摩尔纹。\n\n建议先备份工程，旧版本无法正确读取新增的修改器。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.13-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.13/Worldbench-1.1.0-pre.13-setup.exe",
-          "size": 48325160,
-          "digest": "sha256:9ab1e7910285e6dbea79ee285df602d85c75f4e245bdc19e27bfb812c1e9dc15"
+          "name": "Worldbench-1.1.0-pre.14-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.14/Worldbench-1.1.0-pre.14-setup.exe",
+          "size": 48328560,
+          "digest": "sha256:16113f0758adbb60806a2a3464469b3fc876f2df10c070046841cff73de6fd1e"
         },
         {
-          "name": "Worldbench-1.1.0-pre.13-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.13/Worldbench-1.1.0-pre.13-win-x64.zip",
-          "size": 61173612,
-          "digest": "sha256:06cb852e225da822ac987597ca64d3bb8a6f558c453f4b781a34a9fbc48bb8cb"
+          "name": "Worldbench-1.1.0-pre.14-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.14/Worldbench-1.1.0-pre.14-win-x64.zip",
+          "size": 61181593,
+          "digest": "sha256:11ff8c41dd94d3b0a0416d2b15c7f3db8db3d67614fee0e2fa99aed438269234"
         }
       ]
     }
