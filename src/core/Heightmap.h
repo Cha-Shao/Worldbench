@@ -47,6 +47,8 @@ struct TerrainInstance {
     // Smart maximum: vertical smoothing range and local surface edge distance, in blocks.
     int blendSmoothness = 16, blendEdge = 16;
     bool enabled = true;
+    bool inverted = false;
+    int effectiveBlend() const { return inverted && (blend == 2 || blend == 3) ? 5 - blend : blend; }
     double apply(double base, int worldX, int worldZ) const;
     bool operator==(const TerrainInstance &other) const;
 };

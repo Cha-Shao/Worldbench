@@ -892,6 +892,11 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
     }
     if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
         if (e->key() == Qt::Key_Escape) {
+            if (m_dropShape) {
+                dropShape({}, {});
+                e->accept();
+                return;
+            }
             m_builderRightPending = false;
             m_builderRightTimer.stop();
             finishBuilderHandle(true);

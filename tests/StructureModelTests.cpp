@@ -379,6 +379,43 @@ int main(int argc, char **argv) {
                       wb::partBounds(evaluated).second == QVector3D(6, 2, 4), "array then Z mirror");
             check(wb::StructurePart::fromJson(stacked.toJson(), restored, error) && restored == stacked,
                   "mirror stack roundtrip");
+        for (int n : {4, 16}) {
+            wb::StructurePart base, mask;
+            check(wb::shapePart("cuboid", {float(n), float(n), float(n)}, "minecraft:stone",
+                                false, 1, base, error), "boolean source");
+            base.id = "base";
+            check(wb::shapePart("cuboid", base.shapeSize, "minecraft:gold_block",
+                                false, 1, mask, error), "boolean mask");
+            mask.id = "mask";
+            mask.position = {float(n / 2), 0, 0};
+            wb::StructureModifier layer;
+            layer.id = "mode";
+            layer.type = "replace";
+            mask.modifiers = {layer};
+            wb::StructureAsset scene;
+            scene.id = scene.name = "mask-test";
+            scene.category = "open";
+            scene.parts = {base, mask};
+            const size_t volume = n * n * n;
+            check(wb::composeParts(scene, error) && scene.blocks.size() == volume &&
+                      std::count_if(scene.blocks.begin(), scene.blocks.end(), [](auto &b) {
+                          return b.state == "minecraft:gold_block";
+                      }) == volume / 2, "replace only overlaps, sparse and dense paths");
+            scene.parts.back().modifiers.front().type = "subtract";
+            check(wb::composeParts(scene, error) && scene.blocks.size() == volume / 2, "subtract overlap");
+            scene.parts.back().modifiers.front().enabled = false;
+            check(wb::composeParts(scene, error) && scene.blocks.size() == volume * 3 / 2, "disable mask");
+            layer.type = "hollow";
+            layer.thickness = 2;
+            mask.modifiers = {layer, mirror};
+            check(wb::evaluateModifiers(mask, evaluated, error) &&
+                      evaluated.blocks.size() == 2 * (volume - (n-4)*(n-4)*(n-4)) &&
+                      mask.blocks.size() == volume, "wall thickness before mirror, source preserved");
+            check(wb::StructurePart::fromJson(mask.toJson(), restored, error) && restored == mask,
+                  "shell stack roundtrip");
+            mask.modifiers = {mirror, layer};
+            check(!wb::evaluateModifiers(mask, evaluated, error), "reject invalid shell ordering");
+        }
             stacked.modifiers.back().axis = "y";
             check(!wb::evaluateModifiers(stacked, evaluated, error), "unsupported mirror axis");
             wb::StructurePart stairs;

@@ -418,7 +418,7 @@ MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples)
         for (int x = 0; x < nx; ++x) {
             float u = float(x) / (nx - 1), v = float(z) / (nz - 1);
             points.push_back(
-                pose.map(QVector3D((u - .5f) * sx, float(image.sample(u, v) - .5) * sy, (v - .5f) * sz)));
+                pose.map(QVector3D((u - .5f) * sx, float(image.sample(u, v) - .5) * (terrain.inverted ? -sy : sy), (v - .5f) * sz)));
         }
     for (int z = 0; z < nz; ++z)
         for (int x = 0; x < nx; ++x) {

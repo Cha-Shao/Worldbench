@@ -962,6 +962,15 @@ int main(int argc, char **argv) {
               "MCP reports actual terrain instances");
         const int composed = editor.world().height(0, 0);
         result = call("terrain_instance", {{"id", instanceId},
+                                           {"changes", QJsonObject{{"inverted", true}}},
+                                           {"expected_revision", double(editor.revision())}});
+        check(!result["isError"].toBool() && editor.terrainDetails()["inverted"].toBool() &&
+                  editor.worldInfo()["terrain_instances"].toArray()[0].toObject()["inverted"].toBool(),
+              "terrain inversion reaches GUI and stdio");
+        result = call("undo", {{"expected_revision", double(editor.revision())}});
+        check(!result["isError"].toBool() && !editor.world().heights.instances[0].inverted &&
+                  editor.world().height(0, 0) == composed, "undo restores terrain relief");
+        result = call("terrain_instance", {{"id", instanceId},
                                            {"changes", QJsonObject{{"enabled", false}}},
                                            {"expected_revision", double(editor.revision())}});
         check(!result["isError"].toBool() && editor.world().height(0, 0) == beforeImport,

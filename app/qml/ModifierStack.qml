@@ -18,11 +18,11 @@ ColumnLayout {
     }
 
     component ModifierIcon: Canvas {
-        required property bool mirror
+        required property string kind
         property color ink: Theme.accent
         implicitWidth: 18
         implicitHeight: 18
-        onMirrorChanged: requestPaint()
+        onKindChanged: requestPaint()
         onInkChanged: requestPaint()
         onPaint: {
             const c = getContext("2d")
@@ -33,7 +33,17 @@ ColumnLayout {
             c.lineCap = "round"
             c.lineJoin = "round"
             c.beginPath()
-            if (mirror) {
+            if (kind === "hollow" || kind === "frame") {
+                c.rect(2, 2, 16, 16)
+                if (kind === "hollow") c.rect(6, 6, 8, 8)
+                else { c.moveTo(2, 2); c.lineTo(18, 18); c.moveTo(2, 18); c.lineTo(18, 2) }
+            } else if (kind === "subtract") {
+                c.rect(2, 2, 16, 16)
+                c.moveTo(6, 10); c.lineTo(14, 10)
+            } else if (kind === "replace") {
+                c.moveTo(2, 6); c.lineTo(17, 6); c.lineTo(13, 2)
+                c.moveTo(18, 14); c.lineTo(3, 14); c.lineTo(7, 18)
+            } else if (kind === "mirror") {
                 c.moveTo(10, 1.5)
                 c.lineTo(10, 18.5)
                 for (const sign of [-1, 1]) {
@@ -58,10 +68,10 @@ ColumnLayout {
         rightPadding: 10
         contentItem: RowLayout {
             spacing: 10
-            ModifierIcon { mirror: choice.kind === "mirror" }
+            ModifierIcon { kind: choice.kind; opacity: choice.enabled ? 1 : 0.35 }
             Label {
                 text: choice.text
-                color: Theme.text
+                color: choice.enabled ? Theme.text : Theme.disabled
                 Layout.fillWidth: true
             }
         }
@@ -113,10 +123,16 @@ ColumnLayout {
                     kind: "mirror"
                     text: "镜像"
                 }
+                ModifierChoice { objectName: "builderAddHollow"; kind: "hollow"; text: "空心"; enabled: stack.canShell }
+                ModifierChoice { objectName: "builderAddFrame"; kind: "frame"; text: "框架"; enabled: stack.canShell }
+                ModifierChoice { objectName: "builderAddSubtract"; kind: "subtract"; text: "减去"; enabled: stack.canOperate }
+                ModifierChoice { objectName: "builderAddReplace"; kind: "replace"; text: "替换"; enabled: stack.canOperate }
             }
         }
     }
 
+    readonly property bool canShell: !!part.shape && !items.some(m => ["frame","hollow"].includes(m.type))
+    readonly property bool canOperate: !items.some(m => ["subtract","replace"].includes(m.type))
     Repeater {
         model: stack.items.length
         delegate: Rectangle {
@@ -124,6 +140,9 @@ ColumnLayout {
             required property int index
             readonly property var entry: stack.items[index] || ({})
             readonly property bool mirror: entry.type === "mirror"
+            readonly property bool shell: entry.type === "frame" || entry.type === "hollow"
+            readonly property bool operation: entry.type === "subtract" || entry.type === "replace"
+            readonly property bool arrayMode: entry.type === "array"
             readonly property bool expanded: !stack.folded[entry.id]
             Layout.fillWidth: true
             implicitHeight: content.implicitHeight + 2
@@ -166,7 +185,7 @@ ColumnLayout {
                             }
                         }
                         ModifierIcon {
-                            mirror: row.mirror
+                            kind: row.entry.type || "array"
                             ink: row.entry.enabled ? Theme.accent : Theme.muted
                             Layout.rightMargin: 4
                             Layout.preferredWidth: 15
@@ -176,7 +195,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             elide: Text.ElideRight
-                            text: row.mirror ? "镜像  " + (row.entry.axis || "x").toUpperCase() : "阵列 ×" + (row.entry.count || 2)
+                            text: row.shell ? (row.entry.type === "frame" ? "框架" : "空心") : row.operation ? (row.entry.type === "replace" ? "替换" : "减去") : row.mirror ? "镜像  " + (row.entry.axis || "x").toUpperCase() : "阵列 ×" + (row.entry.count || 2)
                             color: row.entry.enabled ? Theme.text : Theme.muted
                             font.pixelSize: 12
                             font.bold: true
@@ -190,7 +209,8 @@ ColumnLayout {
                             glyph: "collapse"
                             rotation: 90
                             hint: "上移"
-                            enabled: row.index > 0
+                        enabled: (row.arrayMode || row.mirror) && row.index > 0 &&
+                                 ["array","mirror"].includes(stack.items[row.index-1]?.type)
                             opacity: enabled ? 1 : 0.28
                             onClicked: row.change({operation: "move", direction: -1})
                         }
@@ -198,14 +218,15 @@ ColumnLayout {
                             glyph: "collapse"
                             rotation: -90
                             hint: "下移"
-                            enabled: row.index + 1 < stack.items.length
+                        enabled: (row.arrayMode || row.mirror) &&
+                                 ["array","mirror"].includes(stack.items[row.index+1]?.type)
                             opacity: enabled ? 1 : 0.28
                             onClicked: row.change({operation: "move", direction: 1})
                         }
                         StackButton {
                             glyph: "duplicate"
                             hint: "复制修改器"
-                            enabled: stack.items.length < 8
+                            enabled: stack.items.length < 8 && (row.arrayMode || row.mirror)
                             opacity: enabled ? 1 : 0.28
                             onClicked: row.change({operation: "duplicate"})
                         }
@@ -224,7 +245,9 @@ ColumnLayout {
                     RowLayout {
                         Layout.fillWidth: true
                         Label {
-                            text: row.mirror ? "镜像轴" : "数量"
+                            text: row.operation ? (row.entry.type === "replace" ? "只替换前面部件的相交方块" : "挖去前面部件的相交方块") :
+                                  row.shell ? (row.entry.type === "frame" ? "粗细 / 格" : "壁厚 / 格") : row.mirror ? "镜像轴" : "数量"
+                            wrapMode: Text.Wrap
                             color: Theme.secondary
                             Layout.fillWidth: true
                         }
@@ -242,18 +265,18 @@ ColumnLayout {
                         }
                         WorkbenchSpinBox {
                             id: amount
-                            objectName: "builderArrayCount"
-                            visible: !row.mirror
+                            objectName: row.arrayMode ? "builderArrayCount" : "builderThickness"
+                            visible: row.arrayMode || row.shell
                             Layout.preferredWidth: 82
-                            from: 2
+                            from: row.shell ? 1 : 2
                             to: 128
                             function sync() {
-                                value = Qt.binding(function() { return row.entry.count || 2 })
+                                value = Qt.binding(function() { return row.shell ? row.entry.thickness : row.entry.count || 2 })
                             }
                             Component.onCompleted: sync()
                             function submit() {
-                                if (row.entry.count !== value)
-                                    row.change({count: value})
+                                if (row.shell) row.change({thickness: value})
+                                else if (row.arrayMode && row.entry.count !== value) row.change({count: value})
                                 sync()
                             }
                             onValueModified: if (!scrubbing) submit()
@@ -263,8 +286,9 @@ ColumnLayout {
                             }
                         }
                         WorkbenchButton {
-                            objectName: row.mirror ? "builderApplyMirrorModifier" : "builderApplyArrayModifier"
+                            objectName: row.shell ? "builderApplyShellModifier" : row.mirror ? "builderApplyMirrorModifier" : "builderApplyArrayModifier"
                             text: "应用"
+                            visible: !row.operation
                             enabled: !!row.entry.enabled
                             ToolTip.visible: hovered
                             ToolTip.text: "将本项及上方启用的效果写入方块并移除这些层，原形状转为普通部件。可撤销。"
@@ -272,7 +296,7 @@ ColumnLayout {
                         }
                     }
                     Repeater {
-                        model: row.mirror ? 0 : 2
+                        model: row.arrayMode ? 2 : 0
                         delegate: ColumnLayout {
                             id: offset
                             required property int index

@@ -51,7 +51,9 @@ vec4 filteredTexture(){
     float limit=clamp(u.textureAnisotropy,1.0,8.0);
     minor=max(minor,major/limit);
     int taps=int(clamp(ceil(major/minor),1.0,8.0));
-    float lod=log2(minor);
+    // Repeated texels at grazing angles need a wider low-pass footprint.
+    // Fade to the tile average when an entire tile fits in one pixel.
+    float lod=log2(minor)+0.45*smoothstep(1.0,3.0,major);
     bool blockAtlas=all(equal(size,vec2(u.renderData.z)));
     if(blockAtlas)lod=min(lod,5.0);
     vec2 tile=floor(textureUV*size/32.0)*32.0;
@@ -64,6 +66,10 @@ vec4 filteredTexture(){
         result+=textureLod(atlas,uv,lod);
     }
     result/=float(taps);
+    if(blockAtlas && size.x>=32.0 && major>12.0){
+        vec4 average=texelFetch(atlas,ivec2(tile/32.0),5);
+        result=mix(result,average,smoothstep(12.0,32.0,major));
+    }
     if(blockAtlas && major<1.0){
         vec4 pixel=texelFetch(atlas,ivec2(clamp(textureUV*size,vec2(0),size-1.0)),0);
         result=mix(pixel,result,smoothstep(.5,1.0,major));
@@ -78,7 +84,9 @@ void main(){
     vec3 col=sampled.rgb*light;
     vec2 uv=abs(faceNormal.y)>0.5?worldPos.xz:(abs(faceNormal.x)>0.5?worldPos.zy:worldPos.xy);
     vec2 cell=abs(fract(uv-0.5)-0.5)/max(fwidth(uv),vec2(0.0001));
-    float edge=1.0-smoothstep(0.0,0.65,min(cell.x,cell.y));
+    vec2 lines=(1.0-smoothstep(vec2(0.0),vec2(0.65),cell))*
+               (1.0-smoothstep(vec2(.18),vec2(.65),fwidth(uv)));
+    float edge=max(lines.x,lines.y);
 
     if(u.sunColor.w>0.5){
         vec3 ambient=mix(u.groundColor.rgb,u.skyColor.rgb,faceNormal.y*.5+.5)*u.skyColor.w;

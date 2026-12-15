@@ -162,6 +162,18 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             draft = bridge.call("creation", {"action": "model_inspect"})
             check(draft["blocks"] == 98 and draft["modified"], "executable builds editable modular draft")
             part_id = draft["parts"][-1]["id"]
+            model("modifier", {"operation":"add", "id":part_id, "type":"frame"})
+            framed = bridge.call("creation", {"action":"model_inspect"})
+            check(framed["blocks"] == 44, "frame edges on hollow source")
+            model("modifier", {"operation":"update", "id":part_id,
+                               "modifierId":framed["parts"][-1]["modifiers"][0]["id"], "enabled":False})
+            check(bridge.call("creation", {"action":"model_inspect"})["blocks"] == 98, "disable frame")
+            model("undo")
+            model("undo")
+            model("material", {"id":part_id, "state":"minecraft:gold_block"})
+            check(bridge.call("creation", {"action":"model_inspect"})["parts"][-1]["material"] == "minecraft:gold_block",
+                  "change selected material")
+            model("undo")
             model("modifier", {"operation": "add", "id": part_id})
             array_draft = bridge.call("creation", {"action": "model_inspect"})
             array_id = array_draft["parts"][-1]["modifiers"][0]["id"]

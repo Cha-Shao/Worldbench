@@ -125,6 +125,7 @@ QVariantMap StructureEditor::state() const {
                                  {"scale", vec(p.scale)},
                                  {"subtract", p.subtract},
                                  {"shape", p.shape},
+                                 {"material", p.blocks.empty() ? QString() : p.blocks[0].state},
                                  {"shapeSize", vec(p.shapeSize)},
                                  {"shapeSides", p.shapeSides},
                                  {"shapeStepDepth", p.shapeStepDepth},
@@ -1043,9 +1044,14 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             m.id = fresh();
             m.type = data.value("type", "array").toString();
             m.axis = data.value("axis", "x").toString();
-            if (m.type != "array" && m.type != "mirror")
+            m.thickness = data.value("thickness", 1).toInt();
+            if (m.type != "array" && m.type != "mirror" && !m.shell() && !m.operation())
                 return fail("未知修改器");
-            it->modifiers.push_back(m);
+            auto &mods = it->modifiers;
+            auto at = m.shell() ? mods.begin() : mods.end();
+            if (!m.shell() && !m.operation() && !mods.empty() && mods.back().operation())
+                --at;
+            mods.insert(at, m);
         } else {
             auto &mods = it->modifiers;
             auto at = std::find_if(mods.begin(), mods.end(), [&](const auto &m) {
@@ -1066,6 +1072,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                     return fail("修改器顺序超限");
                 std::swap(mods[index], mods[destination]);
             } else if (op == "apply") {
+                if (at->operation())
+                    return fail("减去和替换依赖其他部件，合并部件可固定结果");
                 auto source = *it;
                 source.modifiers.resize(index + 1);
                 source.modifiers.back().enabled = true;
@@ -1079,7 +1087,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             } else if (op == "update") {
                 auto json = at->toJson();
                 for (auto key :
-                     {"enabled", "axis", "count", "relative", "constant", "relativeOffset", "constantOffset"})
+                     {"enabled", "axis", "thickness", "count", "relative", "constant", "relativeOffset", "constantOffset"})
                     if (data.contains(key))
                         json[key] = QJsonValue::fromVariant(data[key]);
                 wb::StructureModifier m;
@@ -1250,7 +1258,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             if (chosen(m.id))
                 m.enabled = data["visible"].toBool();
     } else if (action == "transform") {
-        if (!m_cells.empty())
+        if (!data.contains("id") && !m_cells.empty())
             editSelection = {extractCells(next, true, true)};
         for (auto &p : a.parts)
             if (chosen(p.id)) {
@@ -1333,11 +1341,14 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         }
         if (count < 2)
             return fail("请至少选择两个相邻部件");
-        if (!chosen(a.parts.front().id) &&
-            std::any_of(merged.parts.begin(), merged.parts.end(), [](auto &p) { return p.subtract; }))
-            return fail("包含减去操作时，请同时选中它之前的所有部件，避免合并改变挖空结果");
-        if (merged.parts.front().subtract)
-            return fail("减去部件需要与前面的实体部件一起合并");
+        auto dependsOnEarlier = [](const auto &part) {
+            return part.subtract || (!part.modifiers.empty() && part.modifiers.back().enabled &&
+                                     part.modifiers.back().operation());
+        };
+        if (!chosen(a.parts.front().id) && std::any_of(merged.parts.begin(), merged.parts.end(), dependsOnEarlier))
+            return fail("合并减去或替换部件时，请同时选择它前面的所有部件");
+        if (dependsOnEarlier(merged.parts.front()))
+            return fail("减去或替换部件需要与前面的实体部件一起合并");
         if (!wb::composeParts(merged, error))
             return fail(error);
         wb::StructurePart p;
@@ -1358,7 +1369,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         emit previewChanged();
         return true;
     } else if (action == "material") {
-        if (!m_cells.empty())
+        if (!data.contains("id") && !m_cells.empty())
             editSelection = {extractCells(next, false, true)};
         wb::BlockState material;
         QString state = data.value("state", m_options["state"]).toString();

@@ -262,7 +262,7 @@ QVariantList Editor::libraryAssets() const {
         }
         add(t.id, t.name, "terrain", "terrains", t.width, t.high - t.low, t.depth,
             qHashMulti(0, quintptr(t.image.get()), t.width, t.depth, t.high - t.low, t.scaleX, t.scaleY,
-                       t.scaleZ, t.rotationX, t.rotationY, t.rotationZ));
+                       t.scaleZ, t.inverted, t.rotationX, t.rotationY, t.rotationZ));
     }
     if (!m_inspectionOnly) {
         const auto shared = m_sharedCatalog["entries"].toObject();

@@ -57,7 +57,7 @@ QJsonArray toolList() {
         "select(id,toggle), transform(id,position,rotation,scale), visible(id,visible), rename(id,name), "
         "copy, array(count,offset), "
         "modifier(id,operation=add/duplicate/update/remove/move/"
-        "apply,type=array|mirror,axis=x|z,modifierId,count,enabled,relative,constant,relativeOffset,constantOffset,direction), "
+        "apply,type=array|mirror|hollow|frame|subtract|replace,thickness,axis=x|z,modifierId,count,enabled,relative,constant,relativeOffset,constantOffset,direction), "
         "mirror(axis=0/2), merge, material(state), "
         "blockShape(shape,position,size,subtract,replace): voxel edit folded into initial part, no new "
         "outliner part. "
@@ -148,8 +148,9 @@ QJsonArray toolList() {
         false);
     add("terrain_instance",
         "Atomically adjust an existing heightmap instance. Inspect world_info.terrain_instances first. "
+        "Set changes.inverted to a boolean to reflect relief around low + y. "
         "changes may contain x,y,z,rotationX/Y/Z (-180..180),scaleX/Y/Z (1..1600 "
-        "percent),width,depth,low,high,blend (0 replace,1 add,2 max,3 min,4 smart maximum),opacity (0..100),"
+        "percent),width,depth,low,high,blend (0 replace,1 add,2 max,3 min,4 smart maximum or smart minimum when inverted),opacity (0..100),"
         "feather (0..50, modes 0-3),blendSmoothness (0..128 vertical blocks),blendEdge (0..1024 local "
         "surface blocks, clamped to half extent). Smart mode uses absolute height, adds at most "
         "blendSmoothness/4 near crossings and fades inside edges; both zero means hard max. "

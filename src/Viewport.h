@@ -63,6 +63,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     bool buildingPreviewBusy() const { return m_buildingWatcher.isRunning() || m_buildingPending; }
     Q_INVOKABLE void clearBuilderSelection();
     Q_INVOKABLE void builderView(const QString &view);
+    Q_INVOKABLE bool dropShape(QString type, QPointF point, bool commit = false);
     explicit Viewport(QQuickItem *parent = nullptr);
     ~Viewport() override;
     bool rawInput() const { return m_rawInput; }
@@ -153,7 +154,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable QMap<QString, std::vector<std::array<QVector3D, 4>>> m_builderMasks;
     mutable wb::SharedValues<wb::StructureBlock> m_builderSolidSource;
     mutable std::set<std::tuple<int, int, int>> m_builderSolid;
-    QVector3D builderPoint(QPointF p, bool add, bool plane = false) const;
+    QVector3D builderPoint(QPointF p, bool add, bool plane = false, QVector3D *normal = nullptr) const;
     std::pair<QVector3D, QVector3D> builderGround() const;
     bool builderPress(QMouseEvent *event);
     uint64_t m_builderBoxRevision = 0;
@@ -195,6 +196,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     uint64_t m_buildingRequest = 0, m_buildingSession = 0;
     bool m_buildingPending = false;
     std::optional<wb::StructurePart> m_buildingRecipe;
+    std::optional<wb::StructurePart> m_dropShape;
+    QString m_dropAsset;
     uint64_t m_buildingRevision = 0;
     void requestBuildingPreview();
     void launchBuildingPreview();

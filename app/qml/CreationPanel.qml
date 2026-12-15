@@ -42,7 +42,7 @@ Pane {
   SplitView {
    Item {
     SplitView.fillWidth:true
-    VoxelViewport {id:terrainView;objectName:"terrainAssetViewport";anchors.fill:parent;editor:panel.controller.assetInspector}
+    VoxelViewport {id:terrainView;objectName:"terrainAssetViewport";textureAnisotropy:panel.controller.cameraController?.textureAnisotropy ?? 8;anchors.fill:parent;editor:panel.controller.assetInspector}
     ViewportIconButton {
      x:12;y:12;glyph:"sun";hint:"地貌光照预览";checkable:true;checked:panel.controller.assetInspector.environmentDetails.enabled
      onClicked:panel.controller.assetInspector.setEnvironment({enabled:!panel.controller.assetInspector.environmentDetails.enabled})

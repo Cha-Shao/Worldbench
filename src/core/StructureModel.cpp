@@ -102,6 +102,10 @@ bool voxelAir(const QString &s) {
 }
 } // namespace
 QJsonObject StructureModifier::toJson() const {
+    if (shell())
+        return {{"id", id}, {"type", type}, {"enabled", enabled}, {"thickness", thickness}};
+    if (operation())
+        return {{"id", id}, {"type", type}, {"enabled", enabled}};
     if (type == "mirror")
         return {{"id", id}, {"type", type}, {"enabled", enabled}, {"axis", axis}};
     return {{"id", id},
@@ -124,6 +128,16 @@ bool StructureModifier::fromJson(const QJsonObject &o, StructureModifier &out, Q
     m.id = o["id"].toString();
     m.type = o["type"].toString();
     m.enabled = o["enabled"].toBool(true);
+    if (m.shell() || m.operation()) {
+        if (m.shell())
+            m.thickness = o["thickness"].toInt();
+        if (m.id.isEmpty() || m.id.size() > 128 || m.thickness < 1 || m.thickness > 128) {
+            error = "修改器厚度应为 1 到 128 格";
+            return false;
+        }
+        out = m;
+        return true;
+    }
     if (m.type == "mirror") {
         m.axis = o["axis"].toString();
         if (m.id.isEmpty() || m.id.size() > 128 || (m.axis != "x" && m.axis != "z")) {
@@ -180,8 +194,33 @@ bool evaluateModifiers(const StructurePart &source, StructurePart &result, QStri
             return false;
         }
         ids.insert(m.id);
+        if (m.shell() && (&m != &source.modifiers.front() || source.shape.isEmpty())) {
+            error = "空心或框架需要原始形状，且只能在第一层使用一个";
+            return false;
+        }
+        if (m.operation() && &m != &source.modifiers.back()) {
+            error = "减去或替换只能在最后一层使用一个";
+            return false;
+        }
         if (!m.enabled)
             continue;
+        if (m.shell()) {
+            result.shapeHollow = m.type == "hollow";
+            result.shapeFrame = m.type == "frame";
+            result.shapeThickness = m.thickness;
+            if (!regenerateShape(result, error))
+                return false;
+            continue;
+        }
+        if (m.operation()) {
+            if (!result.entities.empty()) {
+                error = "减去和替换只支持不含实体的部件";
+                return false;
+            }
+            result.subtract = m.type == "subtract";
+            result.replaceOnly = m.type == "replace";
+            continue;
+        }
         if (m.type == "mirror") {
             if (result.blocks.size() > ModelBlockLimit / 2 || !result.entities.empty()) {
                 error = "镜像最多支持100万源方块，暂不支持实体";
@@ -613,6 +652,8 @@ std::optional<bool> composeSimple(StructureAsset &a, QString &error, const QStri
             if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz)
                 return {};
             auto &owner = owners[(x * ny + y) * nz + z];
+            if (p.replaceOnly && !owner)
+                continue;
             if (owner && p.subtract)
                 --occupied;
             else if (!owner && !p.subtract)
@@ -720,7 +761,7 @@ bool composeParts(StructureAsset &a, QString &error, const QStringList *selected
                         if (p.subtract) {
                             cells.erase(key);
                             selectedCells.erase(key);
-                        } else if (!voxelAir(b.state)) {
+                        } else if ((!p.replaceOnly || cells.contains(key)) && !voxelAir(b.state)) {
                             cells[key] = {xx, yy, zz, transformed, b.nbt};
                             if (selected)
                                 selectedCells.insert(key);
@@ -924,13 +965,20 @@ bool bakePart(StructurePart &part, QString &error) {
     single.category = "open";
     auto p = part;
     p.visible = true;
+    // A mask alone produces no cells. Bake only its geometry and retain the live operation.
+    const bool mask = !p.modifiers.empty() && p.modifiers.back().operation();
+    if (mask)
+        p.modifiers.pop_back();
     p.subtract = false;
     p.editOperation = false;
     single.parts = {p};
     if (!composeParts(single, error))
         return false;
     auto pivotWorld = partMatrix(part).map(partPivot(part));
-    part.modifiers.clear();
+    if (mask)
+        part.modifiers = {part.modifiers.back()};
+    else
+        part.modifiers.clear();
     part.position = single.modelOrigin;
     part.pivot = pivotWorld - part.position;
     part.customPivot = true;
@@ -974,10 +1022,13 @@ bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString
         if (i == before.end() || i->second.state != b.state || i->second.nbt != b.nbt)
             added[k] = b;
     }
+    auto mask = [](const StructurePart &p) {
+        return !p.modifiers.empty() && p.modifiers.back().operation() && p.modifiers.back().enabled;
+    };
     size_t target = 0;
     bool found = false;
     for (size_t i = 0; i < result.parts.size(); ++i)
-        if (result.parts[i].visible && !result.parts[i].subtract) {
+        if (result.parts[i].visible && !result.parts[i].subtract && !mask(result.parts[i])) {
             if (!found || result.parts[i].id == preferredPart) {
                 target = i;
                 found = true;
@@ -993,7 +1044,7 @@ bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString
     std::vector<StructurePart> baked = result.parts;
     for (size_t i = 0; i < baked.size(); ++i) {
         auto &p = baked[i];
-        if (!p.visible)
+        if (!p.visible || mask(p))
             continue;
         if (!bakePart(p, error))
             return false;
@@ -1006,7 +1057,7 @@ bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString
     }
     for (size_t i = 0; i < baked.size(); ++i) {
         auto &p = baked[i];
-        if (!p.visible)
+        if (!p.visible || mask(p))
             continue;
         SharedValues<StructureBlock> blocks;
         bool changed = false;
@@ -1037,6 +1088,19 @@ bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString
     }
     if (!composeParts(result, error))
         return false;
+    if (result.blocks != desired.blocks || result.modelOrigin != desired.modelOrigin) {
+        std::map<EditKey, StructureBlock> actual;
+        for (auto b : result.blocks)
+            actual[editKey(b, result.modelOrigin)] = b;
+        if (actual.size() != after.size() || std::any_of(actual.begin(), actual.end(), [&](const auto &item) {
+                auto expected = after.find(item.first);
+                return expected == after.end() || item.second.state != expected->second.state ||
+                       item.second.nbt != expected->second.nbt;
+            })) {
+            error = "方块编辑与部件运算冲突，请先停用减去或替换，或合并相关部件";
+            return false;
+        }
+    }
     asset = std::move(result);
     return true;
 }

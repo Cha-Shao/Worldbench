@@ -191,6 +191,9 @@ int main(int argc, char **argv) {
             v->applyCamera({{"position",QJsonArray{.5,27.5,30.5}},{"yaw",0},{"pitch",-12}});
             v->setBlockGrid(false);v->setTextureAnisotropy(1);settle();
             const auto isotropic=window.grabWindow();
+            v->setTextureAnisotropy(4);settle();
+            const auto balanced=window.grabWindow();
+            check(balanced.save("test-output/filter-4x.png"), "capture balanced grazing view");
             v->setTextureAnisotropy(8);settle();
             const auto anisotropic=window.grabWindow();
             double delta=0;int count=0;

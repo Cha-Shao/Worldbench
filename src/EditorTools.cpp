@@ -432,6 +432,7 @@ QJsonObject Editor::worldInfo() const {
                                    {"blendSmoothness", i.blendSmoothness},
                                    {"blendEdge", i.blendEdge},
                                    {"enabled", i.enabled},
+                                   {"inverted", i.inverted},
                                    {"edited_columns", i.edits ? int(i.edits->heights.size()) : 0},
                                    {"edited_cells", i.edits ? int(i.edits->cells.size()) : 0},
                                    {"source", i.sourceName},
@@ -852,6 +853,10 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                 if (!p.value().isBool())
                     throw std::runtime_error("enabled 必须为布尔值");
                 it->enabled = p.value().toBool();
+            } else if (key == "inverted") {
+                if (!p.value().isBool())
+                    throw std::runtime_error("inverted 必须为布尔值");
+                it->inverted = p.value().toBool();
             } else {
                 const int n = integer(p.value(), -2000000, 2000000);
                 if (key == "x")

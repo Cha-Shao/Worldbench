@@ -111,6 +111,9 @@ struct StructureModifier {
     int count = 2;
     QVector3D relativeOffset{1, 0, 0}, constantOffset;
     QString axis = "x";
+    int thickness = 1;
+    bool shell() const { return type == "hollow" || type == "frame"; }
+    bool operation() const { return type == "subtract" || type == "replace"; }
     bool operator==(const StructureModifier &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, StructureModifier &, QString &);
@@ -129,6 +132,7 @@ struct StructurePart {
     bool customPivot = false;
     std::vector<StructureModifier> modifiers;
     bool visible = true, subtract = false;
+    bool replaceOnly = false; // Evaluated output only, serialized through the modifier.
     SharedValues<StructureBlock> blocks;
     SharedValues<StructureEntity> entities;
     bool operator==(const StructurePart &) const = default;

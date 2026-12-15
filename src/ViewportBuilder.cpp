@@ -129,6 +129,7 @@ void Viewport::setBuilder(StructureEditor *builder) {
         return;
     if (m_builder)
         disconnect(m_builder, nullptr, this, nullptr);
+    m_dropShape.reset();
     m_builderRightPending = false;
     m_builderRightTimer.stop();
     m_builder = builder;
@@ -146,6 +147,8 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderSolid.clear();
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
+            if (m_builder->tool() != "shape" || m_dropAsset != m_builder->assetId())
+                m_dropShape.reset();
             if (m_builderRightPending &&
                 (m_builder->tool() != "block" || m_builder->assetId() != m_builderRightAsset)) {
                 m_builderRightPending = false;
@@ -184,7 +187,7 @@ std::pair<QVector3D, QVector3D> Viewport::builderGround() const {
             {std::max(a->modelOrigin.x() + a->width, pivot.x() + 1) + margin, pivot.y(),
              std::max(a->modelOrigin.z() + a->depth, pivot.z() + 1) + margin}};
 }
-QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane) const {
+QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane, QVector3D *normal) const {
     const auto invalid = QVector3D(std::numeric_limits<float>::quiet_NaN(), 0, 0);
     if (!m_builder || !m_builder->asset() || width() <= 0 || height() <= 0)
         return invalid;
@@ -193,8 +196,11 @@ QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane) const {
     auto direction = (far.toVector3DAffine() - m_camera).normalized();
     if (!plane && m_editor) {
         auto hit = m_editor->pickWorld().raycast(m_camera, direction, 10000, false, true);
-        if (hit.valid)
+        if (hit.valid) {
+            if (normal)
+                *normal = hit.normal;
             return QVector3D(hit.x, hit.y, hit.z) + (add ? hit.normal : QVector3D());
+        }
     }
     auto bounds = builderGround();
     auto offset = m_builder->worldOffset();
@@ -210,6 +216,53 @@ QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane) const {
     }
     return invalid;
 }
+bool Viewport::dropShape(QString type, QPointF point, bool commit) {
+    auto clear = [&] {
+        m_dropShape.reset();
+        requestBuildingPreview();
+        update();
+        return false;
+    };
+    if (!m_builder || !m_builder->asset() || m_builder->tool() != "shape" || type.isEmpty() ||
+        !contains(point) || !isVisible() || m_builder->gestureActive())
+        return clear();
+    QVector3D normal;
+    auto hit = builderPoint(point, true, false, &normal) - m_builder->worldOffset();
+    if (!std::isfinite(hit.x()) || !std::isfinite(hit.y()) || !std::isfinite(hit.z()))
+        return clear();
+    wb::StructurePart p;
+    p.id = "drop-" + type;
+    p.shape = type;
+    p.shapeSize = QVector3D(6, type == "floor" ? 1 : 6, type == "wall" ? 1 : 6);
+    p.shapeSides = type == "pyramid" ? 4 : 6;
+    p.position = {std::floor(hit.x()) - 3, std::floor(hit.y() + .0001f),
+                  std::floor(hit.z()) - (type == "wall" ? 0 : 3)};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (normal[axis] > .5f)
+            p.position[axis] = hit[axis];
+        else if (normal[axis] < -.5f)
+            p.position[axis] = hit[axis] + 1 - p.shapeSize[axis];
+    }
+    if (!commit) {
+        m_dropAsset = m_builder->assetId();
+        m_dropShape = p;
+        requestBuildingPreview();
+        return true;
+    }
+    if (!m_dropShape || m_dropAsset != m_builder->assetId() || m_dropShape->shape != type)
+        return clear();
+    clear();
+    m_builderControlKey.clear();
+    const bool ok = m_builder->command("shape", {{"shape", type}, {"sides", p.shapeSides},
+        {"size", QVariantList{p.shapeSize.x(), p.shapeSize.y(), p.shapeSize.z()}},
+        {"position", QVariantList{p.position.x(), p.position.y(), p.position.z()}},
+        {"hollow", false}, {"frame", false}, {"subtract", false}, {"replace", false},
+        {"stepDepth", 2}, {"thickness", 1}});
+    if (ok)
+        m_builder->setOption("shape", type);
+    return ok;
+}
+
 bool Viewport::builderPress(QMouseEvent *e) {
     if (e->modifiers().testFlag(Qt::AltModifier) || e->button() == Qt::MiddleButton ||
         m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton))
@@ -231,7 +284,8 @@ bool Viewport::builderPress(QMouseEvent *e) {
         return true;
     if (pressGizmo(e->position()))
         return true;
-    if (m_builder->tool() == "box" || m_builder->tool() == "select") {
+    if (m_builder->tool() == "box" || m_builder->tool() == "select" ||
+        m_builder->tool() == "shape") {
         m_builderBoxRevision = m_builder->revision();
         m_builderBox = true;
         m_builderVolumeBox = m_builder->tool() == "box";
@@ -347,8 +401,6 @@ bool Viewport::builderPress(QMouseEvent *e) {
         m_builder->command("inside", {{"position", QVariantList{point.x() - m_builder->worldOffset().x(),
                                                                 point.y() - m_builder->worldOffset().y(),
                                                                 point.z() - m_builder->worldOffset().z()}}});
-    else if (tool == "shape")
-        return builderClick(e->position(), e->button(), e->modifiers());
     return true;
 }
 bool Viewport::builderClick(QPointF point, Qt::MouseButton button, Qt::KeyboardModifiers modifiers) {
@@ -1026,7 +1078,9 @@ void Viewport::requestBuildingPreview() {
     requestBuilderSelection();
     std::optional<wb::StructurePart> recipe;
     if (m_builder && m_builder->asset()) {
-        if (m_builderHandleDrag && m_builderHandlePart)
+        if (m_dropShape)
+            recipe = m_dropShape;
+        else if (m_builderHandleDrag && m_builderHandlePart)
             recipe = m_builderHandlePart;
         else if (m_builder->drawing())
             recipe = m_builder->drawingPart();
@@ -1067,7 +1121,7 @@ void Viewport::launchBuildingPreview() {
     auto session = m_buildingSession;
     const bool edit = m_builderHandleDrag;
     const bool blockEdit = m_builder->tool() == "block";
-    options["replace"] = m_builder->drawingReplace();
+    options["replace"] = blockEdit && m_builder->drawingReplace();
     if (!edit) {
         part.blocks.clear();
         part.blocks.push_back({0, 0, 0, options["state"].toString()});

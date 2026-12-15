@@ -158,65 +158,26 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
                 {(q.x() / q.w() + 1) * viewport->width() / 2, (1 - q.y() / q.w()) * viewport->height() / 2})
             .toPoint();
     };
-    auto first = screen({6.2f, -63, 0.2f}), last = screen({8.2f, -63, 2.2f});
+    const auto first = screen({6.2f, -63, 0.2f});
     auto count = b->asset()->parts.size();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, first);
+    check(!b->drawing() && b->asset()->parts.size() == count, "shape click only selects");
+    const auto where = viewport->mapFromScene(first);
+    check(viewport->dropShape("cuboid", where), "begin shape preview");
+    check(!viewport->dropShape("cuboid", {-4, -4}, true) && b->asset()->parts.size() == count,
+          "release outside viewport cancels placement");
     auto inspectorBeforeShape = editor.assetInspector()->revision();
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, first);
-    QTest::mouseMove(window, last, 50);
-    QTest::qWait(70);
-    check(b->drawing() && b->asset()->parts.size() == count, "shape drag previews before committing");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last);
-    QTest::qWait(50);
-    check(b->drawing() && b->asset()->parts.size() == count, "base drag waits for height confirmation");
-    QTest::mouseMove(window, last + QPoint(0, -70), 40);
-    QTest::qWait(50);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last + QPoint(0, -70));
-    check(b->asset()->parts.size() == count + 1 && b->asset()->blocks.size() > 48,
-          "native shape drag creates independent geometry");
-    check(editor.assetInspector()->revision() == inspectorBeforeShape + 1,
-          "shape confirmation publishes inspector geometry exactly once");
+    check(viewport->dropShape("cuboid", where) && viewport->dropShape("cuboid", where, true),
+          "place shape in viewport");
+    check(b->asset()->parts.size() == count + 1 && b->asset()->blocks.size() > 48 &&
+              b->asset()->parts.back().shapeSize == QVector3D(6, 6, 6) &&
+              editor.assetInspector()->revision() == inspectorBeforeShape + 1,
+          "drop commits exactly one basic shape");
+    auto placedShape = b->asset()->toJson();
     b->undo();
-    check(b->asset()->parts.size() == count && b->asset()->blocks.size() == 48,
-          "one undo removes complete shape drag");
-    b->setTool("shape");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, first);
-    QTest::mouseMove(window, last, 40);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last);
-    QTest::qWait(40);
-    check(b->drawing(), "height phase remains active after mouse ungrab");
-    QTest::keyClick(window, Qt::Key_Escape);
-    check(!b->drawing() && b->asset()->blocks.size() == 48,
-          "Escape cancels both shape phases without geometry");
-    // Height selection crosses the starting plane in either direction without a held button.
-    auto beforeDownward = b->asset()->toJson();
-    b->setTool("shape");
-    b->select({});
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, first);
-    QTest::mouseMove(window, last, 40);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last);
-    const auto baseY = b->drawStart().y();
-    QTest::mouseMove(window, last + QPoint(0, 70), 40);
-    check(b->drawing() && b->drawHeight() < 0 && b->drawingPart().position.y() < baseY &&
-              b->drawingPart().position.y() + b->drawingPart().shapeSize.y() == baseY + 1,
-          "native shape height extends below a fixed starting voxel layer");
-    check(
-        QTest::qWaitFor([&] { return viewport->buildingMesh() && !viewport->buildingPreviewBusy(); }, 10000),
-        "downward shape has actual voxel preview");
-    QTest::mouseMove(window, last + QPoint(0, -70), 40);
-    check(b->drawHeight() > 0 && b->drawingPart().position.y() == baseY,
-          "height crosses back upward without moving its starting plane");
-    QTest::mouseMove(window, last + QPoint(0, 70), 40);
-    auto downwardRecipe = b->drawingPart();
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last + QPoint(0, 70));
-    check(!b->drawing() && b->asset()->parts.size() == count + 1 &&
-              b->asset()->parts.back().position == downwardRecipe.position &&
-              b->asset()->parts.back().shapeSize == downwardRecipe.shapeSize &&
-              b->asset()->parts.back().shapeVertices == downwardRecipe.shapeVertices,
-          "confirmed downward shape matches its preview recipe");
-    b->undo();
-    check(b->asset()->toJson() == beforeDownward, "one undo restores entire downward shape");
+    check(b->asset()->parts.size() == count && b->asset()->blocks.size() == 48, "undo placement");
     b->redo();
-    check(b->asset()->parts.back().position == downwardRecipe.position, "redo keeps downward direction");
+    check(b->asset()->toJson() == placedShape, "redo placement");
     b->undo();
     // Native single-block editing: wireframes precede mutation, holding either button never paints.
     b->clearSelectionBoxes();
@@ -808,25 +769,18 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     write("shape", {{"shape", "cuboid"}, {"size", QJsonArray{4, 4, 4}}, {"position", QJsonArray{0, 0, 0}}});
     auto basePart = b->asset()->parts.back().id;
     b->setTool("shape");
-    clickTool("builderMode_frame");
-    if (!b->options()["frame"].toBool())
-        window->grabWindow().save(QCoreApplication::applicationDirPath() +
-                                  "/builder-evidence/failed-mode.png");
-    check(b->options()["frame"].toBool() && !b->options()["hollow"].toBool(),
-          "frame icon enables frame mode");
-    clickTool("builderMode_hollow");
-    check(b->options()["hollow"].toBool() && !b->options()["frame"].toBool(),
-          "shell and frame icons are exclusive");
-    clickTool("builderMode_hollow");
-    clickTool("builderMode_subtract");
-    clickTool("builderMode_replace");
-    check(b->options()["replace"].toBool() && !b->options()["subtract"].toBool(),
-          "replace and subtract icons are exclusive");
+    write("modifier", {{"operation", "add"}, {"type", "hollow"}, {"id", basePart}});
+    check(b->asset()->blocks.size() == 56, "4 cubed hollow with unit walls");
+    b->undo();
+    write("modifier", {{"operation", "add"}, {"type", "frame"}, {"id", basePart}});
+    check(b->asset()->blocks.size() == 32, "frame leaves twelve edges");
+    b->undo();
     auto beforeReplace = b->asset()->toJson();
     auto partCount = b->asset()->parts.size();
     write("shape", {{"shape", "cuboid"},
                     {"size", QJsonArray{4, 4, 4}},
                     {"position", QJsonArray{2, 0, 0}},
+                    {"replace", true},
                     {"state", "minecraft:gold_block"}});
     check(b->asset()->blocks.size() == 64 && b->asset()->parts.size() == partCount,
           "replacement does not fill air or add outliner operations");
@@ -835,7 +789,6 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
           "replacement affects exactly intersecting existing cells");
     b->undo();
     check(b->asset()->toJson() == beforeReplace, "replacement is one atomic undo");
-    clickTool("builderMode_replace");
     auto advancedProject = [&](QVector3D p) {
         auto q = av->viewProjection() * QVector4D(p + b->worldOffset(), 1);
         return av->mapToScene({(q.x() / q.w() + 1) * av->width() / 2, (1 - q.y() / q.w()) * av->height() / 2})
@@ -843,19 +796,27 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     };
     av->builderView("top");
     QTest::qWait(80);
-    b->setOption("shape", "cylinder");
-    auto from = advancedProject({-3, 0, -3}), to = advancedProject({3, 0, -2});
-    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, from);
-    QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, Qt::ShiftModifier, to, 40);
-    check(b->drawing() && b->drawingPart().shapeSize.x() == b->drawingPart().shapeSize.z(),
-          "native Shift constrains footprint to a circle");
+    auto dragIcon = [&](QString type, QPoint target) {
+        QTest::qWait(70);
+        auto icon = findTool(window->contentItem(), "builderShape_" + type);
+        check(icon && icon->isVisible(), "shape icon exists");
+        auto start = icon->mapToScene({icon->width() / 2, icon->height() / 2}).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(window, target, 50);
+        QTest::qWait(50);
+    };
+    auto to = advancedProject({-2, 0, -2});
+    b->setOption("state", "minecraft:gold_block");
+    dragIcon("cylinder", to);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::mouseMove(window, to + QPoint(2, 1), 30);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+    check(b->asset()->parts.size() == partCount, "Escape cancels toolbar drag through release");
+    dragIcon("cylinder", to);
+    check(!b->drawing() && b->asset()->parts.size() == partCount, "drag has no draft mutation");
     check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
           "live cylinder generates an actual voxel mesh before commit");
     check(av->buildingMesh()->opaque.size() > 24, "voxel preview includes block faces");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, to);
-    QTest::mouseMove(window, to + QPoint(0, -40), 30);
-    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
-          "height preview ready");
     auto previewFrame = av->frameCounter()->load();
     av->update();
     check(QTest::qWaitFor([&] { return av->frameCounter()->load() > previewFrame; }, 5000),
@@ -863,11 +824,31 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
                                     "/builder-evidence/live-shape.png"),
           "capture live shape surface");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to + QPoint(0, -40));
-    check(!b->drawing() && b->asset()->parts.size() == partCount + 1,
-          "constrained native shape commits once");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+    check(!b->drawing() && b->asset()->parts.size() == partCount + 1 &&
+              b->selected().contains(b->asset()->parts.back().id),
+          "toolbar drop selects new part");
     const auto originalCylinder = b->asset()->parts.back();
     check(originalCylinder.shape == "cylinder", "draw creates parametric cylinder");
+    check(originalCylinder.blocks[0].state == "minecraft:gold_block", "initial gold cylinder");
+    clickTool("builderPartMaterial");
+    auto partPicker = findTool(window->contentItem(), "builderPartPicker");
+    check(partPicker && partPicker->isVisible() && partPicker->height() > 200, "material popup visible");
+    auto partSearch = findTool(partPicker, "materialSearch");
+    check(partSearch, "material search in details");
+    partSearch->forceActiveFocus();
+    for (auto key : QByteArray("shitou"))
+        QTest::keyClick(window, key);
+    QTest::qWaitFor([&] { return findTool(partPicker, "materialChoice_minecraft:stone") != nullptr; }, 2000);
+    window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/part-material.png");
+    auto stoneChoice = findTool(partPicker, "materialChoice_minecraft:stone");
+    check(stoneChoice && stoneChoice->isVisible(), "choose stone from part details");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      stoneChoice->mapToScene({stoneChoice->width() / 2, stoneChoice->height() / 2}).toPoint());
+    check(b->asset()->parts.back().blocks[0].state == "minecraft:stone" &&
+              b->asset()->parts.back().shape == "cylinder", "part material preserves editable cylinder");
+    b->undo();
+    check(b->asset()->parts.back() == originalCylinder, "one undo restores cylinder material");
     clickTool("builderTool_select");
     b->setOption("shape", "cuboid");
     av->builderView("front");
@@ -911,27 +892,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->undo();
     av->builderView("top");
     QTest::qWait(80);
-    b->setOption("shape", "wall");
-    from = advancedProject({-3, 0, -3});
-    to = advancedProject({-1, 0, -1});
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, from);
-    check(b->drawing(), "diagonal wall first click begins footprint");
-    QTest::mouseMove(window, to, 40);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to);
-    check(b->drawing(), "diagonal wall second click begins height");
-    QTest::mouseMove(window, to + QPoint(0, -32), 30);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to + QPoint(0, -32));
-    if (b->asset()->parts.size() != partCount + 1) {
-        qWarning() << "WALL DIAGNOSTIC" << from << to << b->drawing() << b->drawHeight() << b->state();
-        window->grabWindow().save(QCoreApplication::applicationDirPath() +
-                                  "/builder-evidence/failed-wall.png");
-    }
-    check(b->asset()->parts.size() == partCount + 1, "native diagonal wall created");
-    const auto &wall = b->asset()->parts.back();
-    auto wallBounds = wb::partBounds(wall);
-    check(wall.shape == "wall" && wallBounds.second.x() - wallBounds.first.x() > 2 &&
-              wallBounds.second.z() - wallBounds.first.z() > 2,
-          "wall follows both dragged coordinates");
+    dragIcon("wall", to);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+    check(b->asset()->parts.size() == partCount + 1 && b->asset()->parts.back().shape == "wall" &&
+              b->asset()->parts.back().shapeSize == QVector3D(6, 6, 1), "wall starts one block thick");
     b->undo();
     b->setTool("block");
     av->builderView("top");
@@ -1318,24 +1282,15 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(downViewport, "downward height actual viewport exists");
     downViewport->applyCamera({{"position", QJsonArray{20, -44, 24}}, {"yaw", -38}, {"pitch", -32}});
     QTest::qWait(80);
-    auto downScreen = [&](QVector3D p) {
-        auto q = downViewport->viewProjection() * QVector4D(p + b->worldOffset(), 1);
-        return downViewport
-            ->mapToScene({(q.x() / q.w() + 1) * downViewport->width() / 2,
-                          (1 - q.y() / q.w()) * downViewport->height() / 2})
-            .toPoint();
-    };
-    auto downFrom = downScreen({1.5f, 7, 1.5f}), downTo = downScreen({5.5f, 7, 5.5f});
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, downFrom);
-    QTest::mouseMove(window, downTo, 40);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, downTo);
-    QTest::mouseMove(window, downTo + QPoint(0, 100), 40);
-    check(b->drawing() && b->drawHeight() < 0, "native cone previews down from its selected base");
-    check(QTest::qWaitFor(
-              [&] { return downViewport->buildingMesh() && !downViewport->buildingPreviewBusy(); }, 10000),
-          "downward cone voxel preview ready");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, downTo + QPoint(0, 100));
-    check(!b->drawing() && b->asset()->parts.size() == 3, "native downward cone commits one component");
+    wb::StructurePart coneRecipe;
+    coneRecipe.shape = "cone";
+    coneRecipe.shapeSize = {5, 6, 5};
+    QJsonArray conePoints;
+    for (auto v : wb::shapeSurface(coneRecipe).vertices)
+        conePoints.append(QJsonArray{v.x(), 6 - v.y(), v.z()});
+    write("shape", {{"shape", "cone"}, {"size", QJsonArray{5, 6, 5}},
+                    {"position", QJsonArray{1, 1, 1}}, {"vertices", conePoints}});
+    check(b->asset()->parts.size() == 3, "downward legacy cone recipe supported");
     const auto downwardCone = b->asset()->parts.back();
     check(!downwardCone.shapeVertices.empty() && downwardCone.shapeVertices.back().y() == 0,
           "downward cone apex points down rather than translating an upright cone");

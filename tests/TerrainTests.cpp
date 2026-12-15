@@ -110,6 +110,20 @@ int main(int argc, char **argv) {
         a.high = 30;
         a.feather = 0;
         check(a.apply(10, 0, 0) == 30 && a.apply(10, 9, 0) == 10, "instance bounds and replace");
+        {
+            auto pit = a;
+            pit.inverted = true;
+            pit.y = 54;
+            check(pit.apply(64, 0, 0) == 44 && pit.apply(64, 9, 0) == 64, "reflect around shifted base");
+            pit.blend = 4;
+            check(pit.apply(64, 0, 0) == 44 && pit.apply(64, -8, 0) == 64, "smart depression and rim");
+            pit.mask = black;
+            check(pit.apply(64, 0, 0) == 64, "inversion respects mask");
+            pit.mask.reset();
+            pit.blend = 0;
+            pit.rotationX = 5;
+            check(pit.apply(64, 0, 0) < 44, "tilted reflected height field");
+        }
         a.blend = 1;
         check(a.apply(10, 0, 0) == 40, "add mode");
         a.blend = 2;
@@ -282,6 +296,7 @@ int main(int argc, char **argv) {
         {
             auto linked = world.heights.instances;
             linked.front().librarySourceId = "original-heightmap";
+            linked.front().inverted = true;
             auto encoded = wb::saveTerrain(linked);
             std::vector<wb::TerrainInstance> decoded;
             check(wb::loadTerrain(encoded, decoded, error) && decoded == linked,

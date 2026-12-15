@@ -22,7 +22,7 @@ QMatrix4x4 TerrainInstance::localToWorld() const {
     m.rotate(float(rotationY), 0, 1, 0);
     m.rotate(float(rotationX), 1, 0, 0);
     m.rotate(float(rotationZ), 0, 0, 1);
-    m.scale(scaleX / 100.f, scaleY / 100.f, scaleZ / 100.f);
+    m.scale(scaleX / 100.f, (inverted ? -scaleY : scaleY) / 100.f, scaleZ / 100.f);
     m.translate(-(width - 1) * .5f, -float(low), -(depth - 1) * .5f);
     return m;
 }
@@ -53,7 +53,8 @@ bool TerrainInstance::surface(int worldX, int worldZ, double &value, double &u, 
         v = (sn * dx + c * dz) / sz + .5;
         if (u < -1e-8 || u > 1 + 1e-8 || v < -1e-8 || v > 1 + 1e-8)
             return false;
-        value = low + y + sy * image->sample(u, v) + (edits ? edits->sample(u, v) * scaleY / 100. : 0.);
+        const double relief = sy * image->sample(u, v) + (edits ? edits->sample(u, v) * scaleY / 100. : 0.);
+        value = low + y + (inverted ? -relief : relief);
     } else {
         const double ax = rotationX * pi, az = rotationZ * pi, ca = std::cos(ax), sa = std::sin(ax),
                      cb = std::cos(az), sb = std::sin(az);
@@ -68,7 +69,7 @@ bool TerrainInstance::surface(int worldX, int worldZ, double &value, double &u, 
             low + y + std::abs(r[1][0]) * sx * .5 + std::abs(r[1][2]) * sz * .5 + std::abs(r[1][1]) * verticalExtent + 1;
         const double delta[3] = {worldX - cx, top - low - y, worldZ - cz};
         std::array<double, 3> o{}, d{};
-        const double scales[3] = {sx, vy, sz};
+        const double scales[3] = {sx, inverted ? -vy : vy, sz};
         for (int k = 0; k < 3; ++k) {
             o[k] = (r[0][k] * delta[0] + r[1][k] * delta[1] + r[2][k] * delta[2]) / scales[k];
             d[k] = -r[1][k] / scales[k];
@@ -100,16 +101,15 @@ bool TerrainInstance::surface(int worldX, int worldZ, double &value, double &u, 
 double TerrainInstance::apply(double base, int worldX, int worldZ) const {
     double value, u, v, alpha;
     if (!surface(worldX, worldZ, value, u, v, alpha)) return base;
-    double target = blend == 1   ? base + value
-                    : blend == 2 ? std::max(base, value)
-                    : blend == 3 ? std::min(base, value)
-                    : blend == 4 ? std::max(base, value)
-                                 : value;
-    if (blend == 4 && blendSmoothness > 0) {
-        // Compact polynomial smooth maximum. Only |base-value| < k is affected;
-        // the extra height is bounded by k/4 and never subtracts from the underlying terrain.
+    const int mode = effectiveBlend();
+    double target = mode == 1 ? base + value
+                  : mode == 2 ? std::max(base, value)
+                  : mode == 3 ? std::min(base, value)
+                  : mode == 4 ? (inverted ? std::min(base, value) : std::max(base, value))
+                              : value;
+    if (mode == 4 && blendSmoothness > 0) {
         const double h = std::max(double(blendSmoothness) - std::abs(base - value), 0.);
-        target += h * h / (4 * blendSmoothness);
+        target += (inverted ? -1 : 1) * h * h / (4 * blendSmoothness);
     }
     return std::lerp(base, target, alpha);
 }
@@ -118,7 +118,7 @@ bool TerrainInstance::operator==(const TerrainInstance &o) const {
     return id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
-           blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled &&
+           blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled && inverted == o.inverted &&
            same(image, o.image) && same(mask, o.mask) && same(edits, o.edits) && y == o.y && rotationX == o.rotationX &&
            rotationY == o.rotationY && rotationZ == o.rotationZ && scaleX == o.scaleX && scaleY == o.scaleY &&
            scaleZ == o.scaleZ;

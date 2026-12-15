@@ -42,7 +42,7 @@ Item {
             id: "shape",
             name: "形状工具",
             icon: "cube",
-            hint: "依次左键点击起点、底面终点和高度，可向上或向下拉出。不必按住鼠标；Shift 等比例，Esc 放弃预览。"
+            hint: "拖动下方形状到视口，松手创建。选中后拖控制柄调整外形，在右侧更换材质或添加修改器。"
         },
         {
             id: "block",
@@ -280,7 +280,7 @@ Item {
                                         spacing: 8
                                         visible: root.activeTool === "shape" || root.activeTool === "block"
                                         SectionTitle {
-                                            text: "结构类型"
+                                            text: root.activeTool === "shape" ? "拖入视口创建" : "结构类型"
                                             Layout.topMargin: 0
                                         }
                                         WorkbenchButton {
@@ -359,9 +359,42 @@ Item {
                                                         implicitHeight: 36
                                                         glyph: "shape_" + modelData.id
                                                         hint: modelData.id === "stairs" ? "楼梯：自动吸附为等高、等深的台阶。" : modelData.id === "slope" ? "斜坡：连续坡度按方块离散，不使用楼梯的等高等深约束。" : modelData.name
-                                                        checkable: true
-                                                        checked: root.currentShape === modelData.id
-                                                        onClicked: builder.setOption(root.activeTool === "block" ? "blockShape" : "shape", modelData.id)
+                                                        checkable: root.activeTool === "block"
+                                                        checked: checkable && root.currentShape === modelData.id
+                                                        onClicked: if (checkable) builder.setOption("blockShape", modelData.id)
+                                                        MouseArea {
+                                                            id: shapeSource
+                                                            anchors.fill: parent
+                                                            enabled: root.activeTool === "shape"
+                                                            preventStealing: true
+                                                            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                                            property string asset: ""
+                                                            property bool draggingShape: false
+                                                            function cancelShape() {
+                                                                draggingShape = false
+                                                                preview.dropShape("", Qt.point(0, 0), false)
+                                                            }
+                                                            onPressed: {
+                                                                asset = builder.assetId
+                                                                draggingShape = true
+                                                                preview.forceActiveFocus()
+                                                            }
+                                                            onPositionChanged: mouse => {
+                                                                if (pressed && draggingShape && asset === builder.assetId)
+                                                                    preview.dropShape(modelData.id, mapToItem(preview, mouse.x, mouse.y), false)
+                                                            }
+                                                            onReleased: mouse => {
+                                                                if (draggingShape && asset === builder.assetId)
+                                                                    preview.dropShape(modelData.id, mapToItem(preview, mouse.x, mouse.y), true)
+                                                                cancelShape()
+                                                            }
+                                                            onCanceled: cancelShape()
+                                                            Shortcut {
+                                                                enabled: shapeSource.draggingShape
+                                                                sequence: "Escape"
+                                                                onActivated: shapeSource.cancelShape()
+                                                            }
+                                                        }
                                                     }
                                                     Label {
                                                         text: modelData.name
@@ -373,7 +406,7 @@ Item {
                                             }
                                         }
                                         RowLayout {
-                                            visible: root.currentShape === "polygon" || root.currentShape === "pyramid"
+                                            visible: root.activeTool === "block" && (root.currentShape === "polygon" || root.currentShape === "pyramid")
                                             Layout.fillWidth: true
                                             Label {
                                                 text: "多边形边数"
@@ -389,16 +422,19 @@ Item {
                                             }
                                         }
                                         Rectangle {
+                                            visible: root.activeTool === "block"
                                             Layout.fillWidth: true
                                             Layout.topMargin: 8
                                             implicitHeight: 1
                                             color: Theme.border
                                         }
                                         SectionTitle {
+                                            visible: root.activeTool === "block"
                                             text: "生成模式"
                                             Layout.topMargin: 4
                                         }
                                         RowLayout {
+                                            visible: root.activeTool === "block"
                                             Layout.fillWidth: true
                                             spacing: 6
                                             Repeater {
@@ -454,7 +490,7 @@ Item {
                                             text: "半透明预览：蓝色添加 · 红色减去 · 黄色替换\n只标记实际变动的方块，确认后恢复原材质。"
                                         }
                                         RowLayout {
-                                            visible: root.currentShape === "stairs"
+                                            visible: root.activeTool === "block" && root.currentShape === "stairs"
                                             Label {
                                                 text: "台阶深度 / 格"
                                                 color: Theme.secondary
@@ -470,7 +506,7 @@ Item {
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
-                                            visible: builder.options.hollow || builder.options.frame
+                                            visible: root.activeTool === "block" && (builder.options.hollow || builder.options.frame)
                                             Label {
                                                 text: builder.options.frame ? "骨架粗细 / 格" : "壁厚 / 格"
                                                 color: Theme.secondary
@@ -711,7 +747,7 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        visible: ["shape", "block", "box"].includes(root.activeTool)
+                                        visible: ["block", "box"].includes(root.activeTool)
                                         SectionTitle {
                                             text: (root.activeTool === "select" || root.activeTool === "box") ? "替换材质" : "绘制材质"
                                         }
@@ -1045,6 +1081,7 @@ Item {
                             anchors.fill: parent
                             editor: root.controller.assetInspector
                             builder: root.builder
+                            textureAnisotropy: root.controller.cameraController?.textureAnisotropy ?? 8
                         }
                         Canvas {
                             id: overlay
@@ -1291,6 +1328,34 @@ Item {
                                 wrapMode: Text.WordWrap
                                 color: Theme.secondary
                                 text: root.selectedPart.id ? ((root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + root.selectedPart.blocks + " 方块") : "选择部件以查看详情"
+                            }
+                            WorkbenchButton {
+                                id: partMaterial
+                                objectName: "builderPartMaterial"
+                                Layout.fillWidth: true
+                                visible: !!root.selectedPart.id && (root.viewState.selection || []).length === 1
+                                enabled: !!root.selectedPart.material
+                                text: "材质   " + (root.selectedPart.material || "空部件").replace("minecraft:", "")
+                                onClicked: partPicker.open()
+                                Popup {
+                                    id: partPicker
+                                    modal: true
+                                    width: Math.max(236, partMaterial.width)
+                                    x: partMaterial.width - width
+                                    y: partMaterial.height + 3
+                                    margins: 6
+                                    padding: 10
+                                    background: Rectangle { color: Theme.raised; border.color: Theme.border; radius: Theme.radius }
+                                    contentItem: MaterialPicker {
+                                        objectName: "builderPartPicker"
+                                        controller: root.controller
+                                        selectedMaterial: root.selectedPart.material || ""
+                                        onMaterialChosen: state => {
+                                            if (builder.command("material", { id: root.selectedPart.id, state: state }))
+                                                partPicker.close()
+                                        }
+                                    }
+                                }
                             }
                             RowLayout {
                                 visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"

@@ -165,8 +165,10 @@ void World::refreshTerrainCells(QRect area) {
             if (!i.surface(x, z, surface, u, v, alpha))
                 continue;
             const bool owns = heights.soloTarget == i.id || i.blend <= 1 ||
-                              (i.blend == 2 && surface >= value) || (i.blend == 3 && surface <= value) ||
-                              (i.blend == 4 && surface >= value - i.blendSmoothness);
+                              (i.effectiveBlend() == 2 && surface >= value) ||
+                              (i.effectiveBlend() == 3 && surface <= value) ||
+                              (i.blend == 4 && (i.inverted ? surface <= value + i.blendSmoothness
+                                                          : surface >= value - i.blendSmoothness));
             if (owns) {
                 owner = n + 1;
                 ownerSurface = surface;
@@ -243,6 +245,7 @@ TerrainStroke::TerrainStroke(World &w, const QString &id) : world(w), target(id)
         source.depth = depth;
         source.scaleX = source.scaleY = source.scaleZ = 100;
         source.opacity = 100;
+        source.inverted = false; // The edit matrix reflects the local height field once.
         source.feather = source.blend = 0;
         source.mask.reset();
         source.edits.reset();

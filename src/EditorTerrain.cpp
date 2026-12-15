@@ -82,6 +82,7 @@ QVariantMap Editor::terrainDetails() const {
             {"rotationZ", i.rotationZ},
             {"scaleX", i.scaleX},
             {"scaleY", i.scaleY},
+            {"inverted", i.inverted},
             {"scaleZ", i.scaleZ},
             {"centerX", i.x + (i.width - 1) / 2},
             {"centerZ", i.z + (i.depth - 1) / 2},
@@ -256,6 +257,8 @@ void Editor::setTerrainOptions(const QVariantMap &values) {
         const auto value = it.value();
         if (key == "enabled")
             i.enabled = value.toBool();
+        else if (key == "inverted" && value.metaType().id() == QMetaType::Bool)
+            i.inverted = value.toBool();
         else if (key == "name")
             i.name = value.toString().trimmed();
         else {

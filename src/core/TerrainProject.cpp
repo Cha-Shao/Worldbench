@@ -43,6 +43,7 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                    {"scaleX", i.scaleX},
                                    {"scaleY", i.scaleY},
                                    {"scaleZ", i.scaleZ},
+                                   {"inverted", i.inverted},
                                    {"width", i.width},
                                    {"depth", i.depth},
                                    {"low", i.low},
@@ -145,6 +146,9 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
         i.blendSmoothness = a["blendSmoothness"].toInt(16);
         i.blendEdge = a["blendEdge"].toInt(16);
         i.enabled = a["enabled"].toBool();
+        if (a.contains("inverted") && !a["inverted"].isBool())
+            return fail();
+        i.inverted = a["inverted"].toBool(false);
         for (const auto &key : {"y", "rotationX", "rotationY", "rotationZ", "scaleX", "scaleY", "scaleZ"})
             if (a.contains(key) && !integer(a[key], -10000, 10000))
                 return fail();
