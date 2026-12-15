@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.14",
+      "tag_name": "v1.1.0-pre.15",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.14",
-      "body": "形状工具重构、地形反相与远景过滤调整。\n\n- 形状从工具栏拖入视口，松手创建独立部件。用控制柄调整，右下角详情可更换材质。\n- 修改器添加菜单新增空心、框架、减去和替换。方块工具保留原操作。\n- 地形实例支持反相，以低点加 Y 偏移为基准将山峰变成凹坑。\n- 同步预览过滤设置，减轻斜视和远处重复纹理的摩尔纹。\n\n建议先备份工程，旧版本无法正确读取新增的修改器。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.15",
+      "body": "结构编辑与大纲操作修复。\n\n- 接地网格固定一格一线，普通部件支持控制柄实时预览。\n- Shift 拖动直径控制柄，圆柱、圆锥、穹顶保持圆形底面，椭球联动三个直径。\n- 场景与结构支持 Shift 点选和取消多选。结构大纲及场景大纲滚轮直接定位，修复滚动后列表空白。单选新增雕刻层后可按 Delete 删除。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.14-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.14/Worldbench-1.1.0-pre.14-setup.exe",
-          "size": 48328560,
-          "digest": "sha256:16113f0758adbb60806a2a3464469b3fc876f2df10c070046841cff73de6fd1e"
+          "name": "Worldbench-1.1.0-pre.15-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.15/Worldbench-1.1.0-pre.15-setup.exe",
+          "size": 48332968,
+          "digest": "sha256:1bd4da66de1d313938029e8ad82794c9312d68118571a50d58ae432fe23be701"
         },
         {
-          "name": "Worldbench-1.1.0-pre.14-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.14/Worldbench-1.1.0-pre.14-win-x64.zip",
-          "size": 61181593,
-          "digest": "sha256:11ff8c41dd94d3b0a0416d2b15c7f3db8db3d67614fee0e2fa99aed438269234"
+          "name": "Worldbench-1.1.0-pre.15-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.15/Worldbench-1.1.0-pre.15-win-x64.zip",
+          "size": 61186860,
+          "digest": "sha256:9cf4fe1e628bb156e94d39a47a348f81e7b41140e39e41b76cfc0c1143de0750"
         }
       ]
     }
