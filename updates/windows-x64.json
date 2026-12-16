@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.18",
+      "tag_name": "v1.1.0-pre.19",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.18",
-      "body": "大型结构近景与全向雕刻。\n\n- 大型建筑分区切换精度，镜头靠近时恢复原始方块和材质。\n- 结构编辑器提供 16 种雕刻笔刷，新增标准、黏土、膨胀、移动、捏合、扭转、刻线和抛光。抹平、削平和补平沿落笔平面工作。\n- 支持方块面、曲面、视角方向，三轴对称，图标刷头。Ctrl 加滚轮调半径，Shift 加滚轮调强度，Shift 临时平滑，Esc 取消。雕刻可能将参数部件转为普通方块，支持整笔撤销。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.19",
+      "body": "结构编辑与雕刻修复。\n\n- 方块编辑、结构雕刻、立体选框和资产设置可以用 W、E、R 直接变换选中内容，Q 收起手柄。右键配合 WASD 导航。\n- 雕刻松手保留最后预览，待新模型可显示时切换。\n- 侵蚀检查平台支撑，悬空碎块向下堆积，落空时溶解。支持整笔撤销。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.18-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.18/Worldbench-1.1.0-pre.18-setup.exe",
-          "size": 48362928,
-          "digest": "sha256:398fe23d8dad805d4bf63b35529990dc9b236ab12aebf499b436d4306423ca18"
+          "name": "Worldbench-1.1.0-pre.19-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.19/Worldbench-1.1.0-pre.19-setup.exe",
+          "size": 48361224,
+          "digest": "sha256:a3037f80629bb38275dd9119752094393b64c3e074d2141e8a6bebfde1f741a8"
         },
         {
-          "name": "Worldbench-1.1.0-pre.18-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.18/Worldbench-1.1.0-pre.18-win-x64.zip",
-          "size": 61223565,
-          "digest": "sha256:41617d4c0ed9c885be9027ee9554c6a0c90fd36ae226f81c663ee1564d8ea9c9"
+          "name": "Worldbench-1.1.0-pre.19-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.19/Worldbench-1.1.0-pre.19-win-x64.zip",
+          "size": 61228987,
+          "digest": "sha256:5183dda5b4aaeb9c864ae0edbed7ac93dd79cb9777c643a98eca7a2c741a7129"
         }
       ]
     }
