@@ -10,6 +10,46 @@
 
 namespace wb::sculpt {
 using Cell = std::tuple<int, int, int>;
+
+struct CellHash {
+    size_t operator()(Cell p) const {
+        auto [x, y, z] = p;
+        return qHashMulti(0, x, y, z);
+    }
+};
+
+// Fractional changes live only for the duration of a stroke. Resolve overlaps
+// with the strongest contribution for this time slice, even across mirrors.
+struct Flow {
+    struct Dose {
+        uint64_t tick = 0;
+        double fraction = .5, peak = 0;
+        bool applied = false;
+    };
+    std::unordered_map<Cell, Dose, CellHash> doses;
+    std::unordered_map<Cell, int, CellHash> heights;
+    uint64_t tick = 0;
+    bool ready(Cell key, double rate) {
+        if (rate <= 0)
+            return false;
+        auto &d = doses[key];
+        if (d.tick != tick) {
+            d.tick = tick;
+            d.peak = 0;
+            d.applied = false;
+        }
+        if (rate <= d.peak)
+            return false;
+        d.fraction += rate - d.peak;
+        d.peak = rate;
+        if (d.applied || d.fraction < 1. - 1e-6)
+            return false;
+        d.fraction -= 1;
+        d.applied = true;
+        return true;
+    }
+};
+
 inline Cell cell(QVector3D p) {
     return {qRound(p.x()), qRound(p.y()), qRound(p.z())};
 }
@@ -49,18 +89,17 @@ struct Brush {
     int radius;
     float strength;
     bool invert;
-    struct Hash {
-        size_t operator()(Cell p) const {
-            auto [x, y, z] = p;
-            return qHashMulti(0, x, y, z);
-        }
-    };
+    using Hash = CellHash;
     std::unordered_map<Cell, const StructureBlock *, Hash> occupied;
     const StructureAsset *base = nullptr;
     const std::vector<uint32_t> *dense = nullptr;
     std::map<Cell, QString> changes;
     std::unordered_set<Cell, Hash> erosion;
     int lowest = 0;
+    float decay = 0;
+    int falloff = 0;
+    Flow *flow = nullptr;
+    bool timed = false;
     static constexpr int maxChanges = 200000;
 
     const StructureBlock *at(QVector3D p) const {
@@ -88,16 +127,16 @@ struct Brush {
         changes[cell(p)] = state;
     }
     float weight(float distance) const {
-        float t = distance / (radius - .5f);
+        const float t = distance / (radius - .5f);
         if (t > 1)
             return 0;
-        if (tip == "soft")
-            return (1 - t) * (1 - t) * (1 + 2 * t);
-        return 1;
+        if (falloff == 1 || decay <= 0)
+            return 1;
+        const float w = std::clamp((1 - t) / decay, 0.f, 1.f);
+        return falloff == 2 ? w * w * (3 - 2 * w) : w;
     }
-    bool accepts(QVector3D p, float amount) const {
-        auto [x, y, z] = cell(p);
-        return amount >= 1 || (amount > 0 && qHashMulti(0, x, y, z) % 1000 < amount * 1000);
+    bool ready(QVector3D p, float w) {
+        return flow ? flow->ready(cell(p), double(w) * strength) : w * strength >= .5f;
     }
 
     // Propagate support up pillars at zero cost. Each horizontal step costs
@@ -105,7 +144,7 @@ struct Brush {
     void settleErosion() {
         if (erosion.empty())
             return;
-        const int span = 1 + int((1.f - strength) * 4.f);
+        constexpr int span = 1;
         // Only columns close enough to reach the brush can contribute.
         int minX = 100000, minZ = 100000, maxX = -100000, maxZ = -100000, top = lowest;
         for (auto [x, y, z] : erosion) {
@@ -159,7 +198,7 @@ struct Brush {
                 else if (slide.isNull() && !at(p + dir - axis(1)))
                     slide = dir;
             }
-            if (!slide.isNull() && (sides < 2 || (sides == 2 && strength >= .8f))) {
+            if (!slide.isNull() && sides <= 2) {
                 if (falling.try_emplace(cell(p + slide), occupied.at(key)->state).second)
                     changes[key] = {};
             }
@@ -212,28 +251,52 @@ struct Brush {
                 if (w <= 0)
                     continue;
                 base = point(cell(target));
-                // Find the frontmost surface, never fill an empty column or
-                // excavate across an air gap into the back wall.
+                // Continuous add/carve advance one layer along the contact
+                // normal. Never skip an air gap to reach the opposite wall.
+                if (timed && (mode == "add" || mode == "carve")) {
+                    const bool add = mode == "add";
+                    if (!ready(base, w))
+                        continue;
+                    int &h = flow->heights[cell(base)];
+                    const auto dst = base + out * h;
+                    if (std::abs(h) < 512 && (add ? !at(dst) : at(dst) && at(dst)->nbt.isEmpty())) {
+                        write(dst, add ? material : QString());
+                        h += add ? 1 : -1;
+                    }
+                    continue;
+                }
+                // Follow the last exposed layer while holding a standard or crease brush.
+                const bool follow = timed && (mode == "standard" || mode == "crease" || mode == "clay");
                 int top = plane ? radius : radius - 1;
-                while (top >= -radius && !at(base + out * top))
+                if (follow) {
+                    auto h = flow->heights.find(cell(base));
+                    if (h != flow->heights.end()) {
+                        top = h->second;
+                        if (std::abs(top) >= 512 || !at(base + out * top))
+                            continue;
+                    }
+                }
+                const int bottom = std::min(-radius, top);
+                while (top >= bottom && !at(base + out * top))
                     --top;
-                if (top < -radius || at(base + out * (top + 1)))
+                if (top < bottom || at(base + out * (top + 1)))
                     continue;
                 auto p = base + out * top;
                 const auto *source = at(p);
                 if (!source || !source->nbt.isEmpty())
                     continue;
                 int goal = top;
-                const float falloff = std::max(0.f, 1.f - dist / (radius - .5f));
+                const float profile = std::max(0.f, 1.f - dist / (radius - .5f));
                 if (mode == "paint") {
-                    if (dist < .5f || accepts(base, w * strength))
+                    if (ready(base, w))
                         write(p, material);
                     continue;
                 }
                 if (plane) {
                     if ((mode == "trim" && top <= 0) || (mode == "fill" && top >= 0))
                         continue;
-                    goal -= qRound(top * w * strength);
+                    if (ready(base, w))
+                        goal -= timed ? std::clamp(top, -1, 1) : top;
                 } else if (mode == "polish") {
                     int sum = 0, count = 0;
                     for (auto dir : {u, -u, v, -v}) {
@@ -245,19 +308,21 @@ struct Brush {
                             ++count;
                         }
                     }
-                    if (count)
-                        goal += qRound(float(sum) / count * w * strength);
+                    if (count && ready(base, w))
+                        goal += qRound(float(sum) / count);
                 } else {
-                    float rate = mode == "clay"     ? std::min(1.f, falloff * 4)
-                                 : mode == "crease" ? std::max(0.f, falloff * 3 - 2)
-                                                    : falloff * (2 - falloff);
-                    int depth = qRound(std::max(1.f, radius * .42f) * strength * w * rate);
-                    if (dist < .5f)
-                        depth = std::max(1, depth);
-                    if (mode == "clay")
+                    float rate = mode == "clay"     ? std::min(1.f, profile * 4)
+                                 : mode == "crease" ? std::max(0.f, profile * 3 - 2)
+                                                    : profile * (2 - profile);
+                    if (!ready(base, w * (timed ? rate : 1.f)))
+                        continue;
+                    const int depth = timed ? 1 : qRound(std::max(1.f, radius * .42f) * rate);
+                    if (mode == "clay" && !timed)
                         goal = invert ? std::min(top, -depth) : std::max(top, depth);
                     else
                         goal += (invert != (mode == "crease")) ? -depth : depth;
+                    if (follow)
+                        flow->heights[cell(base)] = goal;
                 }
                 for (int h = top; h > goal; --h) {
                     auto q = base + out * h;
@@ -273,7 +338,7 @@ struct Brush {
     // Resample from the unmodified volume, so moving or twisting cannot
     // overwrite a voxel that is needed by the next sample.
     void volume(QVector3D center, QVector3D normal, QVector3D drag) {
-        const auto displacement = drag * strength;
+        const auto displacement = drag;
         const bool move = mode == "move";
         int span = radius - 1;
         auto reach = move ? point(cell(displacement)) : QVector3D();
@@ -301,14 +366,16 @@ struct Brush {
                     if (b && !b->nbt.isEmpty())
                         continue;
                     if (move || mode == "pinch" || mode == "twist") {
+                        if (!move && !ready(p,w))
+                            continue;
                         const float t = dist / (radius - .5f);
-                        float f = w * (1 - t * t) * (1 - t * t);
+                        float f = (move ? w : 1.f) * (1 - t * t) * (1 - t * t);
                         auto src = p;
                         if (move)
                             src -= displacement * f;
                         else {
                             auto lateral = d - normal * QVector3D::dotProduct(normal, d);
-                            const float a = f * strength * (invert ? -1.f : 1.f);
+                            const float a = f * (invert ? -1.f : 1.f);
                             if (mode == "pinch")
                                 src += lateral * a * 1.5f;
                             else
@@ -320,7 +387,10 @@ struct Brush {
                             write(p, from ? from->state : QString());
                         continue;
                     }
-                    if (dist > 0 && !accepts(p, w * strength))
+                    if ((mode == "add" && b) ||
+                        ((mode == "carve" || mode == "erode" || mode == "inflate") && !b))
+                        continue;
+                    if (!ready(p, w))
                         continue;
                     if (mode == "erode") {
                         if (b)

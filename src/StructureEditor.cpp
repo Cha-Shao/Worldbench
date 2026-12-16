@@ -37,6 +37,7 @@ struct StructureEditor::SculptStroke {
     std::map<Cell, wb::StructureBlock> overlay;
     SculptChanges changes;
     QString target;
+    wb::sculpt::Flow flow;
     std::vector<uint32_t> dense;
     explicit SculptStroke(const wb::StructureAsset &source, bool erode) {
         const auto volume = size_t(source.width) * source.height * source.depth;
@@ -75,6 +76,13 @@ struct StructureEditor::SculptStroke {
 const StructureEditor::SculptChanges &StructureEditor::sculptChanges() const {
     static const SculptChanges empty;
     return m_sculpt ? m_sculpt->changes : empty;
+}
+int StructureEditor::sculptHeight(QVector3D p) const {
+    if (!m_sculpt)
+        return 0;
+    const auto &heights = m_sculpt->flow.heights;
+    auto pos = heights.find(wb::sculpt::cell(p));
+    return pos == heights.end() ? 0 : pos->second;
 }
 
 // Plain translated parts need no baking. Remove covered cells from every
@@ -393,6 +401,8 @@ void StructureEditor::setOption(const QString &key, const QVariant &value) {
         return;
     if (key == "brushRadius" && (value.toInt() < 1 || value.toInt() > 16)) return;
     if (key == "brushStrength" && (value.toInt() < 1 || value.toInt() > 100)) return;
+    if (key == "brushDecay" && (value.toInt() < 0 || value.toInt() > 100)) return;
+    if (key == "brushFalloff" && (value.toInt() < 0 || value.toInt() > 2)) return;
     if (m_drawing && (key == "shape" || key == "blockShape"))
         drawEnd(true);
     m_options[key] = value;
@@ -1195,6 +1205,15 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         const int radius = data.value("radius", m_options["brushRadius"]).toInt();
         const int strength = data.value("strength", m_options["brushStrength"]).toInt();
         const auto points = data["points"].toList();
+        const bool live = m_gesture && m_tool == "sculpt";
+        const bool timed = live && data.contains("pulse");
+        const int decay = data.value("decay", timed             ? m_options["brushDecay"].toInt()
+                                              : brush == "soft" ? 100
+                                                                : 0)
+                              .toInt();
+        const int falloff = data.value("falloff", timed ? m_options["brushFalloff"].toInt() : 2).toInt();
+        if (decay < 0 || decay > 100 || falloff < 0 || falloff > 2)
+            return fail("笔刷边缘过渡应为 0–100%，衰减模式应为 0–2");
         const auto material = data.value("state", m_options["state"]).toString();
         if (radius < 1 || radius > 16 || strength < 1 || strength > 100 || points.empty() ||
             points.size() > 256 ||
@@ -1229,7 +1248,9 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             next = *m_gesture;
         Brush stamp{mode, brush, material, radius, strength / 100.f, data.value("invert").toBool()};
         stamp.lowest = std::min(0, qRound(a.modelOrigin.y()));
-        const bool live = m_gesture && m_tool == "sculpt";
+        stamp.decay = decay / 100.f;
+        stamp.falloff = falloff;
+        stamp.timed = timed;
         auto restoreIndex = qScopeGuard([&] {
             if (live && m_sculpt)
                 stamp.occupied.swap(m_sculpt->index);
@@ -1237,6 +1258,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         if (live) {
             if (!m_sculpt)
                 m_sculpt = std::make_unique<SculptStroke>(m_gesture->asset, mode == "erode");
+            stamp.flow = &m_sculpt->flow;
+            stamp.flow->tick = timed ? data["pulse"].toULongLong() : stamp.flow->tick + 1;
             if (!m_sculpt->dense.empty()) {
                 stamp.base = &m_gesture->asset;
                 stamp.dense = &m_sculpt->dense;
@@ -1253,7 +1276,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         int mask =
             int(mirror.contains('x')) | (int(mirror.contains('y')) << 1) | (int(mirror.contains('z')) << 2);
         const auto pivot = a.modelOrigin + a.pivot;
-        const bool surfaceMode = planar(mode) || mode == "standard" || mode == "clay" || mode == "paint" ||
+        const bool surfaceMode = (timed && (mode == "add" || mode == "carve")) || planar(mode) ||
+                                 mode == "standard" || mode == "clay" || mode == "paint" ||
                                  mode == "polish" || mode == "crease";
         size_t visits = 0;
         for (const auto &value : points) {
@@ -1293,6 +1317,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                 return fail("请分段雕刻");
         }
         if (live) {
+            if (m_sculpt->flow.doses.size() > wb::ModelBlockLimit)
+                return fail("请分段雕刻");
             stamp.occupied.swap(m_sculpt->index);
             restoreIndex.dismiss();
             if (stamp.changes.empty() && (mode != "move" || m_sculpt->changes.empty()))

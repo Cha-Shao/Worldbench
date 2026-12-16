@@ -333,13 +333,22 @@ Item {
                                                 hint: modelData[1]
                                                 Layout.preferredHeight: 34
                                                 checked: builder.options.brush === modelData[0]
-                                                onClicked: builder.setOption("brush", modelData[0])
+                                                onClicked: {
+                                                    const wasSoft = builder.options.brush === "soft"
+                                                    builder.setOption("brush", modelData[0])
+                                                    if (modelData[0] === "soft") {
+                                                        builder.setOption("brushDecay", 100)
+                                                        builder.setOption("brushFalloff", 2)
+                                                    } else if (wasSoft && builder.options.brushDecay === 100 && builder.options.brushFalloff === 2) {
+                                                        builder.setOption("brushDecay", 40)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        visible: !["add","carve","erode","inflate","smooth","move"].includes(builder.options.sculptMode)
+                                        visible: !["erode","inflate","smooth","move"].includes(builder.options.sculptMode)
                                         Label { text: "方向"; color: Theme.secondary }
                                         Repeater {
                                             model: [["face","方块面"],["surface","曲面"],["view","视角"]]
@@ -376,24 +385,54 @@ Item {
                                         }
                                     }
                                     Repeater {
-                                        model: [["brushRadius","半径"," 格",16],["brushStrength","强度","%",100]]
-                                        delegate: ColumnLayout {
+                                        model: [["brushRadius","半径"," 格",16],["brushStrength","强度","%",100],["brushDecay","边缘过渡","%",100]]
+                                        delegate: RowLayout {
                                             required property var modelData
                                             Layout.fillWidth: true
-                                            spacing: 2
+                                            spacing: 6
                                             Label {
-                                                color: Theme.text
-                                                text: modelData[1] + "    " + builder.options[modelData[0]] + modelData[2]
+                                                Layout.preferredWidth: 56
+                                                color: Theme.secondary
+                                                text: modelData[1]
                                             }
-                                            Slider {
+                                            WorkbenchSlider {
+                                                Layout.minimumWidth: 40
                                                 Layout.fillWidth: true
-                                                from: 1
+                                                objectName: "sculpt_" + modelData[0]
+                                                enabled: modelData[0] !== "brushDecay" || builder.options.brushFalloff !== 1
+                                                from: modelData[0] === "brushDecay" ? 0 : 1
                                                 to: modelData[3]
                                                 stepSize: 1
                                                 value: builder.options[modelData[0]]
                                                 onMoved: builder.setOption(modelData[0], Math.round(value))
                                             }
+                                            Label {
+                                                Layout.preferredWidth: 40
+                                                horizontalAlignment: Text.AlignRight
+                                                text: modelData[0] === "brushDecay" && builder.options.brushFalloff === 1
+                                                      ? "关闭" : builder.options[modelData[0]] + modelData[2]
+                                            }
                                         }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label { text: "力度分布"; color: Theme.secondary }
+                                        WorkbenchComboBox {
+                                            objectName: "sculptFalloff"
+                                            Layout.fillWidth: true
+                                            model: ["线性衰减", "恒定（无衰减）", "柔和衰减"]
+                                            currentIndex: builder.options.brushFalloff
+                                            onActivated: builder.setOption("brushFalloff", currentIndex)
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 11
+                                        color: Theme.secondary
+                                        text: (builder.options.sculptMode === "move" ? "强度控制拖拽跟随速度。" : "按住持续雕刻，强度越低变化越慢。")
+                                              + (builder.options.brushFalloff === 1 || !builder.options.brushDecay ? "当前为硬边。" :
+                                                 builder.options.brushDecay === 100 ? "从笔心向外逐渐减弱。" : "亮圈内为完整强度，向外圈逐渐减弱。")
                                     }
                                 }
                                     ColumnLayout {
@@ -1217,21 +1256,22 @@ Item {
                                     if (b.brush) {
                                         c.strokeStyle = b.color
                                         c.lineWidth = 1.5
-                                for (const scale of (b.soft ? [1, .55] : [1])) {
-                                    c.beginPath()
-                                    c.globalAlpha = scale
-                                    for (let i=0; i<b.outline.length; ++i) {
-                                        const p = b.outline[i]
-                                        const x = b.x + (p.x-b.x)*scale, y = b.y + (p.y-b.y)*scale
-                                        if (i) c.lineTo(x,y)
-                                        else c.moveTo(x,y)
-                                    }
-                                    c.closePath()
-                                    c.stroke()
-                                }
-                                c.globalAlpha = 1
-                                c.fillStyle = b.color
-                                c.fillRect(b.x-1,b.y-1,2,2)
+                                        for (let index = 0; index < 2; ++index) {
+                                            const ring = index ? b.core : b.outline
+                                            if (ring.length === 0) continue
+                                            c.beginPath()
+                                            c.globalAlpha = b.faded && !index ? .45 : 1
+                                            for (let i=0; i<ring.length; ++i) {
+                                                const x = ring[i].x, y = ring[i].y
+                                                if (i) c.lineTo(x,y)
+                                                else c.moveTo(x,y)
+                                            }
+                                            c.closePath()
+                                            c.stroke()
+                                        }
+                                        c.globalAlpha = 1
+                                        c.fillStyle = b.color
+                                        c.fillRect(b.x-1,b.y-1,2,2)
                                         continue
                                     }
                                     if (b.rectangle) {

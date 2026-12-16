@@ -333,8 +333,16 @@ QVector3D Viewport::brushNormal() const {
 }
 
 void Viewport::sampleSculpt(QPointF point) {
-    if (!m_builder || m_strokeMode.isEmpty() || !contains(point))
+    if (!m_builder || m_strokeMode.isEmpty())
         return;
+    m_sculptPointer = point;
+    const auto pulse = m_sculptClock.elapsed() / SculptInterval;
+    const bool advance = m_sculptPulse != pulse;
+    m_sculptPulse = pulse;
+    if (!contains(point)) {
+        m_sculptPath.clear();
+        return;
+    }
     const auto list = [](QVector3D p) { return QVariantList{p.x(), p.y(), p.z()}; };
     if (m_strokeMode == "move" && !m_sculptNormal.isNull()) {
         // Intersect both cursor rays with the same camera-facing plane. Drag
@@ -351,12 +359,17 @@ void Viewport::sampleSculpt(QPointF point) {
         auto drag = onPlane(point) - onPlane(m_sculptStart);
         if (drag.length() > 32)
             drag = drag.normalized() * 32;
-        if (drag == m_sculptDrag)
+        if (advance)
+            m_sculptMoveBase = m_sculptDrag;
+        const auto rate = m_builder->options()["brushStrength"].toInt() / 100.f;
+        drag = m_sculptMoveBase + (drag - m_sculptMoveBase) * rate;
+        if ((drag - m_sculptDrag).lengthSquared() < 1e-8f)
             return;
         m_sculptDrag = drag;
         if (!m_builder->command("sculpt", {{"mode", "move"},
                                            {"points", QVariantList{QVariant(list(m_sculptAnchor))}},
                                            {"delta", list(drag)},
+                                           {"pulse", pulse},
                                            {"normal", list(m_sculptNormal)}}))
             finishSculpt(true);
         return;
@@ -378,7 +391,7 @@ void Viewport::sampleSculpt(QPointF point) {
         m_sculptNormal = brushNormal();
     }
     const auto last = m_sculptPath.isEmpty() ? center : m_sculptPath.last().value<QVector3D>();
-    if (!m_sculptPath.isEmpty() && center == last)
+    if (!advance && !m_sculptPath.isEmpty() && center == last)
         return;
     const int length = std::max(1, int(std::ceil((center - last).length())));
     QVariantList points;
@@ -388,6 +401,7 @@ void Viewport::sampleSculpt(QPointF point) {
     }
     m_sculptPath = {QVariant::fromValue(center)};
     if (!m_builder->command("sculpt", {{"mode", m_strokeMode},
+                                       {"pulse", pulse},
                                        {"points", points},
                                        {"anchor", list(m_sculptAnchor)},
                                        {"normal", list(m_sculptNormal)},
@@ -416,7 +430,9 @@ bool Viewport::builderPress(QMouseEvent *e) {
         if (m_builder->gestureActive()) return true;
         m_builder->beginGesture();
         m_sculptCache = wb::makeSculptCache();
-        m_sculptNormal = m_sculptDrag = {};
+        m_sculptClock.start();
+        m_sculptPulse = -1;
+        m_sculptNormal = m_sculptDrag = m_sculptMoveBase = {};
         m_sculptInverse = e->modifiers().testFlag(Qt::ControlModifier);
         m_strokeMode = m_builder->options()["sculptMode"].toString();
         if (e->modifiers().testFlag(Qt::ShiftModifier))
@@ -772,27 +788,39 @@ QVariantList Viewport::builderOverlay() const {
                 if (wb::sculpt::planar(mode))
                     center -=
                         n * QVector3D::dotProduct(center - m_sculptAnchor - QVector3D(.5f, .5f, .5f), n);
-                if (mode == "move")
-                    center += m_sculptDrag * (options["brushStrength"].toFloat() / 100.f);
+                if (mode == "move") {
+                    center += m_sculptDrag;
+                } else if (!wb::sculpt::planar(mode)) {
+                    const int k = wb::sculpt::major(n);
+                    const auto h = m_builder->sculptHeight(add ? m_builderHoverCell : m_builderEraseCell);
+                    center[k] += (n[k] < 0 ? -1 : 1) * h;
+                }
             }
             const auto t =
                 QVector3D::crossProduct(n, wb::sculpt::axis((wb::sculpt::major(n) + 1) % 3)).normalized();
             const auto b = QVector3D::crossProduct(n, t);
             const bool square = options["brush"] == "box";
-            QVariantList outline;
+            const float inner =
+                options["brushFalloff"].toInt() == 1 ? 1.f : 1.f - options["brushDecay"].toInt() / 100.f;
+            QVariantList outline, core;
             for (int i = 0; i < (square ? 4 : 48); ++i) {
                 const float angle = float(i) * 6.2831853f / 48;
                 const float u = square ? (i == 0 || i == 3 ? -1.f : 1.f) : std::cos(angle);
                 const float v = square ? (i < 2 ? -1.f : 1.f) : std::sin(angle);
                 const auto p = projectPoint(center + offset + n * .5f + r * (u * t + v * b));
                 outline.append(QVariantMap{{"x", p.x()}, {"y", p.y()}});
+                if (inner > 0 && inner < 1) {
+                    const auto q = projectPoint(center + offset + n * .5f + r * inner * (u * t + v * b));
+                    core.append(QVariantMap{{"x", q.x()}, {"y", q.y()}});
+                }
             }
             auto c = projectPoint(center + offset + n * .5f);
             result.append(QVariantMap{{"brush", true},
                                       {"outline", outline},
                                       {"x", c.x()},
                                       {"y", c.y()},
-                                      {"soft", options["brush"] == "soft"},
+                                      {"core", core},
+                                      {"faded", inner < 1},
                                       {"color", color}});
         }
     }

@@ -130,6 +130,36 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(
         QTest::qWaitFor([&] { return find(window->contentItem(), "libraryCard-folder:空目录") != nullptr; }),
         "folder is a card in asset grid");
+    auto *shelf = window->findChild<QQuickItem *>("assetShelf");
+    auto *dialog = window->findChild<QObject *>("assetNameDialog");
+    auto *field = window->findChild<QQuickItem *>("assetNameField");
+    auto *confirm = window->findChild<QQuickItem *>("assetNameConfirm");
+    check(shelf && dialog && field && confirm &&
+              QMetaObject::invokeMethod(shelf, "renameAsset", Q_ARG(QVariant, id)) &&
+              QTest::qWaitFor([&] { return field->hasActiveFocus(); }),
+          "open asset rename with input focused");
+    auto *contentItem = dialog->property("contentItem").value<QQuickItem *>();
+    field->setProperty("text", QString(128, QChar(0x6811)));
+    QTest::qWait(80);
+    check(contentItem && field->width() > 180 && field->clip() &&
+              field->mapToItem(contentItem, QPointF()).x() >= 0 &&
+              field->mapToItem(contentItem, QPointF(field->width(), 0)).x() <= contentItem->width() &&
+              contentItem->width() < dialog->property("width").toReal() &&
+              confirm->property("text") == "确定",
+          "long asset name stays within the Chinese rename dialog");
+    field->setProperty("text", "   ");
+    QTest::keyClick(window, Qt::Key_Return);
+    check(!confirm->isEnabled() && field->isVisible(), "blank rename cannot be submitted");
+    field->setProperty("text", "外部改名");
+    QTest::qWait(80);
+    if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+        check(
+            window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/asset-rename.png"),
+            "rename evidence");
+    QTest::keyClick(window, Qt::Key_Escape);
+    check(QTest::qWaitFor([&] { return !field->isVisible(); }) &&
+              editor.libraryAssets().front().toMap()["name"] == "外部改名",
+          "cancel rename keeps original asset");
     check(window->setProperty("projectHubOpen", true), "show project hub");
     QTest::qWait(100);
     auto *hub = window->findChild<QObject *>("projectHub");

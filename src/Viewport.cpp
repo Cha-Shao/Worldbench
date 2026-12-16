@@ -1154,6 +1154,8 @@ void Viewport::tick() {
             stopInput();
         return;
     }
+    if (!m_strokeMode.isEmpty() && m_sculptClock.elapsed() / SculptInterval > m_sculptPulse)
+        sampleSculpt(m_sculptPointer);
     if (m_buttons.testFlag(Qt::RightButton) && !m_altNav) {
         QVector3D move;
         if (m_keys.contains(Qt::Key_W))

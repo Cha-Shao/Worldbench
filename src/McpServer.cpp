@@ -63,7 +63,7 @@ QJsonArray toolList() {
         "normal:[x,y,z] outward (default +Y),anchor:[x,y,z] plane origin (default first point),plane:optional integer on dominant axis,"
         "delta:[x,y,z] for move only (one point,max length 32),invert:bool for standard/clay/inflate/crease/pinch/twist,"
         "symmetry:optional x/y/z/xy/xz/yz/xyz around asset pivot,brush:round/box/soft,radius:1..16,"
-        "strength:1..100,state): integer model coordinates, commits one undoable stroke. "
+        "strength:1..100,decay:0..100 percent,falloff:0 linear/1 constant/2 smooth,state): integer model coordinates, commits one undoable stroke. "
         "blockShape(shape,position,size,subtract,replace): voxel edit folded into initial part, no new "
         "outliner part. "
         "pivot(target=asset or selected part,position or mode=bottom/center/selection), opening(position), "

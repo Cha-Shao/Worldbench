@@ -172,6 +172,11 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantList m_sculptPath;
     QVector3D m_sculptNormal, m_sculptAnchor, m_sculptDrag;
     QPointF m_sculptStart;
+    QElapsedTimer m_sculptClock;
+    qint64 m_sculptPulse = -1;
+    static constexpr int SculptInterval = 80;
+    QPointF m_sculptPointer;
+    QVector3D m_sculptMoveBase;
     bool m_sculptInverse = false;
     QVector3D brushNormal() const;
     QString m_strokeMode;

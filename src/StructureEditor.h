@@ -51,6 +51,7 @@ class StructureEditor : public QObject {
     const wb::StructureAsset *asset() const;
     using SculptChanges = std::map<std::tuple<int,int,int>, QString>;
     const SculptChanges &sculptChanges() const;
+    int sculptHeight(QVector3D p) const;
     std::vector<wb::CaveMarker> markers() const;
     QStringList selected() const { return m_selected; }
     void selectAt(QVector3D point, bool toggle);
@@ -125,6 +126,8 @@ class StructureEditor : public QObject {
                           {"symmetry", ""},
                           {"brushRadius", 3},
                           {"brushStrength", 65},
+                          {"brushDecay", 40},
+                          {"brushFalloff", 2},
                           {"height", 4},
                           {"sides", 6},
                           {"sound", true},

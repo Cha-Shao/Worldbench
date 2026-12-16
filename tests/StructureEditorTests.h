@@ -961,15 +961,71 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     clickTool("symmetry_z");
     check(b->options()["symmetry"].toString().isEmpty(),"disable both mirrors");
     clickTool("sculpt_carve");
+    check(findTool(window->contentItem(), "sculpt_brushDecay") &&
+              findTool(window->contentItem(), "sculptFalloff"),
+          "sculpt falloff controls present");
+    {
+        auto held = [&](int strength, int decay, int curve, int ticks, const QString &mode) {
+            b->beginGesture();
+            const QVariant point = QVariantList{1, mode == "add" ? 4 : 3, 1};
+            for (int pulse = 0; pulse < ticks; ++pulse) {
+                QVariantMap dab{{"mode", mode},   {"radius", 2},
+                                {"brush", "box"}, {"strength", strength},
+                                {"decay", decay}, {"falloff", curve},
+                                {"pulse", pulse}, {"points", QVariantList{point, point}}};
+                check(b->command("sculpt", dab) && b->command("sculpt", dab),
+                      "multiple interpolated samples per time slice");
+            }
+            auto changes = b->sculptChanges();
+            b->endGesture(true);
+            return changes;
+        };
+        auto slow = held(25, 0, 0, 4, "carve");
+        auto fast = held(100, 0, 0, 4, "carve");
+        check(slow.size() == 9 && fast.size() == 36 && held(25, 0, 0, 16, "carve") == fast,
+              "quarter speed removes uniform layers and catches up over four times the duration");
+        for (int x = 0; x < 3; ++x)
+            for (int z = 0; z < 3; ++z)
+                check(slow.contains({x, 3, z}), "weak brush leaves no random holes");
+        check(held(25, 0, 0, 4, "add").size() == 9 && held(100, 0, 0, 4, "add").size() == 36,
+              "addition uses the same rate");
+        check(held(100, 100, 0, 1, "carve").size() == 1 && held(100, 100, 0, 2, "carve").size() == 10 &&
+                  held(100, 100, 2, 5, "add").size() == 13 && held(100, 100, 1, 1, "carve").size() == 9,
+              "linear, smooth and constant edge profiles");
+        check(held(25, 0, 0, 4, "standard").size() == 9 && held(100, 0, 0, 4, "standard").size() > 9,
+              "standard follows the moving surface at a rate determined by strength");
+        check(held(25,0,0,1,"paint").empty(), "weak paint waits for coverage");
+        check(held(25,0,0,4,"inflate")==held(100,0,0,1,"inflate"),
+              "weak inflation catches up without a sparse shell");
+        check(held(25,0,0,4,"erode")==held(100,0,0,1,"erode"),
+              "strength does not change erosion support rules");
+        check(b->asset()->toJson() == strokeBefore, "cancel drops fractional work and preview");
+    }
     b->setOption("brushRadius", 1);
     b->setOption("brushStrength", 100);
     av->builderView("top");
     QTest::qWait(120);
-    auto strokeStart = advancedProject({.5f,4,.5f});
-    auto strokeEnd = advancedProject({2.5f,4,.5f});
+    auto strokeStart = advancedProject({.5f, 4, .5f});
+    auto strokeEnd = advancedProject({2.5f, 4, .5f});
+    b->setOption("brushStrength", 25);
+    b->setOption("brushDecay", 60);
+    av->forceActiveFocus();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, strokeStart);
+    check(QTest::qWaitFor([&] { return b->sculptChanges().size() >= 2; }, 2200),
+          "holding still continues carving at low strength");
+    bool dualRing = false;
+    for (auto item : av->builderOverlay())
+        if (item.toMap()["brush"].toBool() && !item.toMap()["core"].toList().empty())
+            dualRing = true;
+    check(dualRing, "viewport projects both falloff outlines");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, strokeStart);
+    check(b->asset()->toJson() == strokeBefore, "escape cancels held stroke");
+    b->setOption("brushStrength", 100);
+    b->setOption("brushDecay", 40);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, strokeStart);
     QTest::mouseMove(window, strokeEnd, 40);
-    check(QTest::qWaitFor([&]{return av->buildingMesh() && !av->buildingPreviewBusy();},5000),
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000),
           "continuous sculpt shows actual voxel preview");
     window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/sculpt.png");
     const auto lastStrokeMesh = av->buildingMesh();

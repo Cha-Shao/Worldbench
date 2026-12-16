@@ -178,7 +178,7 @@ Item {
                         ListElement { action: "undo"; label: "撤销" }
                         ListElement { action: "redo"; label: "重做" }
                         ListElement { action: "redoAlternate"; label: "重做（备用）" }
-                        ListElement { action: "assetLibrary"; label: "展开 / 收起资产库" }
+                        ListElement { action: "assetLibrary"; label: "展开 / 收起资产浏览器" }
                         ListElement { action: "clearSelection"; label: "清除选区" }
                         ListElement { action: "cancelSelection"; label: "取消选择 / 当前操作" }
                         ListElement { action: "brushSmaller"; label: "减小笔刷" }

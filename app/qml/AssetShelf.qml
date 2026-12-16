@@ -67,7 +67,7 @@ Rectangle {
         color: Theme.panel; border.color: Theme.border; radius: 3
         Text {
             id: tipText; x: 8; y: 6; width: parent.width - 16; wrapMode: Text.Wrap; color: Theme.text
-            text: root.tooltipCard ? root.tooltipCard.modelData.name + (root.tooltipCard.modelData.isFolder ? " · 双击打开，右键管理" : " · 双击编辑，拖入地表放置") : ""
+            text: root.tooltipCard ? root.tooltipCard.modelData.name + (root.tooltipCard.modelData.isFolder ? " · 双击打开，右键管理" : root.viewport ? " · 双击编辑，拖入地表放置" : " · 双击编辑") : ""
         }
     }
     property bool expanded:false
@@ -84,19 +84,23 @@ Rectangle {
     property bool dragCancelled:false
     property int shortcutRevision:0
     Connections {target:editor;function onShortcutsChanged(){root.shortcutRevision++}}
-    Shortcut{sequence:{root.shortcutRevision;return editor.shortcut("cancelSelection")} enabled:root.dragActive;onActivated:{root.dragCancelled=true;root.dragActive=false;root.viewport.clearAssetPreview()}}
+    Shortcut{sequence:{root.shortcutRevision;return editor.shortcut("cancelSelection")} enabled:root.dragActive;onActivated:{root.dragCancelled=true;root.dragActive=false;if(root.viewport)root.viewport.clearAssetPreview()}}
     DropArea {
         objectName:"assetLibraryDrop";anchors.fill:parent;z:10
         onEntered:(drag)=>{drag.accepted=drag.hasUrls && !editor.assetBusy && !editor.exportBusy && !editor.acceptsProjectDrop(drag.urls)}
         onDropped:(drop)=>{if(editor.importLibraryDrop(drop.urls,root.folder || "")){root.expanded=true;drop.acceptProposedAction()}}
         Rectangle{anchors.fill:parent;visible:parent.containsDrag;color:"#302080a0";border.color:Theme.accent;border.width:2}
     }
+    function renameAsset(id) {
+        const asset=entries.find(a=>a.id===id)
+        if (!asset) return
+        assetMenu.assetId=id
+        nameDialog.mode="asset"
+        nameField.text=asset.name
+        nameDialog.open()
+    }
     Menu {id:assetMenu;property string assetId;property string collection
-        MenuItem{text:"重命名…";onTriggered:{
-            nameDialog.mode="asset"
-            nameField.text=root.entries.find(a=>a.id===assetMenu.assetId).name
-            nameDialog.open()
-        }}
+        MenuItem{text:"重命名…";onTriggered:root.renameAsset(assetMenu.assetId)}
         Menu {
             id:moveMenu;title:"移至文件夹"
             MenuItem{text:"根目录";onTriggered:editor.moveLibraryAsset(assetMenu.assetId,"")}
@@ -114,10 +118,13 @@ Rectangle {
         MenuItem{text:"删除…";onTriggered:root.askDelete(assetMenu.assetId,"")}
     }
     Dialog {
-        id:nameDialog;property string mode:"asset"
+        id:nameDialog;objectName:"assetNameDialog";property string mode:"asset"
         title:mode==="create"?"新建文件夹":mode==="folder"?"重命名文件夹":"重命名资产"
         parent:Overlay.overlay;anchors.centerIn:parent;modal:true
-        standardButtons:Dialog.Ok|Dialog.Cancel
+        width:Math.min(400, parent.width-32)
+        standardButtons:Dialog.NoButton
+        readonly property bool validName:nameField.text.trim().length>0 &&
+                                         (mode==="asset" || !/[\\/]/.test(nameField.text))
         onOpened:{nameField.forceActiveFocus();nameField.selectAll()}
         onAccepted:{
             let value=nameField.text.trim()
@@ -125,7 +132,25 @@ Rectangle {
             else if(mode==="folder"){let parts=folderMenu.path.split("/");parts.pop();editor.renameAssetFolder(folderMenu.path,(parts.length?parts.join("/")+"/":"")+value)}
             else editor.renameLibraryAsset(assetMenu.assetId,value)
         }
-        WorkbenchTextField{id:nameField;width:260;maximumLength:128;onAccepted:nameDialog.accept()}
+        contentItem:ColumnLayout {
+            spacing:16
+            WorkbenchTextField {
+                id:nameField;objectName:"assetNameField"
+                Layout.fillWidth:true;Layout.minimumWidth:0
+                clip:true;maximumLength:128
+                onAccepted:if(nameDialog.validName && !inputMethodComposing)nameDialog.accept()
+            }
+            RowLayout {
+                Layout.alignment:Qt.AlignRight
+                spacing:8
+                WorkbenchButton {text:"取消";implicitWidth:76;onClicked:nameDialog.reject()}
+                WorkbenchButton {
+                    objectName:"assetNameConfirm";text:nameDialog.mode==="create"?"新建":"确定"
+                    implicitWidth:76;primary:true;enabled:nameDialog.validName
+                    onClicked:nameDialog.accept()
+                }
+            }
+        }
     }
     FileDialog{id:saveAsset;fileMode:FileDialog.SaveFile;defaultSuffix:"wbasset";nameFilters:["Worldbench 资产 (*.wbasset)"];onAccepted:{editor.rememberDialogFolder("assetPresetSave",selectedFile);editor.creationFile("save_asset",root.saveId,selectedFile)}
         onRejected:editor.rememberDialogFolder("assetPresetSave",currentFolder,true)}
@@ -134,13 +159,34 @@ Rectangle {
         Rectangle {
             Layout.fillWidth:true;Layout.preferredHeight:30;color:Theme.panel
             RowLayout {
-                anchors.fill:parent;anchors.leftMargin:6;anchors.rightMargin:8;spacing:8
-                WorkbenchButton {objectName:"assetShelfToggle";text:(root.expanded?"▾  ":"▸  ")+(editor.libraryScope==="project"?"项目资产":"共享素材库");flat:true;implicitHeight:28;checkable:true;checked:root.expanded;onClicked:root.expanded=!root.expanded}
-                WorkbenchComboBox {objectName:"libraryScope";visible:root.expanded;implicitWidth:125;model:editor.projectContentPath?["项目资产","共享素材库"]:["共享素材库"];currentIndex:editor.projectContentPath?(editor.libraryScope==="project"?0:1):0;onActivated:editor.libraryScope=editor.projectContentPath&&currentIndex===0?"project":"shared"}
-                WorkbenchButton {visible:root.expanded;text:"刷新";flat:true;implicitHeight:26;onClicked:editor.refreshLibrary()}
-                Label{text:root.entries.length+" 项";color:Theme.muted;font.pixelSize:11}
+                anchors.fill:parent;anchors.leftMargin:6;anchors.rightMargin:8;spacing:root.width<620?3:8
+                WorkbenchButton {
+                    id:toggle;objectName:"assetShelfToggle"
+                    text:(root.expanded?"▾  ":"▸  ")+"资产浏览器"
+                    flat:true;implicitHeight:28;focusPolicy:Qt.NoFocus
+                    background:Rectangle {radius:Theme.radius;color:toggle.hovered?Theme.hover:"transparent"}
+                    onClicked:root.expanded=!root.expanded
+                }
+                WorkbenchComboBox {
+                    objectName:"libraryScope";visible:root.expanded;implicitWidth:root.width<620?105:125
+                    model:editor.projectContentPath?["项目资产","共享素材库"]:["共享素材库"]
+                    readonly property int scopeIndex:editor.projectContentPath && editor.libraryScope==="shared" ? 1 : 0
+                    currentIndex:scopeIndex
+                    onActivated:{
+                        editor.libraryScope=editor.projectContentPath&&currentIndex===0?"project":"shared"
+                        if (currentIndex!==scopeIndex) currentIndex=Qt.binding(()=>scopeIndex)
+                    }
+                }
+                ViewportIconButton {
+                    objectName:"assetShelfRefresh";visible:root.expanded;glyph:"refresh"
+                    hint:"刷新资产列表";onClicked:editor.refreshLibrary()
+                }
+                Label{visible:!root.expanded || root.width>=700;text:root.entries.length+" 项";color:Theme.muted;font.pixelSize:11}
                 Item{Layout.fillWidth:true}
-                WorkbenchTextField {id:search;visible:root.expanded;Layout.preferredWidth:180;implicitHeight:24;placeholderText:"搜索资产…"}
+                WorkbenchTextField {
+                    id:search;objectName:"assetShelfSearch";visible:root.expanded
+                    Layout.preferredWidth:180;Layout.minimumWidth:0;implicitHeight:24;clip:true;placeholderText:"搜索资产…"
+                }
                 WorkbenchButton {visible:root.expanded;text:"+ 新建";flat:true;implicitHeight:26;onClicked:createMenu.popup()
                     Menu{id:createMenu
                         MenuItem{text:"文件夹";onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
@@ -257,7 +303,7 @@ Rectangle {
                             if(dragging&&!root.dragCancelled&&root.viewport&&!card.modelData.isFolder){let p=mapToItem(root.viewport,mouse.x,mouse.y);root.viewport.previewAsset(card.modelData.id,p.x,p.y)}
                         }
                         onReleased:function(mouse){
-                            const shouldDrop=dragging&&!root.dragCancelled&&root.viewport
+                            const shouldDrop=dragging&&!root.dragCancelled
                             const p=root.viewport?mapToItem(root.viewport,mouse.x,mouse.y):Qt.point(-1,-1)
                             const assetId=card.modelData.id
                             const dropFolder=root.folderUnderPoint(mapToItem(root,mouse.x,mouse.y))
@@ -265,8 +311,8 @@ Rectangle {
                             // Committing can replace this delegate. Release the
                             // library's Escape shortcut before changing models.
                             dragging=false;root.dragActive=false
-                            if(shouldDrop&&dropFolder!==undefined){root.viewport.clearAssetPreview();if(sourceFolder!==undefined){editor.renameAssetFolder(sourceFolder,(dropFolder?dropFolder+"/":"")+sourceFolder.split("/").pop())}else editor.moveLibraryAsset(assetId,dropFolder);return}
-                            if(shouldDrop&&sourceFolder===undefined){if(p.x>=0&&p.x<root.viewport.width&&p.y>=0&&p.y<root.viewport.height){root.viewport.forceActiveFocus();root.viewport.dropAsset(assetId,p.x,p.y)}else root.viewport.clearAssetPreview()}
+                            if(shouldDrop&&dropFolder!==undefined){if(root.viewport)root.viewport.clearAssetPreview();if(sourceFolder!==undefined){editor.renameAssetFolder(sourceFolder,(dropFolder?dropFolder+"/":"")+sourceFolder.split("/").pop())}else editor.moveLibraryAsset(assetId,dropFolder);return}
+                            if(shouldDrop&&root.viewport&&sourceFolder===undefined){if(p.x>=0&&p.x<root.viewport.width&&p.y>=0&&p.y<root.viewport.height){root.viewport.forceActiveFocus();root.viewport.dropAsset(assetId,p.x,p.y)}else root.viewport.clearAssetPreview()}
                         }
                         onCanceled:{dragging=false;root.dragActive=false;if(root.viewport)root.viewport.clearAssetPreview()}
                         onDoubleClicked:{if(card.modelData.isFolder)root.folder=card.modelData.path;else root.editorRequested(card.modelData.id)}

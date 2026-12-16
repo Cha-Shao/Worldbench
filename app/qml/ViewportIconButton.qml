@@ -124,6 +124,11 @@ WorkbenchButton {
     c.rect(3,14,7,7);c.moveTo(10,14);c.lineTo(20,4);c.moveTo(13,4);c.lineTo(20,4);c.lineTo(20,11);c.stroke()
    }else if(root.glyph==="focus"){
     c.moveTo(3,8);c.lineTo(3,3);c.lineTo(8,3);c.moveTo(16,3);c.lineTo(21,3);c.lineTo(21,8);c.moveTo(21,16);c.lineTo(21,21);c.lineTo(16,21);c.moveTo(8,21);c.lineTo(3,21);c.lineTo(3,16);c.moveTo(8,12);c.lineTo(16,12);c.moveTo(12,8);c.lineTo(12,16);c.stroke()
+            }else if(root.glyph==="refresh"){
+                c.arc(12,12,8,Math.PI+0.22,Math.PI*2-0.42)
+                c.lineTo(19.3,4);c.moveTo(19.3,8.7);c.lineTo(14.6,8.7)
+                c.moveTo(19.8,13.75);c.arc(12,12,8,0.22,Math.PI-0.42)
+                c.lineTo(4.7,20);c.moveTo(4.7,15.3);c.lineTo(9.4,15.3);c.stroke()
    }else if(root.glyph==="reset"){
     c.arc(12,12,8,-.9,4.1);c.stroke();c.beginPath();c.moveTo(3,6);c.lineTo(5,1);c.moveTo(3,6);c.lineTo(9,6);c.stroke()
    }else if(root.glyph==="sun"){

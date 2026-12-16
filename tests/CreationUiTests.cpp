@@ -911,7 +911,6 @@ int main(int argc, char **argv) {
         }
         auto scene = [&] { QMetaObject::invokeMethod(window, "activate", Q_ARG(QVariant, QString{})); };
         auto cardPoint = [&](const QString &id) {
-            scene();
             shelf->setProperty("folder", QVariant::fromValue(nullptr));
             shelf->setProperty("expanded", true);
             check(QTest::qWaitFor([&] {
@@ -1027,7 +1026,9 @@ int main(int argc, char **argv) {
                   "native double-click emits the requested asset identity");
             check(opened, "double-click opens correct asset editor");
         };
+    scene();
         openCard(graph.id);
+    check(shelfGrid->isVisible() && !viewport->isVisible(), "graph tab keeps the asset browser open");
         openCard(graph.id);
         check(window->property("openAssetCount").toInt() == 1, "same graph reuses its tab");
         QTest::qWait(350);
@@ -1079,6 +1080,7 @@ int main(int argc, char **argv) {
         check(window->grabWindow().save(out + "/02-node-graph.png"), "node editor reference capture");
         openCard(treeId);
         check(panel->property("kind") == "open", "tree opens root-pivot editor");
+    check(shelfGrid->isVisible() && !viewport->isVisible(), "open structure directly from graph browser");
         check(window->property("openAssetCount").toInt() == 2, "tree opens alongside graph");
         auto *inspector = editor.assetInspector();
         check(QTest::qWaitFor([&] { return !inspector->meshBusy() && inspector->scene()->vertices > 0; },

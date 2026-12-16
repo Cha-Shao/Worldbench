@@ -368,17 +368,29 @@ ApplicationWindow {
             options: KDDW.KDDockWidgets.MainWindowOption_HasCentralWidget
             persistentCentralItemComponent: Item {
                 anchors.fill:parent
-                ViewportPane {
-                    id:sceneViewport;visible:win.inScene
-                    Shortcut {sequence:win.shortcut("assetLibrary");enabled:win.inScene&&!win.editingText()&&!editor.shortcutRecording;onActivated:sceneViewport.toggleAssetLibrary()}
-                    onAssetRequested:id=>win.openAsset(id)
+                Item {
+                    anchors { top:parent.top; left:parent.left; right:parent.right; bottom:assetShelf.top }
+                    clip:true
+                    ViewportPane {id:sceneViewport;visible:win.inScene}
+                    CreationPanel {
+                        anchors.fill:parent;visible:!win.inScene;asset:win.activeAsset
+                        onPlaceRequested:win.activate("")
+                        onAssetRequested:id=>win.openAsset(id)
+                    }
+                }
+                AssetShelf {
+                    id:assetShelf;objectName:"assetShelf"
+                    anchors { left:parent.left; right:parent.right; bottom:parent.bottom }
+                    height:expanded ? Math.min(260, Math.round(parent.height * 0.36)) : 30
+                    viewport:win.inScene ? sceneViewport.sceneView : null
+                    onEditorRequested:id=>win.openAsset(id)
                     onImportRequested:win.importAsset()
                     onGraphRequested:material=>win.newGraph(material)
                 }
-                CreationPanel {
-                    anchors.fill:parent;visible:!win.inScene;asset:win.activeAsset
-                    onPlaceRequested:win.activate("")
-                    onAssetRequested:id=>win.openAsset(id)
+                Shortcut {
+                    sequence:win.shortcut("assetLibrary")
+                    enabled:!win.projectHubOpen && !win.editingText() && !editor.shortcutRecording
+                    onActivated:assetShelf.expanded=!assetShelf.expanded
                 }
                 Connections {target:win;function onInSceneChanged(){if(win.inScene)Qt.callLater(function(){sceneViewport.focusViewport()})}}
             }
