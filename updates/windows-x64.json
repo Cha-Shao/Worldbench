@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.19",
+      "tag_name": "v1.1.0-pre.20",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.19",
-      "body": "结构编辑与雕刻修复。\n\n- 方块编辑、结构雕刻、立体选框和资产设置可以用 W、E、R 直接变换选中内容，Q 收起手柄。右键配合 WASD 导航。\n- 雕刻松手保留最后预览，待新模型可显示时切换。\n- 侵蚀检查平台支撑，悬空碎块向下堆积，落空时溶解。支持整笔撤销。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.20",
+      "body": "结构雕刻性能优化。\n\n- 同一笔复用方块索引，松手统一应用变动，保留整笔撤销和 Esc 取消。\n- 拖动期间按 16 格分区更新预览，跨区刷新相邻表面，保留原始贴图和方块精度。\n- 超大结构首次出图和松手结算仍可能短暂停顿。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.19-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.19/Worldbench-1.1.0-pre.19-setup.exe",
-          "size": 48361224,
-          "digest": "sha256:a3037f80629bb38275dd9119752094393b64c3e074d2141e8a6bebfde1f741a8"
+          "name": "Worldbench-1.1.0-pre.20-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.20/Worldbench-1.1.0-pre.20-setup.exe",
+          "size": 48371072,
+          "digest": "sha256:308105db18e7ffaaf4e5a4f58665852ef66783aa6e90f1b1e854da9f0ea8f2e5"
         },
         {
-          "name": "Worldbench-1.1.0-pre.19-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.19/Worldbench-1.1.0-pre.19-win-x64.zip",
-          "size": 61228987,
-          "digest": "sha256:5183dda5b4aaeb9c864ae0edbed7ac93dd79cb9777c643a98eca7a2c741a7129"
+          "name": "Worldbench-1.1.0-pre.20-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.20/Worldbench-1.1.0-pre.20-win-x64.zip",
+          "size": 61243142,
+          "digest": "sha256:74587a714493c407e709a8985ad8b5796eef2cbe48039584deeeb8ebe6aa434b"
         }
       ]
     }
