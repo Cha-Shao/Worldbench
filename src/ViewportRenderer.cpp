@@ -125,6 +125,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::vector<wb::MeshPtr> m_buildingTiles;
     uint64_t m_buildingCommit = 0;
     wb::MeshPtr m_ghost;
+    uint64_t m_ghostCommit = 0;
     QMatrix4x4 m_ghostMatrix;
     std::map<wb::MeshPtr, QMatrix4x4, std::owner_less<wb::MeshPtr>> m_objectTransforms,
         m_lastObjectTransforms;
@@ -411,6 +412,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_matrix = v->viewProjection();
         m_shadowQuality = v->shadowQuality();
         m_ghost = v->ghostMesh();
+        m_ghostCommit = v->ghostCommit();
         m_ghostMatrix = v->ghostTransform();
         m_camera = v->camera();
         m_hit = v->hit();
@@ -809,6 +811,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         stageScene(updates);
         if (m_buildingCommit && m_scene && m_scene->sourceRevision >= m_buildingCommit)
             m_buildingMesh.reset();
+        if (m_ghostCommit && m_scene && m_scene->sourceRevision >= m_ghostCommit)
+            m_ghost.reset();
         const bool seaPreview = m_scene && (m_seaEditing || m_desiredSea != m_scene->seaSurface);
         if (seaPreview) {
             const auto area = m_scene->worldArea;
@@ -867,7 +871,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 objectLods += int(cluster.members.size());
                 ++batches;
             }
-        if (m_scene)
+        if (m_scene && !m_buildingMesh)
             for (size_t i = 0; i < m_scene->objects.size(); ++i) {
                 if (grouped[i])
                     continue;

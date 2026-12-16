@@ -474,19 +474,48 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
     auto key = [](int x, int y, int z) {
         return (uint64_t(uint16_t(x)) << 32) | (uint64_t(uint16_t(y)) << 16) | uint16_t(z);
     };
+    // Dense local coordinates avoid a hash lookup for every face on solid
+    // shapes. Sparse, oversized and out-of-bounds removal previews use keys.
+    const int nx = asset.width, ny = asset.height, nz = asset.depth;
+    const auto inside = [=](int x, int y, int z) {
+        return x >= 0 && x < nx && y >= 0 && y < ny && z >= 0 && z < nz;
+    };
+    const bool dense = nx > 0 && nx <= 512 && ny > 0 && ny <= 384 && nz > 0 && nz <= 512 &&
+                       size_t(nx * ny * nz) <= asset.blocks.size() * 8 &&
+                       std::all_of(asset.blocks.begin(), asset.blocks.end(),
+                                   [&](const auto &b) { return inside(b.x, b.y, b.z); });
+    const auto index = [=](int x, int y, int z) { return (x * ny + y) * nz + z; };
+    std::vector<Block> cells;
     std::unordered_map<uint64_t, Block> blocks;
+    if (dense)
+        cells.resize(nx * ny * nz, Air);
+    else
+        blocks.reserve(asset.blocks.size());
+    QHash<QString, Block> palette;
     for (const auto &b : asset.blocks) {
-        BlockState state;
-        QString error;
-        if (parseCreationBlock(b.state, state, error))
-            blocks[key(b.x, b.y, b.z)] = w.intern(state);
+        auto it = palette.constFind(b.state);
+        if (it == palette.cend()) {
+            BlockState state;
+            QString error;
+            it = palette.insert(b.state, parseCreationBlock(b.state, state, error) ? w.intern(state) : Air);
+        }
+        if (dense)
+            cells[index(b.x, b.y, b.z)] = *it;
+        else
+            blocks[key(b.x, b.y, b.z)] = *it;
     }
     auto sample = [&](int x, int y, int z) {
+        if (dense)
+            return inside(x, y, z) ? cells[index(x, y, z)] : Air;
         auto it = blocks.find(key(x, y, z));
         return it == blocks.end() ? Air : it->second;
     };
     auto mesh = std::make_shared<ChunkMesh>();
     for (const auto &b : asset.blocks) {
+        if (tints.empty()) {
+            cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), sample);
+            continue;
+        }
         auto opaque = mesh->opaque.size(), transparent = mesh->transparent.size(), water = mesh->water.size();
         auto tint = tints.find({b.x, b.y, b.z});
         // Unchanged geometry remains visible through the translucent changed cells.

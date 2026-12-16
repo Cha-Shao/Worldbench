@@ -53,15 +53,15 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantList builderOverlay() const;
     std::vector<wb::Vertex> builderGroundVertices() const;
     QVariantMap builderControlGizmo() const;
-    bool holdingSculpt() const {
-        return m_sculptCommit && m_metrics->renderedSourceRevision.load() < m_sculptCommit;
+    bool holdingBuilding() const {
+        return m_buildingCommit && m_metrics->renderedSourceRevision.load() < m_buildingCommit;
     }
     wb::MeshPtr buildingMesh() const {
-        return m_buildingMesh || !holdingSculpt() ? m_buildingMesh : m_sculptHold;
+        return m_buildingMesh || !holdingBuilding() ? m_buildingMesh : m_buildingHold;
     }
-    uint64_t buildingCommit() const { return m_buildingMesh ? 0 : m_sculptCommit; }
+    uint64_t buildingCommit() const { return m_buildingMesh ? 0 : m_buildingCommit; }
     const std::vector<wb::MeshPtr> &buildingTiles() const {
-        return m_buildingMesh || !holdingSculpt() ? m_buildingTiles : m_sculptHoldTiles;
+        return m_buildingMesh || !holdingBuilding() ? m_buildingTiles : m_buildingHoldTiles;
     }
     wb::MeshPtr builderSelectionMesh() const { return m_builderSelectionMesh; }
     QMatrix4x4 builderSelectionMatrix() const { return m_builderSelectionMatrix; }
@@ -69,7 +69,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         return m_builderSelectionWatcher.isRunning() || m_builderSelectionPending;
     }
     QMatrix4x4 buildingMatrix() const {
-        return m_buildingMesh || !holdingSculpt() ? m_buildingMatrix : m_sculptHoldMatrix;
+        return m_buildingMesh || !holdingBuilding() ? m_buildingMatrix : m_buildingHoldMatrix;
     }
     bool buildingPreviewBusy() const { return m_buildingWatcher.isRunning() || m_buildingPending; }
     Q_INVOKABLE void clearBuilderSelection();
@@ -96,7 +96,11 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE void clearAssetPreview();
     wb::MeshPtr selectionProxy() const { return m_selectionProxy; }
     void refreshSelectionProxy();
-    wb::MeshPtr ghostMesh() const { return m_ghostVisible ? m_ghostMesh : wb::MeshPtr{}; }
+    uint64_t ghostCommit() const { return m_ghostUntilRevision; }
+    wb::MeshPtr ghostMesh() const {
+        return m_ghostVisible && (!m_ghostUntilRevision ||
+               m_metrics->renderedSourceRevision.load() < m_ghostUntilRevision) ? m_ghostMesh : wb::MeshPtr{};
+    }
     QMatrix4x4 ghostBoundsPose() const { return m_ghostBoundsPose; }
     bool hasGhostBounds() const { return m_ghostVolume && (!m_ghostVisible || !m_ghostMesh); }
     QVector3D ghostMin() const { return m_ghostMin; }
@@ -162,7 +166,6 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
   private:
     QPointer<StructureEditor> m_builder;
     mutable uint64_t m_builderCacheRevision = ~uint64_t(0);
-    mutable QMap<QString, std::pair<QVector3D, QVector3D>> m_builderBounds;
     mutable QMap<QString, std::vector<std::array<QVector3D, 4>>> m_builderMasks;
     mutable wb::SharedValues<wb::StructureBlock> m_builderSolidSource;
     mutable std::set<std::tuple<int, int, int>> m_builderSolid;
@@ -220,11 +223,15 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
     uint64_t m_buildingRequest = 0, m_buildingSession = 0;
-    wb::MeshPtr m_sculptHold;
+    wb::MeshPtr m_buildingHold;
     std::shared_ptr<wb::SculptMeshCache> m_sculptCache;
-    std::vector<wb::MeshPtr> m_buildingTiles, m_sculptHoldTiles;
-    QMatrix4x4 m_sculptHoldMatrix;
-    uint64_t m_sculptCommit = 0;
+    std::vector<wb::MeshPtr> m_buildingTiles, m_buildingHoldTiles;
+    QMatrix4x4 m_buildingHoldMatrix;
+    uint64_t m_buildingCommit = 0;
+    QVector3D m_buildingOffset;
+    bool m_transformPreview = false;
+    void clearBuildingHold();
+    void holdBuildingPreview(uint64_t revision);
     bool m_buildingPending = false;
     std::optional<wb::StructurePart> m_buildingRecipe;
     std::optional<wb::StructurePart> m_dropShape;

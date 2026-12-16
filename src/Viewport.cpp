@@ -75,11 +75,8 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_timer.start();
     m_metricsTimer.setInterval(500);
     connect(&m_metricsTimer, &QTimer::timeout, this, [this] {
-        if (m_sculptCommit && !holdingSculpt()) {
-            m_sculptHold.reset();
-            m_sculptCommit = 0;
-            m_sculptHoldTiles.clear();
-        }
+        if (m_buildingCommit && !holdingBuilding())
+            clearBuildingHold();
         emit metricsChanged();
     });
     m_metricsTimer.start();
@@ -173,7 +170,8 @@ void Viewport::setEditor(Editor *e) {
             m_sculpting = false;
         });
         connect(e, &Editor::sceneChanged, this, [this] {
-            if (m_ghostUntilRevision && m_editor->scene()->sourceRevision >= m_ghostUntilRevision)
+            if (m_ghostUntilRevision && !m_ghostVisible &&
+                m_editor->scene()->sourceRevision >= m_ghostUntilRevision)
                 clearAssetPreview();
             const auto scene = m_editor->scene();
             if (!scene->provisional && !scene->farTiles.empty() &&
@@ -1142,6 +1140,8 @@ void Viewport::mouseUngrabEvent() {
     stopInput();
 }
 void Viewport::tick() {
+    if (m_ghostUntilRevision && m_metrics->renderedSourceRevision.load() >= m_ghostUntilRevision)
+        clearAssetPreview();
     const float dt = std::min(.05f, float(m_elapsed.restart()) * .001f);
     // Animate shader normals without dirtying the world or rebuilding geometry.
     if (m_editor && isVisible() && window() && window()->isVisible() &&
@@ -1363,10 +1363,19 @@ bool Viewport::dropAsset(const QString &id, double x, double y) {
     if (!m_editor)
         return false;
     pick({x, y});
-    bool ok = m_hit.valid && m_editor->placeAssetInstance(id, m_hit.x, m_hit.y + 1, m_hit.z);
-    if (ok)
+    const auto preview = ghostMesh();
+    const auto transform = m_ghostTransform;
+    const bool ok = m_hit.valid && m_editor->placeAssetInstance(id, m_hit.x, m_hit.y + 1, m_hit.z);
+    if (ok) {
+        // Publishing a new catalog can clear the drag during placement.
+        if (preview) {
+            m_ghostVisible = true;
+            m_ghostMesh = preview;
+            m_ghostTransform = transform;
+        }
         m_ghostUntilRevision = m_editor->revision();
-    else
+        update();
+    } else
         clearAssetPreview();
     return ok;
 }
@@ -1380,6 +1389,7 @@ void Viewport::clearAssetPreview() {
 void Viewport::previewAsset(const QString &id, double x, double y) {
     if (!m_editor || m_editor->commandBusy())
         return;
+    m_ghostUntilRevision = 0;
     if (x < 0 || y < 0 || x >= width() || y >= height()) {
         clearAssetPreview();
         return;

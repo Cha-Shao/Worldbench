@@ -136,9 +136,7 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builder = builder;
     ++m_builderSelectionRequest;
     m_auxiliaryTool.clear();
-    m_sculptCommit = 0;
-    m_sculptHold.reset();
-    m_sculptHoldTiles.clear();
+    clearBuildingHold();
     m_sculptCache.reset();
     m_builderSelectionMesh.reset();
     m_builderSelectionPending = false;
@@ -147,18 +145,17 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderLastOffset = builder ? builder->worldOffset() : QVector3D();
     m_builderOffsetAssetId = builder ? builder->assetId() : QString();
     m_builderCacheRevision = ~uint64_t(0);
-    m_builderBounds.clear();
     m_builderMasks.clear();
     m_builderSolidSource.clear();
     m_builderSolid.clear();
+    if (builder)
+        connect(builder, &StructureEditor::previewCommitted, this, &Viewport::holdBuildingPreview);
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
             if (m_auxiliaryTool != m_builder->tool() || m_builderOffsetAssetId != m_builder->assetId())
                 m_auxiliaryTool.clear();
             if (m_builderOffsetAssetId != m_builder->assetId()) {
-                m_sculptHold.reset();
-                m_sculptCommit = 0;
-                m_sculptHoldTiles.clear();
+                clearBuildingHold();
                 m_sculptCache.reset();
             }
             if (!m_builder->gestureActive() || m_builder->tool() != "sculpt") {
@@ -269,7 +266,7 @@ bool Viewport::dropShape(QString type, QPointF point, bool commit) {
     }
     if (!m_dropShape || m_dropAsset != m_builder->assetId() || m_dropShape->shape != type)
         return clear();
-    clear();
+    m_dropShape.reset();
     m_builderControlKey.clear();
     const bool ok = m_builder->command("shape", {{"shape", type}, {"sides", p.shapeSides},
         {"size", QVariantList{p.shapeSize.x(), p.shapeSize.y(), p.shapeSize.z()}},
@@ -278,29 +275,38 @@ bool Viewport::dropShape(QString type, QPointF point, bool commit) {
         {"stepDepth", 2}, {"thickness", 1}});
     if (ok)
         m_builder->setOption("shape", type);
+    requestBuildingPreview();
+    update();
     return ok;
 }
 
+void Viewport::clearBuildingHold() {
+    m_buildingCommit = 0;
+    m_buildingHold.reset();
+    m_buildingHoldTiles.clear();
+}
+void Viewport::holdBuildingPreview(uint64_t revision) {
+    // Called before previewChanged tears down the live job. The inspector's
+    // CPU snapshot can be several GPU upload batches ahead of the display.
+    if (!m_builder || !m_editor || revision != m_editor->revision() ||
+        m_builderOffsetAssetId != m_builder->assetId() || !m_buildingMesh) {
+        clearBuildingHold();
+        return;
+    }
+    m_buildingCommit = revision;
+    m_buildingHold = m_buildingMesh;
+    m_buildingHoldTiles = std::move(m_buildingTiles);
+    m_buildingHoldMatrix.setToIdentity();
+    m_buildingHoldMatrix.translate(m_builder->worldOffset() - m_buildingOffset);
+    m_buildingHoldMatrix *= m_buildingMatrix;
+}
 void Viewport::finishSculpt(bool cancel) {
-    if (m_strokeMode.isEmpty()) return;
-    // endGesture synchronously invalidates the live worker. Keep its last
-    // drawable frame until the committed inspector scene reaches the GPU.
-    auto last = m_buildingMesh;
-    auto matrix = m_buildingMatrix;
-    auto tiles = std::move(m_buildingTiles);
-    const auto offset = m_builder ? m_builder->worldOffset() : QVector3D();
-    const auto revision = m_editor ? m_editor->revision() : 0;
+    if (m_strokeMode.isEmpty())
+        return;
     m_strokeMode.clear();
     m_sculptPath.clear();
     if (m_builder)
         m_builder->endGesture(cancel);
-    if (!cancel && last && m_builder && m_editor && m_editor->revision() > revision) {
-        m_sculptCommit = m_editor->revision();
-        m_sculptHoldTiles = std::move(tiles);
-        m_sculptHold = std::move(last);
-        matrix.translate(m_builder->worldOffset() - offset);
-        m_sculptHoldMatrix = matrix;
-    }
     requestBuildingPreview();
     update();
 }
@@ -697,13 +703,7 @@ QVariantList Viewport::builderOverlay() const {
     auto offset = m_builder->worldOffset();
     if (m_builderCacheRevision != m_builder->revision()) {
         m_builderCacheRevision = m_builder->revision();
-        m_builderBounds.clear();
         m_builderMasks.clear();
-        if (m_strokeMode.isEmpty()) {
-            for (const auto &part : a->parts)
-                if (part.visible && m_builder->selected().contains(part.id))
-                    m_builderBounds[part.id] = wb::partBounds(part);
-        }
         if (m_builder->tool() == "opening" || m_builder->tool() == "inside") {
             if (m_builderSolidSource.identity() != a->blocks.identity()) {
                 m_builderSolidSource = a->blocks;
@@ -1167,7 +1167,6 @@ void Viewport::moveBuilderHandle(QPointF point, bool proportional) {
 void Viewport::finishBuilderHandle(bool cancel) {
     if (!m_builderHandleDrag)
         return;
-    m_builderHandleDrag = false;
     if (m_builderHandlePart) {
         bool unchanged = *m_builderHandlePart == m_builderOriginalPart;
         QVariantList vertices;
@@ -1200,6 +1199,7 @@ void Viewport::finishBuilderHandle(bool cancel) {
             m_builder->endBoxGesture(cancel || !ok);
         }
     }
+    m_builderHandleDrag = false;
     m_builderHandlePart.reset();
     requestBuildingPreview();
     emit cameraChanged();
@@ -1279,7 +1279,7 @@ void Viewport::initializeBuildingPreview() {
         emit cameraChanged();
         update();
     });
-    m_buildingTimer.setInterval(35);
+    m_buildingTimer.setInterval(8);
     connect(&m_buildingTimer, &QTimer::timeout, this, &Viewport::launchBuildingPreview);
     connect(&m_buildingWatcher, &QFutureWatcher<BuildingPreviewResult>::finished, this, [this] {
         auto r = m_buildingWatcher.result();
@@ -1289,13 +1289,16 @@ void Viewport::initializeBuildingPreview() {
             m_buildingMatrix = r.matrix;
         }
         if (m_buildingPending)
-            m_buildingTimer.start(m_strokeMode.isEmpty() ? 35 : 0);
+            m_buildingTimer.start(0);
         emit cameraChanged();
         update();
     });
 }
 void Viewport::requestBuildingPreview() {
-    if (m_strokeMode.isEmpty())
+    const bool transform = m_builder && m_builder->transformingParts() &&
+                           !m_builderHandleDrag && !m_builder->drawing() && m_strokeMode.isEmpty();
+    if (m_strokeMode.isEmpty() && !transform && !m_builderHandleDrag && !m_dropShape &&
+        (!m_builder || !m_builder->drawing()))
         requestBuilderSelection();
     std::optional<wb::StructurePart> recipe;
     if (m_builder && m_builder->asset()) {
@@ -1316,7 +1319,12 @@ void Viewport::requestBuildingPreview() {
         }
         else if (m_builder->drawing())
             recipe = m_builder->drawingPart();
+        else if (transform) {
+            recipe.emplace();
+            recipe->id = "transform-preview";
+        }
     }
+    m_transformPreview = transform;
     if (!recipe) {
         if (m_buildingRecipe || m_buildingMesh) {
             ++m_buildingRequest;
@@ -1338,9 +1346,24 @@ void Viewport::requestBuildingPreview() {
     m_buildingRecipe = recipe;
     m_buildingRevision = revision;
     ++m_buildingRequest;
+    if (transform && m_builderSelectionMesh) {
+        if (auto shift = m_builder->wholeTranslation()) {
+            // This outline already contains the whole visible asset in world coordinates.
+            // Invalidate any slower rotation/scale job from the same gesture.
+            ++m_buildingSession;
+            m_buildingTimer.stop();
+            m_buildingPending = false;
+            m_buildingMesh = m_builderSelectionMesh;
+            m_buildingTiles.clear();
+            m_buildingOffset = m_builder->worldOffset();
+            m_buildingMatrix = m_builderSelectionMatrix;
+            m_buildingMatrix.translate(*shift);
+            return;
+        }
+    }
     m_buildingPending = true;
     if (!m_buildingWatcher.isRunning() && !m_buildingTimer.isActive())
-        m_buildingTimer.start(m_strokeMode.isEmpty() ? 35 : 8);
+        m_buildingTimer.start(8);
 }
 void Viewport::launchBuildingPreview() {
     if (!m_buildingPending || !m_buildingRecipe || !m_builder || !m_editor || m_buildingWatcher.isRunning())
@@ -1353,13 +1376,17 @@ void Viewport::launchBuildingPreview() {
     auto offset = m_builder->worldOffset();
     auto request = m_buildingRequest;
     auto session = m_buildingSession;
+    m_buildingOffset = offset;
     const bool edit = m_builderHandleDrag;
     const bool sculpt = !m_strokeMode.isEmpty();
+    const bool transform = m_transformPreview;
+    const bool evaluated = m_builder->gestureEvaluated();
+    auto selected = m_builder->selected();
     auto cache = m_sculptCache;
     auto changes = m_builder->sculptChanges();
-    const bool blockEdit = m_builder->tool() == "block";
+    const bool blockEdit = !transform && m_builder->tool() == "block";
     options["replace"] = blockEdit && m_builder->drawingReplace();
-    if (!edit) {
+    if (!edit && !transform && !sculpt) {
         part.blocks.clear();
         part.blocks.push_back({0, 0, 0, options["state"].toString()});
         part.id = "live-shape";
@@ -1367,7 +1394,7 @@ void Viewport::launchBuildingPreview() {
     }
     m_buildingWatcher.setFuture(QtConcurrent::run([part = std::move(part), asset = std::move(asset),
                                                    world = std::move(world), options, offset, request,
-                                                   session, edit, blockEdit, sculpt, cache,
+                                                   session, edit, blockEdit, sculpt, cache, transform, evaluated, selected,
                                                    changes = std::move(changes)]() mutable {
         BuildingPreviewResult r;
         r.request = request;
@@ -1379,8 +1406,14 @@ void Viewport::launchBuildingPreview() {
                 r.matrix.translate(offset);
                 return r;
             }
-            auto before = asset;
-            if (edit && part.shape.isEmpty()) {
+            const auto before = asset.blocks;
+            const auto oldOrigin = asset.modelOrigin;
+            if (transform) {
+                if (!evaluated)
+                    for (auto &p : asset.parts)
+                        if (selected.contains(p.id) && !wb::normalizeShapeScale(p, r.error))
+                            return r;
+            } else if (edit && part.shape.isEmpty()) {
                 auto it = std::find_if(asset.parts.begin(), asset.parts.end(),
                                        [&](const auto &p) { return p.id == part.id; });
                 if (it == asset.parts.end() || !wb::resizeModelPart(*it, part.position, part.shapeSize, r.error))
@@ -1408,7 +1441,7 @@ void Viewport::launchBuildingPreview() {
                 }
                 asset.parts.push_back(part);
             }
-            if (!wb::composeParts(asset, r.error))
+            if (!(transform && evaluated) && !wb::composeParts(asset, r.error))
                 return r;
             wb::PreviewTints tints;
             if (blockEdit) {
@@ -1416,33 +1449,41 @@ void Viewport::launchBuildingPreview() {
                 auto key = [](const auto &b, QVector3D origin) {
                     return Key{b.x + qRound(origin.x()), b.y + qRound(origin.y()), b.z + qRound(origin.z())};
                 };
-                std::map<Key, wb::StructureBlock> oldCells, newCells;
-                for (const auto &b : before.blocks)
-                    oldCells[key(b, before.modelOrigin)] = b;
-                for (const auto &b : asset.blocks)
-                    newCells[key(b, asset.modelOrigin)] = b;
-                auto local = [&](Key k) {
-                    auto [x, y, z] = k;
-                    return Key{x - qRound(asset.modelOrigin.x()), y - qRound(asset.modelOrigin.y()),
-                               z - qRound(asset.modelOrigin.z())};
+                // Both compositions use XYZ order. Compare them in model coordinates
+                // with a linear merge, even if adding a block shifted the local origin.
+                const auto added = options["replace"].toBool() ? QVector3D(1, .75f, .08f)
+                                                               : QVector3D(.12f, .45f, 1);
+                auto old = before.begin();
+                wb::SharedValues<wb::StructureBlock> removed;
+                auto remove = [&](auto b) {
+                    b.x += qRound(oldOrigin.x() - asset.modelOrigin.x());
+                    b.y += qRound(oldOrigin.y() - asset.modelOrigin.y());
+                    b.z += qRound(oldOrigin.z() - asset.modelOrigin.z());
+                    tints[{b.x, b.y, b.z}] = {1, .12f, .12f};
+                    removed.push_back(std::move(b));
                 };
-                for (const auto &[k, b] : newCells) {
-                    auto old = oldCells.find(k);
-                    if (old == oldCells.end() || old->second.state != b.state || old->second.nbt != b.nbt)
-                        tints[local(k)] =
-                            options["replace"].toBool() ? QVector3D(1, .75f, .08f) : QVector3D(.12f, .45f, 1);
+                for (const auto &b : asset.blocks) {
+                    const auto k = key(b, asset.modelOrigin);
+                    while (old != before.end() && key(*old, oldOrigin) < k)
+                        remove(*old++);
+                    const bool same = old != before.end() && key(*old, oldOrigin) == k;
+                    if (!same || old->state != b.state || old->nbt != b.nbt)
+                        tints[{b.x, b.y, b.z}] = added;
+                    if (same)
+                        ++old;
                 }
-                // Removed cells remain as red preview geometry until confirmation.
-                for (const auto &[k, b] : oldCells)
-                    if (!newCells.contains(k)) {
-                        auto [x, y, z] = local(k);
-                        auto removed = b;
-                        removed.x = x;
-                        removed.y = y;
-                        removed.z = z;
-                        asset.blocks.push_back(removed);
-                        tints[{x, y, z}] = {1, .12f, .12f};
-                    }
+                while (old != before.end())
+                    remove(*old++);
+                for (const auto &b : removed)
+                    asset.blocks.push_back(b);
+            }
+            const int clip = options["clipHeight"].toInt();
+            if (clip < 384) {
+                wb::SharedValues<wb::StructureBlock> visible;
+                for (const auto &b : asset.blocks)
+                    if (b.y + asset.modelOrigin.y() < clip)
+                        visible.push_back(b);
+                asset.blocks = std::move(visible);
             }
             r.mesh = wb::buildAssetGhost(std::move(world), asset, tints);
             r.matrix.translate(asset.modelOrigin + offset);
@@ -1547,11 +1588,13 @@ void Viewport::launchBuilderSelection() {
             try {
                 if (!wb::composeParts(asset, result.error, &selected))
                     return result;
-                wb::SharedValues<wb::StructureBlock> blocks;
-                for (const auto &block : asset.blocks)
-                    if (block.y + asset.modelOrigin.y() < clip)
-                        blocks.push_back(block);
-                asset.blocks = std::move(blocks);
+                if (clip < 384) {
+                    wb::SharedValues<wb::StructureBlock> blocks;
+                    for (const auto &block : asset.blocks)
+                        if (block.y + asset.modelOrigin.y() < clip)
+                            blocks.push_back(block);
+                    asset.blocks = std::move(blocks);
+                }
                 if (!asset.blocks.empty()) {
                     // Match the inspector's world-space vertex arithmetic exactly.
                     // Multiplying a separate translated MVP causes coplanar depth noise.

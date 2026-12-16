@@ -1123,10 +1123,19 @@ int main(int argc, char **argv) {
               "held library drag displays the real structure before placement");
         check(editor.world().creation.presets.size() == beforeDrag, "ghost does not commit while dragging");
         check(window->grabWindow().save(out + "/03a-live-asset-drop.png"), "capture held drag preview");
+        const auto heldTree = viewport->ghostMesh();
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragEnd);
         check(
             QTest::qWaitFor([&] { return editor.world().creation.presets.size() == beforeDrag + 1; }, 15000),
             "pointer drag from bottom library places a real structure on the terrain");
+        const auto treeRevision = editor.revision();
+        check(viewport->renderMetrics()->renderedSourceRevision.load() >= treeRevision ||
+                  (viewport->ghostMesh() == heldTree && viewport->ghostCommit() == treeRevision),
+              "tree persists until placement is drawable");
+        check(QTest::qWaitFor([&] {
+                  return viewport->renderMetrics()->renderedSourceRevision.load() >= treeRevision &&
+                         !viewport->ghostMesh();
+              }, 15000), "final placement retires the ghost");
         check(editor.world().creation.presets.back().name ==
                   editor.world().creation.assets.front().name + "1",
               "dropped tree takes the asset name and numeric suffix");

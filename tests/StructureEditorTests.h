@@ -247,6 +247,19 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
 
     b->setOption("blockShape", "cuboid");
     auto blockBaseline = b->asset()->toJson();
+    auto checkHandoff = [&](Viewport *view, const wb::MeshPtr &last, const char *what) {
+        const auto target = editor.assetInspector()->revision();
+        auto ready = [&] { return view->renderMetrics()->renderedSourceRevision.load() >= target; };
+        bool gap = false;
+        auto covered = [&] {
+            if (ready())
+                return true;
+            if (!view->buildingMesh() || view->buildingMesh() != last || view->buildingCommit() != target)
+                gap = true;
+            return gap;
+        };
+        check(last && QTest::qWaitFor(covered, 15000) && !gap && ready() && !view->buildingMesh(), what);
+    };
     auto previewTint = [&](QVector3D color) {
         auto mesh = viewport->buildingMesh();
         return mesh && std::any_of(mesh->transparent.begin(), mesh->transparent.end(), [&](const auto &v) {
@@ -264,7 +277,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(waitTint({.12f, .45f, 1}), "new voxels preview blue");
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint);
     QTest::mouseMove(window, dragPoint + QPoint(0, -40), 40);
+    check(waitTint({.12f, .45f, 1}), "final block height preview ready");
+    const auto blockPreview = viewport->buildingMesh();
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint + QPoint(0, -40));
+    checkHandoff(viewport, blockPreview, "block addition stays visible until final GPU frame");
     check(!b->drawing() && b->asset()->blocks.size() > 48 && b->asset()->parts.size() == partCountBeforeBlock,
           "three right clicks add shape without adding outliner parts");
     check(!b->asset()->parts.front().blocks.empty() && !viewport->buildingMesh(),
@@ -277,9 +293,11 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseMove(window, dragPoint, 40);
     check(waitTint({1, .12f, .12f}), "left block shape previews removal red even when replace enabled");
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    const auto cutPreview = viewport->buildingMesh();
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
     check(b->asset()->blocks.size() < 48 && b->asset()->parts.size() == partCountBeforeBlock,
           "three left clicks remove rather than cancel or replace");
+    checkHandoff(viewport, cutPreview, "block cut stays visible until final GPU frame");
     b->undo();
     check(b->asset()->toJson() == blockBaseline, "block subtraction undoes in one step");
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blockPoint);
@@ -294,7 +312,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
                                     "/builder-evidence/block-replace.png"),
           "capture affected voxel tint");
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint);
+    const auto replacePreview = viewport->buildingMesh();
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint);
+    checkHandoff(viewport, replacePreview, "replacement stays visible until final GPU frame");
     check(b->asset()->blocks.size() == 48 && b->asset()->parts.size() == partCountBeforeBlock &&
               std::any_of(b->asset()->blocks.begin(), b->asset()->blocks.end(),
                           [](auto &v) { return v.state == "minecraft:gold_block"; }),
@@ -830,6 +850,40 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
         const auto count = b->asset()->blocks.size();
         QElapsedTimer clock;
         clock.start();
+        const auto largePart = b->asset()->parts.back().id;
+        b->selectParts({basePart, largePart}, false);
+        check(QTest::qWaitFor([&] { return av->builderSelectionMesh() && !av->builderSelectionBusy(); },
+                              15000), "large selection surface ready");
+        auto surface = av->builderSelectionMesh();
+        b->beginGesture();
+        clock.restart();
+        for (int step = 1; step <= 24; ++step) {
+            b->previewTransform({{"x", step}});
+            check(av->buildingMesh() == surface && av->buildingMatrix().map(QVector3D()) == QVector3D(step, 0, 0),
+                  "whole drag reuses the original surface at each position");
+        }
+        const auto moveMs = clock.restart();
+        const auto lastRevision = b->revision();
+        b->previewTransform({{"x", 24}});
+        check(b->revision() == lastRevision, "same snapped move skips redundant refresh");
+        b->endGesture(true);
+        check(!av->buildingMesh() && b->asset()->blocks.size() == count, "cancel clears the cached transform");
+        b->select(largePart);
+        b->beginGesture();
+        clock.restart();
+        b->previewTransform({{"x", 3}});
+        check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 15000),
+              "partial transform generates a composed mesh");
+        const auto partialMs = clock.restart();
+        auto partialPreview = av->buildingMesh();
+        b->endGesture();
+        const auto commitMs = clock.restart();
+        checkHandoff(av, partialPreview, "large partial transform persists through upload");
+        std::cerr << "TRANSFORM_BENCH " << count << " moves_24_ms " << moveMs << " partial_ready_ms "
+                  << partialMs << " commit_ms " << commitMs << " gpu_wait_ms " << clock.elapsed() << std::endl;
+        b->undo();
+        check(b->asset()->blocks.size() == count, "undo benchmark move");
+        clock.restart();
         b->beginGesture();
         for (int i = 0; i < 24; ++i)
             check(
@@ -936,7 +990,11 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
         auto end = av->mapToScene(center + arm * 1.8).toPoint();
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
         QTest::mouseMove(window, end, 40);
+        check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000),
+              "auxiliary move previews full geometry");
+        const auto movePreview = av->buildingMesh();
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, end);
+        checkHandoff(av, movePreview, "auxiliary gizmo holds geometry through release");
         check(b->tool() == tool && b->asset()->parts.back().position.x() != 0 &&
               b->asset()->blocks.size() == 64, "drag moves part without applying brush");
         b->undo();
@@ -1082,7 +1140,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
                                     "/builder-evidence/live-shape.png"),
           "capture live shape surface");
+    const auto dropPreview = av->buildingMesh();
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+    checkHandoff(av, dropPreview, "toolbar cylinder stays visible through release");
     check(!b->drawing() && b->asset()->parts.size() == partCount + 1 &&
               b->selected().contains(b->asset()->parts.back().id),
           "toolbar drop selects new part");
@@ -1140,7 +1200,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseMove(window, topAxis - QPoint(0, 45), 50);
     check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000) &&
               b->asset()->parts.back() == originalCylinder, "part mode previews before release");
+    const auto cylinderPreview = av->buildingMesh();
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, topAxis - QPoint(0, 45));
+    checkHandoff(av, cylinderPreview, "cylinder control stays visible through release");
     clickTool("builderTool_shape");
     auto adjusted = b->asset()->parts.back();
     window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/cylinder-result.png");
@@ -1289,7 +1351,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
                    << b->gestureActive() << av->buildingPreviewBusy() << bool(av->buildingMesh())
                    << axisStart << axisEnd;
     check(deformationReady, "deformation produces actual voxel preview before release");
+    const auto conePreview = av->buildingMesh();
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, axisEnd);
+    checkHandoff(av, conePreview, "cone control stays visible through release");
     check(!b->asset()->parts.back().shapeVertices.empty() && b->asset()->toJson() != coneBefore,
           "axis drag commits eccentric cone geometry");
     check(QTest::qWaitFor(
@@ -1366,7 +1430,11 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->previewTransform({{"rotationY", 90}, {"scaleX", 2}});
     check((wb::partMatrix(findPart(basePart)).map(localPivot) - pivot).length() < .001f,
           "rotation and scale preserve the part pivot exactly");
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000),
+          "rotation and scaling preview the complete asset");
+    auto rotationPreview = av->buildingMesh();
     b->endGesture();
+    checkHandoff(av, rotationPreview, "rotation and scale survive release");
     auto committed = findPart(basePart);
     check(committed.scale == QVector3D(1,1,1) &&
           committed.shapeSize.x() == originalPart.shapeSize.x()*2 &&
@@ -1377,7 +1445,11 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->setTool("shape");
     b->beginGesture();
     b->previewTransform({{"scaleX", .75}});
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000),
+          "fractional shape scale has a voxel preview");
+    auto scalePreview = av->buildingMesh();
     b->endGesture();
+    checkHandoff(av, scalePreview, "fractional shape scale survives release");
     check(findPart(basePart).shapeSize.x() == std::round(originalPart.shapeSize.x() * .75) &&
               findPart(basePart).scale.x() == 1, "shape gizmo scales to individual voxel steps");
     b->undo();
@@ -1445,7 +1517,13 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, numericStart);
     QTest::mouseMove(window, numericStart + QPoint(15, 0), 40);
     QTest::mouseMove(window, numericStart + QPoint(30, 0), 40);
+    auto *numericView = qobject_cast<Viewport *>(findTool(window->contentItem(), "assetPreviewViewport"));
+    check(numericView && QTest::qWaitFor([&] {
+              return numericView->buildingMesh() && !numericView->buildingPreviewBusy();
+          }, 5000), "numeric scrub shows composed geometry");
+    auto numericMesh = numericView->buildingMesh();
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, numericStart + QPoint(30, 0));
+    checkHandoff(numericView, numericMesh, "numeric scrub retains the last preview");
     check(!b->gestureActive() && b->asset()->toJson() != beforeNumeric, "numeric transform scrub completes");
     b->undo();
     check(b->asset()->toJson() == beforeNumeric, "numeric transform scrub undoes in one step");

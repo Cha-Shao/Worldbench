@@ -536,6 +536,7 @@ void StructureEditor::preview() {
     ++inspector->m_revision;
     ++inspector->m_epoch;
     inspector->dirtyAll();
+    emit previewCommitted(inspector->revision());
     emit inspector->changed();
     if (reframe)
         emit inspector->worldReset();
@@ -842,6 +843,7 @@ void StructureEditor::beginGesture() {
     if (auto d = draft(); d && !m_gesture) {
         m_gestureHistory = history();
         m_gesture = d->current;
+        m_transforming = false;
         m_gestureEvaluated = false;
         m_selectionPart = fresh();
         invalidate();
@@ -874,13 +876,12 @@ void StructureEditor::endGesture(bool cancel) {
         emit previewChanged();
         return;
     }
-    auto before = m_gestureHistory.value_or(history());
-    before.snapshot = *m_gesture;
-    auto candidate = d->current;
+    auto before = std::move(*m_gestureHistory);
+    auto candidate = std::move(d->current);
     auto selectedAfter = m_selected;
     const bool evaluated = m_gestureEvaluated;
     const bool pivotOnly = m_tool == "pivot";
-    bool previewBuilt = false;
+    bool publishEvaluated = false;
     m_gesture.reset();
     m_gestureHistory.reset();
     m_drawing = false;
@@ -900,8 +901,14 @@ void StructureEditor::endGesture(bool cancel) {
                     break;
                 }
         }
-        if (apply(std::move(candidate), !evaluated && !pivotOnly)) {
-            previewBuilt = !evaluated && !pivotOnly;
+        // apply() has already composed and validated edits from handles, drawing
+        // and numeric scrubs. Publish once, preserving the pre-gesture undo entry.
+        if (evaluated) {
+            pushHistory();
+            d->current = std::move(candidate);
+            publishEvaluated = true;
+        }
+        if (evaluated || apply(std::move(candidate), !pivotOnly)) {
             m_cells.clear();
             m_selected = selectedAfter;
             m_selected.removeIf([&](const QString &id) {
@@ -913,7 +920,7 @@ void StructureEditor::endGesture(bool cancel) {
         }
     }
     invalidate();
-    if (!cancel && !previewBuilt && !pivotOnly)
+    if (publishEvaluated)
         preview();
     emit changed();
     emit previewChanged();
@@ -977,12 +984,36 @@ bool StructureEditor::transform(QVector3D &position, QVector3D &rotation, QVecto
         }
     return false;
 }
+// Reuse the selected surface directly when every visible part moves together.
+// Scaling, clipping and extracted cells need a new voxel composition.
+std::optional<QVector3D> StructureEditor::wholeTranslation() const {
+    if (!m_gesture || !m_transforming || !m_cells.empty() || m_options["clipHeight"].toInt() < 384)
+        return {};
+    const auto &original = m_gesture->asset.parts;
+    const auto &parts = asset()->parts;
+    if (original.size() != parts.size())
+        return {};
+    std::optional<QVector3D> delta;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const auto &p = parts[i];
+        if (!p.visible || (p.blocks.empty() && p.entities.empty()))
+            continue;
+        const auto shift = p.position - original[i].position;
+        if (!m_selected.contains(p.id) || p.rotation != original[i].rotation ||
+            p.scale != original[i].scale || (delta && *delta != shift))
+            return {};
+        delta = shift;
+    }
+    return delta;
+}
 void StructureEditor::previewTransform(const QVariantMap &delta) {
     auto d = draft();
     if (!d || !m_gesture)
         return;
+    auto previous = std::move(d->current);
     d->current = *m_gesture;
     m_gestureEvaluated = false;
+    m_transforming = m_tool != "pivot" && m_tool != "opening";
     if (!m_cells.empty() && m_tool != "pivot" && m_tool != "opening")
         m_selected = {extractCells(d->current, true, true)};
     QVector3D move;
@@ -1046,6 +1077,8 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
                 for (int k = 0; k < 3; ++k)
                     p.position[k] = std::round(p.position[k]);
             }
+    if (m_cells.empty() && previous == d->current)
+        return;
     ++m_revision;
     emit changed();
     emit previewChanged();
@@ -1807,6 +1840,7 @@ void StructureEditor::setDrawOperation(bool subtract) {
 void StructureEditor::drawMove(QVector3D point) {
     if (!m_drawing)
         return;
+    const auto previous = m_drawCurrent;
     m_drawCurrent = integer(point - worldOffset());
     if (m_drawConstrained) {
         auto delta = m_drawCurrent - m_drawStart;
@@ -1814,10 +1848,14 @@ void StructureEditor::drawMove(QVector3D point) {
         m_drawCurrent.setX(m_drawStart.x() + (delta.x() < 0 ? -side : side));
         m_drawCurrent.setZ(m_drawStart.z() + (delta.z() < 0 ? -side : side));
     }
-    emit previewChanged();
+    if (previous != m_drawCurrent)
+        emit previewChanged();
 }
 void StructureEditor::setDrawHeight(int height) {
-    m_drawHeight = height == 0 ? 1 : std::clamp(height, -384, 384);
+    const auto nextHeight = height == 0 ? 1 : std::clamp(height, -384, 384);
+    if (nextHeight == m_drawHeight)
+        return;
+    m_drawHeight = nextHeight;
     emit changed();
     emit previewChanged();
 }
