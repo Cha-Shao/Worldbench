@@ -6,6 +6,8 @@
 #include <QTimer>
 #include <QVariantMap>
 #include <optional>
+#include <map>
+#include <memory>
 class Editor;
 class StructureEditor : public QObject {
     Q_OBJECT
@@ -47,6 +49,8 @@ class StructureEditor : public QObject {
     QVector3D worldOffset() const;
     QVector3D editingPivot() const;
     const wb::StructureAsset *asset() const;
+    using SculptChanges = std::map<std::tuple<int,int,int>, QString>;
+    const SculptChanges &sculptChanges() const;
     std::vector<wb::CaveMarker> markers() const;
     QStringList selected() const { return m_selected; }
     void selectAt(QVector3D point, bool toggle);
@@ -142,6 +146,8 @@ class StructureEditor : public QObject {
                           {"spacing", 5},
                           {"rotationStep", 15}};
     std::optional<Snapshot> m_gesture;
+    struct SculptStroke;
+    std::unique_ptr<SculptStroke> m_sculpt;
     bool m_gestureEvaluated = false;
     std::optional<History> m_boxGesture, m_gestureHistory;
     int m_drawHeight = 1;

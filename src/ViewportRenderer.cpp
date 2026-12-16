@@ -122,6 +122,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     wb::CreationState m_creation;
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
+    std::vector<wb::MeshPtr> m_buildingTiles;
     uint64_t m_buildingCommit = 0;
     wb::MeshPtr m_ghost;
     QMatrix4x4 m_ghostMatrix;
@@ -405,6 +406,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_builderSelectionMatrix = v->builderSelectionMatrix();
         m_buildingMesh = v->buildingMesh();
         m_buildingMatrix = v->buildingMatrix();
+        m_buildingTiles = v->buildingTiles();
         m_buildingCommit = v->buildingCommit();
         m_matrix = v->viewProjection();
         m_shadowQuality = v->shadowQuality();
@@ -931,7 +933,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             selected.reset();
         if (m_buildingMesh) {
             m_objectTransforms.clear();
-            m_objectTransforms[m_buildingMesh] = m_buildingMatrix;
+            if (m_buildingTiles.empty())
+                m_objectTransforms[m_buildingMesh] = m_buildingMatrix;
+            else
+                for (const auto &tile : m_buildingTiles)
+                    m_objectTransforms[tile] = m_buildingMatrix;
             selected.reset();
         }
         if (m_builderActive) {

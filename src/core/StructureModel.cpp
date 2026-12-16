@@ -1005,22 +1005,28 @@ bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString
     }
     if (!composeParts(result, error))
         return false;
-    std::map<EditKey, StructureBlock> before, after;
-    for (auto b : result.blocks)
-        before[editKey(b, result.modelOrigin)] = b;
-    for (auto b : desired.blocks)
-        after[editKey(b, desired.modelOrigin)] = b;
+    // Both composition paths emit XYZ order. Merge once and retain only
+    // the changed keys instead of allocating two trees of the entire asset.
     std::set<EditKey> removed;
     std::map<EditKey, StructureBlock> added;
-    for (auto &[k, b] : before) {
-        auto i = after.find(k);
-        if (i == after.end() || i->second.state != b.state || i->second.nbt != b.nbt)
-            removed.insert(k);
-    }
-    for (auto &[k, b] : after) {
-        auto i = before.find(k);
-        if (i == before.end() || i->second.state != b.state || i->second.nbt != b.nbt)
-            added[k] = b;
+    auto old = result.blocks.begin(), now = desired.blocks.begin();
+    while (old != result.blocks.end() || now != desired.blocks.end()) {
+        if (now == desired.blocks.end() ||
+            (old != result.blocks.end() &&
+             editKey(*old, result.modelOrigin) < editKey(*now, desired.modelOrigin))) {
+            removed.insert(editKey(*old++, result.modelOrigin));
+        } else if (old == result.blocks.end() ||
+                   editKey(*now, desired.modelOrigin) < editKey(*old, result.modelOrigin)) {
+            added.emplace(editKey(*now, desired.modelOrigin), *now);
+            ++now;
+        } else {
+            if (old->state != now->state || old->nbt != now->nbt) {
+                removed.insert(editKey(*old, result.modelOrigin));
+                added.emplace(editKey(*now, desired.modelOrigin), *now);
+            }
+            ++old;
+            ++now;
+        }
     }
     auto mask = [](const StructurePart &p) {
         return !p.modifiers.empty() && p.modifiers.back().operation() && p.modifiers.back().enabled;
@@ -1088,18 +1094,14 @@ bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString
     }
     if (!composeParts(result, error))
         return false;
-    if (result.blocks != desired.blocks || result.modelOrigin != desired.modelOrigin) {
-        std::map<EditKey, StructureBlock> actual;
-        for (auto b : result.blocks)
-            actual[editKey(b, result.modelOrigin)] = b;
-        if (actual.size() != after.size() || std::any_of(actual.begin(), actual.end(), [&](const auto &item) {
-                auto expected = after.find(item.first);
-                return expected == after.end() || item.second.state != expected->second.state ||
-                       item.second.nbt != expected->second.nbt;
-            })) {
-            error = "方块编辑与部件运算冲突，请先停用减去或替换，或合并相关部件";
-            return false;
-        }
+    if (result.blocks.size() != desired.blocks.size() ||
+        !std::equal(result.blocks.begin(), result.blocks.end(), desired.blocks.begin(),
+                    [&](const auto &l, const auto &r) {
+                        return editKey(l, result.modelOrigin) == editKey(r, desired.modelOrigin) &&
+                               l.state == r.state && l.nbt == r.nbt;
+                    })) {
+        error = "方块编辑与部件运算冲突，请先停用减去或替换，或合并相关部件";
+        return false;
     }
     asset = std::move(result);
     return true;

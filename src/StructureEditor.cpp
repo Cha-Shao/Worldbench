@@ -2,6 +2,7 @@
 #include "SculptBrush.h"
 #include "Editor.h"
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QUuid>
 #include <QtConcurrent>
 #include <cmath>
@@ -27,6 +28,137 @@ QVector3D integer(QVector3D p) {
     return {float(std::floor(p.x())), float(std::floor(p.y())), float(std::floor(p.z()))};
 }
 } // namespace
+
+// Stable pointers into the gesture snapshot and the ordered overlay let the
+// next dab read the last one without composing or copying the building.
+struct StructureEditor::SculptStroke {
+    using Cell = wb::sculpt::Cell;
+    decltype(wb::sculpt::Brush::occupied) index;
+    std::map<Cell, wb::StructureBlock> overlay;
+    SculptChanges changes;
+    QString target;
+    std::vector<uint32_t> dense;
+    explicit SculptStroke(const wb::StructureAsset &source, bool erode) {
+        const auto volume = size_t(source.width) * source.height * source.depth;
+        if (!erode && volume && volume <= 16000000 && volume <= source.blocks.size() * 16) {
+            dense.resize(volume);
+            uint32_t i = 0;
+            for (const auto &b : source.blocks)
+                dense[(b.x * source.height + b.y) * source.depth + b.z] = ++i;
+        } else {
+            index.reserve(source.blocks.size());
+            for (const auto &b : source.blocks)
+                index[wb::sculpt::cell(source.modelOrigin + QVector3D(b.x, b.y, b.z))] = &b;
+        }
+    }
+    void update(const SculptChanges &delta, bool moving) {
+        if (moving)
+            changes.clear();
+        for (const auto &[key, state] : delta) {
+            changes[key] = state;
+            // Move always samples the original volume, including on return to zero.
+            if (moving)
+                continue;
+            if (state.isEmpty()) {
+                if (dense.empty())
+                    index.erase(key);
+                else
+                    index[key] = nullptr;
+            } else {
+                auto &b = overlay[key];
+                b.state = state;
+                index[key] = &b;
+            }
+        }
+    }
+};
+const StructureEditor::SculptChanges &StructureEditor::sculptChanges() const {
+    static const SculptChanges empty;
+    return m_sculpt ? m_sculpt->changes : empty;
+}
+
+// Plain translated parts need no baking. Remove covered cells from every
+// visible owner, and keep replacements in the last visible owning part.
+static bool patchSculptParts(wb::StructureAsset &asset, const StructureEditor::SculptChanges &changes,
+                             const QString &preferred) {
+    using namespace wb::sculpt;
+    wb::StructurePart *target = nullptr;
+    for (auto &p : asset.parts) {
+        if (p.editOperation)
+            return false;
+        if (!p.visible)
+            continue;
+        if (!p.rotation.isNull() || p.scale != QVector3D(1, 1, 1) || !p.modifiers.empty() || p.subtract ||
+            p.replaceOnly || !p.entities.empty())
+            return false;
+        if (!target || p.id == preferred)
+            target = &p;
+    }
+    if (!target)
+        return false;
+    std::unordered_map<Cell, wb::StructurePart *, Brush::Hash> owners;
+    owners.reserve(changes.size());
+    for (const auto &[k, s] : changes)
+        owners.emplace(k, target);
+    auto key = [](const auto &p, const auto &b) {
+        return Cell{qRound(p.position.x()) + b.x, qRound(p.position.y()) + b.y, qRound(p.position.z()) + b.z};
+    };
+    std::map<wb::StructurePart *, wb::SharedValues<wb::StructureBlock>> replacements;
+    for (auto &p : asset.parts) {
+        if (!p.visible)
+            continue;
+        for (auto &b : p.blocks) {
+            auto it = owners.find(key(p, b));
+            if (it == owners.end())
+                continue;
+            if (!b.nbt.isEmpty())
+                return false;
+            it->second = &p;
+            replacements.try_emplace(&p);
+        }
+    }
+    for (auto &[p, blocks] : replacements) {
+        blocks.reserve(p->blocks.size());
+        for (const auto &b : p->blocks)
+            if (!owners.contains(key(*p, b)))
+                blocks.push_back(b);
+    }
+    for (const auto &[k, state] : changes) {
+        if (state.isEmpty())
+            continue;
+        auto *p = owners.at(k);
+        auto &blocks = replacements.try_emplace(p, p->blocks).first->second;
+        auto [x, y, z] = k;
+        blocks.push_back(
+            {x - qRound(p->position.x()), y - qRound(p->position.y()), z - qRound(p->position.z()), state});
+    }
+    for (auto &[p, blocks] : replacements) {
+        p->pivot = wb::partPivot(*p);
+        p->customPivot = true;
+        p->shape.clear();
+        p->blocks = std::move(blocks);
+    }
+    return true;
+}
+
+static void appendSculptEdits(wb::StructureAsset &a, const StructureEditor::SculptChanges &changes) {
+    wb::StructurePart add, cut;
+    add.id = fresh();
+    cut.id = fresh();
+    add.name = cut.name = "雕刻";
+    add.editOperation = cut.editOperation = cut.subtract = true;
+    for (const auto &[key, state] : changes) {
+        auto [x, y, z] = key;
+        if (state.isEmpty())
+            cut.blocks.push_back({x, y, z, "minecraft:stone"});
+        else
+            add.blocks.push_back({x, y, z, state});
+    }
+    if (!cut.blocks.empty())
+        a.parts.push_back(std::move(cut));
+    if (!add.blocks.empty())
+        a.parts.push_back(std::move(add));
+}
 StructureEditor *Editor::structureEditor() {
     if (!m_structureEditor)
         m_structureEditor = std::make_unique<StructureEditor>(this);
@@ -309,11 +441,14 @@ bool StructureEditor::apply(Snapshot candidate, bool rebuild, const QString &pre
         return false;
     QString error;
     auto oldOrigin = candidate.asset.modelOrigin;
-    if (rebuild && !wb::foldModelEdits(candidate.asset,
-                                       preferredPart.isEmpty() ? m_selected.value(0) : preferredPart, error))
-        return fail(error);
-    if (rebuild && !wb::composeParts(candidate.asset, error))
-        return fail(error);
+    if (rebuild) {
+        const bool edits = std::any_of(candidate.asset.parts.begin(), candidate.asset.parts.end(),
+                                       [](const auto &p) { return p.editOperation; });
+        if (edits ? !wb::foldModelEdits(candidate.asset,
+                                        preferredPart.isEmpty() ? m_selected.value(0) : preferredPart, error)
+                  : !wb::composeParts(candidate.asset, error))
+            return fail(error);
+    }
     if (candidate.asset.height > 384 || (candidate.asset.modelOrigin.y() >= 0 &&
                                          candidate.asset.modelOrigin.y() + candidate.asset.height > 384))
         return fail("建筑整体高度最多384格；接地层下方允许保留根部等结构");
@@ -708,6 +843,27 @@ void StructureEditor::endGesture(bool cancel) {
     auto d = draft();
     if (!d || !m_gesture)
         return;
+    if (m_sculpt) {
+        auto stroke = std::move(m_sculpt);
+        m_gesture.reset();
+        m_gestureHistory.reset();
+        emit m_owner->placementChanged();
+        if (!cancel && !stroke->changes.empty()) {
+            auto candidate = d->current;
+            if (!patchSculptParts(candidate.asset, stroke->changes, stroke->target))
+                appendSculptEdits(candidate.asset, stroke->changes);
+            if (apply(std::move(candidate), true, stroke->target)) {
+                m_cells.clear();
+                emit changed();
+                emit previewChanged();
+                return;
+            }
+        }
+        invalidate();
+        emit changed();
+        emit previewChanged();
+        return;
+    }
     auto before = m_gestureHistory.value_or(history());
     before.snapshot = *m_gesture;
     auto candidate = d->current;
@@ -1073,9 +1229,24 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             next = *m_gesture;
         Brush stamp{mode, brush, material, radius, strength / 100.f, data.value("invert").toBool()};
         stamp.lowest = std::min(0, qRound(a.modelOrigin.y()));
-        stamp.occupied.reserve(a.blocks.size());
-        for (const auto &b : a.blocks)
-            stamp.occupied[cell(a.modelOrigin + QVector3D(b.x, b.y, b.z))] = &b;
+        const bool live = m_gesture && m_tool == "sculpt";
+        auto restoreIndex = qScopeGuard([&] {
+            if (live && m_sculpt)
+                stamp.occupied.swap(m_sculpt->index);
+        });
+        if (live) {
+            if (!m_sculpt)
+                m_sculpt = std::make_unique<SculptStroke>(m_gesture->asset, mode == "erode");
+            if (!m_sculpt->dense.empty()) {
+                stamp.base = &m_gesture->asset;
+                stamp.dense = &m_sculpt->dense;
+            }
+            stamp.occupied.swap(m_sculpt->index);
+        } else {
+            stamp.occupied.reserve(a.blocks.size());
+            for (const auto &b : a.blocks)
+                stamp.occupied[cell(a.modelOrigin + QVector3D(b.x, b.y, b.z))] = &b;
+        }
         const auto mirror = data.value("symmetry", m_options["symmetry"]).toString();
         if (!QStringList{"", "x", "y", "z", "xy", "xz", "yz", "xyz"}.contains(mirror))
             return fail("雕刻对称轴无效");
@@ -1121,24 +1292,22 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             if (stamp.changes.size() > Brush::maxChanges)
                 return fail("请分段雕刻");
         }
+        if (live) {
+            stamp.occupied.swap(m_sculpt->index);
+            restoreIndex.dismiss();
+            if (stamp.changes.empty() && (mode != "move" || m_sculpt->changes.empty()))
+                return true;
+            m_sculpt->target = id;
+            m_sculpt->update(stamp.changes, mode == "move");
+            if (m_sculpt->changes.size() > wb::ModelBlockLimit)
+                return fail("请分段雕刻");
+            ++m_revision;
+            emit previewChanged();
+            return true;
+        }
         if (stamp.changes.empty())
             return mode == "move" && m_gesture ? apply(std::move(next), false) : true;
-        wb::StructurePart add, cut;
-        add.id = fresh();
-        cut.id = fresh();
-        add.name = cut.name = "雕刻";
-        add.editOperation = cut.editOperation = cut.subtract = true;
-        for (const auto &[key, state] : stamp.changes) {
-            auto [x, y, z] = key;
-            if (state.isEmpty())
-                cut.blocks.push_back({x, y, z, "minecraft:stone"});
-            else
-                add.blocks.push_back({x, y, z, state});
-        }
-        if (!cut.blocks.empty())
-            a.parts.push_back(std::move(cut));
-        if (!add.blocks.empty())
-            a.parts.push_back(std::move(add));
+        appendSculptEdits(a, stamp.changes);
         return apply(std::move(next), true, id);
     }
     if (action == "settings") {
@@ -1782,6 +1951,7 @@ void StructureEditor::discard(const QString &id) {
     if (m_id == id) {
         m_boxes.clear();
         m_activeBox.clear();
+        m_sculpt.reset();
         m_gesture.reset();
         m_boxGesture.reset();
         m_drawing = false;
@@ -1797,6 +1967,7 @@ void StructureEditor::discard(const QString &id) {
 void StructureEditor::discardAll() {
     m_boxes.clear();
     m_activeBox.clear();
+    m_sculpt.reset();
     m_boxGesture.reset();
     m_gesture.reset();
     m_drawing = false;

@@ -803,6 +803,119 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     };
     av->builderView("top");
     QTest::qWait(80);
+    {
+        // Boundary at x=0, including negative coordinates and a remote tile.
+        wb::StructureAsset fixture;
+        fixture.modelOrigin = {-1, 0, 0};
+        for (int x : {0, 1, 40})
+            fixture.blocks.push_back({x, 0, 0, "minecraft:stone"});
+        auto tiles = wb::makeSculptCache();
+        auto world = av->editor()->world();
+        auto before = wb::sculptMeshes(*tiles, world, fixture, {}, 384);
+        auto after = wb::sculptMeshes(*tiles, world, fixture, {{{0, 0, 0}, QString()}}, 384);
+        check(before.size() == 3 && after.size() == 2 && before.back() == after.back() &&
+                  before.front()->opaque.size() == 30 && after.front()->opaque.size() == 36,
+              "carving across zero exposes the adjacent tile and reuses distant geometry");
+        auto restored = wb::sculptMeshes(*tiles, world, fixture, {}, 384);
+        check(restored.size() == 3 && restored.front()->opaque.size() == 30,
+              "moving a brush back restores shared faces");
+    }
+    if (qEnvironmentVariableIsSet("WB_SCULPT_BENCH")) {
+        b->setTool("sculpt");
+        write("shape",
+              {{"shape", "cuboid"}, {"size", QJsonArray{96, 24, 96}}, {"position", QJsonArray{0, 4, 0}}});
+        b->setTool("sculpt");
+        av->builderView("top");
+        QTest::qWait(1000);
+        const auto count = b->asset()->blocks.size();
+        QElapsedTimer clock;
+        clock.start();
+        b->beginGesture();
+        for (int i = 0; i < 24; ++i)
+            check(
+                b->command("sculpt", {{"mode", "carve"},
+                                      {"radius", 4},
+                                      {"strength", 100},
+                                      {"points", QVariantList{QVariant(QVariantList{12 + i * 3, 27, 48})}}}),
+                "large stroke");
+        auto drag = clock.restart();
+        b->endGesture();
+        auto release = clock.elapsed();
+        std::cerr << "SCULPT_BENCH " << count << " drag_ms " << drag << " commit_ms " << release << " result "
+                  << b->asset()->blocks.size() << std::endl;
+        check(count == 221248 && b->asset()->blocks.size() == 219622, "same carve as full composition");
+        b->undo();
+        check(b->asset()->blocks.size() == count, "large stroke undo");
+        b->setOption("brushRadius", 4);
+        b->setOption("brushStrength", 100);
+        b->setOption("sculptMode", "carve");
+        av->builderView("top");
+        check(QTest::qWaitFor([&] { return !av->editor()->meshBusy(); }, 15000), "large inspector ready");
+        QTest::qWait(250);
+        const auto first = advancedProject({38.5f, 28, 48.5f});
+        const auto second = advancedProject({43.5f, 28, 48.5f});
+        clock.restart();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, first);
+        check(QTest::qWaitFor([&] { return !av->buildingTiles().empty() && !av->buildingPreviewBusy(); },
+                              10000),
+              "large mouse stroke builds tiled preview");
+        auto waitForFrame = [&] {
+            const int frame = av->frameCounter()->load();
+            av->update();
+            check(QTest::qWaitFor([&] { return av->frameCounter()->load() > frame; }, 5000),
+                  "preview submitted to the renderer");
+        };
+        waitForFrame();
+        const auto initial = clock.restart();
+        auto previousTiles = av->buildingTiles();
+        int reused = 0;
+        for (int step = 0; step < 6; ++step) {
+            auto destination = advancedProject({43.5f + step * 4, 28, 48.5f});
+            clock.restart();
+            QTest::mouseMove(window, destination, 1);
+            const auto dispatch = clock.elapsed();
+            check(QTest::qWaitFor(
+                      [&] { return previousTiles != av->buildingTiles() && !av->buildingPreviewBusy(); },
+                      10000),
+                  "next mouse event refreshes touched tiles");
+            const auto ready = clock.elapsed();
+            waitForFrame();
+            const auto incremental = clock.elapsed();
+            reused = 0;
+            for (const auto &tile : av->buildingTiles())
+                if (std::find(previousTiles.begin(), previousTiles.end(), tile) != previousTiles.end())
+                    ++reused;
+            std::cerr << "SCULPT_PREVIEW first_ms " << initial << " dispatch_ms " << dispatch << " ready_ms "
+                      << ready << " next_ms " << incremental << " reused " << reused << "/"
+                      << previousTiles.size() << std::endl;
+            previousTiles = av->buildingTiles();
+        }
+        check(reused > int(previousTiles.size() / 2), "local sculpt reuses distant tiles");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, second);
+        check(b->asset()->blocks.size() == count && av->buildingTiles().empty(),
+              "large preview cancellation");
+        b->undo();
+        b->setTool("shape");
+        av->builderView("top");
+        QTest::qWait(100);
+    }
+    {
+        b->setTool("sculpt");
+        write("modifier", {{"operation","add"},{"type","hollow"},{"id",basePart}});
+        const auto original = b->asset()->toJson();
+        b->beginGesture();
+        const QVariantMap dab{{"mode","carve"},{"radius",1},{"strength",100},
+                              {"points",QVariantList{QVariant(QVariantList{0,0,0})}}};
+        check(b->command("sculpt",dab) && b->command("sculpt",dab) && b->sculptChanges().size()==1,
+              "duplicate dabs see the pending removal");
+        b->endGesture();
+        check(b->asset()->blocks.size()==55, "modified part uses full sculpt commit");
+        b->undo();
+        check(b->asset()->toJson()==original, "undo restores live modifiers");
+        b->undo();
+        b->setTool("shape");
+    }
     const auto strokeBefore = b->asset()->toJson();
     for (const auto &tool : {"block", "sculpt", "box", "settings"}) {
         b->select(basePart);
@@ -877,7 +990,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::qWait(100);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, strokeStart);
     QTest::mouseMove(window, strokeStart-QPoint(80,0), 40);
-    check(b->asset()->toJson()!=strokeBefore, "drag outside silhouette deforms volume");
+    check(!b->sculptChanges().empty() && b->asset()->toJson() == strokeBefore,
+          "move previews a nonempty deformation without mutating the stored part");
     QTest::keyClick(window,Qt::Key_Escape);
     QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,strokeStart-QPoint(80,0));
     check(b->asset()->toJson()==strokeBefore, "escape cancels local deformation");

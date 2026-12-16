@@ -56,14 +56,28 @@ struct Brush {
         }
     };
     std::unordered_map<Cell, const StructureBlock *, Hash> occupied;
+    const StructureAsset *base = nullptr;
+    const std::vector<uint32_t> *dense = nullptr;
     std::map<Cell, QString> changes;
     std::unordered_set<Cell, Hash> erosion;
     int lowest = 0;
     static constexpr int maxChanges = 200000;
 
     const StructureBlock *at(QVector3D p) const {
-        auto it = occupied.find(cell(p));
-        return it == occupied.end() ? nullptr : it->second;
+        const auto key = cell(p);
+        auto it = occupied.find(key);
+        if (it != occupied.end())
+            return it->second;
+        if (!dense)
+            return nullptr;
+        auto [x, y, z] = key;
+        x -= qRound(base->modelOrigin.x());
+        y -= qRound(base->modelOrigin.y());
+        z -= qRound(base->modelOrigin.z());
+        if (x < 0 || x >= base->width || y < 0 || y >= base->height || z < 0 || z >= base->depth)
+            return nullptr;
+        auto i = (*dense)[(x * base->height + y) * base->depth + z];
+        return i ? &base->blocks[i - 1] : nullptr;
     }
     void write(QVector3D p, const QString &state = {}) {
         auto b = at(p);

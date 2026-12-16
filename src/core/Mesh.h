@@ -111,4 +111,8 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t 
 MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples = 129);
 using PreviewTints = std::map<std::tuple<int, int, int>, QVector3D>;
 MeshPtr buildAssetGhost(World world, const StructureAsset &asset, const PreviewTints &tints = {});
+struct SculptMeshCache;
+std::shared_ptr<SculptMeshCache> makeSculptCache();
+std::vector<MeshPtr> sculptMeshes(SculptMeshCache &cache, World &world, const StructureAsset &asset,
+                                   const std::map<std::tuple<int,int,int>,QString> &changes, int clip);
 } // namespace wb

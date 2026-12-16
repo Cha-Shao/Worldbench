@@ -4,6 +4,8 @@
 #include <meshoptimizer.h>
 #include <numeric>
 #include <stdexcept>
+#include <set>
+#include <optional>
 
 namespace wb {
 namespace {
@@ -517,5 +519,133 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
     }
     bounds(*mesh);
     return mesh;
+}
+
+// One cache per active stroke, touched only by its serial preview worker.
+// A one-cell halo dirties the neighbouring tile when a boundary face changes.
+struct SculptMeshCache {
+    using Key = std::tuple<int, int, int>;
+    struct Tile {
+        std::unordered_map<int, Block> cells;
+        MeshPtr mesh;
+    };
+    std::map<Key, Tile> tiles;
+    QHash<QString, Block> palette;
+    std::map<Key, QString> previous;
+    std::map<Key, Block> original;
+    std::optional<World> world;
+    int clip = 384;
+    static int div16(int n) { return n < 0 ? (n - 15) / 16 : n / 16; }
+    static Key tile(int x, int y, int z) { return {div16(x), div16(y), div16(z)}; }
+    static int slot(int x, int y, int z) { return (x & 15) * 256 + (y & 15) * 16 + (z & 15); }
+    Block parse(const QString &s) {
+        if (s.isEmpty())
+            return Air;
+        auto found = palette.constFind(s);
+        if (found != palette.cend())
+            return *found;
+        BlockState state;
+        QString error;
+        auto id = parseCreationBlock(s, state, error) ? world->intern(state) : Air;
+        palette.insert(s, id);
+        return id;
+    }
+    Block at(int x, int y, int z) const {
+        auto t = tiles.find(tile(x, y, z));
+        if (t == tiles.end())
+            return Air;
+        auto c = t->second.cells.find(slot(x, y, z));
+        return c == t->second.cells.end() ? Air : c->second;
+    }
+};
+std::shared_ptr<SculptMeshCache> makeSculptCache() {
+    return std::make_shared<SculptMeshCache>();
+}
+
+std::vector<MeshPtr> sculptMeshes(SculptMeshCache &c, World &world, const StructureAsset &asset,
+                                  const std::map<std::tuple<int, int, int>, QString> &changes, int clip) {
+    using Key = SculptMeshCache::Key;
+    std::set<Key> dirty;
+    if (!c.world || c.clip != clip) {
+        c = {};
+        c.world.emplace(std::move(world));
+        c.clip = clip;
+        for (const auto &b : asset.blocks) {
+            int x = b.x + qRound(asset.modelOrigin.x()), y = b.y + qRound(asset.modelOrigin.y()),
+                z = b.z + qRound(asset.modelOrigin.z());
+            if (y >= clip)
+                continue;
+            auto k = c.tile(x, y, z);
+            c.tiles[k].cells[c.slot(x, y, z)] = c.parse(b.state);
+        }
+        for (const auto &[k, t] : c.tiles)
+            dirty.insert(k);
+    }
+    auto put = [&](Key k, Block b) {
+        auto [x, y, z] = k;
+        if (y >= clip)
+            return;
+        auto key = c.tile(x, y, z);
+        auto &t = c.tiles[key];
+        if (b == Air)
+            t.cells.erase(c.slot(x, y, z));
+        else
+            t.cells[c.slot(x, y, z)] = b;
+        dirty.insert(key);
+        for (auto &n : normals)
+            dirty.insert(c.tile(x + n[0], y + n[1], z + n[2]));
+    };
+    for (const auto &[k, s] : c.previous)
+        if (!changes.contains(k)) {
+            put(k, c.original.at(k));
+            c.original.erase(k);
+        }
+    for (const auto &[k, s] : changes) {
+        auto old = c.previous.find(k);
+        if (old != c.previous.end() && old->second == s)
+            continue;
+        auto [x, y, z] = k;
+        if (old == c.previous.end())
+            c.original.emplace(k, c.at(x, y, z));
+        put(k, c.parse(s));
+    }
+    c.previous = changes;
+    for (auto k : dirty) {
+        auto it = c.tiles.find(k);
+        if (it == c.tiles.end())
+            continue;
+        auto &t = it->second;
+        auto [tx, ty, tz] = k;
+        auto mesh = std::make_shared<ChunkMesh>();
+        auto sample = [&](int x, int y, int z) {
+            if (c.tile(x, y, z) != k)
+                return c.at(x, y, z);
+            auto p = t.cells.find(c.slot(x, y, z));
+            return p == t.cells.end() ? Air : p->second;
+        };
+        for (auto [i, b] : t.cells)
+            cellMesh(*c.world, *mesh, tx * 16 + i / 256, ty * 16 + (i / 16) % 16, tz * 16 + i % 16, b,
+                     sample);
+        bounds(*mesh);
+        t.mesh = std::move(mesh);
+    }
+    std::vector<MeshPtr> meshes;
+    size_t bytes = 0;
+    for (const auto &[k, t] : c.tiles) {
+        if (!t.mesh)
+            continue;
+        auto &m = *t.mesh;
+        auto count = m.opaque.size() + m.transparent.size() + m.water.size();
+        if (!count)
+            continue;
+        bytes += count * sizeof(Vertex);
+        if (bytes > 128ull * 1024 * 1024)
+            throw std::runtime_error("雕刻预览超过128MiB预算");
+        meshes.push_back(t.mesh);
+    }
+    // A completely carved asset still has to hide the old inspector geometry.
+    if (meshes.empty())
+        meshes.push_back(std::make_shared<ChunkMesh>());
+    return meshes;
 }
 } // namespace wb

@@ -78,6 +78,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
         if (m_sculptCommit && !holdingSculpt()) {
             m_sculptHold.reset();
             m_sculptCommit = 0;
+            m_sculptHoldTiles.clear();
         }
         emit metricsChanged();
     });

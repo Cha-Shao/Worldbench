@@ -138,6 +138,8 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_auxiliaryTool.clear();
     m_sculptCommit = 0;
     m_sculptHold.reset();
+    m_sculptHoldTiles.clear();
+    m_sculptCache.reset();
     m_builderSelectionMesh.reset();
     m_builderSelectionPending = false;
     m_builderSelectionRevision = ~uint64_t(0);
@@ -156,6 +158,8 @@ void Viewport::setBuilder(StructureEditor *builder) {
             if (m_builderOffsetAssetId != m_builder->assetId()) {
                 m_sculptHold.reset();
                 m_sculptCommit = 0;
+                m_sculptHoldTiles.clear();
+                m_sculptCache.reset();
             }
             if (!m_builder->gestureActive() || m_builder->tool() != "sculpt") {
                 m_strokeMode.clear();
@@ -283,6 +287,7 @@ void Viewport::finishSculpt(bool cancel) {
     // drawable frame until the committed inspector scene reaches the GPU.
     auto last = m_buildingMesh;
     auto matrix = m_buildingMatrix;
+    auto tiles = std::move(m_buildingTiles);
     const auto offset = m_builder ? m_builder->worldOffset() : QVector3D();
     const auto revision = m_editor ? m_editor->revision() : 0;
     m_strokeMode.clear();
@@ -291,6 +296,7 @@ void Viewport::finishSculpt(bool cancel) {
         m_builder->endGesture(cancel);
     if (!cancel && last && m_builder && m_editor && m_editor->revision() > revision) {
         m_sculptCommit = m_editor->revision();
+        m_sculptHoldTiles = std::move(tiles);
         m_sculptHold = std::move(last);
         matrix.translate(m_builder->worldOffset() - offset);
         m_sculptHoldMatrix = matrix;
@@ -409,6 +415,7 @@ bool Viewport::builderPress(QMouseEvent *e) {
     if (m_builder->tool() == "sculpt") {
         if (m_builder->gestureActive()) return true;
         m_builder->beginGesture();
+        m_sculptCache = wb::makeSculptCache();
         m_sculptNormal = m_sculptDrag = {};
         m_sculptInverse = e->modifiers().testFlag(Qt::ControlModifier);
         m_strokeMode = m_builder->options()["sculptMode"].toString();
@@ -676,9 +683,11 @@ QVariantList Viewport::builderOverlay() const {
         m_builderCacheRevision = m_builder->revision();
         m_builderBounds.clear();
         m_builderMasks.clear();
-        for (const auto &part : a->parts)
-            if (part.visible && m_builder->selected().contains(part.id))
-                m_builderBounds[part.id] = wb::partBounds(part);
+        if (m_strokeMode.isEmpty()) {
+            for (const auto &part : a->parts)
+                if (part.visible && m_builder->selected().contains(part.id))
+                    m_builderBounds[part.id] = wb::partBounds(part);
+        }
         if (m_builder->tool() == "opening" || m_builder->tool() == "inside") {
             if (m_builderSolidSource.identity() != a->blocks.identity()) {
                 m_builderSolidSource = a->blocks;
@@ -1246,18 +1255,20 @@ void Viewport::initializeBuildingPreview() {
     connect(&m_buildingTimer, &QTimer::timeout, this, &Viewport::launchBuildingPreview);
     connect(&m_buildingWatcher, &QFutureWatcher<BuildingPreviewResult>::finished, this, [this] {
         auto r = m_buildingWatcher.result();
-        if (r.session == m_buildingSession && m_buildingRecipe) {
+        if (r.session == m_buildingSession && m_buildingRecipe && r.error.isEmpty()) {
             m_buildingMesh = r.mesh;
+            m_buildingTiles = std::move(r.tiles);
             m_buildingMatrix = r.matrix;
         }
         if (m_buildingPending)
-            m_buildingTimer.start();
+            m_buildingTimer.start(m_strokeMode.isEmpty() ? 35 : 0);
         emit cameraChanged();
         update();
     });
 }
 void Viewport::requestBuildingPreview() {
-    requestBuilderSelection();
+    if (m_strokeMode.isEmpty())
+        requestBuilderSelection();
     std::optional<wb::StructurePart> recipe;
     if (m_builder && m_builder->asset()) {
         if (!m_strokeMode.isEmpty()) {
@@ -1285,6 +1296,8 @@ void Viewport::requestBuildingPreview() {
             m_buildingRecipe.reset();
             m_buildingMesh.reset();
             m_buildingPending = false;
+            m_buildingTiles.clear();
+            m_sculptCache.reset();
             m_buildingTimer.stop();
         }
         return;
@@ -1299,7 +1312,7 @@ void Viewport::requestBuildingPreview() {
     ++m_buildingRequest;
     m_buildingPending = true;
     if (!m_buildingWatcher.isRunning() && !m_buildingTimer.isActive())
-        m_buildingTimer.start();
+        m_buildingTimer.start(m_strokeMode.isEmpty() ? 35 : 8);
 }
 void Viewport::launchBuildingPreview() {
     if (!m_buildingPending || !m_buildingRecipe || !m_builder || !m_editor || m_buildingWatcher.isRunning())
@@ -1314,6 +1327,8 @@ void Viewport::launchBuildingPreview() {
     auto session = m_buildingSession;
     const bool edit = m_builderHandleDrag;
     const bool sculpt = !m_strokeMode.isEmpty();
+    auto cache = m_sculptCache;
+    auto changes = m_builder->sculptChanges();
     const bool blockEdit = m_builder->tool() == "block";
     options["replace"] = blockEdit && m_builder->drawingReplace();
     if (!edit) {
@@ -1324,14 +1339,16 @@ void Viewport::launchBuildingPreview() {
     }
     m_buildingWatcher.setFuture(QtConcurrent::run([part = std::move(part), asset = std::move(asset),
                                                    world = std::move(world), options, offset, request,
-                                                   session, edit, blockEdit, sculpt]() mutable {
+                                                   session, edit, blockEdit, sculpt, cache,
+                                                   changes = std::move(changes)]() mutable {
         BuildingPreviewResult r;
         r.request = request;
         r.session = session;
         try {
-            if (sculpt) {
-                r.mesh = wb::buildAssetGhost(std::move(world), asset, {});
-                r.matrix.translate(asset.modelOrigin + offset);
+            if (sculpt && cache) {
+                r.tiles = wb::sculptMeshes(*cache, world, asset, changes, options["clipHeight"].toInt());
+                r.mesh = r.tiles.front();
+                r.matrix.translate(offset);
                 return r;
             }
             auto before = asset;

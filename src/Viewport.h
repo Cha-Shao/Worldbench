@@ -60,6 +60,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         return m_buildingMesh || !holdingSculpt() ? m_buildingMesh : m_sculptHold;
     }
     uint64_t buildingCommit() const { return m_buildingMesh ? 0 : m_sculptCommit; }
+    const std::vector<wb::MeshPtr> &buildingTiles() const {
+        return m_buildingMesh || !holdingSculpt() ? m_buildingTiles : m_sculptHoldTiles;
+    }
     wb::MeshPtr builderSelectionMesh() const { return m_builderSelectionMesh; }
     QMatrix4x4 builderSelectionMatrix() const { return m_builderSelectionMatrix; }
     bool builderSelectionBusy() const {
@@ -196,6 +199,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     struct BuildingPreviewResult {
         wb::MeshPtr mesh;
         QMatrix4x4 matrix;
+        std::vector<wb::MeshPtr> tiles;
         uint64_t request = 0, session = 0;
         QString error;
     };
@@ -212,6 +216,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QMatrix4x4 m_buildingMatrix;
     uint64_t m_buildingRequest = 0, m_buildingSession = 0;
     wb::MeshPtr m_sculptHold;
+    std::shared_ptr<wb::SculptMeshCache> m_sculptCache;
+    std::vector<wb::MeshPtr> m_buildingTiles, m_sculptHoldTiles;
     QMatrix4x4 m_sculptHoldMatrix;
     uint64_t m_sculptCommit = 0;
     bool m_buildingPending = false;
