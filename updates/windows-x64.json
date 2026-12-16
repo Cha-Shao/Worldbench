@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.21",
+      "tag_name": "v1.1.0-pre.22",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.21",
-      "body": "结构雕刻与跨标签页资产浏览器。\n\n- 按住左键持续雕刻，强度控制变化速度，弱笔刷不再按坐标随机跳过方块。\n- 可调节边缘过渡宽度，支持线性、恒定和柔和三种力度分布。亮圈和外圈显示作用范围。\n- 堆积、挖减沿落笔面逐层推进。移动笔刷按强度跟随光标。低强度短触可能不足一格。\n- 所有编辑标签页共用资产浏览器。点击底栏或按 Ctrl+空格展开，保留搜索和目录，拖放到地表仅限场景页。\n- 展开按钮只在悬停时高亮，刷新改用图标。重命名框不再溢出，按钮改为中文。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.22",
+      "body": "结构编辑预览与性能。\n\n- 形状控制柄、拖入、整体变换、数值拖动、方块区域操作和雕刻在松手后保留预览，等正式模型显示时接替。\n- 优化平移、缩放预览和批量方块着色，减少重复合成和材质解析。\n- 复杂修改器和大结构仍需时间生成正式结果。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.21-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.21/Worldbench-1.1.0-pre.21-setup.exe",
-          "size": 48374712,
-          "digest": "sha256:16dfe4fe59f01ac426bf6bd53eef5fb6faf4c80a62eec2c715c05f8ae9955218"
+          "name": "Worldbench-1.1.0-pre.22-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.22/Worldbench-1.1.0-pre.22-setup.exe",
+          "size": 48374992,
+          "digest": "sha256:850053018d0f5d503350b03f65531419a1ab076dea66a629f5201e64f77d59f8"
         },
         {
-          "name": "Worldbench-1.1.0-pre.21-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.21/Worldbench-1.1.0-pre.21-win-x64.zip",
-          "size": 61247737,
-          "digest": "sha256:b3a0172bb7a41890e43e05a8bc019773806edf5d8f56923357081044d3001adf"
+          "name": "Worldbench-1.1.0-pre.22-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.22/Worldbench-1.1.0-pre.22-win-x64.zip",
+          "size": 61250034,
+          "digest": "sha256:09a91af9b86eea8b1f958f612b9faaec6205738937a9de43b3122c5095a1733d"
         }
       ]
     }
