@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.20",
+      "tag_name": "v1.1.0-pre.21",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.20",
-      "body": "结构雕刻性能优化。\n\n- 同一笔复用方块索引，松手统一应用变动，保留整笔撤销和 Esc 取消。\n- 拖动期间按 16 格分区更新预览，跨区刷新相邻表面，保留原始贴图和方块精度。\n- 超大结构首次出图和松手结算仍可能短暂停顿。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.21",
+      "body": "结构雕刻与跨标签页资产浏览器。\n\n- 按住左键持续雕刻，强度控制变化速度，弱笔刷不再按坐标随机跳过方块。\n- 可调节边缘过渡宽度，支持线性、恒定和柔和三种力度分布。亮圈和外圈显示作用范围。\n- 堆积、挖减沿落笔面逐层推进。移动笔刷按强度跟随光标。低强度短触可能不足一格。\n- 所有编辑标签页共用资产浏览器。点击底栏或按 Ctrl+空格展开，保留搜索和目录，拖放到地表仅限场景页。\n- 展开按钮只在悬停时高亮，刷新改用图标。重命名框不再溢出，按钮改为中文。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.20-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.20/Worldbench-1.1.0-pre.20-setup.exe",
-          "size": 48371072,
-          "digest": "sha256:308105db18e7ffaaf4e5a4f58665852ef66783aa6e90f1b1e854da9f0ea8f2e5"
+          "name": "Worldbench-1.1.0-pre.21-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.21/Worldbench-1.1.0-pre.21-setup.exe",
+          "size": 48374712,
+          "digest": "sha256:16dfe4fe59f01ac426bf6bd53eef5fb6faf4c80a62eec2c715c05f8ae9955218"
         },
         {
-          "name": "Worldbench-1.1.0-pre.20-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.20/Worldbench-1.1.0-pre.20-win-x64.zip",
-          "size": 61243142,
-          "digest": "sha256:74587a714493c407e709a8985ad8b5796eef2cbe48039584deeeb8ebe6aa434b"
+          "name": "Worldbench-1.1.0-pre.21-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.21/Worldbench-1.1.0-pre.21-win-x64.zip",
+          "size": 61247737,
+          "digest": "sha256:b3a0172bb7a41890e43e05a8bc019773806edf5d8f56923357081044d3001adf"
         }
       ]
     }
