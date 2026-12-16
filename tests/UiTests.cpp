@@ -446,7 +446,23 @@ int main(int argc, char **argv) {
                   !browser->property("viewport").value<QObject *>(),
               "Ctrl+Space opens the browser with icon refresh and no hidden scene drop target");
         search->setProperty("text", "跨标签");
-        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, browserToggle->mapToScene({20, 12}).toPoint());
+        // The shortcut changes visibility synchronously, but the layout moves
+        // the header on the next frame. Click the rendered button, not its old position.
+        {
+            QSignalSpy shelfFrame(win, &QQuickWindow::frameSwapped);
+            win->update();
+            check(QTest::qWaitFor([&] {
+                      return !shelfFrame.empty() && browser->height() > 150 &&
+                             browserToggle->mapToItem(browser, QPointF(20, 12)).y() < 30;
+                  }),
+                  "expanded browser header is laid out before click");
+        }
+        const auto togglePoint =
+            browserToggle->mapToScene({browserToggle->width() / 2, browserToggle->height() / 2}).toPoint();
+        QTest::mouseMove(win, togglePoint);
+        check(QTest::qWaitFor([&] { return browserToggle->property("hovered").toBool(); }),
+              "rendered browser toggle receives hover");
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, togglePoint);
         check(!browser->property("expanded").toBool(), "toggle closes browser in road tab");
         auto *closeRoad = visualItem(win->contentItem(), "closeTab-@road");
         check(closeRoad, "road editor tab has a close button");
@@ -459,8 +475,8 @@ int main(int argc, char **argv) {
               "returning to scene restores the docked outliner");
         auto *library = win->findChild<QQuickItem *>("assetShelf");
         check(library && !library->property("expanded").toBool(), "asset library starts collapsed");
-    check(library == browser && search->property("text") == "跨标签", "scene shares the same search");
-    search->setProperty("text", "");
+        check(library == browser && search->property("text") == "跨标签", "scene shares the same search");
+        search->setProperty("text", "");
         const auto fullHeight = v->height();
         library->setProperty("expanded", true);
         QTest::qWait(80);
