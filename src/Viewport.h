@@ -203,7 +203,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QPointF m_builderHeightAnchor, m_builderHandleStart;
     QString m_builderHandleId;
     int m_builderHandleAxis = -1, m_builderHandleCorner = 0;
-    QString m_builderControlKey;
+    QStringList m_builderControlKeys;
+    QVariantMap activeBuilderControl(const QVariantList &handles) const;
     struct BuildingPreviewResult {
         wb::MeshPtr mesh;
         QMatrix4x4 matrix;
@@ -249,7 +250,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     std::vector<QVector3D> m_builderOriginalVertices;
     QVector3D m_builderHandleLo, m_builderHandleHi, m_builderHandlePreviewLo, m_builderHandlePreviewHi;
     QVariantList builderHandles() const;
-    bool pressBuilderHandle(QPointF point);
+    bool pressBuilderHandle(QPointF point, bool extend);
     void moveBuilderHandle(QPointF point, bool proportional);
     void finishBuilderHandle(bool cancel = false);
     void updateBuilderHeight(QPointF point);

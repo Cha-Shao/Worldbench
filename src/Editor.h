@@ -378,6 +378,9 @@ class Editor : public QObject {
     void worldReset();
     void failure(const QString &message);
     void exported(const QString &path);
+    void exportStarted(const QString &path, bool selection);
+    void exportAdvanced(int chunks, int total);
+    void exportFinished(bool success, const QString &message);
     void catalogChanged();
     void assetProgressChanged();
     void resourceLoadStarted();
@@ -429,6 +432,8 @@ class Editor : public QObject {
     QString m_sharedLibraryPath, m_globalLibraryPath, m_projectContentPath, m_lastLibraryImportId;
     bool adoptProjectLibrary(const QString &projectPath);
     void rememberProject(const QString &path);
+    void captureProjectThumbnail(const QString &path);
+    QSharedPointer<class QQuickItemGrabResult> m_projectGrab;
     bool writeDirectoryProject(const QUrl &parent, const QString &name, const wb::World &world,
                                bool copyContent);
     QJsonObject m_sharedCatalog;

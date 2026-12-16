@@ -1941,21 +1941,34 @@ void StructureEditor::checkClosure() {
         }
     }));
 }
+QVariantList StructureEditor::unsavedAssets() const {
+    QVariantList result;
+    for (auto it = m_drafts.cbegin(); it != m_drafts.cend(); ++it)
+        if (it->current != it->saved)
+            result.append(QVariantMap{{"id", it.key()}, {"name", it->current.asset.name},
+                                      {"kind", it->current.asset.isOpen() ? "开放结构" : "封闭结构"}});
+    return result;
+}
+
 bool StructureEditor::save() {
-    auto d = draft();
+    return saveDraft(m_id);
+}
+bool StructureEditor::saveDraft(const QString &id) {
+    auto found = m_drafts.find(id);
+    auto d = found == m_drafts.end() ? nullptr : &found.value();
     if (!d || m_gesture || m_owner->commandBusy() || m_owner->exportBusy())
         return false;
     if (d->path != m_owner->libraryPath())
         return fail("请切回此资产所属的素材库后保存");
     auto next = m_owner->m_world.creation;
-    auto it = std::find_if(next.assets.begin(), next.assets.end(), [&](auto &a) { return a.id == m_id; });
+    auto it = std::find_if(next.assets.begin(), next.assets.end(), [&](auto &a) { return a.id == id; });
     if (it == next.assets.end())
         return fail("源资产已不存在，草稿仍保留，请另存为");
     auto source = *it;
     wb::initializeParts(source);
     std::vector<wb::CaveMarker> sourceMarkers;
     for (auto &m : next.caveMarkers)
-        if (m.assetId == m_id)
+        if (m.assetId == id)
             sourceMarkers.push_back(m);
     if (source != d->saved.asset || sourceMarkers != d->saved.markers)
         return fail("资产在其他位置发生变化，已保留草稿；请另存为避免覆盖");
@@ -1966,10 +1979,10 @@ bool StructureEditor::save() {
     // Changing the local origin or placement pivot must not move existing scene geometry.
     auto shift = (saved.asset.pivot + saved.asset.modelOrigin) - (it->pivot + it->modelOrigin);
     for (auto &p : next.presets)
-        if (p.assetId == m_id)
+        if (p.assetId == id)
             p.position += wb::placementMatrix(p).mapVector(shift);
     *it = saved.asset;
-    std::erase_if(next.caveMarkers, [&](auto &m) { return m.assetId == m_id; });
+    std::erase_if(next.caveMarkers, [&](auto &m) { return m.assetId == id; });
     next.caveMarkers.insert(next.caveMarkers.end(), saved.markers.begin(), saved.markers.end());
     if (!m_owner->commitCreation(std::move(next), "保存建筑资产"))
         return false;
@@ -1998,17 +2011,9 @@ bool StructureEditor::saveAs(const QString &name) {
     return open(snapshot.asset.id);
 }
 bool StructureEditor::saveAll() {
-    auto active = m_id;
-    for (auto id : m_drafts.keys())
-        if (isModified(id)) {
-            m_id = id;
-            if (!save()) {
-                m_id = active;
-                return false;
-            }
-        }
-    m_id = active;
-    emit changed();
+    for (const auto &id : m_drafts.keys())
+        if (isModified(id) && !saveDraft(id))
+            return false;
     return true;
 }
 void StructureEditor::discard(const QString &id) {

@@ -16,6 +16,7 @@
 #include <QNetworkReply>
 #include <QProcess>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickItemGrabResult>
 #include <QQuickStyle>
@@ -134,6 +135,18 @@ int main(int argc, char **argv) {
         for (const auto &error : errors)
             std::cerr << error.toString().toStdString() << std::endl;
     });
+        if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE") &&
+            QCoreApplication::arguments().contains("--project-library-only")) {
+            QQmlComponent component(&engine, QUrl("qrc:/StartupSplash.qml"));
+            std::unique_ptr<QObject> splash(component.create());
+            auto *startup = qobject_cast<QQuickWindow *>(splash.get());
+            check(startup, "startup screen created");
+            startup->setProperty("stage", 2);
+            startup->show();
+            check(QTest::qWaitForWindowExposed(startup) &&
+                  startup->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/startup.png"),
+                  "startup evidence");
+        }
     engine.load(QUrl("qrc:/main.qml"));
     try {
         QJSEngine expressionEngine;
@@ -2053,6 +2066,15 @@ int main(int argc, char **argv) {
         check(QTest::qWaitFor([&] { return !editor.exportBusy(); }, 30000) && selectedExport.size() == 1 &&
                   QFile::exists(tmp.filePath("local-test/level.dat")),
               "editor local export completes without baking full 16K world");
+        auto *exportWindow = win->findChild<QQuickWindow *>("exportProgressWindow");
+        auto *log = exportWindow ? exportWindow->findChild<QObject *>("exportLog") : nullptr;
+        check(exportWindow && exportWindow->isVisible() && log &&
+              log->property("text").toString().contains("local-test") &&
+              log->property("text").toString().contains("导出完成"), "export result and location in log window");
+        if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+            exportWindow->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/export-result.png");
+        exportWindow->hide();
+        win->requestActivate();
         check(editor.save(QUrl::fromLocalFile(tmp.filePath("large.wbench"))) &&
                   editor.open(QUrl::fromLocalFile(tmp.filePath("large.wbench"))) &&
                   editor.world().width == 16384 && editor.world().depth == 12289 &&

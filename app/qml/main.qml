@@ -221,7 +221,7 @@ ApplicationWindow {
             Action {text:"另存为目录项目…";enabled:!editor.commandBusy;onTriggered:win.requestAction("copyProject")}
             Action { text: "新建工程     Ctrl+N"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("new") }
             Action { text: "打开工程…    Ctrl+O"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("open") }
-            Action { text: "保存         Ctrl+S"; enabled: !editor.assetBusy; onTriggered: win.saveCurrent() }
+            Action { text: "保存全部…    Ctrl+S"; enabled: !editor.commandBusy && !editor.exportBusy; onTriggered: saveSelection.showChanges() }
             Action { text: "另存为…"; enabled: !editor.assetBusy; onTriggered: win.chooseSave() }
             MenuSeparator {}
             Action { text: "导出 Minecraft 1.20.1…"; enabled: !editor.exportBusy && !editor.assetBusy; onTriggered: exportDialog.open() }
@@ -342,11 +342,15 @@ ApplicationWindow {
     function chooseSave() { saveDialog.currentFolder=editor.dialogFolder("saveProject"); saveDialog.open() }
     function saveCurrent() {
         if (editor.assetBusy) return
-        if(win.inBuilder&&!pendingAction){editor.structureEditor.save();return}
         if (editor.projectPath.length === 0) chooseSave()
         else if (editor.save()) finishAction()
     }
-    onClosing: function(close) { if (!allowClose) { close.accepted = false; requestAction("close") } }
+    onClosing: function(close) {
+        if (saveSelection.visible) { close.accepted = false; return }
+        if (!allowClose) { close.accepted = false; requestAction("close") }
+    }
+    SaveSelectionDialog { id: saveSelection; onPathRequested: win.chooseSave() }
+    ExportProgress { id: exportProgress; transientParent: win }
     SurfaceThemeDialog{id:surfaceThemeDialog}
     RowLayout {
         anchors.fill: parent; spacing: 0
@@ -481,7 +485,7 @@ ApplicationWindow {
                     color: Theme.text; background: Rectangle { color: Theme.field; border.color: Theme.border; radius: 3 }
                 }
             }
-            ProgressBar { visible: updater.downloading; Layout.fillWidth: true; from: 0; to: 100; value: updater.progress }
+            BlueProgressBar { objectName: "updateProgress"; visible: updater.downloading; Layout.fillWidth: true; from: 0; to: 100; value: updater.progress }
             Label { visible: updater.downloading; text: updater.progress + "%"; color: Theme.muted; Layout.alignment: Qt.AlignRight }
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
@@ -529,10 +533,10 @@ ApplicationWindow {
             ProgressBar {objectName:"regionProgressBar";visible:editor.regionBusy;from:0;to:100;value:editor.regionProgress;Layout.preferredWidth:140}
             WorkbenchButton {objectName:"cancelRegionButton";text:"取消区域操作";visible:editor.regionBusy;implicitHeight:28;onClicked:editor.cancelRegion()}
             Label { objectName:"backgroundBuildStatus";text: editor.exportBusy ? "烘焙 " + editor.exportProgress + "%" : editor.meshBusy ? "网格更新中" : "就绪"; color: Theme.accent; font.pixelSize: 11 }
-            WorkbenchButton { text: "取消导出"; visible: editor.exportBusy; implicitHeight: 28; onClicked: editor.cancelExport() }
+            WorkbenchButton { text: "导出日志"; visible: editor.exportBusy; implicitHeight: 28; onClicked: exportProgress.present() }
         }
     }
-    Shortcut { sequence: win.shortcut("save"); onActivated: win.saveCurrent() }
+    Shortcut { sequence: win.shortcut("save"); enabled: !win.projectHubOpen && !win.pendingAction && !saveSelection.visible; onActivated: saveSelection.showChanges() }
     Shortcut { sequence: win.shortcut("open"); onActivated: win.requestAction("open") }
     Shortcut { sequence: win.shortcut("new"); onActivated: win.requestAction("new") }
     Shortcut { sequence: win.shortcut("undo"); enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: win.inBuilder?editor.structureEditor.undo():editor.undo() }
@@ -540,8 +544,16 @@ ApplicationWindow {
     FileDialog {
         id: saveDialog; title: "保存 Worldbench 工程"; fileMode: FileDialog.SaveFile
         nameFilters: ["Worldbench 工程 (*.wbench)"]; defaultSuffix: "wbench"
-        onAccepted: { editor.rememberDialogFolder("saveProject",selectedFile); if (editor.save(selectedFile)) win.finishAction() }
-        onRejected: { editor.rememberDialogFolder("saveProject",currentFolder,true); win.pendingAction = "" }
+        onAccepted: {
+            editor.rememberDialogFolder("saveProject",selectedFile)
+            if (saveSelection.awaitingPath) saveSelection.startSaving(selectedFile)
+            else if (editor.save(selectedFile)) win.finishAction()
+        }
+        onRejected: {
+            editor.rememberDialogFolder("saveProject",currentFolder,true)
+            saveSelection.awaitingPath = false
+            win.pendingAction = ""
+        }
     }
     Dialog {
         id: fullRenderDialog; objectName: "fullRenderDialog"; title: "全图高精度渲染"; modal: true
@@ -621,7 +633,6 @@ ApplicationWindow {
         function onResourceLoadStarted() { win.autoCloseResources=true; settingsContent.page="resources"; settingsDialog.open() }
         function onResourceLoadFinished(success) { if(success) resourceCloseTimer.restart(); else win.autoCloseResources=false }
         function onFailure(message) { errorBox.text = message; errorBox.open() }
-        function onExported(path) { errorBox.text = "导出完成：\n" + path + "\n\n请在 Minecraft Java 1.20.1 中测试。"; errorBox.open() }
         function onFullRenderChanged() {
             if (editor.fullRender.state === "completed") { errorBox.text = "全图高精度 PNG 已保存：\n" + editor.fullRender.path; errorBox.open() }
         }

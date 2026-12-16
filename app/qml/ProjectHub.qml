@@ -13,9 +13,9 @@ Rectangle {
         anchors.fill:parent;anchors.margins:48;spacing:40
         ColumnLayout {
             Layout.preferredWidth:280;Layout.maximumWidth:300;Layout.minimumWidth:260;Layout.fillHeight:true;spacing:18
-            Label{text:"W";font.pixelSize:62;font.bold:true;color:Theme.accent}
-            Label{text:"Worldbench";font.pixelSize:30;color:Theme.text}
-            Label{text:"项目与资产工作空间";font.pixelSize:15;color:Theme.secondary}
+            Image { source: "qrc:/worldbench.png"; Layout.preferredWidth: 84; Layout.preferredHeight: 84; mipmap: true }
+            Label { text: "Worldbench"; font.pixelSize: 30; font.weight: Font.DemiBold; color: Theme.text }
+            Label { text: "项目与资产工作空间    " + Qt.application.version; font.pixelSize: 13; color: Theme.secondary }
             Item{Layout.preferredHeight:20}
             WorkbenchButton{objectName:"hubNewProject";text:"＋ 新建项目";Layout.fillWidth:true;implicitHeight:44;onClicked:hub.newRequested()}
             WorkbenchButton{objectName:"hubOpenProject";text:"打开已有项目…";Layout.fillWidth:true;implicitHeight:40;onClicked:hub.openRequested()}
@@ -28,13 +28,20 @@ Rectangle {
             Layout.fillWidth:true;Layout.fillHeight:true;spacing:16
             RowLayout{Layout.fillWidth:true;Label{text:"最近项目";font.pixelSize:24;color:Theme.text}Item{Layout.fillWidth:true}Label{text:editor.recentProjects.length+" 个项目";color:Theme.muted}}
             ListView {
-                objectName:"recentProjects";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:8;model:editor.recentProjects
+                objectName:"recentProjects";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:8;model:hub.visible ? editor.recentProjects : []
                 ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate:Rectangle {
-                    required property var modelData;width:ListView.view.width;height:94;color:open.hovered?Theme.hover:Theme.panel;border.color:Theme.border;radius:6
-                    RowLayout {anchors.fill:parent;anchors.margins:14;spacing:16
+                    required property var modelData;width:ListView.view.width-16;height:102;color:open.hovered?Theme.hover:Theme.panel;border.color:Theme.border;radius:6
+                    RowLayout {anchors.fill:parent;anchors.margins:12;spacing:14
+                    Image {
+                        objectName: "projectCover"
+                        Layout.preferredWidth: 122; Layout.preferredHeight: 76
+                        source: modelData.thumbnail || "qrc:/landscape.png"
+                        asynchronous: true; cache: false; fillMode: Image.PreserveAspectCrop
+                        clip: true; mipmap: true
+                    }
                         ColumnLayout {Layout.fillWidth:true;spacing:6
-                            Label{text:modelData.name;font.pixelSize:16;color:Theme.text}
+                            Label{text:modelData.name;elide:Text.ElideRight;Layout.fillWidth:true;font.pixelSize:16;color:Theme.text}
                             Label{text:modelData.path;elide:Text.ElideMiddle;Layout.fillWidth:true;color:Theme.secondary;font.pixelSize:12}
                             Label{text:modelData.exists?"最近打开 · "+modelData.opened:"路径不存在 · 可通过“打开已有项目”重新定位";color:modelData.exists?Theme.muted:Theme.accent;font.pixelSize:11}
                         }

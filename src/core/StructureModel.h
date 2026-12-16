@@ -29,6 +29,8 @@ struct ShapeControl {
 std::vector<ShapeControl> shapeControls(const StructurePart &part);
 bool normalizeShapeScale(StructurePart &part, QString &error);
 StructurePart moveShapeControl(const StructurePart &part, const ShapeControl &control, QVector3D delta, bool proportional = false);
+StructurePart moveShapeControls(const StructurePart &part, const std::vector<ShapeControl> &controls,
+                                QVector3D delta, bool proportional = false);
 void snapShapeDimensions(StructurePart &part);
 ShapeSurface shapeSurface(const StructurePart &part);
 std::vector<std::pair<int, int>> shapeEdges(const ShapeSurface &surface);

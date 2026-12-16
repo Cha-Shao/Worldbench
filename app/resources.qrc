@@ -1,6 +1,11 @@
 <RCC><qresource prefix="/">
 <file alias="worldbench.ico">icons/worldbench.ico</file>
 <file alias="worldbench.png">icons/worldbench.png</file>
+  <file alias="landscape.png">icons/landscape.png</file>
+  <file alias="BlueProgressBar.qml">qml/BlueProgressBar.qml</file>
+  <file alias="ExportProgress.qml">qml/ExportProgress.qml</file>
+  <file alias="SaveSelectionDialog.qml">qml/SaveSelectionDialog.qml</file>
+  <file alias="StartupSplash.qml">qml/StartupSplash.qml</file>
 <file alias="ModifierStack.qml">qml/ModifierStack.qml</file>
 <file alias="main.qml">qml/main.qml</file>
 <file alias="ToolRail.qml">qml/ToolRail.qml</file>

@@ -1,4 +1,9 @@
 #include "Editor.h"
+#include "Viewport.h"
+#include <QQuickItemGrabResult>
+#include <QCryptographicHash>
+#include <QTimer>
+#include <QQuickWindow>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -584,12 +589,45 @@ QString Editor::defaultProjectsPath() const {
                                       .filePath("Worldbench Projects"))
         .toString();
 }
+namespace {
+QString projectCover(const QString &path) {
+    const auto key = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QDir(QFileInfo(QSettings().fileName()).absolutePath()).filePath("ProjectCovers/" + key + ".jpg");
+}
+}
+
+void Editor::captureProjectThumbnail(const QString &path) {
+    auto *view = qobject_cast<Viewport *>(m_cameraController.data());
+    if (!view || !view->window() || !view->window()->isVisible() || !view->width() || !view->height())
+        return;
+    const auto stamp = m_revision;
+    const int w = 400;
+    m_projectGrab = view->grabToImage(QSize(w, std::clamp(qRound(w * view->height() / view->width()), 120, 512)));
+    if (!m_projectGrab) return;
+    connect(m_projectGrab.data(), &QQuickItemGrabResult::ready, this, [this, path, stamp, grab = m_projectGrab.data()] {
+        if (m_projectGrab.data() != grab) return;
+        const auto image = grab->image();
+        QTimer::singleShot(0, this, [this, grab] {
+            if (m_projectGrab.data() == grab) m_projectGrab.reset();
+        });
+        if (m_path != path || m_revision != stamp || image.isNull()) return;
+        const auto file = projectCover(path);
+        if (!QDir().mkpath(QFileInfo(file).absolutePath())) return;
+        QSaveFile cover(file);
+        if (cover.open(QIODevice::WriteOnly) && image.save(&cover, "JPEG", 85) && cover.commit())
+            emit changed();
+    });
+}
+
 QVariantList Editor::recentProjects() const {
     auto array = QJsonDocument::fromJson(QSettings().value("projects/recent").toByteArray()).array();
     QVariantList result;
     for (auto value : array) {
         auto row = value.toObject();
         row["exists"] = QFileInfo::exists(row["path"].toString());
+        const QFileInfo cover(projectCover(row["path"].toString()));
+        if (cover.exists())
+            row["thumbnail"] = QUrl::fromLocalFile(cover.absoluteFilePath()).toString();
         result.append(row.toVariantMap());
     }
     return result;
@@ -604,6 +642,7 @@ void Editor::rememberProject(const QString &path) {
         auto object = QJsonObject::fromVariantMap(row.toMap());
         if (object["path"].toString().compare(path, Qt::CaseInsensitive) != 0 && list.size() < 20) {
             object.remove("exists");
+            object.remove("thumbnail");
             list.append(object);
         }
     }

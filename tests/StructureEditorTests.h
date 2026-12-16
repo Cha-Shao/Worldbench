@@ -1479,7 +1479,55 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto polygonId = b->asset()->parts.back().id;
     write("shapeParameters", {{"id", polygonId}, {"sides", 7}});
     check(findPart(polygonId).shapeSides == 7, "stdio MCP can edit polygon side count");
-    auto mesh = wb::shapeSurface(findPart(polygonId));
+    b->select(polygonId);
+    b->setTool("shape");
+    av->builderView("perspective");
+    QTest::qWait(100);
+    const auto polygonBefore = findPart(polygonId);
+    const auto originalMesh = wb::shapeSurface(polygonBefore);
+    auto mesh = originalMesh;
+    {
+        auto handle = [&](int index) {
+            for (const auto &item : av->builderOverlay()) {
+                const auto h = item.toMap();
+                if (h["key"] == polygonId + ":v" + QString::number(index))
+                    return av->mapToScene({h["x"].toDouble(), h["y"].toDouble()}).toPoint();
+            }
+            return QPoint{};
+        };
+        const auto a = handle(7), c = handle(10);
+        check(!a.isNull() && !c.isNull(), "two polygon controls visible");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, a);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, c);
+        auto countPicked = [&] {
+            int count = 0;
+            for (const auto &item : av->builderOverlay())
+                count += item.toMap()["handle"].toBool() && item.toMap()["selected"].toBool();
+            return count;
+        };
+        check(countPicked() == 2, "Shift adds a second polygon control");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, c);
+        check(countPicked() == 1, "Shift toggles off a selected control");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, c);
+        QPoint start;
+        for (auto item : av->builderControlGizmo()["axes"].toList()) {
+            auto axis = item.toMap();
+            if (axis["axis"].toInt() != 1) continue;
+            auto pt = axis["points"].toList().back().toMap();
+            start = av->mapToScene({pt["x"].toDouble(), pt["y"].toDouble()}).toPoint();
+        }
+        check(!start.isNull(), "group control axis available");
+        auto end = start - QPoint(0, 45);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(window, end, 40);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, end);
+        auto moved = wb::shapeSurface(findPart(polygonId));
+        auto delta = moved.vertices[7] - mesh.vertices[7];
+        check(delta.y() > 0 && moved.vertices[10] - mesh.vertices[10] == delta &&
+              moved.vertices[9] == mesh.vertices[9], "group drag affects just the chosen vertices");
+        b->undo();
+        check(findPart(polygonId) == polygonBefore, "one undo restores both polygon vertices");
+    }
     mesh.vertices[1] += QVector3D(2, 0, -2);
     mesh.vertices[8] += QVector3D(-1, 2, 3);
     QJsonArray vertices;
@@ -1780,6 +1828,28 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->select({});
     outlineWait();
     check(!outlineViewport->builderSelectionMesh(), "stale worker cannot restore previous selection");
+    {
+        check(b->isModified(outlineAsset) && b->isModified(advanced), "two drafts pending");
+        window->requestActivate();
+        check(QTest::qWaitForWindowActive(window), "active window for global save");
+        outlineViewport->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+        auto panel = window->findChild<QObject *>("saveSelection");
+        check(panel && QTest::qWaitFor([&] { return panel->property("visible").toBool(); }),
+              "global shortcut presents draft list");
+        const auto rows = panel->property("selectedCount").toInt();
+        check(rows == b->unsavedAssets().size() + 1, "all drafts and scene checked initially");
+        if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+            window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/save-selection.png");
+        clickTool("saveRow-scene");
+        clickTool("saveRow-" + outlineAsset);
+        check(panel->property("selectedCount").toInt() == rows - 2, "unchecked scene and active draft");
+        clickTool("confirmSaveSelection");
+        check(QTest::qWaitFor([&] { return !panel->property("visible").toBool(); }, 10000) &&
+              !b->isModified(advanced) && b->isModified(outlineAsset) && editor.modified() &&
+              window->property("activeId").toString() == outlineAsset,
+              "save selected background draft only and keep active tab and unsaved scene");
+    }
     b->discardAll();
     bridge.kill();
     check(scriptErrors.empty(), "building interactions produce no QML reference/type errors");

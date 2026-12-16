@@ -66,7 +66,7 @@ void Viewport::setGizmoMode(int mode) {
         finishGizmo();
     if (auxiliaryGizmo()) {
         m_auxiliaryTool = mode < 0 ? QString() : m_builder->tool();
-        m_builderControlKey.clear();
+        m_builderControlKeys.clear();
     }
     if (mode >= 0)
         m_gizmoMode = m_builder && m_builder->tool() == "pivot" ? 0 : std::clamp(mode, 0, 2);

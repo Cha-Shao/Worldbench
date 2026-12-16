@@ -32,6 +32,8 @@ class StructureEditor : public QObject {
     Q_INVOKABLE QString create(const QString &name, const QString &category);
     Q_INVOKABLE bool command(const QString &action, const QVariantMap &data = QVariantMap());
     Q_INVOKABLE bool save();
+    Q_INVOKABLE QVariantList unsavedAssets() const;
+    Q_INVOKABLE bool saveDraft(const QString &id);
     Q_INVOKABLE bool saveAs(const QString &name);
     Q_INVOKABLE bool saveAll();
     Q_INVOKABLE void discard(const QString &id);

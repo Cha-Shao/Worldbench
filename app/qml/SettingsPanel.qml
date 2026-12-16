@@ -172,7 +172,7 @@ Item {
                     Label { text: "快捷键绑定"; font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }
                     Label { text: "点击绑定按钮后按下组合键，再保存。冲突时确认可解除原功能绑定，取消则不修改。录制时不会执行快捷键；支持清空绑定。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
                     ListModel { id: shortcutModel
-                        ListElement { action: "save"; label: "保存工程" }
+                        ListElement { action: "save"; label: "保存全部…" }
                         ListElement { action: "open"; label: "打开工程" }
                         ListElement { action: "new"; label: "新建工程" }
                         ListElement { action: "undo"; label: "撤销" }

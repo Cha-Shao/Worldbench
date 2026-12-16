@@ -581,7 +581,7 @@ void Viewport::frameWorld() {
     changedCamera();
 }
 void Viewport::mouseDoubleClickEvent(QMouseEvent *e) {
-    if (m_editor && m_editor->tool() == -1 && e->button() == Qt::LeftButton &&
+    if (!m_builder && m_editor && !m_editor->inspectionOnly() && m_editor->tool() == -1 && e->button() == Qt::LeftButton &&
         e->modifiers() == Qt::NoModifier && width() > 0 && height() > 0) {
         auto p = viewProjection().inverted() * QVector4D(float(e->position().x() / width() * 2 - 1),
                                                          float(1 - e->position().y() / height() * 2), 1, 1);
@@ -960,11 +960,6 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             }
             if (e->key() == Qt::Key_Y) {
                 m_builder->redo();
-                e->accept();
-                return;
-            }
-            if (e->key() == Qt::Key_S) {
-                m_builder->save();
                 e->accept();
                 return;
             }

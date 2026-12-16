@@ -519,4 +519,38 @@ StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &
     }
     return p;
 }
+StructurePart moveShapeControls(const StructurePart &source, const std::vector<ShapeControl> &controls,
+                                QVector3D delta, bool proportional) {
+    if (controls.empty() || delta.isNull())
+        return source;
+    if (controls.size() == 1)
+        return moveShapeControl(source, controls.front(), delta, proportional);
+    auto part = source;
+    int low = 0, high = 0;
+    for (const auto &c : controls) {
+        if (c.action == "min") low |= c.axes;
+        if (c.action == "max") high |= c.axes;
+    }
+    // Opposite faces move as a pair even at the size limits.
+    for (int i = 0; i < 3; ++i)
+        if (low & high & (1 << i)) {
+            QVector3D shift;
+            shift[i] = delta[i];
+            part.position += partMatrix(source).mapVector(shift);
+            delta[i] = 0;
+        }
+    // Apply dimensions before offsets so moving the apex does not scale its offset.
+    for (bool dimensions : {true, false})
+        for (const auto &c : controls) {
+            if (dimensions != (c.action != "vertices" && c.action != "domeTop"))
+                continue;
+            auto d = delta;
+            for (int k = 0; k < 3; ++k)
+                if (!(c.axes & (1 << k)))
+                    d[k] = 0;
+            if (!d.isNull())
+                part = moveShapeControl(part, c, d);
+        }
+    return part;
+}
 } // namespace wb

@@ -160,6 +160,11 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(QTest::qWaitFor([&] { return !field->isVisible(); }) &&
               editor.libraryAssets().front().toMap()["name"] == "外部改名",
           "cancel rename keeps original asset");
+    check(editor.save(), "save with scene visible");
+    check(QTest::qWaitFor([&] {
+        auto url = editor.recentProjects().front().toMap()["thumbnail"].toUrl();
+        return !url.isEmpty() && !QImage(url.toLocalFile()).isNull();
+    }, 5000), "recent project has a readable local screenshot");
     check(window->setProperty("projectHubOpen", true), "show project hub");
     QTest::qWait(100);
     auto *hub = window->findChild<QObject *>("projectHub");

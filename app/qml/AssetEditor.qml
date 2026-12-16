@@ -147,7 +147,7 @@ Item {
             }
             WorkbenchButton {
                 objectName: "builderSave"
-                text: "保存 · Ctrl+S"
+                text: "保存当前资产"
                 onClicked: builder.save()
             }
             WorkbenchButton {
@@ -961,7 +961,7 @@ Item {
                                             Layout.topMargin: 8
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
-                                            text: "按格拖动，Ctrl+S 保存。\nEsc 取消当前拖动。"
+                                            text: "按格拖动，Ctrl+S 选择保存项。\nEsc 取消当前拖动。"
                                             color: Theme.muted
                                         }
                                     }

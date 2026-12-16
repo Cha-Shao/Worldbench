@@ -15,6 +15,8 @@
 #endif
 #include <QPalette>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <optional>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -144,16 +146,33 @@ int main(int argc, char **argv) {
     qmlRegisterType<Viewport>("Worldbench", 1, 0, "VoxelViewport");
     qmlRegisterUncreatableType<Editor>("Worldbench", 1, 0, "WorldEditor",
                                        "Use the application editor instance");
-    Editor editor;
-    editor.setTool(-1);
+    std::optional<Editor> editorStorage;
     UpdateService updater;
     QQmlApplicationEngine engine;
     KDDockWidgets::QtQuick::Platform::instance()->setQmlEngine(&engine);
+    std::unique_ptr<QObject> splash;
+    if (!isolatedAutomation && !app.arguments().contains("--smoke-test")) {
+        QQmlComponent component(&engine, QUrl("qrc:/StartupSplash.qml"));
+        splash.reset(component.create());
+        if (!splash)
+            qWarning() << component.errors();
+    }
+    const auto stage = [&](int index) {
+        if (!splash) return;
+        splash->setProperty("stage", index);
+        splash->setProperty("visible", true);
+        app.processEvents(QEventLoop::ExcludeUserInputEvents);
+    };
+    stage(0);
+    Editor &editor = editorStorage.emplace();
+    editor.setTool(-1);
+    stage(1);
     engine.rootContext()->setContextProperty("editor", &editor);
     engine.rootContext()->setContextProperty("updater", &updater);
     engine.load(QUrl("qrc:/main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    stage(2);
     // CI smoke path uses the same renderer and window; it does not replace manual tests.
     const auto args = app.arguments();
     const int openIndex = args.indexOf("--open");
@@ -175,6 +194,8 @@ int main(int argc, char **argv) {
         editor.open(QUrl::fromLocalFile(projectPath));
     else if (!isolatedAutomation)
         engine.rootObjects().first()->setProperty("projectHubOpen", true);
+    if (splash)
+        QTimer::singleShot(0, &app, [&splash] { splash.reset(); });
     if (args.contains("--frame-world"))
         if (auto *viewport = engine.rootObjects().first()->findChild<Viewport *>("voxelViewport"))
             viewport->frameWorld();

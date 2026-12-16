@@ -190,8 +190,11 @@ Editor::Editor(QObject *parent)
     connect(&m_exportWatcher, &QFutureWatcherBase::finished, this, [this] {
         m_exportActive = false;
         const auto r = m_exportWatcher.result();
+        if (r.ok)
+            m_exportProgress = 100;
         m_status = r.ok ? QString("导出完成 · %1 个区块").arg(r.chunks) : r.error;
         emit changed();
+        emit exportFinished(r.ok, r.ok ? m_status + "\n" + r.path : r.error);
         if (r.ok)
             emit exported(r.path);
         else if (!m_cancelExport.load())
@@ -917,6 +920,7 @@ bool Editor::save(const QUrl &url) {
     m_savedState = m_state;
     m_savedResourceRevision = m_resourceRevision;
     m_status = "已保存：" + path;
+    captureProjectThumbnail(path);
     if (!stamped)
         emit failure("工程已保存，但无法重新确认磁盘内容；再次保存前请重新打开或另存副本。" + error);
     emit changed();
@@ -1866,14 +1870,21 @@ void Editor::exportWorld(const QUrl &parent, const QString &name, bool selectedA
     auto snapshot = m_world;
     const auto path = QDir(parent.toLocalFile()).filePath(clean);
     m_exportActive = true;
+    emit exportStarted(path, selectedArea);
     m_exportWatcher.setFuture(QtConcurrent::run([this, snapshot = std::move(snapshot), path, area] {
         return wb::exportMinecraft(
             snapshot, path, &m_cancelExport,
-            [this](int done, int total) {
+            [this, last = -1](int done, int total) mutable {
+                if (total <= 0) return;
+                const int percent = int(qint64(done) * 100 / total);
+                if (last == percent && done != total) return;
+                last = percent;
                 QMetaObject::invokeMethod(
                     this,
-                    [this, done, total] {
-                        m_exportProgress = done * 100 / total;
+                    [this, done, total, percent] {
+                        if (!m_exportActive) return;
+                        m_exportProgress = std::min(99, percent);
+                        emit exportAdvanced(done, total);
                         emit changed();
                     },
                     Qt::QueuedConnection);
