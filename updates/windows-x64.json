@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.23",
+      "tag_name": "v1.1.0-pre.24",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.23",
-      "body": "结构编辑与项目工作流。\n\n- 结构视口关闭双击跳转，形状工具可 Shift 加选控制点并一起调整。\n- Ctrl+S 跨标签勾选结构草稿和场景，逐项显示保存进度。\n- 导出使用独立日志窗口，支持后台运行。\n- 增加启动画面、最近项目缩略图和蓝色更新进度条。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.24",
+      "body": "- 多选形状控制点时，操作轴位于所选点的三维中心。\n- 项目首页隐藏编辑器标签栏、菜单和状态栏，保留检查更新。\n- 主窗口增加细灰描边与 Windows 系统阴影。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.23-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.23/Worldbench-1.1.0-pre.23-setup.exe",
-          "size": 48583056,
-          "digest": "sha256:014b6ec1c0a8275b6e1797da2559a863bd5fb1993454fbf9ae248a0bb76c17bb"
+          "name": "Worldbench-1.1.0-pre.24-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.24/Worldbench-1.1.0-pre.24-setup.exe",
+          "size": 48587216,
+          "digest": "sha256:73c17f1ebfdae2acbb28e3d951bdf631532806e72b57b885713c2459f2a3bc13"
         },
         {
-          "name": "Worldbench-1.1.0-pre.23-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.23/Worldbench-1.1.0-pre.23-win-x64.zip",
-          "size": 61460773,
-          "digest": "sha256:559903e7db8b3f7f50691d311c83e31175b34ee8968b4e0e546c2be4f5c72231"
+          "name": "Worldbench-1.1.0-pre.24-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.24/Worldbench-1.1.0-pre.24-win-x64.zip",
+          "size": 61461977,
+          "digest": "sha256:adb0fe185f633ae086707783c52b3953932b5bd4a9d706ec90b6611153dab155"
         }
       ]
     }
