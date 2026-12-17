@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.25",
+      "tag_name": "v1.1.0-pre.26",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.25",
-      "body": "- 场景实例和结构部件支持 Ctrl+C、Ctrl+X、Ctrl+V，兼容多选和撤销。\n- 形状控制点箭头朝外，沿视线方向自然缩短，拖动命中与显示同步。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.26",
+      "body": "按 W 使用移动工具，按住 Alt 拖动移动轴、平面或中心方块即可复制所选实例或部件。支持多选、Esc 取消、单次撤销，保留普通剪贴板。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.25-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.25/Worldbench-1.1.0-pre.25-setup.exe",
-          "size": 48597864,
-          "digest": "sha256:af95979961b3f0006803e03b4634a9cc0a512fd31dc32ce133dc68c863f32618"
+          "name": "Worldbench-1.1.0-pre.26-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.26/Worldbench-1.1.0-pre.26-setup.exe",
+          "size": 48600280,
+          "digest": "sha256:63fad2b0f02c0722a3623a1c8bd4054f7dcf1370a114321b79a10095190a2827"
         },
         {
-          "name": "Worldbench-1.1.0-pre.25-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.25/Worldbench-1.1.0-pre.25-win-x64.zip",
-          "size": 61470666,
-          "digest": "sha256:0d97162042132fa74c0f0b8064dcaaae9f9e716fd33c93ed02ee93340ca69278"
+          "name": "Worldbench-1.1.0-pre.26-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.26/Worldbench-1.1.0-pre.26-win-x64.zip",
+          "size": 61477344,
+          "digest": "sha256:b7a292513ac7d2181f72a0980a1e8feeb2506a1f5532d14970ea266e6041c067"
         }
       ]
     }
