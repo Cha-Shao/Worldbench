@@ -1200,10 +1200,13 @@ int main(int argc, char **argv) {
         QTest::keyClick(viewport->window(), Qt::Key_F);
         const QVector3D treeAnchor(0, 25, 0);
         check(viewport->orbitPivot() == treeAnchor, "F centers selected instance pivot");
-        const auto orbitPoint = viewport->mapToScene({viewport->width() / 2, viewport->height() / 2}).toPoint();
+        // F puts the move gizmo on the viewport center. Orbit starts outside its handles.
+        const auto orbitPoint = viewport->mapToScene({viewport->width() / 2 - 145, viewport->height() / 2}).toPoint();
+        const auto orbitCount = editor.world().creation.presets.size();
         for (int i = 0; i < 2; ++i) {
             auto beforeOrbit = viewport->camera();
             QTest::mousePress(viewport->window(), Qt::LeftButton, Qt::AltModifier, orbitPoint);
+            check(!viewport->gizmoDragging(), "Alt outside handles starts navigation");
             QTest::mouseEvent(QTest::MouseMove, viewport->window(), Qt::NoButton, Qt::AltModifier,
                               orbitPoint + QPoint(40, 8), 40);
             QTest::mouseRelease(viewport->window(), Qt::LeftButton, Qt::AltModifier, orbitPoint);
@@ -1211,6 +1214,7 @@ int main(int argc, char **argv) {
                       std::abs((viewport->camera() - treeAnchor).length() -
                                (beforeOrbit - treeAnchor).length()) < .01f,
                   "repeated Alt orbits retain selected pivot and radius");
+            check(editor.world().creation.presets.size() == orbitCount, "orbit does not duplicate the tree");
         }
         capture("tree-scale-eight");
         for (int frame = 0; frame < 4; ++frame) {
