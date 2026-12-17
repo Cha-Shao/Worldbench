@@ -170,6 +170,24 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     auto *hub = window->findChild<QObject *>("projectHub");
     check(hub && hub->property("visible").toBool() && window->findChild<QObject *>("hubNewProject"),
           "project launcher has real controls");
+    auto *tab = window->findChild<QQuickItem *>("sceneTab");
+    auto *status = window->findChild<QQuickItem *>("backgroundBuildStatus");
+    auto *menu = window->findChild<QQuickItem *>("mainMenuBar");
+    auto *chrome = window->findChild<QQuickItem *>("windowChrome");
+    auto *outline = window->findChild<QQuickItem *>("windowOutline");
+    auto *launcher = qobject_cast<QQuickItem *>(hub);
+    check(tab && status && menu && chrome && launcher && !tab->isVisible() && !status->isVisible() &&
+          !menu->isVisible() && launcher->mapToScene({0, 0}).y() == chrome->height() &&
+          launcher->height() + chrome->height() == window->height(),
+          "hub fills the entire client below the title bar");
+    check(outline && outline->isVisible() && outline->size() == window->size(),
+          "window outline covers the title bar and client area");
+    window->showMaximized();
+    check(QTest::qWaitFor([&] { return !outline->isVisible(); }), "maximized window hides outline");
+    window->showNormal();
+    check(QTest::qWaitFor([&] { return outline->isVisible() && outline->size() == window->size(); }),
+          "window outline restored");
+    QTest::qWait(120);
     if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
         check(
             window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/project-hub.png"),
@@ -182,6 +200,7 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     settle();
     check(!window->property("projectHubOpen").toBool(), "successful project open dismisses launcher");
     QTest::qWait(100);
+    check(tab->isVisible() && status->isVisible() && menu->isVisible(), "editor chrome restored after opening");
     if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
         check(window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") +
                                         "/project-browser.png"),

@@ -12,6 +12,7 @@
 #include <QMutex>
 #ifdef Q_OS_WIN
 #include <shlobj.h>
+#include <dwmapi.h>
 #endif
 #include <QPalette>
 #include <QQmlApplicationEngine>
@@ -172,7 +173,21 @@ int main(int argc, char **argv) {
     engine.load(QUrl("qrc:/main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    stage(2);
+#ifdef Q_OS_WIN
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
+        // Let the compositor draw outside our opaque, frameless Qt client area.
+        const auto shadow = [window] {
+            const auto hwnd = reinterpret_cast<HWND>(window->winId());
+            const bool normal = window->visibility() == QWindow::Windowed;
+            const DWMNCRENDERINGPOLICY policy = normal ? DWMNCRP_ENABLED : DWMNCRP_DISABLED;
+            DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+            const MARGINS frame = normal ? MARGINS{1, 1, 1, 1} : MARGINS{};
+            DwmExtendFrameIntoClientArea(hwnd, &frame);
+        };
+        QObject::connect(window, &QWindow::visibilityChanged, window, shadow);
+        shadow();
+    }
+#endif
     // CI smoke path uses the same renderer and window; it does not replace manual tests.
     const auto args = app.arguments();
     const int openIndex = args.indexOf("--open");
@@ -194,6 +209,7 @@ int main(int argc, char **argv) {
         editor.open(QUrl::fromLocalFile(projectPath));
     else if (!isolatedAutomation)
         engine.rootObjects().first()->setProperty("projectHubOpen", true);
+    stage(2);
     if (splash)
         QTimer::singleShot(0, &app, [&splash] { splash.reset(); });
     if (args.contains("--frame-world"))

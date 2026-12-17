@@ -10,7 +10,7 @@ ApplicationWindow {
     width: 1440; height: 900; minimumWidth: 1100; minimumHeight: 680
     visible: true
     readonly property string productLabel: ("Worldbench " + Qt.application.version).trim()
-    title: (editor.modified ? "● " : "") + editor.projectName + " — " + productLabel
+    title: projectHubOpen ? productLabel : (editor.modified ? "● " : "") + editor.projectName + " — " + productLabel
     flags: Qt.platform.os === "windows" ? Qt.FramelessWindowHint | Qt.Window : Qt.Window
     color: Theme.window
     font.family: "Microsoft YaHei UI"; font.pixelSize: 13
@@ -138,6 +138,17 @@ ApplicationWindow {
     }
     property bool allowClose: false
     property bool autoCloseResources:false
+    Rectangle {
+        objectName: "windowOutline"
+        parent: win.contentItem.parent
+        anchors.fill: parent
+        z: 1001
+        visible: win.visibility === Window.Windowed
+        color: "transparent"
+        border.color: win.active ? "#686868" : "#494949"
+        border.width: 1 / Screen.devicePixelRatio
+        border.pixelAligned: false
+    }
     Item {
         // Cover the complete window, including its menu/title area. Content
         // coordinates otherwise leave the top border below the menu bar.
@@ -206,6 +217,7 @@ ApplicationWindow {
       }
       MenuBar {
         objectName: "mainMenuBar"
+            visible: !win.projectHubOpen
         width: parent.width
         background:Rectangle{color:Theme.panel}
         delegate:MenuBarItem {
@@ -282,7 +294,7 @@ ApplicationWindow {
         }
     }
       Rectangle {
-        width:parent.width; height:34; color:Theme.window
+        width:parent.width; visible: !win.projectHubOpen; height: visible ? 34 : 0; color:Theme.window
         RowLayout {
             anchors.fill:parent; spacing:0
             WorkbenchButton {
@@ -354,6 +366,7 @@ ApplicationWindow {
     SurfaceThemeDialog{id:surfaceThemeDialog}
     RowLayout {
         anchors.fill: parent; spacing: 0
+        visible: !win.projectHubOpen
         ToolRail { visible:win.inScene; Layout.preferredWidth: 46; Layout.fillHeight: true }
         Pane {
             objectName: "leftBrushSettings"
@@ -441,7 +454,7 @@ ApplicationWindow {
         onRejected: editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",currentFolder,true)
     }
     NewWorldDialog { id:newWorldDialog;anchors.centerIn:parent;onProjectCreated:win.projectHubOpen=false }
-    ProjectHub {anchors.fill:parent;z:900;visible:win.projectHubOpen;onNewRequested:win.requestAction("new");onOpenRequested:win.requestAction("open");onProjectRequested:function(path){win.pendingProject="file:///"+encodeURI(path.replace(/\\/g,"/")).replace(/#/g,"%23");win.requestAction("drop")};onReturnRequested:win.projectHubOpen=false}
+    ProjectHub {onUpdatesRequested:win.checkUpdates();anchors.fill:parent;z:900;visible:win.projectHubOpen;onNewRequested:win.requestAction("new");onOpenRequested:win.requestAction("open");onProjectRequested:function(path){win.pendingProject="file:///"+encodeURI(path.replace(/\\/g,"/")).replace(/#/g,"%23");win.requestAction("drop")};onReturnRequested:win.projectHubOpen=false}
     Dialog {
         id:resourceSetup;title:"设置默认 Minecraft 资源";modal:true;width:520;anchors.centerIn:parent
         standardButtons:Dialog.Close
@@ -521,7 +534,8 @@ ApplicationWindow {
         }
     }
     footer: Rectangle {
-        height: 27; color: Theme.window
+        visible: !win.projectHubOpen
+        height: visible ? 27 : 0; color: Theme.window
         RowLayout {
             anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 14; spacing: 12
             Label { visible: editor.fullRender.busy; text: "全图渲染 " + editor.fullRender.progress + "%"; color: Theme.accent }

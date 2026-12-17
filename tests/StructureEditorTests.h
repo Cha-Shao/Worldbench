@@ -1506,8 +1506,27 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
             return count;
         };
         check(countPicked() == 2, "Shift adds a second polygon control");
+        auto checkCenter = [&](std::initializer_list<int> indices) {
+            QVector3D sum;
+            for (int i : indices)
+                sum += originalMesh.vertices[i];
+            auto center = wb::partMatrix(polygonBefore).map(sum / float(indices.size())) + b->worldOffset();
+            auto ndc = (av->viewProjection() * QVector4D(center, 1)).toVector3DAffine();
+            QPointF expected((1 + ndc.x()) * av->width() / 2, (1 - ndc.y()) * av->height() / 2);
+            auto gizmo = av->builderControlGizmo();
+            QPointF origin(gizmo["cx"].toDouble(), gizmo["cy"].toDouble());
+            check(gizmo["active"].toBool() && QLineF(origin, expected).length() < .5,
+                  "shape gizmo follows the projected 3D centroid after changing selection");
+        };
+        checkCenter({7, 10});
+        auto third = handle(12);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, third);
+        checkCenter({7, 10, 12});
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, third);
+        checkCenter({7, 10});
         QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, c);
         check(countPicked() == 1, "Shift toggles off a selected control");
+        checkCenter({7});
         QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, c);
         QPoint start;
         for (auto item : av->builderControlGizmo()["axes"].toList()) {

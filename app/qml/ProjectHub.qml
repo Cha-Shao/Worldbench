@@ -8,6 +8,7 @@ Rectangle {
     signal openRequested()
     signal projectRequested(string path)
     signal returnRequested()
+    signal updatesRequested()
     MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons}
     RowLayout {
         anchors.fill:parent;anchors.margins:48;spacing:40
@@ -21,6 +22,7 @@ Rectangle {
             WorkbenchButton{objectName:"hubOpenProject";text:"打开已有项目…";Layout.fillWidth:true;implicitHeight:40;onClicked:hub.openRequested()}
             WorkbenchButton{text:"返回当前工程";visible:!!editor.projectPath;Layout.fillWidth:true;onClicked:hub.returnRequested()}
             Item{Layout.fillHeight:true}
+            WorkbenchButton { text: "检查更新…"; flat: true; enabled: !updater.downloading; onClicked: hub.updatesRequested() }
             Label{text:"每个项目拥有独立 Content 目录。\n共享素材可复制到任意项目。";wrapMode:Text.WordWrap;Layout.fillWidth:true;color:Theme.muted;font.pixelSize:12}
         }
         Rectangle{Layout.preferredWidth:1;Layout.fillHeight:true;color:Theme.border}

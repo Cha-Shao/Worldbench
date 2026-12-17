@@ -856,8 +856,9 @@ QVariantList Viewport::builderOverlay() const {
     if (m_builderHandleDrag && !m_builderHandlePart)
         box(m_builderHandlePreviewLo, m_builderHandlePreviewHi, {}, "#eacb78", false, "resize-preview");
 
-    for (auto handle : builderHandles())
-        result.append(handle);
+    for (const auto &handle : builderHandles())
+        if (handle.toMap()["projected"].toBool())
+            result.append(handle);
     if (!m_builder->selectedCells().empty() && m_builder->selectionBoxes().empty()) {
         QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
         for (auto &b : m_builder->selectedCells()) {
@@ -915,9 +916,11 @@ QVariantList Viewport::builderHandles() const {
                       int corner, QVariantList indices = {}, QString action = {}, int axes = 7) {
         bool visible;
         auto screen = projectPoint(point + m_builder->worldOffset(), &visible);
-        if (!visible)
+        // Keep selected points in the centroid when the camera clips their markers.
+        if (!visible && !m_builderControlKeys.contains(id + ":" + key))
             return;
         result.append(QVariantMap{{"handle", true},
+                                  {"projected", visible},
                                   {"x", screen.x()},
                                   {"y", screen.y()},
                                   {"point", QVariantList{point.x(), point.y(), point.z()}},
@@ -1002,6 +1005,7 @@ bool Viewport::pressBuilderHandle(QPointF point, bool extend) {
     double distance = 9;
     for (const auto &item : handles) {
         const auto h = item.toMap();
+        if (!h["projected"].toBool()) continue;
         const double d = QLineF(point, {h["x"].toDouble(), h["y"].toDouble()}).length();
         if (d < distance) {
             closest = h;
@@ -1501,20 +1505,28 @@ void Viewport::launchBuildingPreview() {
 
 QVariantMap Viewport::activeBuilderControl(const QVariantList &handles) const {
     QVariantMap active;
-    int axes = 0, last = -1;
+    int axes = 0, count = 0;
+    QVector3D center;
     for (const auto &item : handles) {
         const auto h = item.toMap();
-        const int index = m_builderControlKeys.indexOf(h["key"].toString());
-        if (index < 0)
+        if (!h["selected"].toBool())
             continue;
-        axes |= h["axes"].toInt();
-        if (index > last) {
-            last = index;
+        if (!count)
             active = h;
-        }
+        const auto point = h["point"].toList();
+        center += QVector3D(point[0].toFloat(), point[1].toFloat(), point[2].toFloat());
+        axes |= h["axes"].toInt();
+        ++count;
     }
-    if (!active.empty())
+    if (count) {
+        center /= float(count);
+        bool visible;
+        projectPoint(center + m_builder->worldOffset(), &visible);
+        if (!visible)
+            return {};
         active["axes"] = axes;
+        active["point"] = QVariantList{center.x(), center.y(), center.z()};
+    }
     return active;
 }
 
