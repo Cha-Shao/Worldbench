@@ -458,6 +458,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             std::vector<std::pair<QVector3D, Block>> writes;
             std::vector<std::pair<QVector3D, QByteArray>> nbtWrites;
             auto stamp = reuseScatter && !scatter ? w.generated->stamps.value(p.id) : nullptr;
+            if (reuseScatter && !scatter && !stamp) {
+                for (const auto &source : std::as_const(w.generated->stamps))
+                    if (source->transform.assetId == p.assetId && source->transform.rotation == p.rotation &&
+                        source->transform.scale == p.scale) {
+                        stamp = source;
+                        break;
+                    }
+            }
             // Cached voxel writes can be translated, but a new scale/rotation
             // needs fresh writes and block-state/NBT transformation.
             if (stamp && (stamp->transform.rotation != p.rotation || stamp->transform.scale != p.scale))

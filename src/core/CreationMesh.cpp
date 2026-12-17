@@ -247,6 +247,11 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         previousScene->worldArea == QRect(w.originX, w.originZ, w.width, w.depth))
         for (const auto &object : previousScene->objects)
             cached[object.id].push_back(&object);
+    QHash<QString, QString> exemplar;
+    for (auto it = cached.cbegin(); it != cached.cend(); ++it) {
+        const auto &entry = *it->front();
+        if (entry.ownerId == entry.placement.id) exemplar.insert(entry.placement.assetId, entry.id);
+    }
     std::map<size_t, const MeshScene::Object *> reused;
     auto translate = [](MeshPtr src, QVector3D offset) -> MeshPtr {
         if (offset.isNull())
@@ -277,14 +282,18 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
             shape->emplace_back(int64_t(key) - origin, w.generated->cells.at(key));
         // All sections share one shape key: a change on either side of a seam
         // invalidates both neighbours, and whole-instance moves can reuse every section.
-        const auto found = cached.constFind(object.id);
+        auto found = cached.constFind(object.id);
+        if (found == cached.cend() && object.ownerId == object.placement.id)
+            found = cached.constFind(exemplar.value(object.placement.assetId));
         if (found != cached.cend()) {
             const auto *old = found->front();
             const auto delta = root - old->placement.position;
             if (old->shape && *shape == *old->shape && old->placement.assetId == object.placement.assetId &&
+                (old->id == object.id || !delta.isNull()) &&
                 delta == QVector3D(qRound(delta.x()), qRound(delta.y()), qRound(delta.z()))) {
                 for (const auto *section : *found) {
                     auto entry = *section;
+                    entry.id = object.id;
                     entry.ownerId = object.ownerId;
                     entry.placement = object.placement;
                     entry.mesh = translate(entry.mesh, delta);

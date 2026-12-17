@@ -277,7 +277,9 @@ int main(int argc, char **argv) {
                 check(event.isAccepted(), "native drop accepted");
             };
             drop({project}, v->mapToScene({v->width() * .5, v->height() * .5}).toPoint());
-            check(editor.projectPath() == project.toLocalFile(), "project drop opens native project");
+            check(QTest::qWaitFor([&] { return editor.projectPath() == project.toLocalFile() &&
+                      !win->findChild<QObject *>("projectLoading")->property("visible").toBool(); }, 15000),
+                  "project drop opens native project");
             check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 15000), "project settles");
             auto *shelf = win->findChild<QQuickItem *>("assetShelf");
             check(shelf, "asset library exists");
@@ -1668,7 +1670,9 @@ int main(int argc, char **argv) {
             check(drop.isAccepted(), "native drop accepted");
         };
         sendDrop();
-        check(editor.projectPath() == dropUrl.toLocalFile() && editor.world().width == 128,
+        check(QTest::qWaitFor([&] { return editor.projectPath() == dropUrl.toLocalFile() &&
+                  !win->findChild<QObject *>("projectLoading")->property("visible").toBool(); }, 15000) &&
+                  editor.world().width == 128,
               "dropping opens the project through UI");
         editor.beginStroke();
         editor.stamp({true, 0, editor.world().height(0, 0), 0, {.5f, 25, .5f}, {0, 1, 0}, wb::Grass}, false);
@@ -1806,7 +1810,16 @@ int main(int argc, char **argv) {
               "pinyin and initials UI search");
         check(!editor.blockCatalog("石").isEmpty(), "Chinese material search");
         check(editor.save(QUrl::fromLocalFile(tmp.filePath("resources.wbench"))), "save resource paths");
-        check(editor.open(QUrl::fromLocalFile(tmp.filePath("resources.wbench"))), "reopen resource project");
+        auto *loading = win->findChild<QObject *>("projectLoading");
+        auto *settingsWindow = win->findChild<QObject *>("editorSettingsDialog");
+        check(loading && settingsWindow && editor.openInteractive(QUrl::fromLocalFile(tmp.filePath("resources.wbench"))) &&
+              loading->property("visible").toBool() && editor.assetBusy(), "opening feedback precedes project read");
+        bool diagnosticsShown = false;
+        check(QTest::qWaitFor([&] {
+            diagnosticsShown |= settingsWindow->property("visible").toBool();
+            return !loading->property("visible").toBool();
+        }, 15000) && !diagnosticsShown && loading->property("progress").toInt() == 100 &&
+              editor.projectFrameReady(), "one opening window covers resource restore through first frame");
         check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 10000),
               "asynchronous resource restoration");
         check(editor.world().assets && !editor.modified(), "resource restoration retains saved state");

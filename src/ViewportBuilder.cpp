@@ -148,8 +148,25 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderMasks.clear();
     m_builderSolidSource.clear();
     m_builderSolid.clear();
-    if (builder)
+    if (builder) {
         connect(builder, &StructureEditor::previewCommitted, this, &Viewport::holdBuildingPreview);
+        connect(builder, &StructureEditor::previewPaste, this, [this](QVector3D offset) {
+            if (!m_builderSelectionMesh || m_buildingRecipe) return;
+            m_additivePreview = true;
+            m_buildingMesh = m_builderSelectionMesh;
+            m_buildingOffset = m_builder->worldOffset();
+            m_buildingMatrix = m_builderSelectionMatrix;
+            m_buildingMatrix.translate(offset);
+            update();
+        });
+        connect(builder, &StructureEditor::cancelPastePreview, this, [this] {
+            if (!m_buildingRecipe && m_additivePreview) {
+                m_buildingMesh.reset();
+                m_additivePreview = false;
+                update();
+            }
+        });
+    }
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
             if (!m_builderControlKeys.empty() && !m_builderHandleDrag && m_builder->tool() != "box" &&
@@ -299,6 +316,7 @@ void Viewport::holdBuildingPreview(uint64_t revision) {
         return;
     }
     m_buildingCommit = revision;
+    m_additiveHold = m_additivePreview;
     m_buildingHold = m_buildingMesh;
     m_buildingHoldTiles = std::move(m_buildingTiles);
     m_buildingHoldMatrix.setToIdentity();
@@ -1286,6 +1304,10 @@ void Viewport::initializeBuildingPreview() {
         if (result.request == m_builderSelectionRequest) {
             m_builderSelectionMesh = result.mesh;
             m_builderSelectionMatrix = result.matrix;
+            if (m_duplicateDrag && m_duplicatePrepared && result.mesh) {
+                m_buildingRevision = ~uint64_t(0);
+                requestBuildingPreview();
+            }
         }
         if (m_builderSelectionPending)
             launchBuilderSelection();
@@ -1338,6 +1360,7 @@ void Viewport::requestBuildingPreview() {
         }
     }
     m_transformPreview = transform;
+    m_additivePreview = false;
     if (!recipe) {
         if (m_buildingRecipe || m_buildingMesh) {
             ++m_buildingRequest;
@@ -1360,7 +1383,9 @@ void Viewport::requestBuildingPreview() {
     m_buildingRevision = revision;
     ++m_buildingRequest;
     if (transform && m_builderSelectionMesh) {
-        if (auto shift = m_builder->wholeTranslation()) {
+        const bool duplicate = m_duplicateDrag && m_duplicatePrepared;
+        if (auto shift = duplicate ? std::optional<QVector3D>(m_duplicateDelta) : m_builder->wholeTranslation()) {
+            m_additivePreview = duplicate;
             // This outline already contains the whole visible asset in world coordinates.
             // Invalidate any slower rotation/scale job from the same gesture.
             ++m_buildingSession;

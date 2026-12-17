@@ -205,9 +205,15 @@ int main(int argc, char **argv) {
             }
         }
     }
-    if (!projectPath.isEmpty() && QFileInfo::exists(projectPath))
-        editor.open(QUrl::fromLocalFile(projectPath));
-    else if (!isolatedAutomation)
+    if (!projectPath.isEmpty() && QFileInfo::exists(projectPath)) {
+        const auto file = QUrl::fromLocalFile(projectPath);
+        if (isolatedAutomation || args.contains("--smoke-test") || args.contains("--frame-world"))
+            editor.open(file);
+        else {
+            engine.rootObjects().first()->setProperty("projectHubOpen", true);
+            QTimer::singleShot(0, &editor, [&editor, file] { editor.openInteractive(file); });
+        }
+    } else if (!isolatedAutomation)
         engine.rootObjects().first()->setProperty("projectHubOpen", true);
     stage(2);
     if (splash)

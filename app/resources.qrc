@@ -2,6 +2,8 @@
 <file alias="worldbench.ico">icons/worldbench.ico</file>
 <file alias="worldbench.png">icons/worldbench.png</file>
   <file alias="landscape.png">icons/landscape.png</file>
+  <file alias="ProjectLoading.qml">qml/ProjectLoading.qml</file>
+  <file alias="WorkbenchScrollView.qml">qml/WorkbenchScrollView.qml</file>
   <file alias="BlueProgressBar.qml">qml/BlueProgressBar.qml</file>
   <file alias="ExportProgress.qml">qml/ExportProgress.qml</file>
   <file alias="SaveSelectionDialog.qml">qml/SaveSelectionDialog.qml</file>

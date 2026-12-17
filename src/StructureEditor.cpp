@@ -1280,11 +1280,24 @@ bool StructureEditor::pasteParts() try {
         ids.append(m.id);
         next.markers.push_back(std::move(m));
     }
-    if (!apply(std::move(next))) return false;
+    // A same-selection paste can reuse the already meshed selection in the inspector.
+    const bool reuse = m_parts.markers.empty() && !m_parts.parts.empty() &&
+        m_selected.size() == qsizetype(m_parts.parts.size()) &&
+        std::all_of(m_parts.parts.begin(), m_parts.parts.end(), [&](const auto &source) {
+            return m_selected.contains(source.id) &&
+                std::find(d->current.asset.parts.begin(), d->current.asset.parts.end(), source) !=
+                    d->current.asset.parts.end();
+        });
+    if (reuse) emit previewPaste(offset);
+    if (!apply(std::move(next))) {
+        if (reuse) emit cancelPastePreview();
+        return false;
+    }
     ++m_parts.offset;
     selectParts(ids, false);
     return true;
 } catch (const std::exception &e) {
+    emit cancelPastePreview();
     return fail(QString::fromUtf8(e.what()));
 }
 

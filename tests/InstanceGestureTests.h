@@ -178,6 +178,8 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
               editor.world().creation == beforeClipboard, "Alt drag previews without mutating originals");
     };
     dragCopy();
+    check(QTest::qWaitFor([&]{ return viewport->renderMetrics()->previewCopies > 0; }, 2000),
+          "Alt preview submits the model before release");
     QTest::keyClick(window, Qt::Key_Escape);
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dest);
     check(editor.world().creation == beforeClipboard && !editor.commandBusy(), "Escape cancels duplicate");

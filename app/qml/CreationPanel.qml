@@ -53,8 +53,7 @@ Pane {
     onVisibleChanged:refresh()
     Component.onCompleted:refresh()
    }
-   ScrollView {
-       ScrollBar.vertical: WorkbenchScrollBar {}
+   WorkbenchScrollView {
        id:terrainControls;SplitView.preferredWidth:320;clip:true;contentWidth:availableWidth;TerrainPanel {width:terrainControls.availableWidth;enabled:editor.selectedNode===panel.asset.id&&!editor.assetBusy}}
   }
  }

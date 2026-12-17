@@ -55,10 +55,9 @@ Window {
         BlueProgressBar { Layout.fillWidth: true; to: 100; value: editor.exportProgress }
         Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true; radius: 4; color: Theme.field
-            ScrollView {
+            WorkbenchScrollView {
                 anchors.fill: parent; anchors.margins: 8
                 clip: true
-                ScrollBar.vertical: WorkbenchScrollBar {}
                 TextArea {
                     id: log
                     objectName: "exportLog"

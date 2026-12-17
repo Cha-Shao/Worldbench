@@ -10,6 +10,7 @@
 
 struct RenderMetrics {
     std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0};
+    std::atomic_int previewCopies{0};
     std::atomic_int submitMicros{0}, uploadKiB{0}, residentKiB{0}, draws{0};
     std::atomic_int effectKiB{0}, shadowUpdates{0}, reflectionUpdates{0};
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
@@ -62,6 +63,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     uint64_t buildingCommit() const { return m_buildingMesh ? 0 : m_buildingCommit; }
     const std::vector<wb::MeshPtr> &buildingTiles() const {
         return m_buildingMesh || !holdingBuilding() ? m_buildingTiles : m_buildingHoldTiles;
+    }
+    bool additivePreview() const {
+        return m_buildingMesh ? m_additivePreview : holdingBuilding() && m_additiveHold;
     }
     wb::MeshPtr builderSelectionMesh() const { return m_builderSelectionMesh; }
     QMatrix4x4 builderSelectionMatrix() const { return m_builderSelectionMatrix; }
@@ -222,6 +226,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void launchBuilderSelection();
     QFutureWatcher<BuildingPreviewResult> m_buildingWatcher;
     QTimer m_buildingTimer;
+    bool m_additivePreview = false, m_additiveHold = false;
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
     uint64_t m_buildingRequest = 0, m_buildingSession = 0;

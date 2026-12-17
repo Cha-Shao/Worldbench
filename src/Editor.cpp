@@ -210,6 +210,7 @@ Editor::Editor(QObject *parent)
             m_status = "资源载入失败，保留原资源";
             reportAssetProgress(m_assetProgress, "失败：" + result.error);
             emit changed();
+            if (m_restoringAssets) m_meshTimer.start();
             emit resourceLoadFinished(false);
             return;
         }
@@ -412,7 +413,25 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     QElapsedTimer generationTimer;
     generationTimer.start();
     const bool isolated = !terrainChanged && independentTransform(m_world, before, after);
-    const bool reuseScatter = isolated || (!terrainChanged && independentTransform(m_world, before, after, false));
+    // Appending placements cannot invalidate existing reservations. Test the new
+    // footprints against generated scatter before reusing the procedural layer.
+    const bool appendOnly = !terrainChanged && m_world.generated && m_world.generated->procedural &&
+        after.presets.size() > before.presets.size() && [&] {
+            auto previous = after;
+            previous.presets.resize(before.presets.size());
+            if (previous != before) return false;
+            for (size_t i = before.presets.size(); i < after.presets.size(); ++i) {
+                const auto &p = after.presets[i];
+                if (!p.enabled) continue;
+                auto source = std::find_if(before.presets.begin(), before.presets.end(),
+                    [&](const auto &v) { return v.enabled && v.assetId == p.assetId; });
+                if (source == before.presets.end() || !wb::canReuseScatter(m_world, *source, p))
+                    return false;
+            }
+            return true;
+        }();
+    const bool reuseScatter = isolated || appendOnly ||
+                              (!terrainChanged && independentTransform(m_world, before, after, false));
     const bool prepared = isolated ? candidate.rebuildCreation(error, {}, true, true)
                           : metadataOnly
                               ? wb::validateCreation(candidate.creation, error)
@@ -930,7 +949,50 @@ bool Editor::save(const QUrl &url) {
     emit changed();
     return true;
 }
-bool Editor::open(const QUrl &url) {
+struct Editor::ProjectRead {
+    wb::World next;
+    QString path, error;
+    QByteArray stamp;
+    bool reuseSession = false;
+    std::unique_ptr<wb::ProjectSession> session;
+
+    void run() try {
+        if (!reuseSession) {
+            session = std::make_unique<wb::ProjectSession>(path);
+            QString lockError;
+            if (!session->acquire(lockError))
+                session.reset(); // Allow read-only viewing and Save As.
+        }
+        QByteArray before;
+        if (!wb::ProjectSession::stamp(path, before, error) || !wb::loadProject(path, next, error)) {
+            if (error.isEmpty()) error = "工程读取失败";
+            return;
+        }
+        if (!wb::ProjectSession::stamp(path, stamp, error) || before != stamp)
+            error = "读取期间磁盘工程发生变化，未替换当前工程，请重试。" + error;
+    } catch (const std::exception &e) {
+        error = QString::fromUtf8(e.what());
+    }
+};
+
+bool Editor::open(const QUrl &url) { return beginOpen(url, false); }
+bool Editor::openInteractive(const QUrl &url) { return beginOpen(url, true); }
+
+bool Editor::projectFrameReady() const {
+    if (assetBusy() || meshBusy()) return false;
+    auto *view = qobject_cast<Viewport *>(m_cameraController.data());
+    return !view || !view->isVisible() || !m_surfaceFailure.isEmpty() ||
+           view->renderMetrics()->uploadFailed.load() ||
+           view->renderMetrics()->renderedMeshRevision.load() == m_scene->revision;
+}
+
+int Editor::projectMeshProgress() const {
+    if (!meshBusy()) return 100;
+    if (!m_meshActive || !m_surfaceCompleted || !m_surfaceTotal) return 0;
+    return std::clamp(int(100. * m_surfaceCompleted->load() / m_surfaceTotal), 0, 99);
+}
+
+bool Editor::beginOpen(const QUrl &url, bool interactive) {
     if(m_structureEditor&&m_structureEditor->anyModified()){emit failure("请先保存或放弃建筑草稿，再打开工程");return false;}
     if (exportBusy() || assetBusy())
         return false;
@@ -940,27 +1002,36 @@ bool Editor::open(const QUrl &url) {
     endEnvironmentEdit();
     endTerrainEdit();
     endStroke();
-    wb::World next;
-    QString error;
-    const QString path = wb::ProjectSession::canonicalPath(url.toLocalFile());
-    const bool reuseSession = m_projectSession && wb::ProjectSession::samePath(path, m_path);
-    std::unique_ptr<wb::ProjectSession> nextSession;
-    if (!reuseSession) {
-        nextSession = std::make_unique<wb::ProjectSession>(path);
-        if (!nextSession->acquire(error))
-            nextSession.reset(); // Read-only viewing and Save As remain available.
+    auto read = std::make_shared<ProjectRead>();
+    read->path = wb::ProjectSession::canonicalPath(url.toLocalFile());
+    read->reuseSession = m_projectSession && wb::ProjectSession::samePath(read->path, m_path);
+    if (!interactive) {
+        read->run();
+        return finishOpen(*read);
     }
-    QByteArray before, after;
-    if (!wb::ProjectSession::stamp(path, before, error) || !wb::loadProject(path, next, error)) {
+    m_readingProject = true;
+    const auto revision = m_revision;
+    emit projectOpening(QFileInfo(read->path).completeBaseName());
+    emit changed();
+    auto *watcher = new QFutureWatcher<void>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, read, revision] {
+        watcher->deleteLater();
+        m_readingProject = false;
+        if (revision != m_revision)
+            read->error = "读取期间当前工程已更改，请重新打开";
+        emit projectStage(35, "校验工程并连接项目资产库");
+        const bool ok = finishOpen(*read);
+        emit changed();
+        emit projectReadFinished(ok);
+    });
+    watcher->setFuture(QtConcurrent::run([read] { read->run(); }));
+    return true;
+}
+
+bool Editor::finishOpen(ProjectRead &read) {
+    auto &[next, path, error, after, reuseSession, nextSession] = read;
+    if (!error.isEmpty() || !prepareLibraryNames(next.creation, next.heights.instances, true, error)) {
         emit failure(error);
-        return false;
-    }
-    if (!prepareLibraryNames(next.creation, next.heights.instances, true, error)) {
-        emit failure(error);
-        return false;
-    }
-    if (!wb::ProjectSession::stamp(path, after, error) || before != after) {
-        emit failure("读取期间磁盘工程发生变化，未替换当前工程，请重试。" + error);
         return false;
     }
     if (!adoptProjectLibrary(path))
@@ -980,6 +1051,7 @@ bool Editor::open(const QUrl &url) {
     emit catalogChanged();
     m_path = path;
     rememberProject(path);
+    emit projectStage(45, "恢复场景与相机位置");
     resetHistory();
     m_scene = std::make_shared<wb::MeshScene>();
     dirtyAll();
@@ -1413,7 +1485,8 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     QElapsedTimer publishTimer;
     publishTimer.start();
     auto publishLocal = [&]() -> bool {
-        if (local && m_scene && m_scene->generated == before && !m_scene->provisional && !meshBusy()) {
+        if (local && m_scene && m_scene->generated == before && !m_scene->provisional && !meshBusy() &&
+            m_scene->creation.presets.size() == m_world.creation.presets.size()) {
             auto oldState = m_scene->creation;
             int index = -1;
             for (size_t i = 0; i < oldState.presets.size(); ++i)
@@ -1528,6 +1601,8 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     m_meshTimer.start();
 }
 void Editor::startMesh() {
+    // Resource restoration replaces the entire atlas. Avoid building a throwaway scene.
+    if (m_assetsLoading && m_restoringAssets) return;
     if (m_meshActive || (m_dirty.empty() && !m_farDirty))
         return;
     // During transforms the continuous surface covers the whole viewport.

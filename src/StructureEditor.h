@@ -100,6 +100,8 @@ class StructureEditor : public QObject {
     void assetOpened(const QString &id);
     void changed();
     void previewChanged();
+    void previewPaste(QVector3D offset);
+    void cancelPastePreview();
     void previewCommitted(uint64_t revision);
 
   private:

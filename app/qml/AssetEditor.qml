@@ -258,8 +258,7 @@ Item {
                             height: 1
                             color: Theme.border
                         }
-                        ScrollView {
-                            ScrollBar.vertical: WorkbenchScrollBar {}
+                        WorkbenchScrollView {
                             id: left
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -1483,8 +1482,7 @@ Item {
                         height: 1
                         color: Theme.border
                     }
-                    ScrollView {
-                        ScrollBar.vertical: WorkbenchScrollBar {}
+                    WorkbenchScrollView {
                         id: detailsScroll
                         objectName: "builderDetailsScroll"
                         contentWidth: availableWidth

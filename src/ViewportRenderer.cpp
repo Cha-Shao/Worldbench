@@ -89,6 +89,11 @@ class Renderer final : public QQuickRhiItemRenderer {
         std::unique_ptr<QRhiShaderResourceBindings> bindings;
     };
     std::vector<MaskDraw> m_extraMasks;
+    struct PreviewDraw : MaskDraw {
+        std::unique_ptr<QRhiShaderResourceBindings> water;
+    };
+    std::vector<PreviewDraw> m_copyDraws;
+    bool m_additive = false;
     wb::MeshPtr m_proxy, m_seaPreview;
     float m_desiredSea = 0;
     bool m_seaEditing = false;
@@ -143,6 +148,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         return {};
     }
     void bindWater() {
+        m_copyDraws.clear();
         m_waterBindings = waterBindings(m_uniform.get());
         for (auto &[mesh, chunk] : m_chunks)
             chunk.objectWaterBindings.reset();
@@ -210,6 +216,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_occlusionPipe.reset();
         m_outlinePipe.reset();
         m_extraMasks.clear();
+        m_copyDraws.clear();
         m_maskBindings = bindings(m_maskUniform.get(), m_atlas.get(), m_atlasSampler.get(), false);
         m_occlusionBindings = bindings(m_occlusionUniform.get(), m_atlas.get(), m_atlasSampler.get(), false);
         m_mainBindings = bindings(m_uniform.get(), m_atlas.get(), m_atlasSampler.get());
@@ -418,6 +425,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_builderSelection = v->builderSelectionMesh();
         m_builderSelectionMatrix = v->builderSelectionMatrix();
         m_buildingMesh = v->buildingMesh();
+        m_additive = v->additivePreview();
         m_buildingMatrix = v->buildingMatrix();
         m_buildingTiles = v->buildingTiles();
         m_buildingCommit = v->buildingCommit();
@@ -445,7 +453,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_proxy = v->selectionProxy();
             m_creation = v->editor()->renderCreation();
             m_duplicateOffset = v->duplicateOffset();
-        updateBounds(*v);
+            updateBounds(*v);
             m_environment = v->editor()->world().environment;
             m_desiredSea = float(v->editor()->seaLevel() + 1);
             m_seaEditing = v->editor()->seaLevelEditing();
@@ -851,7 +859,23 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         wb::MeshPtr selected;
         QMatrix4x4 selectedTransform;
-        std::vector<std::pair<wb::MeshPtr, QMatrix4x4>> extraSelections;
+        std::vector<std::pair<wb::MeshPtr, QMatrix4x4>> extraSelections, copies;
+        const bool replaceScene = m_buildingMesh && !m_additive;
+        // Match pending placements against the displayed GPU snapshot, not the
+        // CPU snapshot, which may be several upload batches ahead.
+        QMultiHash<QString, wb::AssetPreset> pending;
+        if (m_scene && !m_builderActive && !m_creation.presets.empty()) {
+            QSet<QString> published;
+            for (const auto &p : m_scene->creation.presets) published.insert(p.id);
+            QHash<QString, QString> sources;
+            for (const auto &object : m_scene->objects)
+                if (object.ownerId == object.placement.id &&
+                    (!sources.contains(object.placement.assetId) || m_selectedIds.contains(object.ownerId)))
+                    sources.insert(object.placement.assetId, object.ownerId);
+            for (const auto &p : m_creation.presets)
+                if (p.enabled && !published.contains(p.id) && sources.contains(p.assetId))
+                    pending.insert(sources.value(p.assetId), p);
+        }
         m_objectTransforms.clear();
         int objectTriangles = 0, objectLods = 0;
         int batches = 0;
@@ -874,7 +898,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (distance < 80.f || mesh->surfaceError * pixels > std::clamp(distance / 120.f, 1.5f, 5.f))
                     continue;
                 if (std::any_of(cluster.members.begin(), cluster.members.end(), [&](auto i) {
-                        return m_selectedIds.contains(m_scene->objects[i].placement.id);
+                        return m_selectedIds.contains(m_scene->objects[i].placement.id) ||
+                               pending.contains(m_scene->objects[i].ownerId);
                     }))
                     continue;
                 for (auto i : cluster.members)
@@ -884,7 +909,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 objectLods += int(cluster.members.size());
                 ++batches;
             }
-        if (m_scene && !m_buildingMesh)
+        if (m_scene && !replaceScene)
             for (size_t i = 0; i < m_scene->objects.size(); ++i) {
                 if (grouped[i])
                     continue;
@@ -924,11 +949,23 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                                    : mesh->opaqueIndices.size() / 3);
                 objectTriangles += int((mesh->transparent.size() + mesh->water.size()) / 3);
                 objectLods += mesh != object.mesh;
-            // Reuse the original surface for the moving outline. The solid source
-            // stays put until the new placements are committed on release.
-            QMatrix4x4 outline;
-            outline.translate(m_duplicateOffset);
-            outline *= transform;
+                // Submit the same vertex/index buffers twice, with independent transforms.
+                QMatrix4x4 outline;
+                outline.translate(m_duplicateOffset);
+                outline *= transform;
+                if (object.ownerId == object.placement.id) {
+                    if (!m_duplicateOffset.isNull() && m_selectedIds.contains(object.ownerId) &&
+                        wb::visibleMesh(*mesh, m_matrix * outline))
+                        copies.emplace_back(mesh, outline);
+                    const auto range = pending.equal_range(object.ownerId);
+                    for (auto it = range.first; it != range.second; ++it) {
+                        const auto pose = placementMatrix(it.value()) * placementMatrix(object.placement).inverted();
+                        if (!wb::visibleMesh(*mesh, m_matrix * pose)) continue;
+                        copies.emplace_back(mesh, pose);
+                        if (m_selectedIds.contains(it.value().id))
+                            extraSelections.emplace_back(mesh, pose);
+                    }
+                }
                 if (object.ownerId == object.placement.id &&
                     (m_selectedIds.contains(object.ownerId) || object.ownerId == m_selectedId) &&
                     wb::visibleMesh(*mesh, m_matrix * outline)) {
@@ -954,7 +991,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (selected && !wb::visibleMesh(*selected, m_matrix * selectedTransform))
             selected.reset();
         if (m_buildingMesh) {
-            m_objectTransforms.clear();
+            if (replaceScene) m_objectTransforms.clear();
             if (m_buildingTiles.empty())
                 m_objectTransforms[m_buildingMesh] = m_buildingMatrix;
             else
@@ -1077,7 +1114,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     if (updateCascades[i] && !mesh->opaque.empty() && isVisible(mesh, m_shadowView[i]))
                         casters[i].push_back(mesh);
         };
-        if (m_scene && !m_buildingMesh) {
+        if (m_scene && !replaceScene) {
             for (auto mesh : m_scene->chunks)
                 collect(mesh);
             for (const auto &t : m_scene->farTiles)
@@ -1087,6 +1124,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             collect(m_seaPreview);
         for (const auto &[mesh, transform] : m_objectTransforms)
             collect(mesh);
+        std::erase_if(copies, [&](const auto &copy) { return !upload(copy.first, updates); });
+        if (m_metrics) m_metrics->previewCopies = int(copies.size()) + (m_additive && m_buildingMesh ? 1 : 0);
         if (selected && !upload(selected, updates))
             selected.reset();
         if (selected) {
@@ -1205,6 +1244,22 @@ class Renderer final : public QQuickRhiItemRenderer {
                 updates->updateDynamicBuffer(c.objectShadowUniform[i].get(), 0, 64, matrix.constData());
             }
         }
+        m_copyDraws.resize(copies.size());
+        for (size_t i = 0; i < copies.size(); ++i) {
+            auto &draw = m_copyDraws[i];
+            if (!draw.uniform) {
+                draw.uniform.reset(rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, UniformFloats * 4));
+                if (!draw.uniform->create()) qFatal("Copy uniforms");
+                draw.bindings = bindings(draw.uniform.get(), m_atlas.get(), m_atlasSampler.get());
+            }
+            if (!draw.water && m_chunks.at(copies[i].first).waterCount)
+                draw.water = waterBindings(draw.uniform.get());
+            auto data = main;
+            data[24] = 0;
+            data[165] = 1;
+            std::memcpy(data.data() + 168, copies[i].second.constData(), 64);
+            updates->updateDynamicBuffer(draw.uniform.get(), 0, UniformFloats * 4, data.data());
+        }
         if (m_boundsDirty && !m_boundsVertices.empty()) {
             const int bytes = int(m_boundsVertices.size() * sizeof(wb::Vertex));
             if (!m_boundsBuffer || m_boundsBuffer->size() < bytes) {
@@ -1299,6 +1354,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             ++m_draws;
         }
         opaquePass(visible, false);
+        for (size_t i = 0; i < copies.size(); ++i) {
+            const auto &c = m_chunks.at(copies[i].first);
+            cb->setShaderResources(m_copyDraws[i].bindings.get());
+            draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount);
+        }
         if (!m_boundsVertices.empty()) {
             cb->setGraphicsPipeline(m_boundsPipe.get());
             cb->setShaderResources(m_boundsBindings.get());
@@ -1327,12 +1387,23 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                              : m_waterBindings.get());
                 draw(cb, c.water.get(), c.waterCount);
             }
+            for (size_t i = 0; i < copies.size(); ++i) {
+                if (!m_copyDraws[i].water) continue;
+                const auto &c = m_chunks.at(copies[i].first);
+                cb->setShaderResources(m_copyDraws[i].water.get());
+                draw(cb, c.water.get(), c.waterCount);
+            }
         }
         cb->setGraphicsPipeline(m_alpha.get());
         cb->setShaderResources(m_mainBindings.get());
         for (const auto &src : visible) {
             auto &c = m_chunks.at(src);
             cb->setShaderResources(c.objectUniform ? c.objectBindings.get() : m_mainBindings.get());
+            draw(cb, c.transparent.get(), c.transparentCount);
+        }
+        for (size_t i = 0; i < copies.size(); ++i) {
+            const auto &c = m_chunks.at(copies[i].first);
+            cb->setShaderResources(m_copyDraws[i].bindings.get());
             draw(cb, c.transparent.get(), c.transparentCount);
         }
         if (selected) {

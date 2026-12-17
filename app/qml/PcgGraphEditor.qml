@@ -89,8 +89,7 @@ Item {
     }
     Label {anchors.centerIn:parent;visible:!root.graph.id;text:"创建或选择一个 PCG 图";color:Theme.muted}
    }
-   ScrollView {
-       ScrollBar.vertical: WorkbenchScrollBar {}
+   WorkbenchScrollView {
     id:nodeDetailsScroll
     SplitView.preferredWidth:285;SplitView.minimumWidth:240;clip:true;contentWidth:availableWidth
     ColumnLayout {

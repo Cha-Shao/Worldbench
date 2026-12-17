@@ -154,7 +154,7 @@ class Editor : public QObject {
     int material() const { return m_material; }
     void setMaterial(int v);
     bool assetBusy() const {
-        return m_creationBusy || m_assetsLoading || m_heightmapLoading || m_regionLoading;
+        return m_readingProject || m_creationBusy || m_assetsLoading || m_heightmapLoading || m_regionLoading;
     }
     bool regionBusy() const { return m_regionLoading; }
     int regionProgress() const;
@@ -366,6 +366,9 @@ class Editor : public QObject {
                                  int depth = 0);
     Q_INVOKABLE bool save(const QUrl &url = QUrl());
     Q_INVOKABLE bool open(const QUrl &url);
+    Q_INVOKABLE bool openInteractive(const QUrl &url);
+    Q_INVOKABLE bool projectFrameReady() const;
+    Q_INVOKABLE int projectMeshProgress() const;
     Q_INVOKABLE void exportWorld(const QUrl &parent, const QString &name, bool selectedArea = false);
     Q_INVOKABLE void cancelExport();
     QVariantMap fullRender() const;
@@ -387,6 +390,9 @@ class Editor : public QObject {
     void exportFinished(bool success, const QString &message);
     void catalogChanged();
     void assetProgressChanged();
+    void projectOpening(QString name);
+    void projectStage(int percent, QString message);
+    void projectReadFinished(bool success);
     void resourceLoadStarted();
     void resourceLoadFinished(bool success);
     void resourceSetupRequested();
@@ -571,6 +577,10 @@ class Editor : public QObject {
     QStringList m_assetLog;
     std::shared_ptr<const wb::AssetLibrary> m_defaultAssets;
     QString m_defaultFingerprint, m_loadingFingerprint;
+    struct ProjectRead;
+    bool beginOpen(const QUrl &url, bool interactive);
+    bool finishOpen(ProjectRead &read);
+    bool m_readingProject = false;
     bool m_assetsLoading = false, m_meshActive = false, m_exportActive = false;
     bool m_interactiveMesh = false;
     const uint64_t m_physicalMemoryBytes = wb::physicalMemoryBytes();

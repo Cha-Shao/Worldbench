@@ -758,8 +758,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto scaleEnd = actualViewport->mapToScene(scaleCenter + scaleDelta * 1.5).toPoint();
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, scaleStart);
     QTest::mouseMove(window, scaleEnd, 50);
-    QTest::qWait(50);
-    check(b->gestureActive() && b->markers().back().end.x() - b->markers().back().position.x() + 1 > 20,
+    check(QTest::qWaitFor([&] { return b->gestureActive() &&
+              b->markers().back().end.x() - b->markers().back().position.x() + 1 > 20; }, 1500),
           "native opening scale exceeds ordinary part scale limit");
     QTest::keyClick(window, Qt::Key_Escape);
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, scaleEnd);
@@ -1503,6 +1503,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
             QTest::mouseMove(window, destination, 40);
             check(QTest::qWaitFor([&]{ return b->asset()->parts.size() == before.parts.size() + 2; }, 1500),
                   "Alt move previews both parts");
+            check(QTest::qWaitFor([&]{ return av->additivePreview() && av->renderMetrics()->previewCopies > 0; }, 3000),
+                  "Alt preview draws solid parts over the unchanged original");
         };
         altMove();
         QTest::keyClick(window, Qt::Key_Escape);
@@ -1646,6 +1648,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->asset()->toJson() == beforeNumeric, "numeric transform scrub undoes in one step");
     auto details = findTool(window->contentItem(), "builderDetailsScroll");
     check(details, "details has independent scrolling");
+    auto *track = findTool(details, "verticalTrack");
+    check(track && track->height() >= details->height() - 1 && track->width() > 0 &&
+          std::abs(track->x() + track->width() - details->width()) <= 1 && track->isVisible(),
+          "details scrollbar stays visible along the full right edge");
     auto scroll = details->property("contentItem").value<QObject *>();
     auto scrollDown = [&] {
         if (scroll)

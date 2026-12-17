@@ -357,7 +357,11 @@ ApplicationWindow {
         Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:1;color:Theme.divider}
       }
     }
-    function openProject(url) {if(editor.open(url)){win.projectHubOpen=false;return true}return false}
+    function openProject(url) { return editor.openInteractive(url) }
+    ProjectLoading {
+        id: loading
+        onEnterScene: win.projectHubOpen = false
+    }
     function requestAction(action) {
         if (editor.exportBusy || editor.assetBusy) { errorBox.text = editor.regionBusy ? "请等待区域操作完成，或点击底栏的取消区域操作。" : "请等待当前资源处理或导出完成，导出可从底栏取消。"; errorBox.open(); return }
         pendingAction = action
@@ -400,8 +404,7 @@ ApplicationWindow {
             visible: win.inScene && editor.tool >= 0
             Layout.preferredWidth: 256; Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
-            ScrollView {
-                ScrollBar.vertical: WorkbenchScrollBar {}
+            WorkbenchScrollView {
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth
                 Column{width:brushScroll.availableWidth;ToolPanel{width:parent.width;visible:editor.tool<=5} SelectionPanel{width:parent.width;visible:editor.tool===6}}
             }
@@ -516,8 +519,7 @@ ApplicationWindow {
             Label { text: updater.status; color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
             Label { text: "当前版本：" + updater.currentVersion; color: Theme.muted }
             BusyIndicator { running: updater.checking; visible: running; Layout.alignment: Qt.AlignHCenter }
-            ScrollView {
-                ScrollBar.vertical: WorkbenchScrollBar {}
+            WorkbenchScrollView {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 TextArea {
                     text: updater.updateAvailable ? updater.releaseNotes : ""
@@ -551,8 +553,7 @@ ApplicationWindow {
             spacing: 12
             WorkbenchCheckBox { text: "允许本机 LLM 客户端操作当前编辑器"; checked: editor.mcpEnabled; onToggled: editor.mcpEnabled = checked }
             Label { text: "启用后复制下方 stdio 配置到支持 MCP 的客户端。配置仅对本次启用有效。\nLLM 可读取、填方块、雕刻、撤销、移动相机及截图；不提供任意代码执行。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; color: Theme.secondary }
-            ScrollView {
-                ScrollBar.vertical: WorkbenchScrollBar {}
+            WorkbenchScrollView {
                 Layout.fillWidth: true; Layout.preferredHeight: 230; clip: true
                 TextArea { text: editor.mcpConfiguration; readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.family: "Consolas"; font.pixelSize: 12 }
             }
@@ -671,8 +672,23 @@ ApplicationWindow {
     Connections {
         target: editor
         function onResourceSetupRequested() { resourceSetup.open() }
-        function onResourceLoadStarted() { win.autoCloseResources=true; settingsContent.page="resources"; settingsDialog.open() }
-        function onResourceLoadFinished(success) { if(success) resourceCloseTimer.restart(); else win.autoCloseResources=false }
+        function onProjectOpening(name) {
+            resourceCloseTimer.stop()
+            win.autoCloseResources = false
+            settingsDialog.close()
+            loading.begin(name)
+        }
+        function onResourceLoadStarted() {
+            if (loading.visible) {
+                loading.restoring = true
+                loading.advance(45, editor.assetStage)
+                return
+            }
+            win.autoCloseResources=true
+            settingsContent.page="resources"
+            settingsDialog.open()
+        }
+        function onResourceLoadFinished(success) { if (loading.visible) return; if(success) resourceCloseTimer.restart(); else win.autoCloseResources=false }
         function onFailure(message) { errorBox.text = message; errorBox.open() }
         function onFullRenderChanged() {
             if (editor.fullRender.state === "completed") { errorBox.text = "全图高精度 PNG 已保存：\n" + editor.fullRender.path; errorBox.open() }

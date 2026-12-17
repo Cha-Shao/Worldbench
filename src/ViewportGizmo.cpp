@@ -524,6 +524,7 @@ void Viewport::moveGizmo(QPointF p) {
         if (m_builder) {
             if (!m_duplicatePrepared && !m_builder->prepareDragCopy()) return;
             m_duplicatePrepared = true;
+            m_duplicateDelta = shift;
             m_builder->previewTransform({{"x", shift.x()}, {"y", shift.y()}, {"z", shift.z()}});
         }
         m_duplicateDelta = shift;
