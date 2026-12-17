@@ -367,7 +367,13 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->setTool("select");
     QTest::mouseMove(window, blockPoint, 40);
     QTest::qWait(30);
-    check(hasOverlay("hit-face"), "non-block tools retain hovered face feedback");
+    check(hasOverlay("hit-face"), "part selection retains hovered face feedback");
+    for (const auto &tool : {"shape", "settings", "pivot", "sculpt", "box", "select"}) {
+        b->setTool(tool);
+        const auto active = b->tool();
+        check(active == tool && hasOverlay("hit-face") == (active == "select" || active == "box" || active == "sculpt"),
+              "tool switch filters face overlay without moving the pointer");
+    }
     b->clearSelectionBoxes();
     auto marqueeStart = screen(QVector3D(-1, 3, -1) + b->worldOffset());
     auto marqueeEnd = screen(QVector3D(5, 3, 5) + b->worldOffset());

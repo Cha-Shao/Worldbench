@@ -852,7 +852,9 @@ QVariantList Viewport::builderOverlay() const {
             box(m_builderHoverCell, m_builderHoverCell + QVector3D(1, 1, 1), {}, "#a7e8b8", false,
                 "placement-hover");
     }
-    if (m_builderFaceValid && !m_builderHandleDrag && !m_builder->drawing()) {
+    const auto faceTool = m_builder->tool();
+    if ((faceTool == "select" || faceTool == "block" || faceTool == "sculpt" || faceTool == "box") &&
+        m_builderFaceValid && !m_builderHandleDrag && !m_builder->drawing()) {
         int axis = m_builderFaceNormal.x() != 0 ? 0 : m_builderFaceNormal.y() != 0 ? 1 : 2;
         int u = (axis + 1) % 3, v = (axis + 2) % 3;
         QVariantList points;

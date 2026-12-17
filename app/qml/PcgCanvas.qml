@@ -1,0 +1,618 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Shapes
+import "Theme.js" as Theme
+
+Rectangle {
+    id: board
+    objectName: "pcgCanvas"
+    required property var host
+    readonly property var graph: host.graph
+    readonly property var nodes: graph.nodes || []
+    readonly property var links: graph.connections || []
+    readonly property int cardWidth: 202
+    readonly property int pinY: 53
+    readonly property int rowStep: 26
+    property real zoom: 1
+    property point pan: Qt.point(0, 0)
+    property point cursor: Qt.point(0, 0)
+    property point start: Qt.point(0, 0)
+    property point oldPan
+    property point delta: Qt.point(0, 0)
+    property string mode: ""
+    property var group: []
+    property var beforeBox: []
+    property var sourcePin: null
+    property var over: null
+    property var reroute: null
+    property var clipboard: null
+    property int serial: 0
+    property bool snapping: true
+    readonly property var picked: host.selected && !group.includes(host.selected) ? [host.selected] : group
+    readonly property var table: {
+        const rows = Object.create(null)
+        for (let i = 0; i < nodes.length; ++i) {
+            const n = nodes[i], p = n.parameters, inputs = host.spec(n.type).inputs
+            rows[n.id] = {id:n.id, type:n.type, inputs:inputs, output:!n.type.startsWith("output_"),
+                x:p.uiX ?? (48 + 256 * (i % 4)), y:p.uiY ?? (64 + 160 * Math.floor(i / 4)),
+                height:72 + rowStep * Math.max(0, inputs.length - 1)}
+        }
+        return rows
+    }
+    readonly property var occupied: {
+        const pins = Object.create(null)
+        for (const c of links) {
+            pins[c.toNode + ":" + c.toPort] = c
+            pins[c.fromNode + ":out"] = c
+        }
+        return pins
+    }
+    clip: true
+    color: "#1b1c1e"
+    function tone(type) {
+        if (type.startsWith("output_")) return "#80c3a1"
+        if (["constant","parameter","input","subgraph"].includes(type)) return "#82aee6"
+        if (["noise","mask","paint_mask"].includes(type)) return "#ce9b6d"
+        if (["add","multiply","min","max","mix","compare","range","remap","curve","clamp"].includes(type)) return "#b39adf"
+        return "#74bfca"
+    }
+    function world(p) { return Qt.point((p.x-pan.x)/zoom, (p.y-pan.y)/zoom) }
+    function position(id) {
+        const row = table[id]
+        if (!row) return Qt.point(0,0)
+        const moving = mode === "move" && picked.includes(id)
+        return Qt.point(row.x + (moving ? delta.x : 0), row.y + (moving ? delta.y : 0))
+    }
+    function pin(id, output, index) {
+        const p = position(id)
+        return Qt.point(p.x + (output ? cardWidth - 10 : 10), p.y + pinY + index * rowStep)
+    }
+    function socket(id, output, port) {
+        return {id:id, output:output, port:port, key:id+":"+(output ? "out" : port)}
+    }
+    function endOf(s) {
+        if (!s || !table[s.id]) return Qt.point(0,0)
+        return pin(s.id, s.output, s.output ? 0 : table[s.id].inputs.indexOf(s.port))
+    }
+    function hit(p) {
+        const q = world(p), margin = Math.min(18, Math.max(10, 11/zoom))
+        for (let layer = 1; layer >= 0; --layer) {
+            for (let i = nodes.length-1; i >= 0; --i) {
+                const row = table[nodes[i].id]
+                if (Number(picked.includes(row.id)) !== layer) continue
+                const x = q.x - row.x, y = q.y - row.y
+                if (x < -margin || x > cardWidth+margin || y < 0 || y > row.height) continue
+                if (row.output && Math.abs(x-cardWidth+10) <= margin && Math.abs(y-pinY) <= margin)
+                    return {pin:socket(row.id,true,"value"), id:row.id}
+                const k = Math.round((y-pinY)/rowStep)
+                if (Math.abs(x-10) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
+                    return {pin:socket(row.id,false,row.inputs[k]), id:row.id}
+                if (x >= 0 && x <= cardWidth) return {id:row.id}
+            }
+        }
+        return {}
+    }
+    function choose(ids, primary) {
+        group = ids
+        host.selected = primary || ids[ids.length-1] || ""
+    }
+    function cancel() {
+        if (mode === "box") choose(beforeBox)
+        if (mode === "pan") pan = oldPan
+        mode = ""
+        sourcePin = null
+        over = null
+        reroute = null
+        delta = Qt.point(0,0)
+    }
+    function resetView() {
+        cancel()
+        menu.close()
+        choose([])
+        clipboard = null
+        Qt.callLater(function() { board.frame(false) })
+    }
+    function frame(selection) {
+        if (!nodes.length || width <= 0 || height <= 0) return
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+        for (const n of nodes) {
+            if (selection && picked.length && !picked.includes(n.id)) continue
+            const r = table[n.id]
+            left = Math.min(left,r.x)
+            top = Math.min(top,r.y)
+            right = Math.max(right,r.x+cardWidth)
+            bottom = Math.max(bottom,r.y+r.height)
+        }
+        if (!isFinite(left)) return
+        zoom = Math.max(.15, Math.min(selection ? 1.25 : 1, (width-96)/(right-left), (height-96)/(bottom-top)))
+        pan = Qt.point((width-(left+right)*zoom)/2, (height-(top+bottom)*zoom)/2)
+    }
+    function zoomAt(p,factor) {
+        const anchor = world(p)
+        zoom = Math.max(.15, Math.min(2.5, zoom*factor))
+        pan = Qt.point(p.x-anchor.x*zoom,p.y-anchor.y*zoom)
+    }
+    function removeSelected() {
+        if (!picked.length) return
+        const g = host.clone()
+        g.nodes = g.nodes.filter(n => !picked.includes(n.id))
+        g.connections = g.connections.filter(c => !picked.includes(c.fromNode) && !picked.includes(c.toNode))
+        if (host.save(g)) choose([])
+    }
+    function copy() {
+        if (!picked.length) return false
+        const g = host.clone()
+        clipboard = {nodes:g.nodes.filter(n => picked.includes(n.id)),
+                     links:g.connections.filter(c => picked.includes(c.fromNode) && picked.includes(c.toNode))}
+        for (const n of clipboard.nodes) {
+            n.parameters.uiX = table[n.id].x
+            n.parameters.uiY = table[n.id].y
+        }
+        return true
+    }
+    function newId() { return "node-" + Date.now() + "-" + (++serial) }
+    function paste(duplicate) {
+        if (!clipboard || !clipboard.nodes.length) return
+        const g = host.clone(), ids = [], rename = Object.create(null)
+        const p = world(cursor), first = clipboard.nodes[0].parameters
+        const dx = duplicate ? 32 : Math.round(p.x-first.uiX), dy = duplicate ? 32 : Math.round(p.y-first.uiY)
+        for (const n of JSON.parse(JSON.stringify(clipboard.nodes))) {
+            n.parameters.uiX += dx
+            n.parameters.uiY += dy
+            n.id = rename[n.id] = newId()
+            ids.push(n.id)
+            g.nodes.push(n)
+        }
+        for (const c of clipboard.links)
+            g.connections.push({fromNode:rename[c.fromNode], fromPort:"value", toNode:rename[c.toNode], toPort:c.toPort})
+        if (host.save(g)) choose(ids)
+    }
+    function duplicate() {
+        const saved = clipboard
+        if (copy()) paste(true)
+        clipboard = saved
+    }
+    function disconnectPin(s) {
+        const g = host.clone()
+        g.connections = g.connections.filter(c => s.output ? c.fromNode !== s.id : c.toNode !== s.id || c.toPort !== s.port)
+        if (links.length !== g.connections.length) host.save(g)
+    }
+    function compatible(a,b) {
+        if (!a || !b || a.output === b.output || a.id === b.id) return false
+        const from = a.output ? a : b, to = a.output ? b : a
+        // A path from the destination back to the source would close a cycle.
+        const visited = new Set([to.id]), queue = [to.id]
+        while (queue.length) {
+            const id = queue.pop()
+            for (const c of links) {
+                if (c.fromNode !== id || visited.has(c.toNode) ||
+                    (reroute && c.toNode === reroute.toNode && c.toPort === reroute.toPort)) continue
+                if (c.toNode === from.id) return false
+                visited.add(c.toNode)
+                queue.push(c.toNode)
+            }
+        }
+        return true
+    }
+    function link(g,a,b,old) {
+        const from = a.output ? a : b, to = a.output ? b : a
+        g.connections = g.connections.filter(c => !(c.toNode === to.id && c.toPort === to.port) &&
+            !(old && c.toNode === old.toNode && c.toPort === old.toPort))
+        g.connections.push({fromNode:from.id,fromPort:"value",toNode:to.id,toPort:to.port})
+    }
+    function showMenu(p,s,old,context) {
+        menu.where = world(p)
+        menu.origin = s || null
+        menu.previous = old || null
+        menu.context = !!context
+        search.text = ""
+        menu.x = Math.max(0,Math.min(width-menu.width,p.x))
+        menu.y = Math.max(0,Math.min(height-menu.height,p.y))
+        menu.open()
+    }
+    function add(spec) {
+        if (!spec) return
+        const g = host.clone(), id = newId(), origin = menu.origin
+        let x = menu.where.x, y = menu.where.y
+        if (origin) {
+            x -= origin.output ? 10 : cardWidth - 10
+            y -= pinY
+            link(g,origin,socket(id,!origin.output,origin.output ? spec.inputs[0] : "value"),menu.previous)
+        }
+        g.nodes.push({id:id,type:spec.type,parameters:Object.assign({},spec.parameters,{uiX:Math.round(x),uiY:Math.round(y)})})
+        menu.close()
+        if (host.save(g)) choose([id])
+    }
+    function press(m) {
+        forceActiveFocus()
+        host.message = ""
+        cursor = start = Qt.point(m.x,m.y)
+        const target = hit(start), s = target.pin
+        if (m.button !== Qt.LeftButton) {
+            mode = "pan"
+            oldPan = pan
+            return
+        }
+        if (s) {
+            if (m.modifiers & Qt.AltModifier) { disconnectPin(s); return }
+            reroute = !s.output && (m.modifiers & Qt.ControlModifier) ? occupied[s.key] : null
+            sourcePin = reroute ? socket(reroute.fromNode,true,"value") : s
+            mode = "wire"
+            return
+        }
+        const ctrl = m.modifiers & Qt.ControlModifier, shift = m.modifiers & Qt.ShiftModifier
+        if (target.id) {
+            if (ctrl && picked.includes(target.id)) { choose(picked.filter(id=>id!==target.id)); return }
+            if (!picked.includes(target.id)) choose(ctrl || shift ? picked.concat(target.id) : [target.id])
+            else choose(picked,target.id)
+            mode = "move"
+        } else {
+            beforeBox = picked.slice()
+            mode = "box"
+            if (!ctrl && !shift) choose([])
+        }
+    }
+    function move(m) {
+        cursor = Qt.point(m.x,m.y)
+        const dx = cursor.x-start.x, dy = cursor.y-start.y
+        if (mode === "pan") pan = Qt.point(oldPan.x+dx,oldPan.y+dy)
+        else if (mode === "move") {
+            const grid = snapping && !(m.modifiers & Qt.AltModifier) ? 8 : 1
+            delta = Qt.point(Math.round(dx/zoom/grid)*grid,Math.round(dy/zoom/grid)*grid)
+        } else if (mode === "box") {
+            const a = world(start), b = world(cursor)
+            const ids = nodes.filter(n=>{
+                const r = table[n.id]
+                return r.x <= Math.max(a.x,b.x) && r.x+cardWidth >= Math.min(a.x,b.x) &&
+                       r.y <= Math.max(a.y,b.y) && r.y+r.height >= Math.min(a.y,b.y)
+            }).map(n=>n.id)
+            if (m.modifiers & Qt.ControlModifier) choose(beforeBox.filter(id=>!ids.includes(id)).concat(ids.filter(id=>!beforeBox.includes(id))))
+            else if (m.modifiers & Qt.ShiftModifier) choose(beforeBox.concat(ids.filter(id=>!beforeBox.includes(id))))
+            else choose(ids)
+        } else over = hit(cursor).pin || null
+    }
+    function release(m) {
+        if (!mode) return
+        move(m)
+        const target = hit(cursor), s = sourcePin, old = reroute
+        const dragged = Math.abs(m.x-start.x)+Math.abs(m.y-start.y) > 3
+        if (mode === "move" && !dragged && !(m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+            choose([host.selected])
+        } else if (mode === "move" && (delta.x || delta.y)) {
+            const g = host.clone()
+            for (const n of g.nodes) if (picked.includes(n.id)) {
+                const p = position(n.id)
+                n.parameters.uiX = p.x
+                n.parameters.uiY = p.y
+            }
+            host.save(g)
+        } else if (mode === "wire" && dragged) {
+            if (!target.id) showMenu(cursor,s,old,false)
+            else if (compatible(s,target.pin)) {
+                const g = host.clone()
+                link(g,s,target.pin,old)
+                host.save(g)
+            } else host.message = "连接已取消，请选择另一节点上方向相反且不形成循环的端口"
+        } else if (mode === "pan" && !dragged && m.button === Qt.RightButton) {
+            if (target.pin && !target.pin.output) disconnectPin(target.pin)
+            else {
+                if (target.id && !picked.includes(target.id)) choose([target.id])
+                showMenu(cursor,null,null,!!target.id)
+            }
+        }
+        mode = ""
+        cancel()
+    }
+    Keys.onShortcutOverride: function(event) {
+        if ((event.modifiers & Qt.ControlModifier) &&
+            [Qt.Key_A,Qt.Key_C,Qt.Key_X,Qt.Key_V,Qt.Key_D].includes(event.key))
+            event.accepted = true
+        else if ([Qt.Key_Delete,Qt.Key_F,Qt.Key_Home,Qt.Key_Tab,Qt.Key_Escape].includes(event.key))
+            event.accepted = true
+    }
+    Keys.onPressed: function(event) {
+        const ctrl = event.modifiers & Qt.ControlModifier
+        if (event.key === Qt.Key_Escape) cancel()
+        else if (mode) return
+        else if (event.key === Qt.Key_Delete) removeSelected()
+        else if (event.key === Qt.Key_F) frame(true)
+        else if (event.key === Qt.Key_Home) frame(false)
+        else if (event.key === Qt.Key_Tab) showMenu(cursor)
+        else if (ctrl && event.key === Qt.Key_A) choose(nodes.map(n=>n.id))
+        else if (ctrl && event.key === Qt.Key_C) copy()
+        else if (ctrl && event.key === Qt.Key_X) { if (copy()) removeSelected() }
+        else if (ctrl && event.key === Qt.Key_V) paste(false)
+        else if (ctrl && event.key === Qt.Key_D) duplicate()
+        else return
+        event.accepted = true
+    }
+    onActiveFocusChanged: if (!activeFocus && mode && !menu.visible) cancel()
+    onNodesChanged: {
+        if (mode) cancel()
+        if (host) {
+            const ids = picked.filter(id=>nodes.some(n=>n.id===id))
+            choose(ids,ids.includes(host.selected) ? host.selected : "")
+        }
+    }
+    Item {
+        anchors.fill: parent
+        property real step: 24 * board.zoom * (board.zoom < .45 ? 4 : 1)
+        id: grid
+        Repeater {
+            model: Math.ceil(grid.width/grid.step)+5
+            Rectangle {
+                required property int index
+                x: Math.round((index-4)*grid.step + ((board.pan.x % (4*grid.step))+4*grid.step)%(4*grid.step))
+                height: grid.height
+                width: 1
+                color: index%4 ? "#252629" : "#303135"
+            }
+        }
+        Repeater {
+            model: Math.ceil(grid.height/grid.step)+5
+            Rectangle {
+                required property int index
+                y: Math.round((index-4)*grid.step + ((board.pan.y % (4*grid.step))+4*grid.step)%(4*grid.step))
+                width: grid.width
+                height: 1
+                color: index%4 ? "#252629" : "#303135"
+            }
+        }
+    }
+    component Wire: Shape {
+        id: wire
+        required property point a
+        required property point b
+        property color ink: "#90b4e0"
+        property real bend: Math.min(240,Math.max(48,Math.abs(b.x-a.x)*.48))
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: wire.ink
+            strokeWidth: Math.max(2.4,1.4/board.zoom)
+            capStyle: ShapePath.RoundCap
+            startX: wire.a.x
+            startY: wire.a.y
+            PathCubic {
+                x: wire.b.x
+                y: wire.b.y
+                control1X: wire.a.x+wire.bend
+                control1Y: wire.a.y
+                control2X: wire.b.x-wire.bend
+                control2Y: wire.b.y
+            }
+        }
+    }
+    component Socket: Rectangle {
+        required property var socketData
+        readonly property bool hot: !!board.over && board.over.key === socketData.key
+        readonly property bool live: !!board.occupied[socketData.key]
+        readonly property bool valid: board.compatible(board.sourcePin,socketData)
+        width: 12
+        height: 12
+        radius: 6
+        border.width: 2
+        border.color: hot && board.sourcePin ? (valid ? Theme.success : "#ee7777") : hot ? "white" : "#94bdec"
+        color: live || hot ? border.color : Theme.field
+        scale: hot ? 1.25 : 1
+        opacity: board.sourcePin && !valid && !hot && board.sourcePin.key !== socketData.key ? .4 : 1
+        objectName: "pcgPin_" + socketData.key
+    }
+    Item {
+        x: board.pan.x
+        y: board.pan.y
+        scale: board.zoom
+        transformOrigin: Item.TopLeft
+        Repeater {
+            model: board.links
+            delegate: Wire {
+                required property var modelData
+                objectName: "pcgWire_"+modelData.toNode+"_"+modelData.toPort
+                a: board.pin(modelData.fromNode,true,0)
+                b: board.endOf(board.socket(modelData.toNode,false,modelData.toPort))
+                ink: board.picked.includes(modelData.fromNode) || board.picked.includes(modelData.toNode) ? "#acd1ff" : "#759bca"
+                opacity: board.reroute && board.reroute.toNode===modelData.toNode && board.reroute.toPort===modelData.toPort ? .18 : 1
+            }
+        }
+        Repeater {
+            model: board.nodes
+            delegate: Rectangle {
+                id: card
+                required property var modelData
+                objectName: "pcgNode_" + modelData.id
+                readonly property var row: board.table[modelData.id] || {inputs:[],height:72}
+                readonly property point spot: board.position(modelData.id)
+                readonly property bool chosen: board.picked.includes(modelData.id)
+                readonly property color accent: board.tone(modelData.type)
+                x: spot.x
+                y: spot.y
+                z: chosen ? 2 : 1
+                width: board.cardWidth
+                height: row.height
+                radius: 6
+                color: "#292b2f"
+                border.color: chosen ? Theme.accent : "#484b50"
+                border.width: chosen ? 2 : 1
+                Rectangle {
+                    anchors { top:parent.top; left:parent.left; right:parent.right; margins:2 }
+                    height: 33
+                    radius: 4
+                    color: Qt.tint("#27292b",Qt.rgba(card.accent.r,card.accent.g,card.accent.b,.23))
+                    Rectangle { x: 10; y: 10; width: 4; height: 13; radius: 2; color:card.accent }
+                    Text {
+                        anchors { left:parent.left; leftMargin:22; right:parent.right; rightMargin:9; verticalCenter:parent.verticalCenter }
+                        text: board.host.spec(card.modelData.type).name
+                        font.bold: true
+                        color: Theme.text
+                        elide: Text.ElideRight
+                    }
+                }
+                Socket {
+                    visible: !!card.row.output
+                    x: card.width-16
+                    y: board.pinY-6
+                    socketData: board.socket(card.modelData.id,true,"value")
+                }
+                Text {
+                    visible: !!card.row.output
+                    anchors.right: parent.right
+                    anchors.rightMargin: 24
+                    y: board.pinY-height/2
+                    color: Theme.secondary
+                    text: "数值"
+                }
+                Text {
+                    x: 14
+                    y: board.pinY-height/2
+                    width: 108
+                    elide: Text.ElideRight
+                    color: card.accent
+                    text: card.modelData.type==="constant" ? String(card.modelData.parameters.value ?? 1) :
+                          card.modelData.type==="parameter" ? card.modelData.parameters.name || "" : ""
+                }
+                Repeater {
+                    model: card.row.inputs
+                    delegate: Item {
+                        required property string modelData
+                        required property int index
+                        y: board.pinY + index*board.rowStep
+                        Socket { x:4; y:-6; socketData:board.socket(card.modelData.id,false,modelData) }
+                        Text {
+                            x:24; y:-height/2
+                            color: Theme.text
+                            text: ({a:"A",b:"B",t:"权重",value:"数值"})[modelData] || modelData
+                        }
+                    }
+                }
+            }
+        }
+        Wire {
+            z: 4
+            visible: !!board.sourcePin
+            readonly property bool ok: board.compatible(board.sourcePin,board.over)
+            readonly property point fixedPin: board.endOf(board.sourcePin)
+            readonly property point loose: ok ? board.endOf(board.over) : board.world(board.cursor)
+            a: board.sourcePin && board.sourcePin.output ? fixedPin : loose
+            b: board.sourcePin && board.sourcePin.output ? loose : fixedPin
+            ink: !board.over ? "#b8d9ff" : ok ? Theme.success : "#ee7777"
+        }
+    }
+    Rectangle {
+        visible: board.mode === "box"
+        x: Math.min(board.cursor.x,board.start.x)
+        y: Math.min(board.cursor.y,board.start.y)
+        width: Math.abs(board.cursor.x-board.start.x)
+        height: Math.abs(board.cursor.y-board.start.y)
+        color: "#22709fe3"
+        border.color: Theme.accent
+    }
+    Label {
+        anchors.centerIn: parent
+        visible: !board.nodes.length
+        text: "右键或 Tab 添加第一个节点"
+        color: Theme.secondary
+    }
+    Label {
+        anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
+        text: Math.round(board.zoom*100)+"%   ·   "+board.nodes.length+" 个节点"
+        color: Theme.muted
+        font.pixelSize: 11
+    }
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: board.mode==="pan" ? Qt.ClosedHandCursor : board.over ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onPressed: m=>board.press(m)
+        onPositionChanged: m=>board.move(m)
+        onReleased: m=>board.release(m)
+        onCanceled: board.cancel()
+        onExited: if (!pressed) board.over = null
+        onWheel: function(w) {
+            if (!board.mode) board.zoomAt(Qt.point(w.x,w.y),Math.pow(1.14,w.angleDelta.y/120))
+            w.accepted = true
+        }
+    }
+    Popup {
+        id: menu
+        objectName: "pcgAddMenu"
+        property point where
+        property var origin: null
+        property var previous: null
+        property bool context: false
+        width: Math.min(290,board.width)
+        height: Math.min(context ? 178 : 390,board.height)
+        padding: 9
+        focus: true
+        background: Rectangle { color:Theme.panel; radius:5; border.color:"#55585e" }
+        onOpened: {
+            if (!context) search.forceActiveFocus()
+            results.currentIndex = 0
+        }
+        onClosed: board.forceActiveFocus()
+        ColumnLayout {
+            anchors.fill:parent
+            visible: menu.context
+            spacing: 3
+            Repeater {
+                model: ["复制    Ctrl+C","剪切    Ctrl+X","创建副本    Ctrl+D","删除    Delete","聚焦所选    F"]
+                delegate: WorkbenchButton {
+                    required property string modelData
+                    required property int index
+                    text:modelData
+                    flat:true
+                    Layout.fillWidth:true
+                    onClicked: {
+                        menu.close()
+                        if (index===0) board.copy()
+                        if (index===1 && board.copy()) board.removeSelected()
+                        if (index===2) board.duplicate()
+                        if (index===3) board.removeSelected()
+                        if (index===4) board.frame(true)
+                    }
+                }
+            }
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            visible: !menu.context
+            Label { text:menu.origin ? "添加并连接兼容节点" : "添加节点"; color:Theme.text; font.bold:true }
+            WorkbenchTextField {
+                id: search
+                objectName: "pcgSearch"
+                Layout.fillWidth:true
+                placeholderText:"搜索名称或类型…"
+                onTextChanged: results.currentIndex=0
+                onAccepted: board.add(results.model[results.currentIndex])
+                Keys.onDownPressed: results.incrementCurrentIndex()
+                Keys.onUpPressed: results.decrementCurrentIndex()
+            }
+            ListView {
+                id: results
+                Layout.fillHeight:true
+                Layout.fillWidth:true
+                clip:true
+                boundsBehavior:Flickable.StopAtBounds
+                model: editor.pcgNodeTypes.filter(s =>
+                    s.type !== (board.graph.surfaceMaterial ? "output_scatter" : "output_surface") &&
+                    (!menu.origin || (menu.origin.output ? s.inputs.length>0 : !s.type.startsWith("output_"))) &&
+                    (s.name+" "+s.type).toLowerCase().includes(search.text.trim().toLowerCase()))
+                ScrollBar.vertical: WorkbenchScrollBar {}
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: results.width-13
+                    height: 30
+                    radius: 3
+                    color: hover.containsMouse ? Theme.hover : ListView.isCurrentItem ? Theme.selection : "transparent"
+                    Rectangle { x:8; y:10; width:4; height:11; color:board.tone(modelData.type); radius:2 }
+                    Text { x:22; anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
+                    MouseArea { id:hover; anchors.fill:parent; hoverEnabled:true; onClicked:board.add(parent.modelData) }
+                }
+                Label { anchors.centerIn:parent; visible:!results.count; text:"没有匹配的节点"; color:Theme.secondary }
+            }
+        }
+    }
+}

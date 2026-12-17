@@ -168,6 +168,75 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
         drag(true);
         check(editor.world().creation == original && editor.canRedo() && !editor.commandBusy(),
               "Escape cancels without new history");
+        if (idProperty == "graphId") {
+            auto named = [&](QString name) {
+                std::function<QQuickItem *(QQuickItem *)> lookup = [&](QQuickItem *p) -> QQuickItem * {
+                    if (p->objectName() == name) return p;
+                    for (auto *child : p->childItems()) if (auto *found = lookup(child)) return found;
+                    return nullptr;
+                };
+                return lookup(item);
+            };
+            auto center = [](QQuickItem *p) { return p->mapToScene({p->width()/2,p->height()/2}).toPoint(); };
+            auto *card = named("pcgNode_constant"), *wire = named("pcgWire_surface_value");
+            check(card && wire && (!named("pcgPin_surface:out") || !named("pcgPin_surface:out")->isVisible()), "graph with terminal sink");
+            auto a = wire->property("a").toPointF();
+            auto grab = card->mapToScene({60,14}).toPoint();
+            auto move = grab + QPoint(-64,80);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,grab);
+            QTest::mouseMove(window,move,40);
+            check(QTest::qWaitFor([&] { return wire->property("a").toPointF() != a; },1500) &&
+                  editor.world().creation == original, "wire moves with card before commit");
+            auto *out = named("pcgPin_constant:out");
+            check(out && (center(out)-wire->mapToScene(wire->property("a").toPointF()).toPoint()).manhattanLength() < 2,
+                  "dragged curve anchored on socket");
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,move);
+            check(editor.world().creation != original, "card movement persisted");
+            editor.undo();
+            check(editor.world().creation == original, "single undo restores layout");
+            auto pin = [&](const QString &name) {
+                auto *p = named("pcgPin_"+name);
+                check(p && p->isVisible(), "visible port found");
+                return center(p);
+            };
+            const auto input = pin("surface:value"), output = pin("constant:out");
+            QTest::mouseClick(window,Qt::LeftButton,Qt::AltModifier,input);
+            check(editor.world().creation.graphs.front().connections.empty(), "Alt click disconnects input");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,input);
+            QTest::mouseMove(window,output,40);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,output);
+            check(editor.world().creation == original, "reverse port drag restores connection");
+            const auto empty = output + QPoint(60,125);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,output);
+            QTest::mouseMove(window,empty,40);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,empty);
+            QTest::qWait(100);
+            for (auto k : QByteArray("MULTIPLY")) QTest::keyClick(window,Qt::Key(k));
+            QTest::keyClick(window,Qt::Key_Return);
+            check(QTest::qWaitFor([&] { return editor.world().creation.graphs.front().nodes.size()==3; },1500) &&
+                  editor.world().creation.graphs.front().connections.size()==2 &&
+                  editor.world().creation.graphs.front().nodes.back().type=="multiply", "wire drop creates connected compatible node");
+            QTest::qWait(180);
+            window->grabWindow().save(QCoreApplication::applicationDirPath()+"/pcg28.png");
+            editor.undo();
+            check(editor.world().creation == original, "single undo removes new node and wire");
+            auto *canvas = named("pcgCanvas");
+            check(canvas, "PCG canvas exists");
+            canvas->forceActiveFocus();
+            QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
+            QTest::keyClick(window,Qt::Key_D,Qt::ControlModifier);
+            check(editor.world().creation.graphs.front().nodes.size() == 4 &&
+                  editor.world().creation.graphs.front().connections.size() == 2,
+                  "node duplication copies internal wires");
+            editor.undo();
+            check(editor.world().creation == original, "group duplication undoes in one step");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,output);
+            QTest::mouseMove(window,empty,40);
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,empty);
+            check(editor.world().creation == original && canvas->property("mode").toString().isEmpty(),
+                  "Escape cancels loose wire");
+        }
         item->setVisible(false);
         object->deleteLater();
         QTest::qWait(100);
