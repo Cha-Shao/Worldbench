@@ -121,6 +121,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     bool auxiliaryGizmo() const;
     Q_INVOKABLE void setGizmoMode(int mode);
     bool gizmoDragging() const { return m_gizmoDragging; }
+    QVector3D duplicateOffset() const { return m_duplicateDrag ? m_duplicateDelta : QVector3D{}; }
     bool snapEnabled() const { return m_snapEnabled; }
     void setSnapEnabled(bool enabled);
     Editor *editor() const { return m_editor; }
@@ -278,7 +279,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     uint64_t m_ghostSourceRevision = 0;
     QFutureWatcher<wb::MeshPtr> m_ghostWatcher;
     QPointF projectPoint(QVector3D p, bool *visible = nullptr) const;
-    bool pressGizmo(QPointF p);
+    bool pressGizmo(QPointF p, bool duplicate = false);
     void moveGizmo(QPointF p);
     void finishGizmo(bool cancel = false);
     int hitGizmo(QPointF p, const QVariantMap &overlay) const;
@@ -288,6 +289,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int m_gizmoMode = 0, m_gizmoAxis = -1, m_gizmoHover = -1;
     QString m_auxiliaryTool;
     bool m_gizmoDragging = false;
+    bool m_duplicateDrag = false, m_duplicatePrepared = false;
+    QVector3D m_duplicateDelta;
     QPointF m_gizmoStart, m_gizmoScreenCenter, m_gizmoScreenAxis;
     QPointF m_gizmoPlaneU, m_gizmoPlaneV, m_gizmoLast;
     QVector3D m_gizmoCenter;

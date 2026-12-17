@@ -120,6 +120,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     int m_draws = 0, m_shadowQuality = 2;
     std::array<int, 2> m_shadowSizes{4096, 2048};
     wb::CreationState m_creation;
+    QVector3D m_duplicateOffset;
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
     std::vector<wb::MeshPtr> m_buildingTiles;
@@ -388,6 +389,17 @@ class Renderer final : public QQuickRhiItemRenderer {
                     box(v.min + QVector3D(inset, 0, inset), v.max - QVector3D(inset, 0, inset),
                         m_selectedIds.contains(v.id), .45f, v.orientation());
             }
+        if (!m_duplicateOffset.isNull() && !m_builderActive) {
+            QMatrix4x4 shift;
+            shift.translate(m_duplicateOffset);
+            for (const auto &v : m_creation.volumes)
+                if (v.visible && m_selectedIds.contains(v.id))
+                    box(v.min, v.max, true, 1.f, shift * v.orientation());
+            for (const auto &t : viewport.editor()->world().heights.instances)
+                if (!t.libraryOnly && m_selectedIds.contains(t.id))
+                    box({0, float(t.low), 0}, {float(t.width), float(t.high), float(t.depth)},
+                        true, 1.f, shift * t.localToWorld());
+        }
         if (viewport.hasGhostBounds())
             box(viewport.ghostMin(), viewport.ghostMax(), true, .85f, viewport.ghostBoundsPose());
         if (vertices.size() != m_boundsVertices.size() ||
@@ -432,7 +444,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_selectedIds = v->editor()->selectedNodes();
             m_proxy = v->selectionProxy();
             m_creation = v->editor()->renderCreation();
-            updateBounds(*v);
+            m_duplicateOffset = v->duplicateOffset();
+        updateBounds(*v);
             m_environment = v->editor()->world().environment;
             m_desiredSea = float(v->editor()->seaLevel() + 1);
             m_seaEditing = v->editor()->seaLevelEditing();
@@ -911,14 +924,19 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                                    : mesh->opaqueIndices.size() / 3);
                 objectTriangles += int((mesh->transparent.size() + mesh->water.size()) / 3);
                 objectLods += mesh != object.mesh;
+            // Reuse the original surface for the moving outline. The solid source
+            // stays put until the new placements are committed on release.
+            QMatrix4x4 outline;
+            outline.translate(m_duplicateOffset);
+            outline *= transform;
                 if (object.ownerId == object.placement.id &&
                     (m_selectedIds.contains(object.ownerId) || object.ownerId == m_selectedId) &&
-                    wb::visibleMesh(*mesh, m_matrix * transform)) {
+                    wb::visibleMesh(*mesh, m_matrix * outline)) {
                     if (!selected && object.ownerId == m_selectedId) {
                         selected = mesh;
-                        selectedTransform = transform;
+                        selectedTransform = outline;
                     } else {
-                        extraSelections.emplace_back(mesh, transform);
+                        extraSelections.emplace_back(mesh, outline);
                     }
                 }
                 m_objectTransforms[mesh] = transform;

@@ -165,6 +165,32 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
     auto shortcut = [&](Qt::Key key) { QTest::keyClick(window, key, Qt::ControlModifier); };
     shortcut(Qt::Key_C);
     check(editor.world().creation == beforeClipboard, "copy does not change instances");
+    viewport->setGizmoMode(0);
+    const auto handle = viewport->gizmoOverlay();
+    const auto start = viewport->mapToScene({handle["cx"].toDouble(), handle["cy"].toDouble()}).toPoint();
+    const auto dest = start + QPoint(55, 0);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::AltModifier, start);
+    check(editor.world().creation == beforeClipboard && !editor.commandBusy(), "Alt click leaves no duplicates");
+    auto dragCopy = [&] {
+        QTest::mousePress(window, Qt::LeftButton, Qt::AltModifier, start);
+        QTest::mouseMove(window, dest, 40);
+        check(QTest::qWaitFor([&]{ return !viewport->duplicateOffset().isNull(); }, 1500) &&
+              editor.world().creation == beforeClipboard, "Alt drag previews without mutating originals");
+    };
+    dragCopy();
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dest);
+    check(editor.world().creation == beforeClipboard && !editor.commandBusy(), "Escape cancels duplicate");
+    dragCopy();
+    const auto offset = viewport->duplicateOffset();
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dest);
+    check(editor.selectedNodes().size() == 3 && editor.world().creation.presets.size() == 4 &&
+          editor.world().creation.presets.back().position == beforeClipboard.presets.back().position + offset &&
+          editor.world().creation.volumes.back().min == beforeClipboard.volumes.back().min + offset,
+          "mixed Alt drag copies the selection once with common displacement");
+    editor.undo();
+    check(editor.world().creation == beforeClipboard, "one undo removes entire Alt drag");
+    viewport->forceActiveFocus();
     shortcut(Qt::Key_V);
     const auto pasted = editor.world().creation;
     check(pasted.presets.size() == beforeClipboard.presets.size() + 2 &&

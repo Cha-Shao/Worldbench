@@ -1492,6 +1492,29 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
         b->select(polygonId, true);
         const auto before = *b->asset();
         QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        av->setGizmoMode(0);
+        av->builderView("perspective");
+        QTest::qWait(100);
+        auto group = av->gizmoOverlay();
+        const auto origin = av->mapToScene({group["cx"].toDouble(), group["cy"].toDouble()}).toPoint();
+        const auto destination = origin + QPoint(62, 0);
+        auto altMove = [&] {
+            QTest::mousePress(window, Qt::LeftButton, Qt::AltModifier, origin);
+            QTest::mouseMove(window, destination, 40);
+            check(QTest::qWaitFor([&]{ return b->asset()->parts.size() == before.parts.size() + 2; }, 1500),
+                  "Alt move previews both parts");
+        };
+        altMove();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, destination);
+        check(*b->asset() == before && b->selected().contains(polygonId), "Alt cancel restores originals");
+        altMove();
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, destination);
+        check(b->asset()->parts.size() == before.parts.size() + 2 && b->selected().size() == 2 &&
+              !b->selected().contains(polygonId) && b->asset()->parts.back().position != before.parts.back().position,
+              "Alt move selects new parts only");
+        b->undo();
+        check(*b->asset() == before, "one undo removes duplicated parts");
         QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
         check(b->asset()->parts.size() == before.parts.size() + 2 && b->selected().size() == 2 &&
               !b->selected().contains(polygonId) && b->asset()->parts.back().shapeSides == 7,

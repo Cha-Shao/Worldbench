@@ -652,8 +652,9 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         e->accept();
         return;
     }
-    if (e->buttons() == Qt::LeftButton && !(e->modifiers() & ~Qt::ControlModifier) &&
-        pressGizmo(e->position())) {
+    const bool duplicate = e->modifiers().testFlag(Qt::AltModifier);
+    if (e->buttons() == Qt::LeftButton && !(e->modifiers() & ~(Qt::ControlModifier | Qt::AltModifier)) &&
+        pressGizmo(e->position(), duplicate)) {
         e->accept();
         return;
     }
@@ -743,6 +744,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         return;
     }
     if (m_gizmoDragging && e->button() == Qt::LeftButton) {
+        if (m_duplicateDrag) moveGizmo(e->position());
         finishGizmo();
         e->accept();
         return;
@@ -1109,7 +1111,7 @@ void Viewport::stopInput() {
     finishBuilderBox(true);
     if (m_builder && m_builder->drawing())
         m_builder->drawEnd(true);
-    finishGizmo();
+    finishGizmo(m_duplicateDrag);
     m_velocity = {};
     endRawInput();
     m_keys.clear();

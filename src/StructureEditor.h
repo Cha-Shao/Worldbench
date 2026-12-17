@@ -48,6 +48,7 @@ class StructureEditor : public QObject {
     uint64_t revision() const { return m_revision; }
     Q_INVOKABLE void select(const QString &id, bool toggle = false);
     Q_INVOKABLE void beginGesture();
+    bool prepareDragCopy();
     Q_INVOKABLE void endGesture(bool cancel = false);
     void previewTransform(const QVariantMap &delta);
     bool transformingParts() const {

@@ -63,7 +63,7 @@ void Viewport::setGizmoMode(int mode) {
                       m_builderBox || m_builderHandleDrag))
         return;
     if (m_gizmoDragging)
-        finishGizmo();
+        finishGizmo(m_duplicateDrag);
     if (auxiliaryGizmo()) {
         m_auxiliaryTool = mode < 0 ? QString() : m_builder->tool();
         m_builderControlKeys.clear();
@@ -202,7 +202,9 @@ QVariantMap Viewport::gizmoOverlay() const {
         return result;
     if (m_gizmoDragging) {
         center = m_gizmoCenter;
-        if (m_gizmoMode == 0)
+        if (m_duplicateDrag)
+            center += m_duplicateDelta;
+        else if (m_gizmoMode == 0)
             center += QVector3D(selected->x - m_gizmoInitial.x, selected->y - m_gizmoInitial.y,
                                 selected->z - m_gizmoInitial.z);
     }
@@ -326,11 +328,16 @@ int Viewport::hitGizmo(QPointF p, const QVariantMap &overlay) const {
     }
     return axis;
 }
-bool Viewport::pressGizmo(QPointF p) {
+bool Viewport::pressGizmo(QPointF p, bool duplicate) {
     if (!m_editor || m_editor->assetBusy() || m_editor->terrainEditing())
+        return false;
+    if (duplicate && (gizmoMode() != 0 || m_editor->commandBusy() || m_editor->exportBusy() ||
+                      (m_builder && (m_builder->gestureActive() || m_builder->tool() == "pivot" ||
+                                     builderControlGizmo()["active"].toBool()))))
         return false;
     auto overlay = gizmoOverlay();
     const int axis = hitGizmo(p, overlay);
+    if (duplicate && axis < 0) return false;
     for (auto item : overlay["markers"].toList()) {
         auto m = item.toMap();
         // Transform handles take precedence over badges, including overlapping instances.
@@ -380,10 +387,15 @@ bool Viewport::pressGizmo(QPointF p) {
     }
     if (m_builder)
         m_builder->beginGesture();
-    else if (m_gizmoKind.isEmpty())
+    else if (duplicate) {
+        if (!m_editor->beginInstanceDuplicate()) return false;
+    } else if (m_gizmoKind.isEmpty())
         m_editor->beginTerrainEdit();
     else
         m_editor->beginCreationTransform();
+    m_duplicateDrag = duplicate;
+    m_duplicatePrepared = false;
+    m_duplicateDelta = {};
     m_gizmoDragging = true;
     moveGizmo(p);
     emit cameraChanged();
@@ -503,7 +515,21 @@ void Viewport::moveGizmo(QPointF p) {
             changes[keys[m_gizmoAxis]] = std::clamp(quantize(start[m_gizmoAxis] * (1 + t), 10), 1, scaleLimit);
     }
     QVariantMap now;
-    if (m_gizmoKind.isEmpty()) {
+    if (m_duplicateDrag) {
+        QVector3D shift(changes.value("x", i.x).toInt() - i.x,
+                        changes.value("y", i.y).toInt() - i.y,
+                        changes.value("z", i.z).toInt() - i.z);
+        if (d.manhattanLength() < 4) shift = {};
+        if (shift == m_duplicateDelta) return;
+        if (m_builder) {
+            if (!m_duplicatePrepared && !m_builder->prepareDragCopy()) return;
+            m_duplicatePrepared = true;
+            m_builder->previewTransform({{"x", shift.x()}, {"y", shift.y()}, {"z", shift.z()}});
+        }
+        m_duplicateDelta = shift;
+        now = {{"x", i.x + shift.x()}, {"y", i.y + shift.y()}, {"z", i.z + shift.z()}};
+        update();
+    } else if (m_gizmoKind.isEmpty()) {
         m_editor->setTerrainOptions(changes);
         now = m_editor->terrainDetails();
     } else {
@@ -557,7 +583,7 @@ void Viewport::moveGizmo(QPointF p) {
                                 : QString("%1  %2%").arg(labels[k]).arg(value));
         }
     }
-    m_gizmoReadout = readout.join("   ");
+    m_gizmoReadout = (m_duplicateDrag ? QStringLiteral("复制   ") : QString()) + readout.join("   ");
     emit cameraChanged();
 }
 void Viewport::finishGizmo(bool cancel) {
@@ -566,12 +592,18 @@ void Viewport::finishGizmo(bool cancel) {
     m_gizmoDragging = false;
     m_gizmoReadout.clear();
     m_gizmoHover = -1;
+    const bool duplicate = m_duplicateDrag;
+    m_duplicateDrag = false;
     if (m_builder)
-        m_builder->endGesture(cancel);
+        m_builder->endGesture(cancel || (duplicate && m_duplicateDelta.isNull()));
+    else if (duplicate)
+        m_editor->finishInstanceDuplicate(cancel ? QVector3D{} : m_duplicateDelta);
     else if (m_gizmoKind.isEmpty())
         m_editor->endTerrainEdit(cancel);
     else
         m_editor->endCreationTransform(cancel);
+    m_duplicateDelta = {};
+    update();
     m_gizmoKind.clear();
     emit cameraChanged();
 }

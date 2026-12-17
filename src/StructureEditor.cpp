@@ -1006,6 +1006,43 @@ std::optional<QVector3D> StructureEditor::wholeTranslation() const {
     }
     return delta;
 }
+// The undo snapshot stays untouched. Only the base for subsequent preview deltas
+// gains the copies, so every mouse move updates the same IDs.
+bool StructureEditor::prepareDragCopy() {
+    if (!m_gesture || !m_gestureHistory || m_tool == "pivot") return false;
+    auto &base = *m_gesture;
+    QStringList ids;
+    if (!m_cells.empty()) {
+        auto id = extractCells(base, false, true);
+        base.asset.parts.back().editOperation = false;
+        ids.append(id);
+        m_cells.clear();
+        m_boxes.clear();
+        m_activeBox.clear();
+    } else if (m_tool == "opening") {
+        for (auto m : m_gestureHistory->snapshot.markers) {
+            if (!m_selected.contains(m.id)) continue;
+            m.id = fresh();
+            m.name = m.name.left(125) + " 副本";
+            ids.append(m.id);
+            base.markers.push_back(std::move(m));
+        }
+    } else {
+        for (const auto &source : m_gestureHistory->snapshot.asset.parts) {
+            if (!m_selected.contains(source.id)) continue;
+            auto part = source;
+            part.id = fresh();
+            for (auto &modifier : part.modifiers) modifier.id = fresh();
+            part.name = part.name.left(125) + " 副本";
+            ids.append(part.id);
+            base.asset.parts.push_back(std::move(part));
+        }
+    }
+    if (ids.empty()) return false;
+    m_selected = ids;
+    return true;
+}
+
 void StructureEditor::previewTransform(const QVariantMap &delta) {
     auto d = draft();
     if (!d || !m_gesture)

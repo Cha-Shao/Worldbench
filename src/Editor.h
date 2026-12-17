@@ -236,6 +236,8 @@ class Editor : public QObject {
     QStringList selectedNodes() const;
     Q_INVOKABLE bool copyInstances(bool cut);
     Q_INVOKABLE bool pasteInstances();
+    bool beginInstanceDuplicate();
+    void finishInstanceDuplicate(QVector3D delta);
     Q_INVOKABLE void selectSceneNode(const QString &id, bool toggle);
     Q_INVOKABLE void deleteSceneNode();
     QObject *cameraController() const { return m_cameraController; }
@@ -320,7 +322,7 @@ class Editor : public QObject {
     double lastPlacementGenerationMs() const { return m_placementGenerationMs; }
     uint64_t revision() const { return m_revision; }
     bool commandBusy() const {
-        return bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
+        return !m_dragInstances.empty() || bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
                bool(m_parameterStart) || (m_structureEditor && m_structureEditor->gestureActive()) || assetBusy();
     }
     QJsonObject worldInfo() const;
@@ -557,7 +559,9 @@ class Editor : public QObject {
         std::vector<wb::TerrainInstance> terrains;
         int offset = 0;
         bool empty() const { return presets.empty() && volumes.empty() && terrains.empty(); }
-    } m_instances;
+    } m_instances, m_dragInstances;
+    InstanceClipboard selectedInstances() const;
+    bool insertInstances(const InstanceClipboard &clip, QVector3D delta, const QString &label);
     QStringList m_secondaryNodes;
     QPointer<QObject> m_cameraController;
     bool m_restoringAssets = false;
