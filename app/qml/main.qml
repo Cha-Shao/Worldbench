@@ -120,6 +120,28 @@ ApplicationWindow {
         const item = activeFocusItem
         return item && (typeof item.selectAll === "function" || typeof item.inputMethodComposing === "boolean")
     }
+    readonly property bool canEditObjects: (inScene || inBuilder) && !projectHubOpen &&
+        !editor.commandBusy && !editor.exportBusy && !editor.shortcutRecording && !saveSelection.visible
+    function objectClipboard(action) {
+        if (!canEditObjects) return
+        const cut = action === "cutObjects"
+        if (inBuilder) {
+            if (action === "pasteObjects") editor.structureEditor.pasteParts()
+            else editor.structureEditor.copyParts(cut)
+        } else {
+            if (action === "pasteObjects") editor.pasteInstances()
+            else editor.copyInstances(cut)
+        }
+    }
+    Instantiator {
+        model: ["copyObjects", "cutObjects", "pasteObjects"]
+        delegate: Shortcut {
+            required property string modelData
+            sequence: win.shortcut(modelData)
+            enabled: win.canEditObjects && !win.editingText()
+            onActivated: win.objectClipboard(modelData)
+        }
+    }
     Shortcut {sequence:win.shortcut("clearSelection");enabled:win.inScene&&!win.editingText()&&!editor.commandBusy;onActivated:if(!editor.commandBusy)editor.clearSelection()}
     Shortcut {
         sequence: win.shortcut("deleteTerrain")
@@ -244,6 +266,11 @@ ApplicationWindow {
             title: "编辑"
             Action { text: "撤销    Ctrl+Z"; enabled: (win.inBuilder?editor.structureEditor.state.canUndo:editor.canUndo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
             Action { text: "重做    Ctrl+Y"; enabled: (win.inBuilder?editor.structureEditor.state.canRedo:editor.canRedo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.redo():editor.redo() }
+            MenuSeparator {}
+            Action { text: "复制    " + win.shortcut("copyObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("copyObjects") }
+            Action { text: "剪切    " + win.shortcut("cutObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("cutObjects") }
+            Action { text: "粘贴    " + win.shortcut("pasteObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("pasteObjects") }
+            MenuSeparator {}
             Action {text:"清除选区    Ctrl+D";enabled:editor.selection.valid&&!editor.commandBusy;onTriggered:editor.clearSelection()}
             Action {text:"删除地貌实例    Delete";enabled:win.inScene&&editor.terrainDetails.valid&&!editor.commandBusy&&!editor.exportBusy;onTriggered:editor.removeTerrain()}
             MenuSeparator {}

@@ -234,6 +234,8 @@ class Editor : public QObject {
     QString selectedNode() const { return m_selectedNode; }
     void setSelectedNode(const QString &node);
     QStringList selectedNodes() const;
+    Q_INVOKABLE bool copyInstances(bool cut);
+    Q_INVOKABLE bool pasteInstances();
     Q_INVOKABLE void selectSceneNode(const QString &id, bool toggle);
     Q_INVOKABLE void deleteSceneNode();
     QObject *cameraController() const { return m_cameraController; }
@@ -549,6 +551,13 @@ class Editor : public QObject {
     std::unique_ptr<McpServer> m_mcp;
     uint64_t m_revision = 1, m_resourceRevision = 0, m_savedResourceRevision = 0;
     QString m_selectedNode = "terrain-foundation";
+    struct InstanceClipboard {
+        std::vector<wb::AssetPreset> presets;
+        std::vector<wb::PcgVolume> volumes;
+        std::vector<wb::TerrainInstance> terrains;
+        int offset = 0;
+        bool empty() const { return presets.empty() && volumes.empty() && terrains.empty(); }
+    } m_instances;
     QStringList m_secondaryNodes;
     QPointer<QObject> m_cameraController;
     bool m_restoringAssets = false;

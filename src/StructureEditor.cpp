@@ -1185,6 +1185,72 @@ void StructureEditor::redo() {
     d->undo.push_back(history());
     restoreHistory(after);
 }
+bool StructureEditor::copyParts(bool cut) {
+    auto d = draft();
+    if (!d || m_owner->commandBusy() || m_owner->exportBusy()) return false;
+    PartClipboard clip;
+    if (!m_cells.empty()) {
+        Snapshot selection;
+        extractCells(selection, false, true);
+        clip.parts = std::move(selection.asset.parts);
+        clip.parts.front().editOperation = false;
+    } else {
+        for (const auto &part : d->current.asset.parts)
+            if (m_selected.contains(part.id)) clip.parts.push_back(part);
+        for (auto marker : d->current.markers)
+            if (m_selected.contains(marker.id)) {
+                marker.position += d->current.asset.modelOrigin;
+                marker.end += d->current.asset.modelOrigin;
+                clip.markers.push_back(marker);
+            }
+        if (clip.parts.empty() && clip.markers.empty()) return false;
+    }
+    if (cut) {
+        if (!command("remove")) return false;
+        selectParts({}, false);
+    } else {
+        clip.offset = 1;
+        m_owner->m_status = QString("已复制 %1 项").arg(clip.parts.size() + clip.markers.size());
+        emit m_owner->changed();
+    }
+    m_parts = std::move(clip);
+    return true;
+}
+
+bool StructureEditor::pasteParts() try {
+    auto d = draft();
+    if (!d || m_owner->commandBusy() || m_owner->exportBusy() ||
+        (m_parts.parts.empty() && m_parts.markers.empty())) return false;
+    auto next = d->current;
+    if (next.asset.isOpen() && !m_parts.markers.empty())
+        return fail("带开口的内容只能粘贴到封闭结构");
+    const QVector3D offset(float(m_parts.offset), 0, float(m_parts.offset));
+    QStringList ids;
+    for (auto p : m_parts.parts) {
+        p.id = fresh();
+        for (auto &modifier : p.modifiers) modifier.id = fresh();
+        p.position += offset;
+        if (m_parts.offset) p.name = p.name.left(125) + " 副本";
+        ids.append(p.id);
+        next.asset.parts.push_back(std::move(p));
+    }
+    for (auto m : m_parts.markers) {
+        m.id = fresh();
+        m.assetId = next.asset.id;
+        m.position += offset - next.asset.modelOrigin;
+        m.end += offset - next.asset.modelOrigin;
+        if (m_parts.offset) m.name = m.name.left(125) + " 副本";
+        ids.append(m.id);
+        next.markers.push_back(std::move(m));
+    }
+    if (!apply(std::move(next))) return false;
+    ++m_parts.offset;
+    selectParts(ids, false);
+    return true;
+} catch (const std::exception &e) {
+    return fail(QString::fromUtf8(e.what()));
+}
+
 bool StructureEditor::command(const QString &action, const QVariantMap &data) try {
     auto d = draft();
     if (!d)

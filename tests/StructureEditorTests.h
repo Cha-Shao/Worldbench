@@ -623,8 +623,14 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
         check(false, "selected control exposes requested XYZ axis");
         return QPoint();
     };
+    auto leftFace = findHandle(false, 0, 0);
+    auto leftEnd = axisPoint(leftFace, 0);
+    auto leftArrow = leftEnd - handlePoint(leftFace);
     auto widthHandle = findHandle(false, 0, 1);
     check(!widthHandle.empty(), "selected volume exposes face center handles");
+    auto rightArrow = axisPoint(widthHandle, 0) - handlePoint(widthHandle);
+    check(QPoint::dotProduct(leftArrow, rightArrow) < 0 && QLineF({}, leftArrow).length() <= 84 &&
+          QLineF({}, rightArrow).length() <= 84, "opposite faces have bounded, outward arrows");
     auto originalBox = b->selectionBoxes().back();
     auto originalGeometry = b->asset()->toJson();
     auto handleStart = axisPoint(widthHandle, 0), handleEnd = handleStart + QPoint(70, 0);
@@ -1380,15 +1386,16 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     }
     auto controls = av->builderControlGizmo();
     check(controls["axes"].toList().size() == 3, "free apex offers three axes");
+    bool shortened = false;
     for (auto v : controls["axes"].toList()) {
         auto points = v.toMap()["points"].toList();
         auto a = points.front().toMap(), z = points.back().toMap();
-        check(std::abs(QLineF(QPointF(a["x"].toDouble(), a["y"].toDouble()),
-                              QPointF(z["x"].toDouble(), z["y"].toDouble()))
-                           .length() -
-                       90) < .01,
-              "semantic axes have equal screen length");
+        auto length = QLineF(QPointF(a["x"].toDouble(), a["y"].toDouble()),
+                             QPointF(z["x"].toDouble(), z["y"].toDouble())).length();
+        check(length >= 15.99 && length <= 82.01, "semantic arrows stay usable and bounded");
+        shortened |= length < 80;
     }
+    check(shortened, "oblique view foreshortens the receding axis");
     check(!controls["planes"].toList().empty(), "free apex offers dual-axis plane pads");
     auto plane = controls["planes"].toList().front().toMap();
     QPointF pad;
@@ -1479,6 +1486,26 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto polygonId = b->asset()->parts.back().id;
     write("shapeParameters", {{"id", polygonId}, {"sides", 7}});
     check(findPart(polygonId).shapeSides == 7, "stdio MCP can edit polygon side count");
+    {
+        av->forceActiveFocus();
+        b->select(pyramidId);
+        b->select(polygonId, true);
+        const auto before = *b->asset();
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        check(b->asset()->parts.size() == before.parts.size() + 2 && b->selected().size() == 2 &&
+              !b->selected().contains(polygonId) && b->asset()->parts.back().shapeSides == 7,
+              "Ctrl+C/V creates independent editable shape parts");
+        auto position = b->asset()->parts.back().position;
+        QTest::keyClick(window, Qt::Key_X, Qt::ControlModifier);
+        check(*b->asset() == before && b->selected().empty(), "cut removes both copies");
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        check(b->asset()->parts.back().position == position, "cut and paste preserve part position");
+        b->undo();
+        b->undo();
+        b->undo();
+        check(*b->asset() == before, "three edits undo cleanly");
+    }
     b->select(polygonId);
     b->setTool("shape");
     av->builderView("perspective");

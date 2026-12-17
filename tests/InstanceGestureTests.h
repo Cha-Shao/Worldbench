@@ -156,5 +156,30 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
         bridge.call("undo",{{"expected_revision",double(editor.revision())}});
         check(editor.world().creation==before,"one MCP undo restores gizmo gesture");
     }
+    settle();
+    editor.setSelectedNode(instanceIds[0]);
+    editor.selectSceneNode(instanceIds[1], true);
+    editor.selectSceneNode(volumeId, true);
+    viewport->forceActiveFocus();
+    const auto beforeClipboard = editor.world().creation;
+    auto shortcut = [&](Qt::Key key) { QTest::keyClick(window, key, Qt::ControlModifier); };
+    shortcut(Qt::Key_C);
+    check(editor.world().creation == beforeClipboard, "copy does not change instances");
+    shortcut(Qt::Key_V);
+    const auto pasted = editor.world().creation;
+    check(pasted.presets.size() == beforeClipboard.presets.size() + 2 &&
+          pasted.volumes.size() == beforeClipboard.volumes.size() + 1 &&
+          editor.selectedNodes().size() == 3 && pasted.presets.back().assetId == beforeClipboard.presets.back().assetId &&
+          pasted.presets.back().position == beforeClipboard.presets.back().position + QVector3D(1,0,1),
+          "paste selected structures and PCG with fresh identities and common offset");
+    shortcut(Qt::Key_X);
+    check(editor.world().creation == beforeClipboard, "cut removes only the pasted group");
+    shortcut(Qt::Key_V);
+    check(editor.world().creation.presets.back().position == pasted.presets.back().position,
+          "first paste after cut restores position");
+    editor.undo();
+    check(editor.world().creation == beforeClipboard, "paste undoes atomically");
+    editor.undo();
+    check(editor.world().creation == pasted, "cut undoes atomically");
     editor.setMcpEnabled(false);
 }

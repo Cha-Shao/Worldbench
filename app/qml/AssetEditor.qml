@@ -871,7 +871,7 @@ Item {
                                             text: "部件组合"
                                         }
                                         ToolAction {
-                                            text: "复制选中内容"
+                                            text: "直接创建副本"
                                             enabled: root.hasSelection
                                             onClicked: builder.command("copy")
                                         }
@@ -1034,7 +1034,7 @@ Item {
                                             }
                                         }
                                         ToolAction {
-                                            text: "复制所选开口"
+                                            text: "创建开口副本"
                                             enabled: root.hasSelection
                                             onClicked: builder.command("copy")
                                         }

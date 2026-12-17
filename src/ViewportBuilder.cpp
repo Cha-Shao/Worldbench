@@ -912,6 +912,7 @@ QVariantList Viewport::builderHandles() const {
     QVariantList result;
     if (!m_builder || !m_builder->asset() || m_builder->drawing())
         return result;
+    QVector3D partCenter;
     auto append = [&](QVector3D point, const QString &id, const QString &key, bool shape, int axis,
                       int corner, QVariantList indices = {}, QString action = {}, int axes = 7) {
         bool visible;
@@ -924,6 +925,7 @@ QVariantList Viewport::builderHandles() const {
                                   {"x", screen.x()},
                                   {"y", screen.y()},
                                   {"point", QVariantList{point.x(), point.y(), point.z()}},
+                                  {"center", QVariantList{partCenter.x(), partCenter.y(), partCenter.z()}},
                                   {"axis", axis},
                                   {"corner", corner},
                                   {"id", id},
@@ -955,6 +957,7 @@ QVariantList Viewport::builderHandles() const {
                                 : p;
                 if (!part.shape.isEmpty()) {
                     auto pose = wb::partMatrix(part);
+                    partCenter = pose.map(part.shapeSize * .5f);
                     for (const auto &c : wb::shapeControls(part)) {
                         QVariantList indices;
                         for (int i : c.indices)
@@ -988,6 +991,7 @@ QVariantList Viewport::builderHandles() const {
         lo = m_builderHandlePreviewLo;
         hi = m_builderHandlePreviewHi;
     }
+    partCenter = (lo + hi) * .5f;
     for (int axis = 0; axis < 3; ++axis)
         for (int side = 0; side < 2; ++side) {
             auto point = (lo + hi) * .5f;
@@ -1024,21 +1028,16 @@ bool Viewport::pressBuilderHandle(QPointF point, bool extend) {
         auto p = active["point"].toList();
         QVector3D anchor(p[0].toFloat(), p[1].toFloat(), p[2].toFloat());
         auto world = anchor + m_builder->worldOffset();
-        bool visible;
-        auto start = projectPoint(world, &visible);
+        const auto overlay = builderControlGizmo();
+        const auto start = projectPoint(world);
         double best = 8;
         int selected = -1;
         bool endpoint = false;
-        for (int k = 0; k < 3; ++k) {
-            if (!(active.value("axes", 7).toInt() & (1 << k)))
-                continue;
-            QVector3D unit;
-            unit[k] = 1;
-            auto direction = projectPoint(world + unit, &visible) - start;
-            auto length = std::hypot(direction.x(), direction.y());
-            if (length < .1)
-                continue;
-            auto axis = direction * (90.0 / length);
+        for (const auto &entry : overlay["axes"].toList()) {
+            const auto h = entry.toMap();
+            const int k = h["axis"].toInt();
+            const auto end = h["points"].toList().last().toMap();
+            const QPointF axis = QPointF(end["x"].toDouble(), end["y"].toDouble()) - start;
             double t = QPointF::dotProduct(point - start, axis) / QPointF::dotProduct(axis, axis);
             if (t < .18 || t > 1.15)
                 continue;
@@ -1055,7 +1054,7 @@ bool Viewport::pressBuilderHandle(QPointF point, bool extend) {
             }
         }
         // Use the same projected plane pads as the common scene gizmo.
-        for (const auto &entry : builderControlGizmo()["planes"].toList()) {
+        for (const auto &entry : overlay["planes"].toList()) {
             const auto plane = entry.toMap();
             QPolygonF polygon;
             for (const auto &entryPoint : plane["points"].toList()) {
@@ -1115,29 +1114,34 @@ bool Viewport::pressBuilderHandle(QPointF point, bool extend) {
     m_builderControlKeys.clear();
     return false;
 }
+// Project the tangent at the handle. A full block may cross the camera plane at close range.
+static QPointF projectedStep(const QMatrix4x4 &vp, QVector3D world, int axis, double width, double height) {
+    const auto point = vp * QVector4D(world, 1);
+    if (point.w() <= .001f) return {};
+    const auto dir = vp.column(axis);
+    const auto tangent = (dir - point * (dir.w() / point.w())) / point.w();
+    return {tangent.x() * width / 2, -tangent.y() * height / 2};
+}
+
 void Viewport::moveBuilderHandle(QPointF point, bool proportional) {
     if (!m_builderHandleDrag)
         return;
     auto world = m_builderHandleAnchor + m_builder->worldOffset();
-    const auto start = projectPoint(world);
+    const auto vp = viewProjection();
+    const auto step = [&](int axis) { return projectedStep(vp, world, axis, width(), height()); };
     const auto delta = point - m_builderHandleStart;
     QVector3D move;
     if (m_builderMoveAxis >= 4) {
         const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
         const int u = pairs[m_builderMoveAxis - 4][0], v = pairs[m_builderMoveAxis - 4][1];
-        QVector3D unitU, unitV;
-        unitU[u] = 1;
-        unitV[v] = 1;
-        auto du = projectPoint(world + unitU) - start, dv = projectPoint(world + unitV) - start;
+        auto du = step(u), dv = step(v);
         double det = du.x() * dv.y() - du.y() * dv.x();
         if (std::abs(det) < .001)
             return;
         move[u] = float(std::round((delta.x() * dv.y() - delta.y() * dv.x()) / det));
         move[v] = float(std::round((du.x() * delta.y() - du.y() * delta.x()) / det));
     } else {
-        QVector3D unit;
-        unit[m_builderMoveAxis] = 1;
-        auto axis = projectPoint(world + unit) - start;
+        auto axis = step(m_builderMoveAxis);
         double length2 = QPointF::dotProduct(axis, axis);
         if (length2 < .01)
             return;
@@ -1539,17 +1543,21 @@ QVariantMap Viewport::builderControlGizmo() const {
     if (!h.empty()) {
         auto p = h["point"].toList();
         auto world = QVector3D(p[0].toFloat(), p[1].toFloat(), p[2].toFloat()) + m_builder->worldOffset();
-        auto start = projectPoint(world);
+        const auto start = projectPoint(world);
+        const auto center = h["center"].toList();
+        const auto vp = viewProjection();
+        const double pixelsPerBlock = vp.row(1).toVector3D().length() * height() / (2. * (vp * QVector4D(world, 1)).w());
+        QPointF directions[3];
         for (int k = 0; k < 3; ++k) {
-            if (!(h.value("axes", 7).toInt() & (1 << k)))
-                continue;
-            QVector3D unit;
-            unit[k] = 1;
-            auto direction = projectPoint(world + unit) - start;
-            auto length = std::hypot(direction.x(), direction.y());
-            if (length < .1)
-                continue;
-            auto end = start + direction * (90.0 / length);
+            if (!(h.value("axes", 7).toInt() & (1 << k))) continue;
+            const double sign = p[k].toDouble() < center[k].toDouble() - .001 ? -1. : 1.;
+            auto axis = projectedStep(vp, world, k, width(), height()) * (sign * 82. / pixelsPerBlock);
+            // Foreshorten receding axes and cap off-axis perspective magnification.
+            const double length = std::hypot(axis.x(), axis.y());
+            if (length < 16.) continue;
+            if (length > 82.) axis *= 82. / length;
+            directions[k] = axis;
+            const auto end = start + axis;
             axes.append(QVariantMap{{"axis", k},
                                     {"color", QStringList{"#ef6666", "#76d789", "#70a9ff"}[k]},
                                     {"points", QVariantList{QVariantMap{{"x", start.x()}, {"y", start.y()}},
@@ -1562,16 +1570,8 @@ QVariantMap Viewport::builderControlGizmo() const {
             int u = pairs[n][0], v = pairs[n][1], mask = h.value("axes", 7).toInt();
             if (!(mask & (1 << u)) || !(mask & (1 << v)))
                 continue;
-            QVector3D a, b;
-            a[u] = 1;
-            b[v] = 1;
-            auto du = projectPoint(world + a) - start, dv = projectPoint(world + b) - start;
-            double lu = std::hypot(du.x(), du.y()), lv = std::hypot(dv.x(), dv.y());
-            if (lu < .1 || lv < .1)
-                continue;
-            du *= 90 / lu;
-            dv *= 90 / lv;
-            if (std::abs(du.x() * dv.y() - du.y() * dv.x()) < 300)
+            const auto du = directions[u], dv = directions[v];
+            if (std::abs(du.x() * dv.y() - du.y() * dv.x()) < 1250)
                 continue;
             QVariantList points;
             for (auto q : {QPointF(.22, .22), QPointF(.43, .22), QPointF(.43, .43), QPointF(.22, .43)}) {

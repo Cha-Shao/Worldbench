@@ -31,6 +31,9 @@ class StructureEditor : public QObject {
     Q_INVOKABLE bool open(const QString &id);
     Q_INVOKABLE QString create(const QString &name, const QString &category);
     Q_INVOKABLE bool command(const QString &action, const QVariantMap &data = QVariantMap());
+    Q_INVOKABLE bool copyParts(bool cut);
+    Q_INVOKABLE bool pasteParts();
+    void clearPartClipboard() { m_parts = {}; }
     Q_INVOKABLE bool save();
     Q_INVOKABLE QVariantList unsavedAssets() const;
     Q_INVOKABLE bool saveDraft(const QString &id);
@@ -122,6 +125,11 @@ class StructureEditor : public QObject {
     QMap<QString, Draft> m_drafts;
     QString m_id, m_tool = "select";
     QStringList m_selected;
+    struct PartClipboard {
+        std::vector<wb::StructurePart> parts;
+        std::vector<wb::CaveMarker> markers;
+        int offset = 0;
+    } m_parts;
     std::vector<wb::StructureBlock> m_cells;
     std::vector<SelectionBox> m_boxes;
     QString m_activeBox;

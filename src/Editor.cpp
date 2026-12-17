@@ -56,6 +56,7 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
 QString defaultShortcut(const QString &action) {
     static const QHash<QString, QString> defaults{
         {"save", "Ctrl+S"},          {"open", "Ctrl+O"},  {"new", "Ctrl+N"},
+        {"copyObjects", "Ctrl+C"}, {"cutObjects", "Ctrl+X"}, {"pasteObjects", "Ctrl+V"},
         {"undo", "Ctrl+Z"},          {"redo", "Ctrl+Y"},  {"clearSelection", "Ctrl+D"},
         {"deleteTerrain", "Delete"}, {"focus", "F"},      {"translateGizmo", "W"},
         {"rotateGizmo", "E"},        {"scaleGizmo", "R"}, {"toolCycle", "1"},
@@ -473,6 +474,7 @@ void Editor::resetShortcuts() {
     QSettings settings;
     for (const auto &action :
          {QStringLiteral("save"), QStringLiteral("open"), QStringLiteral("new"), QStringLiteral("undo"),
+              QStringLiteral("copyObjects"), QStringLiteral("cutObjects"), QStringLiteral("pasteObjects"),
           QStringLiteral("redo"), QStringLiteral("clearSelection"), QStringLiteral("deleteTerrain"),
           QStringLiteral("focus"), QStringLiteral("translateGizmo"), QStringLiteral("rotateGizmo"),
           QStringLiteral("scaleGizmo"), QStringLiteral("toolCycle"), QStringLiteral("toolFlatten"),
@@ -796,6 +798,8 @@ void Editor::redo() {
     emit changed();
 }
 void Editor::resetHistory() {
+    m_instances = {};
+    if (m_structureEditor) m_structureEditor->clearPartClipboard();
     m_ownedLibraryIds.clear();
     m_caveCache.reset();
     m_caveAsset = {};

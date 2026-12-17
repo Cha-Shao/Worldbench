@@ -1061,6 +1061,89 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
 bool Editor::saveAssetPreset(const QString &id, const QUrl &url) {
     return creationFile("save_asset", id, url);
 }
+bool Editor::copyInstances(bool cut) {
+    if (commandBusy() || exportBusy()) return false;
+    const auto ids = selectedNodes();
+    InstanceClipboard clip;
+    for (const auto &p : m_world.creation.presets)
+        if (ids.contains(p.id)) clip.presets.push_back(p);
+    for (const auto &v : m_world.creation.volumes)
+        if (ids.contains(v.id)) clip.volumes.push_back(v);
+    for (const auto &t : m_world.heights.instances)
+        if (!t.libraryOnly && ids.contains(t.id)) clip.terrains.push_back(t);
+    if (clip.empty() || clip.presets.size() + clip.volumes.size() + clip.terrains.size() != size_t(ids.size())) {
+        m_status = "请选择结构实例、PCG 范围或地貌实例";
+        emit changed();
+        return false;
+    }
+    if (cut) {
+        auto creation = m_world.creation;
+        auto terrains = m_world.heights.instances;
+        auto chosen = [&](const auto &value) { return ids.contains(value.id); };
+        std::erase_if(creation.presets, chosen);
+        std::erase_if(creation.volumes, chosen);
+        std::erase_if(terrains, chosen);
+        for (const auto &t : clip.terrains) {
+            if (!creation.assetFolders.contains(t.id)) continue;
+            const auto folder = creation.assetFolders.take(t.id);
+            const auto source = t.librarySourceId.isEmpty() ? t.id : t.librarySourceId;
+            for (const auto &other : terrains)
+                if (other.id == source || other.librarySourceId == source) {
+                    creation.assetFolders[other.id] = folder;
+                    break;
+                }
+        }
+        if (!commitCreation(std::move(creation), "剪切实例", clip.terrains.empty() ? nullptr : &terrains))
+            return false;
+        setSelectedNode(ids.contains(m_world.heights.activeTarget) ? "terrain-foundation" : "");
+    } else {
+        clip.offset = 1;
+        m_status = QString("已复制 %1 个实例").arg(ids.size());
+    }
+    m_instances = std::move(clip);
+    emit changed();
+    return true;
+}
+
+bool Editor::pasteInstances() {
+    if (commandBusy() || exportBusy() || m_instances.empty()) return false;
+    auto creation = m_world.creation;
+    auto terrains = m_world.heights.instances;
+    QStringList added;
+    const int step = m_instances.offset;
+    const QVector3D delta(float(step), 0, float(step));
+    for (auto p : m_instances.presets) {
+        p.id = fresh("asset-instance");
+        if (step) p.name = instanceName(p.name.left(123) + " 副本", creation);
+        p.position += delta;
+        added.append(p.id);
+        creation.presets.push_back(std::move(p));
+    }
+    for (auto v : m_instances.volumes) {
+        v.id = fresh("pcg-volume");
+        if (step) v.name = instanceName(v.name.left(123) + " 副本", creation);
+        v.min += delta;
+        v.max += delta;
+        added.append(v.id);
+        creation.volumes.push_back(std::move(v));
+    }
+    for (auto t : m_instances.terrains) {
+        if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
+        t.id = fresh("heightmap");
+        t.x += step;
+        t.z += step;
+        added.append(t.id);
+        terrains.push_back(std::move(t));
+    }
+    if (!commitCreation(std::move(creation), "粘贴实例", m_instances.terrains.empty() ? nullptr : &terrains))
+        return false;
+    ++m_instances.offset;
+    setSelectedNode(added.takeLast());
+    m_secondaryNodes = added;
+    emit changed();
+    return true;
+}
+
 bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
     if (commandBusy() || exportBusy())
         return false;
