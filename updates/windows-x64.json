@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.26",
+      "tag_name": "v1.1.0-pre.27",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.26",
-      "body": "按 W 使用移动工具，按住 Alt 拖动移动轴、平面或中心方块即可复制所选实例或部件。支持多选、Esc 取消、单次撤销，保留普通剪贴板。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.27",
+      "body": "打开已有项目时在同一个窗口显示日志和进度。场景结构实例与选中部件支持 Alt 拖动实体预览，优化复制粘贴并修正详细信息栏的滚动条。地貌与 PCG 范围仍显示边界，最终地形和散布在提交后生成。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.26-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.26/Worldbench-1.1.0-pre.26-setup.exe",
-          "size": 48600280,
-          "digest": "sha256:63fad2b0f02c0722a3623a1c8bd4054f7dcf1370a114321b79a10095190a2827"
+          "name": "Worldbench-1.1.0-pre.27-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.27/Worldbench-1.1.0-pre.27-setup.exe",
+          "size": 48601696,
+          "digest": "sha256:5e40e499fce2d93004651d8b9e6ba4853de55243e5e3d522cebcf44fb38f2986"
         },
         {
-          "name": "Worldbench-1.1.0-pre.26-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.26/Worldbench-1.1.0-pre.26-win-x64.zip",
-          "size": 61477344,
-          "digest": "sha256:b7a292513ac7d2181f72a0980a1e8feeb2506a1f5532d14970ea266e6041c067"
+          "name": "Worldbench-1.1.0-pre.27-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.27/Worldbench-1.1.0-pre.27-win-x64.zip",
+          "size": 62654515,
+          "digest": "sha256:39ed4f06c94a885239559b4eb8f3392f04f3d6194841311c2fdbd427a302d6eb"
         }
       ]
     }
