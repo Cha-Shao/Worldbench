@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.33",
+      "tag_name": "v1.1.0-pre.34",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.33",
-      "body": "修复打开密集散点场景时被固定的 256 MiB 资产网格预算拦截的问题。相同的不透明散点共享网格，按距离选择精度，由 GPU 批量绘制。资产网格与地形共用性能设置中的工作内存比例。可直接重新打开原工程。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.34",
+      "body": "优化大地图的地表材质、植被散布和局部雕刻，复用近期编辑结果加快撤销重做。山路和栅栏在远景不再带出整块方块台阶，近景保留真实模型。场景详情新增地表材质、PCG 图、结构和绑定地貌的引用缩略图。原有工程可直接打开。已知情况：Esc 取消拖动自动测试曾失败一次，同一版本独立连续复测两次通过，原因待查。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.33-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.33/Worldbench-1.1.0-pre.33-setup.exe",
-          "size": 48688880,
-          "digest": "sha256:fd04c0b873afe13a602bb666c88dcf1c483e8a0117947be6398f195def415860"
+          "name": "Worldbench-1.1.0-pre.34-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.34/Worldbench-1.1.0-pre.34-setup.exe",
+          "size": 48721056,
+          "digest": "sha256:16b5dd1082e3ad0886595a5312a22d0ee7ae6d00c561de89f376752a0e528984"
         },
         {
-          "name": "Worldbench-1.1.0-pre.33-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.33/Worldbench-1.1.0-pre.33-win-x64.zip",
-          "size": 62817169,
-          "digest": "sha256:e268a86b295571292c576f1aa534f5dd9cab99445c474792d41cb1b5636bd5b6"
+          "name": "Worldbench-1.1.0-pre.34-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.34/Worldbench-1.1.0-pre.34-win-x64.zip",
+          "size": 62859455,
+          "digest": "sha256:75dcb9dcb21c0b5e2d0634d203cf832bf3f44708b4658bc7c956d66661eef63b"
         }
       ]
     }
