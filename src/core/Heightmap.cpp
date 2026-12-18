@@ -131,16 +131,16 @@ std::shared_ptr<const HeightmapData> loadHeightmap(const QString &path, QString 
         return {};
     };
     const QFileInfo file(path);
-    if (!file.isFile() || file.size() > 256 * 1024 * 1024)
-        return fail("请选择不超过256 MiB的灰度PNG文件");
+    if (!file.isFile() || file.size() > 640ll * 1024 * 1024)
+        return fail("请选择不超过640 MiB的灰度PNG文件");
     static std::once_flag imageBudget;
-    std::call_once(imageBudget, [] { QImageReader::setAllocationLimit(512); });
+    std::call_once(imageBudget, [] { QImageReader::setAllocationLimit(1152); });
     QImageReader reader(path);
     const QSize size = reader.size();
     if (reader.format().toLower() != "png" || size.width() < 1 || size.height() < 1 ||
         size.width() > MaxHeightmapEdge || size.height() > MaxHeightmapEdge ||
         qint64(size.width()) * size.height() > qint64(MaxTerrainPixels))
-        return fail("支持8/16位灰度PNG，单边最多8192；共享高度图/蒙版最多64M像素并受256 MiB驻留预算限制");
+        return fail("支持8/16位灰度PNG，单边最多16384");
     auto image = reader.read();
     if (image.isNull())
         return fail("高度图读取失败：" + reader.errorString());
@@ -241,7 +241,7 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
         }
     }
     if (pixels > MaxTerrainPixels || terrainMemoryBytes(instances) > MaxTerrainBytes) {
-        error = QString("高度图/蒙版资源超出预算：%1M像素，约%2 MiB；上限64M像素/256 MiB（相同内容导入共享）")
+        error = QString("高度图/蒙版资源超出预算：%1M像素，约%2 MiB；上限1536M像素/5 GiB（相同内容导入共享）")
                     .arg(pixels / 1048576., 0, 'f', 1)
                     .arg(terrainMemoryBytes(instances) / 1048576., 0, 'f', 1);
         return false;

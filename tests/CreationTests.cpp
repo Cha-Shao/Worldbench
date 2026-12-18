@@ -794,6 +794,31 @@ int main(int argc, char **argv) {
                 local.generated->cells==full.generated->cells&&local.generated->scatterPoints==full.generated->scatterPoints,
                 "cached regeneration undo matches independent full rebuild");
         }
+        {
+            auto terrain = World::create(WorldOptions{512, 42, -60, 24, 0, true});
+            auto graph = surface();
+            graph.name = dir.path().section('/', -1);
+            terrain.creation.graphs.push_back(graph);
+            PcgVolume v;
+            v.id = "persistent";
+            v.graphId = graph.id;
+            v.min = {-256, -63, -256};
+            v.max = {256, 319, 256};
+            terrain.creation.volumes.push_back(v);
+            const auto path = dir.filePath("tiles.wbench");
+            World cold, warm;
+            check(terrain.rebuildCreation(error) && saveProject(path, terrain, error) &&
+                  loadProject(path, cold, error) && loadProject(path, warm, error),
+                  "reopen dense material graph twice");
+            check(cold.generated->evaluatedSurfaceColumns == 262144 &&
+                  warm.generated->evaluatedSurfaceColumns == 0 &&
+                  warm.block(-192, 24, 64) == Stone && warm.block(255, 23, 255) == Sand,
+                  "persisted tiles preserve surfaces and subsurface across boundaries");
+            terrain.creation.graphs.front().nodes.back().parameters["block"] = "minecraft:sand";
+            check(terrain.rebuildCreation(error) && saveProject(path, terrain, error) &&
+                  loadProject(path, warm, error) && warm.generated->evaluatedSurfaceColumns == 262144 &&
+                  warm.block(-192, 24, 64) == Sand, "material changes invalidate the file cache");
+        }
         std::cout << "Creation tests passed: " << checks << "\n";
         return 0;
     } catch (const std::exception &e) {

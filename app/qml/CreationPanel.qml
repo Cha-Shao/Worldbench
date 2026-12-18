@@ -73,9 +73,9 @@ Pane {
     Slider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:workspace.queuePreview()}
     Label {text:editor.generatingTerrain?"正在构建…":graphView.node(workspace.target)?graphView.spec(graphView.node(workspace.target).type).name:"最终高度";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
     Label {text:workspace.moving?"快速预览":graphView.unbuilt?"中精度 · 待构建":workspace.target?"节点预览":"已构建";color:graphView.unbuilt?Theme.accent:Theme.secondary}
-    WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:["原尺寸","512","1024","2048"];currentIndex:3}
+    WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:["原尺寸","512","1024","2048","4096","8192","16384"];currentIndex:3}
     WorkbenchButton {objectName:"buildTerrain";text:"构建";enabled:!!graphView.graph.id&&!editor.commandBusy&&!editor.generatingTerrain
-      onClicked:editor.generateTerrain(graphView.graphId,graphView.graph,0,[0,512,1024,2048][resolution.currentIndex])}
+      onClicked:editor.generateTerrain(graphView.graphId,graphView.graph,0,[0,512,1024,2048,4096,8192,16384][resolution.currentIndex])}
     WorkbenchComboBox {id:style;visible:workspace.width>1080;model:["高山雪线","峡谷岩层","峡谷至雪岭"]}
     WorkbenchButton {text:"创建配套材质";visible:style.visible;enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
    }

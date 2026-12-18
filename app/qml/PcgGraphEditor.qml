@@ -85,7 +85,7 @@ Rectangle {
  function categoryOf(t) {
      if(t.startsWith("output_"))return "输出"
      if(["ridge","fractal","grayscale","radial","constant","valley","spline","crest","basin","river"].includes(t))return "生成"
-     if(["weather","erode","flow","deposit"].includes(t))return "自然化"
+     if(["weather","erode","flow","deposit","escarpment","scree","sharpen"].includes(t))return "自然化"
      if(["divide","gradient","range"].includes(t))return "选择"
      if(["add","subtract","multiply","mix","screen","min","max"].includes(t))return "合成"
      return "调整"
@@ -104,7 +104,7 @@ Rectangle {
      return ok
  }
  function patchParam(key,value,preview){if(detailId!==selected)return;let g=clone();for(let n of g.nodes)if(n.id===selected)n.parameters[key]=value;if(preview&&terrainMode)pendingTerrain=g;else if(preview)editor.previewCreationParameter("graph",g);else save(g)}
- function paramName(k){return ({level:"河床高度 0–1",strength:"强度 0–1",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"阶地柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材料 [{block,weight}]",assets:"加权资产 [{id,weight}]",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
+ function paramName(k){return ({dip:"岩层倾角（度）",strike:"倾斜方向（度）",bands:"岩层数",falloff:"坡度起点",relief:"垂直落差比例",level:"河床高度 0–1",strength:"强度 0–1",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"阶地柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材料 [{block,weight}]",assets:"加权资产 [{id,weight}]",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
  function node(id){for(let n of graph.nodes||[])if(n.id===id)return n;return null}
  ColumnLayout {
   anchors.fill:parent;spacing:0

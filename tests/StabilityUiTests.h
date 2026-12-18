@@ -86,7 +86,7 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
         float dark=1,light=0;
         for(auto &v:mesh->opaque){dark=std::min(dark,v.r);light=std::max(light,v.r);}
         check(light-dark>.3,"terrain preview has elevation colours");
-        for(QString op:{"erode","weather","displace","screen"}) {
+        for(QString op:{"erode","weather","displace","screen","sharpen","escarpment","scree"}) {
             wb::PcgGraph test;
             test.id=land.id;
             test.nodes={{"in","grayscale",{}},{"op",op,{}},{"out","output_height",{}}};

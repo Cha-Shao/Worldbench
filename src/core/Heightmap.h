@@ -72,9 +72,9 @@ std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, cons
 QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop);
 std::array<double,5> terrainChannelsAt(const std::vector<TerrainInstance> &,int,int,const QString &);
 double regionAt(const std::vector<TerrainInstance> &instances, int x, int z, const QString &source);
-inline constexpr int MaxHeightmapEdge = 8192;
-inline constexpr size_t MaxTerrainPixels = 64 * 1024 * 1024;
-inline constexpr uint64_t MaxTerrainBytes = 256ull * 1024 * 1024;
+inline constexpr int MaxHeightmapEdge = 16384;
+inline constexpr size_t MaxTerrainPixels = 1536ull * 1024 * 1024;
+inline constexpr uint64_t MaxTerrainBytes = 5ull << 30;
 uint64_t terrainMemoryBytes(const std::vector<TerrainInstance> &instances);
 bool sameSceneTerrain(const std::vector<TerrainInstance> &a, const std::vector<TerrainInstance> &b);
 std::shared_ptr<const HeightmapData> loadHeightmap(const QString &path, QString &error);

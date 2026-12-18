@@ -776,7 +776,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         if (outputs.empty() || (phase == 0 && cached && !localMaterials)) continue;
                         if(phase==0) {
                             columns+=size_t(x1-x0)*(z1-z0);
-                            if(columns>16777216) throw std::runtime_error("地表计算超过 1677 万列，请缩小重叠范围");
+                            if(columns>536870912ull) throw std::runtime_error("地表范围累计超过两张 16K 地图，请减少重叠范围");
                         } else {
                             for(auto &o:outputs)
                                 scatterBudget+=size_t((x1-x0)/o.spacing+2)*((z1-z0)/o.spacing+2);
@@ -916,7 +916,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                               under = block(p["under"].toString("minecraft:dirt"));
                                         int depth = std::clamp(p["depth"].toInt(3), 1, 64);
                                         if (tiled) {
-                                            if (++paintLayers>16777216) throw std::runtime_error("地表叠层超过 1677 万条，请减少重复输出");
+                                            if (++paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");
                                             auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
                                             if(!tile) tile=std::make_shared<GeneratedCreation::PaintTile>();
                                             auto &head=tile->heads[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];

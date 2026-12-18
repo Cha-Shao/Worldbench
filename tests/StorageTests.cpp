@@ -257,8 +257,8 @@ int main(int argc, char **argv) {
         big.image = large;
         check(wb::validateTerrain({big}, error) && wb::terrainMemoryBytes({big}) <= wb::MaxTerrainBytes,
               "8K values and ray bounds fit declared budget");
-        check(!wb::validateTerrain({big, world.heights.instances[0]}, error),
-              "reject excess aggregate with clear limit");
+        check(wb::validateTerrain({big, world.heights.instances[0]}, error),
+              "8K can coexist with another landscape");
         auto shared = big;
         shared.id = "same";
         shared.mask = large;
@@ -271,7 +271,7 @@ int main(int argc, char **argv) {
                   loaded.heights.instances[0].image->values == large->values &&
                   loaded.heights.instances[1].mask == loaded.heights.instances[0].image,
               "128 MiB embedded 8K image exceeds legacy raw limit and reopens exactly");
-        QImage wide(8193, 1, QImage::Format_Grayscale8);
+        QImage wide(16385, 1, QImage::Format_Grayscale8);
         wide.fill(0);
         check(wide.save(output + "/too-wide.png"), "write oversize fixture");
         check(!wb::loadHeightmap(output + "/too-wide.png", error), "reject over-edge PNG before conversion");

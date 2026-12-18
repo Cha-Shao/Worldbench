@@ -26,6 +26,7 @@ const std::vector<NodeSpec> specs{
     {"local_z", "局部 Z", "", {}},
     {"world_height", "最终高度", "", {}},
     {"base_height", "生成前高度", "", {}},
+    {"community","植被群落斑块","",{{"scale",90},{"seed",27},{"threshold",.43},{"feather",.15}}},
     {"wetness","地形 · 湿度","",{}},
     {"erosion","地形 · 侵蚀量","",{}},
     {"sediment","地形 · 沉积量","",{}},
@@ -280,6 +281,13 @@ std::vector<double> PcgPlan::evaluateValues(const PcgSample &s) const {
             r = s.height;
         else if (t == "base_height")
             r = s.baseHeight;
+        else if(t=="community") {
+            double q=std::max(1.,p("scale",90));
+            auto seed=s.seed+uint32_t(n.parameters["seed"].toInt(27));
+            double field=.72*noise(s.x/q,s.z/q,seed)+.28*noise(3*s.x/q,3*s.z/q,seed+1);
+            double f=std::clamp(.5+(field-p("threshold",.43))/std::max(.001,p("feather",.15)),0.,1.);
+            r=f*f*(3-2*f);
+        }
         else if (t=="wetness") r=s.channels[0];
         else if (t=="erosion") r=s.channels[1];
         else if (t=="sediment") r=s.channels[2];

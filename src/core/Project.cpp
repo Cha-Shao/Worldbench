@@ -1,4 +1,9 @@
 #include "ProjectFormat.h"
+#include <QStandardPaths>
+#include <QDir>
+#include <QDataStream>
+#include <QtEndian>
+#include <QFileInfo>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
@@ -118,6 +123,83 @@ bool loadLegacyProject(const QString &path, World &world, QString &error) {
     if (parse.error != QJsonParseError::NoError || !doc.isObject())
         return fail("工程 JSON 无效");
     return decodeProjectMetadata(doc.object(), world, error);
+}
+namespace {
+// Cache only derived, palette-indexed surface data. The validated manifest digest
+// covers terrain, layers, graph, palette, and every input chunk. Never trust paths
+// from a document. Rebuild scatter and collision reservations on every load.
+constexpr qint64 MaxCacheBytes=768ll<<20;
+QString paintFile(const QByteArray &stamp) {
+    if(stamp.size()!=32)return {};
+    const auto base=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if(base.isEmpty())return {};
+    QDir dir(base+"/paint-v1");
+    if(!dir.exists() && !dir.mkpath("."))return {};
+    return dir.filePath(QString::fromLatin1(stamp.toHex())+".bin");
+}
+bool restorePaint(World &w,const QString &path) {
+    if(path.isEmpty())return false;
+    QFile f(path);
+    if(!f.open(QIODevice::ReadOnly) || f.size()<40 || f.size()>MaxCacheBytes)return false;
+    const auto expected=f.read(32);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if(!hash.addData(&f)||hash.result()!=expected||!f.seek(32))return false;
+    auto data=std::make_shared<GeneratedCreation>(w.width,w.depth);
+    data->materialRuns=std::make_shared<const std::vector<GeneratedCreation::MaterialRun>>();
+    QDataStream in(&f);
+    quint32 count=0;
+    in>>count;
+    if(!count || count>65536)return false;
+    for(quint32 n=0;n<count;++n) {
+        quint32 id=0,layers=0;
+        in>>id>>layers;
+        if(in.status()!=QDataStream::Ok || id>=65536 || (id%256)*64>=uint32_t(w.width) ||
+            (id/256)*64>=uint32_t(w.depth) || data->paint.contains(id) || layers>4194304 ||
+            16384ll+16ll*layers>f.bytesAvailable())return false;
+        auto tile=std::make_shared<GeneratedCreation::PaintTile>();
+        if(in.readRawData(reinterpret_cast<char*>(tile->heads.data()),16384)!=16384)return false;
+        for(auto v:tile->heads)if(v>layers)return false;
+        tile->layers.resize(layers);
+        static_assert(sizeof(GeneratedCreation::PaintTile::Layer)==16);
+        if(in.readRawData(reinterpret_cast<char*>(tile->layers.data()),16*layers)!=16*layers)return false;
+        for(quint32 j=0;j<layers;++j) {
+            const auto &a=tile->layers[j];
+            if(a.previous>j || a.top<World::MinY || a.top>=World::MaxY || a.depth<1 || a.depth>64 ||
+               a.surface>=w.palette.size() || a.under>=w.palette.size())return false;
+        }
+        data->paint.emplace(id,std::move(tile));
+    }
+    if(!f.atEnd() || in.status()!=QDataStream::Ok)return false;
+    w.generated=data;
+    return true;
+}
+void storePaint(const World &w,const QString &path) {
+    if(path.isEmpty()||!w.generated||w.generated->paint.empty()||
+       !w.generated->materialRuns||!w.generated->materialRuns->empty())return;
+    QSaveFile f(path);
+    if(!f.open(QIODevice::WriteOnly)||f.write(QByteArray(32,0))!=32)return;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    auto put=[&](QByteArrayView bytes){
+        if(f.pos()+bytes.size()>MaxCacheBytes)return false;
+        hash.addData(bytes);
+        return f.write(bytes.data(),bytes.size())==bytes.size();
+    };
+    auto number=[&](quint32 i){i=qToBigEndian(i);return put(QByteArrayView(reinterpret_cast<char*>(&i),4));};
+    if(!number(quint32(w.generated->paint.size())))return;
+    for(const auto &[id,tile]:w.generated->paint) {
+        if(!number(id)||!number(quint32(tile->layers.size())) ||
+           !put(QByteArrayView(reinterpret_cast<const char*>(tile->heads.data()),16384)) ||
+           !put(QByteArrayView(reinterpret_cast<const char*>(tile->layers.data()),qsizetype(tile->layers.size()*16))))return;
+    }
+    if(!f.seek(0)||f.write(hash.result())!=32||!f.commit())return;
+    auto old=QFileInfo(path).dir().entryInfoList({"*.bin"},QDir::Files|QDir::NoSymLinks,QDir::Time);
+    qint64 size=0;
+    for(const auto &file:old) {
+        size+=file.size();
+        if(size>(2ll<<30) && file.fileName().size()==68 && file.absoluteFilePath()!=path)
+            QFile::remove(file.absoluteFilePath());
+    }
+}
 }
 bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, ProjectPayload *payload) {
     auto fail = [&](QString message) {
@@ -381,8 +463,12 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
     }
     try { w.refreshTerrainCells(); }
     catch (const std::exception &e) { return fail(QString::fromUtf8(e.what())); }
-    if (!w.rebuildCreation(error))
+    const auto cache=(payload && !w.creation.volumes.empty())?paintFile(payload->manifestDigest):QString{};
+    const size_t paletteCount=w.palette.size();
+    const bool reused=restorePaint(w,cache);
+    if (!w.rebuildCreation(error,{},reused))
         return false;
+    if(!reused && w.palette.size()==paletteCount)storePaint(w,cache);
     world = std::move(w);
     return true;
 }

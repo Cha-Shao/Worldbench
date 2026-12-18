@@ -6,6 +6,7 @@ namespace wb {
 bool unpackProjectBlock(const QByteArray &packed, qsizetype limit, QByteArray &raw);
 // Shared semantic validation for the legacy JSON envelope and indexed v9 payloads.
 struct ProjectPayload {
+    QByteArray manifestDigest;
     std::vector<std::shared_ptr<const HeightmapData>> images;
     std::shared_ptr<const std::vector<int16_t>> dense;
     std::vector<std::shared_ptr<HeightDeltas>> deltas;

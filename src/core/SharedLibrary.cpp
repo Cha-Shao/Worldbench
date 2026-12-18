@@ -13,7 +13,7 @@
 
 namespace wb {
 namespace {
-constexpr qint64 MaxAsset = 1ll << 30;
+constexpr qint64 MaxAsset = 5ll << 30;
 QJsonArray sortedFolders(const QJsonArray &folders) {
     QStringList names;
     for (const auto &folder : folders)

@@ -11,7 +11,7 @@
 
 namespace wb {
 namespace {
-constexpr qint64 HeaderSize = 52, MaxFile = 1ll << 30, MaxManifest = 16ll << 20, MaxBlock = 1ll << 20;
+constexpr qint64 HeaderSize = 52, MaxFile = 5ll << 30, MaxManifest = 16ll << 20, MaxBlock = 1ll << 20;
 constexpr int Tile = 256, MaxRecords = 200000;
 bool integer(QJsonValue value, qint64 low, qint64 high) {
     const double n = value.toDouble(-1);
@@ -86,10 +86,10 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
         auto write = [&](QJsonObject entry, const QByteArray &raw) {
             totalRaw += raw.size();
             if (raw.isEmpty() || raw.size() > MaxBlock || totalRaw > MaxFile || blocks.size() >= MaxRecords)
-                return fail("工程分块数据超过当前1 GiB/200000块预算，未覆盖原文件");
+                return fail("工程分块数据超过当前5 GiB/200000块预算，未覆盖原文件");
             const auto compressed = qCompress(raw, 1);
             if (file.pos() + compressed.size() > MaxFile)
-                return fail("工程超过1 GiB文件预算");
+                return fail("工程超过5 GiB文件预算");
             entry["offset"] = double(file.pos());
             entry["stored"] = compressed.size();
             entry["raw"] = raw.size();
@@ -231,7 +231,7 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
         const auto compressed = qCompress(raw, 1);
         const qint64 offset = file.pos();
         if (offset + compressed.size() > MaxFile)
-            return fail("工程超过1 GiB文件预算");
+            return fail("工程超过5 GiB文件预算");
         if (file.write(compressed) != compressed.size())
             return fail(file.errorString());
         const bool instanceFormat = metadata["format"].toInt() >= 13;
@@ -278,7 +278,7 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
             return loadLegacyProject(path, world, error);
         }
         if (header.size() != HeaderSize || (header.left(8) != "WBENCH09" && header.left(8) != "WBENCH13" && header.left(8) != "WBENCH15") || file.size() > MaxFile)
-            return fail("不支持的工程格式或文件超过1 GiB预算");
+            return fail("不支持的工程格式或文件超过5 GiB预算");
         const auto offset = qFromLittleEndian<uint64_t>(header.constData() + 8);
         const auto stored = qFromLittleEndian<uint32_t>(header.constData() + 16);
         if (offset < HeaderSize || offset > uint64_t(file.size()) || stored < 4 ||
@@ -331,13 +331,13 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
             const auto image = value.toObject();
             if (!integer(image["width"], 1, MaxHeightmapEdge) ||
                 !integer(image["depth"], 1, MaxHeightmapEdge))
-                return fail("高度图尺寸超过8192边长预算");
+                return fail("高度图尺寸超过16384边长预算");
             auto data = std::make_shared<HeightmapData>();
             data->width = image["width"].toInt();
             data->depth = image["depth"].toInt();
             pixels += uint64_t(data->width) * data->depth;
             if (pixels > MaxTerrainPixels)
-                return fail("工程高度图超过64M像素预算");
+                return fail("工程高度图超过1536M像素预算");
             data->values.resize(size_t(data->width) * data->depth);
             images.push_back(data);
             payload.images.push_back(data);
@@ -503,6 +503,7 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
                 return fail("创作数据损坏或重复");
             metadata["creation"] = creation.object();
         }
+        if(!path.isEmpty())payload.manifestDigest=header.mid(20,32);
         return decodeProjectMetadata(metadata, world, error, &payload);
     } catch (const std::bad_alloc &) {
         error = "读取工程内存不足，当前工程未替换";

@@ -29,7 +29,7 @@ class ProjectSession {
         QFile file(path);
         if (!file.exists()) { value = "missing"; return true; }
         QCryptographicHash hash(QCryptographicHash::Sha256);
-        if (!file.open(QIODevice::ReadOnly) || file.size() > (1ll << 30) || !hash.addData(&file)) {
+        if (!file.open(QIODevice::ReadOnly) || file.size() > (5ll << 30) || !hash.addData(&file)) {
             error = "无法检查磁盘工程，未覆盖原文件：" + path;
             return false;
         }
