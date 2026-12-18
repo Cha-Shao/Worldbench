@@ -1,6 +1,6 @@
 # Worldbench 1.1.0-pre.33 · CQ 测试单
 
-视口已验证，整包回归中，待用户验收。使用软件内预发布更新或 dist/Worldbench-1.1.0-pre.33/Worldbench.exe，打开 SecedaRidge 工程副本，使用 1.20.1 资源。无需调整散点密度。
+源码 7edad18，原工程视口、39/39 回归、隔离升级与公开下载已核验，待用户验收。使用软件内预发布更新或 dist/Worldbench-1.1.0-pre.33/Worldbench.exe，打开 SecedaRidge 工程副本，使用 1.20.1 资源。无需调整散点密度。
 
 | 编号 | 操作 | 预期 |
 | --- | --- | --- |
