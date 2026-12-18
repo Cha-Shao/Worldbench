@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.29",
+      "tag_name": "v1.1.0-pre.30",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.29",
-      "body": "地貌资产可编辑节点图，提供雪岭、峡谷及跨区模板，支持地表和散点共用区域权重及 16 位 PNG 导出。优化连续拖动节点、项目读取及资产保存。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.30",
+      "body": "优化连续拖动三个画布时的卡顿与位置回退。地形同屏预览、节点和参数，支持高度分色、对比输入、锁定输出、位移、侵蚀与风化。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.29-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.29/Worldbench-1.1.0-pre.29-setup.exe",
-          "size": 48637240,
-          "digest": "sha256:3e417c5ac027ef1015d571d2212c479136b03b546f26f9b9f3be0ae5cea56416"
+          "name": "Worldbench-1.1.0-pre.30-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.30/Worldbench-1.1.0-pre.30-setup.exe",
+          "size": 48643648,
+          "digest": "sha256:9cea7847b61435f3282bf2cac9504945c690a14041b18e3702fe20251f6f142c"
         },
         {
-          "name": "Worldbench-1.1.0-pre.29-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.29/Worldbench-1.1.0-pre.29-win-x64.zip",
-          "size": 62695683,
-          "digest": "sha256:8fa6361a581ee21bc2e608a71899a89835336c73f8ddcd46301bcf49d4491679"
+          "name": "Worldbench-1.1.0-pre.30-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.30/Worldbench-1.1.0-pre.30-win-x64.zip",
+          "size": 62711393,
+          "digest": "sha256:1739e963b4bb1c7f993913f715b79d570b50ad4fd54cfe3901bbffdb6e8510f4"
         }
       ]
     }
