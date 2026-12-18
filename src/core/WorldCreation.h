@@ -171,10 +171,19 @@ struct AssetPreset {
 
 QMatrix4x4 placementMatrix(const AssetPreset &placement);
 
+struct RoadStyle {
+    QString id, name;
+    QString surface = "minecraft:gravel";
+    int width = 5;
+    bool operator==(const RoadStyle &) const = default;
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &, RoadStyle &, QString &error);
+};
 struct RoadNode {
     QString id, name;
     QVector3D position;
     bool enabled = true;
+    QString styleId;
     bool operator==(const RoadNode &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadNode &, QString &error);
@@ -186,6 +195,8 @@ struct RoadEdge {
     bool bridge = false, tunnel = false, enabled = true;
     float maxSlope = 30;
     int clearance = 5;
+    QString styleId;
+    bool followTerrain = false;
     bool operator==(const RoadEdge &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
@@ -218,6 +229,7 @@ struct CreationState {
     std::vector<PcgVolume> volumes;
     std::vector<StructureAsset> assets;
     std::vector<AssetPreset> presets;
+    std::vector<RoadStyle> roadStyles;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;
     std::vector<CaveMarker> caveMarkers;

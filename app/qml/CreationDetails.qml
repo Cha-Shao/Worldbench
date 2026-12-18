@@ -30,6 +30,33 @@ ColumnLayout {
  }
  Label {text:root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":"道路对象";font.bold:true;Layout.margins:12}
  WorkbenchTextField {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
+ ColumnLayout {
+  visible:root.objectKind==="roadNodes"
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+  property var other:visible?editor.roadNodes.filter(n=>n.id!==root.objectId && n.enabled &&
+    !editor.roadEdges.some(e=>(e.from===root.objectId && e.to===n.id)||(e.to===root.objectId && e.from===n.id))):[]
+  Label {text:"连接道路";font.bold:true}
+  Label {
+   Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary
+   text:"拖动视口中节点旁的 ＋ 到另一节点，或在下方选择终点。"
+  }
+  WorkbenchComboBox {id:roadTarget;Layout.fillWidth:true;textRole:"name";valueRole:"id";model:parent.other
+   displayText:count?currentText:"请再放置一个道路节点"
+  }
+  WorkbenchButton {text:"连接到所选终点";visible:roadTarget.count>0;enabled:!!roadTarget.currentValue;onClicked:editor.connectRoadNodes(root.objectId,roadTarget.currentValue,5)}
+  Repeater {
+   model:root.objectKind==="roadNodes"?editor.roadEdges.filter(e=>e.from===root.objectId||e.to===root.objectId):[]
+   delegate:RowLayout {
+    required property var modelData
+    Layout.fillWidth:true
+    Label {
+     Layout.fillWidth:true;elide:Text.ElideRight
+     text:(editor.roadNodes.find(n=>n.id===(modelData.from===root.objectId?modelData.to:modelData.from))?.name||"")+" · "+modelData.width+" 格"
+    }
+    WorkbenchButton {text:"断开";onClicked:editor.creationEdit("remove",{kind:"roadEdges",id:modelData.id})}
+   }
+  }
+ }
  component ReferenceImage: Rectangle {
   id:preview
   required property string assetId

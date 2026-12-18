@@ -86,12 +86,12 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
         float dark=1,light=0;
         for(auto &v:mesh->opaque){dark=std::min(dark,v.r);light=std::max(light,v.r);}
         check(light-dark>.3,"terrain preview has elevation colours");
-        for(QString op:{"erode","weather","displace","screen","sharpen","escarpment","scree"}) {
+        for(QString op:{"erode","weather","displace","combine","levels","slope","altitude","terrace","blur"}) {
             wb::PcgGraph test;
             test.id=land.id;
             test.nodes={{"in","grayscale",{}},{"op",op,{}},{"out","output_height",{}}};
-            test.connections={{"in","value","op",op=="screen"?"a":"value"},{"op","value","out","value"}};
-            if(op=="screen" || op=="displace")test.connections.push_back({"in","value","op",op=="screen"?"b":"guide"});
+            test.connections={{"in","value","op",op=="combine"?"a":"value"},{"op","value","out","value"}};
+            if(op=="combine" || op=="displace")test.connections.push_back({"in","value","op",op=="combine"?"b":"guide"});
             auto left=wb::previewHeight(land,test.toJson(),"op",-1,stop);
             auto right=wb::previewHeight(land,test.toJson(),"in",-1,stop);
             check(left && right && *left!=*right,"terrain modifier changes elevations");
@@ -99,12 +99,12 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
         {
             auto t=land;
             wb::PcgGraph network; network.id=t.id;
-            network.nodes={{"in","grayscale",{}},{"ridge","crest",{}},{"lake","basin",{}},
-                {"stream","river",{}},{"rain","flow",{}},{"mud","deposit",{}},{"out","output_height",{}},
+            network.nodes={{"in","grayscale",{}},{"ridge","ridge",{}},{"lake","radial",{}},
+                {"stream","combine",{{"mode",3}}},{"rain","flow",{}},{"mud","mix",{}},{"out","output_height",{}},
                 {"wet","output_wetness",{}},{"bank","output_riverbank",{}},{"path","spline",{}}};
             auto wire=[&](QString a,QString b,QString port="value"){network.connections.push_back({a,"value",b,port});};
-            wire("in","ridge"); wire("ridge","lake");wire("lake","stream");wire("stream","rain");
-            wire("rain","wet");wire("path","bank");wire("stream","mud");wire("rain","mud","guide");wire("mud","out");
+            wire("ridge","stream","a");wire("lake","stream","b");wire("path","stream","mask");wire("stream","rain");
+            wire("rain","wet");wire("path","bank");wire("stream","mud","a");wire("in","mud","b");wire("mud","out");
             t.draft=network.toJson();
             auto saved=world;
             saved.heights.instances={t};
@@ -120,6 +120,51 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             saved.heights.instances={t};
             binary=wb::encodeProject(saved,error);
             check(wb::decodeProject(binary,saved,error)&&saved.heights.instances.front()==t,"channel roundtrip");
+        }
+        {
+            const auto rows=wb::terrainCatalog();
+            QSet<QString> types;
+            for(auto entry:rows) {
+                auto row=entry.toObject();
+                auto type=row["type"].toString();
+                check(!type.isEmpty() && !types.contains(type) && !row["description"].toString().isEmpty() &&
+                      !row["category"].toString().isEmpty(),"terrain catalog is documented");
+                types.insert(type);
+            }
+            auto study=land;
+            study.recipe={{"nodes",QJsonArray{QJsonObject{{"type","escarpment"}}}}};
+            const auto baked=study.image;
+            wb::upgradeTerrainGraph(study);
+            check(wb::validateDraft(study.recipe,error) && study.image==baked &&
+                !types.contains("escarpment"),"replace obsolete example graph without touching pixels");
+            wb::TerrainInstance patch;
+            patch.id="patch";patch.name="patch";patch.width=patch.depth=257;
+            patch.blend=1;patch.low=0;patch.high=40;patch.feather=0;
+            const auto graph=wb::terrainRecipe(patch,4);
+            check(wb::bakeTerrain(patch,graph,error,stop,257) && patch.coverage &&
+                  patch.apply(44,0,128)==44 && patch.apply(44,128,128)>44,
+                  "procedural coverage preserves lower layer at edges");
+            const auto middle=patch.apply(44,128,128);
+            check(middle>patch.apply(44,8,128),"instance edge transitions fade the upper layer");
+            const auto full=patch.image;
+            int reused=0;
+            check(wb::bakeTerrain(patch,graph,error,stop,257,[&](int,QString msg){reused+=msg.contains("复用");}) &&
+                  *patch.image==*full && reused>0,"unchanged inputs are reused");
+            auto copy=world;
+            copy.heights.instances={land,patch};
+            auto bytes=wb::encodeProject(copy,error);
+            wb::World reopened;
+            check(wb::decodeProject(bytes,reopened,error) && reopened.heights.instances==copy.heights.instances,
+                "instance mask and channels survive file round trip");
+            auto changed=graph;
+            auto nodes=changed["nodes"].toArray();
+            auto node=nodes.first().toObject(),params=node["parameters"].toObject();
+            params["seed"]=903;node["parameters"]=params;nodes[0]=node;changed["nodes"]=nodes;
+            check(wb::bakeTerrain(patch,changed,error,stop,257) && *patch.image!=*full,
+                  "changed upstream seed invalidates cached height");
+            std::atomic_bool cancel{true};
+            const auto last=patch.image;
+            check(!wb::bakeTerrain(patch,graph,error,cancel,257) && patch.image==last,"cancel leaves last bake intact");
         }
         auto old=land;
         old.recipe={};old.region.reset();old.rotationY=42;old.inverted=true;

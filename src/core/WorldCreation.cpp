@@ -319,8 +319,20 @@ bool AssetPreset::fromJson(const QJsonObject &o, AssetPreset &out, QString &erro
     out.enabled = o["enabled"].toBool(true);
     return true;
 }
+QJsonObject RoadStyle::toJson() const {
+    return {{"id",id},{"name",name},{"width",width},{"surface",surface}};
+}
+bool RoadStyle::fromJson(const QJsonObject &o, RoadStyle &out, QString &error) {
+    if (!text(o, "id", out.id) || !text(o, "name", out.name) ||
+        !text(o, "surface", out.surface) || o["width"].toInt()<1 || o["width"].toInt()>64) {
+        error = "道路资产需要名称、路面方块和 1 到 64 格的宽度";
+        return false;
+    }
+    out.width = o["width"].toInt();
+    return true;
+}
 QJsonObject RoadNode::toJson() const {
-    return {{"id", id}, {"name", name}, {"position", vec3(position)}, {"enabled", enabled}};
+    return {{"id", id}, {"name", name}, {"position", vec3(position)}, {"enabled", enabled}, {"styleId",styleId}};
 }
 bool RoadNode::fromJson(const QJsonObject &o, RoadNode &out, QString &error) {
     if (!text(o, "id", out.id) || !text(o, "name", out.name, false) ||
@@ -329,12 +341,15 @@ bool RoadNode::fromJson(const QJsonObject &o, RoadNode &out, QString &error) {
         return false;
     }
     out.enabled = o["enabled"].toBool(true);
+    out.styleId = o["styleId"].toString();
     return true;
 }
 QJsonObject RoadEdge::toJson() const {
     return {{"id", id},
             {"from", from},
             {"to", to},
+            {"styleId",styleId},
+            {"followTerrain",followTerrain},
             {"width", width},
             {"surface", surface},
             {"bridge", bridge},
@@ -350,6 +365,8 @@ bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
         return false;
     }
     out.width = std::clamp(o["width"].toInt(5), 1, 64);
+    out.styleId = o["styleId"].toString();
+    out.followTerrain = o["followTerrain"].toBool(false);
     out.bridge = o["bridge"].toBool(false);
     out.tunnel = o["tunnel"].toBool(false);
     out.maxSlope = float(o["maxSlope"].toDouble(30));
@@ -381,7 +398,8 @@ bool CaveMarker::fromJson(const QJsonObject &o, CaveMarker &out, QString &error)
 }
 
 QJsonObject saveCreation(const CreationState &s) {
-    QJsonArray g, v, a, p, n, e, c;
+    QJsonArray g, v, a, p, n, e, c, styles;
+    for (const auto &style : s.roadStyles) styles.append(style.toJson());
     for (auto &x : s.graphs)
         g.append(x.toJson());
     for (auto &x : s.volumes)
@@ -410,6 +428,7 @@ QJsonObject saveCreation(const CreationState &s) {
             {"volumes", v},
             {"assets", a},
             {"presets", p},
+            {"roadStyles", styles},
             {"roadNodes", n},
             {"roadEdges", e},
             {"caveMarkers", c}};
@@ -454,6 +473,12 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
         if (!AssetPreset::fromJson(v.toObject(), x, error))
             return false;
         s.presets.push_back(std::move(x));
+    }
+    if (o.contains("roadStyles") && !arr("roadStyles")) {error="道路资产列表无效";return false;}
+    for (const auto &v : o["roadStyles"].toArray()) {
+        RoadStyle x;
+        if (!RoadStyle::fromJson(v.toObject(),x,error)) return false;
+        s.roadStyles.push_back(std::move(x));
     }
     for (const auto &v : o["roadNodes"].toArray()) {
         RoadNode x;

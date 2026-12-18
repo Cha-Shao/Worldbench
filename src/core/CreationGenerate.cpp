@@ -361,7 +361,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     auto out = std::make_shared<GeneratedCreation>(w.width, w.depth);
     // Road grading can propagate along the entire polyline. Keep its full
     // dependency path until a road-specific incremental solver is available.
-    if (std::any_of(w.creation.roadEdges.begin(), w.creation.roadEdges.end(), [](const auto &e) { return e.enabled; }))
+    if (std::any_of(w.creation.roadEdges.begin(), w.creation.roadEdges.end(),
+                    [](const auto &e) { return e.enabled && !e.followTerrain; }))
         terrainDirty = {};
     if (!terrainDirty.isEmpty()) terrainDirty.adjust(-1, -1, 1, 1); // Slope reads neighbours.
     const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
@@ -694,6 +695,58 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         continue;
                     Block road = block(edge.surface);
                     float radius = edge.width * .5f;
+                    if (edge.followTerrain && !edge.bridge && !edge.tunnel) {
+                        // A road painted onto a hillside keeps each column's ground height.
+                        // Walk across the dominant axis once. A half-cell shift gives
+                        // even widths exactly the requested number of blocks.
+                        const auto a=line.front(), b=line.back();
+                        const float dx=b.x()-a.x(), dz=b.z()-a.z();
+                        const bool alongX=std::abs(dx)>=std::abs(dz);
+                        const float length=std::hypot(dx,dz);
+                        if (length<.001f) continue;
+                        const float start=alongX?a.x():a.z(), end=alongX?b.x():b.z();
+                        const float across=alongX?a.z():a.x(), slope=(alongX?dz:dx)/(end-start);
+                        const float shift=edge.width%2?0.f:.5f;
+                        const float extent=radius*std::sqrt(1+slope*slope);
+                        const int low=alongX?w.originX:w.originZ;
+                        const int high=low+(alongX?w.width:w.depth)-1;
+                        const int first=std::max(low,int(std::floor(std::min(start,end)-radius)));
+                        const int last=std::min(high,int(std::ceil(std::max(start,end)+radius)));
+                        auto paint=[&](int i,int j) {
+                            const int x=alongX?i:j,z=alongX?j:i;
+                            if (!w.contains(x,0,z)) return;
+                            const int y=baseHeight(x,z);
+                            out->heights[w.column(x,z)]=y;
+                            if (out->heights.size()>1000000) throw std::runtime_error("道路影响超过100万地形列");
+                            put(x,y,z,road);
+                        };
+                        if(edge.width==1) {
+                            // Stair-step the centerline so even a 45 degree trail
+                            // shares a face at every turn. Traverse in grid order
+                            // so reversing the connection paints the same blocks.
+                            const int begin=std::max(low,int(std::round(std::min(start,end))));
+                            const int finish=std::min(high,int(std::round(std::max(start,end))));
+                            int previous=0;
+                            for(int i=begin;i<=finish;++i) {
+                                const int j=int(std::round(across+(i-start)*slope));
+                                if(i!=begin && previous!=j) paint(i,previous);
+                                paint(i,j);
+                                previous=j;
+                            }
+                            continue;
+                        }
+                        for(int i=first;i<=last;++i) {
+                            const float center=across+(i-start)*slope+shift;
+                            for(int j=int(std::ceil(center-extent));j<=int(std::floor(center+extent));++j) {
+                                const float u=i-start, v=j-shift-across;
+                                const float t=std::clamp((u*(end-start)+v*(alongX?dz:dx))/(length*length),0.f,1.f);
+                                const float di=u-t*(end-start),dj=v-t*(alongX?dz:dx);
+                                if(di*di+dj*dj>radius*radius+1e-5f) continue;
+                                paint(i,j);
+                            }
+                        }
+                        continue;
+                    }
                     std::set<std::pair<int, int>> visited;
                     std::vector<int> grades;
                     grades.reserve(line.size());
@@ -710,8 +763,6 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         smooth[i - 1] = std::clamp(smooth[i - 1], smooth[i] - maxStep, smooth[i] + maxStep);
                     size_t sampleIndex = 0;
                     for (auto p : line) {
-                        int center = baseHeight(int(p.x()), int(p.z()));
-                        int grade = int(std::round(p.y()));
                         int target = int(std::round(smooth[sampleIndex++]));
                         for (int z = int(std::floor(p.z() - radius)); z <= int(std::ceil(p.z() + radius));
                              ++z)

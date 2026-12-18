@@ -43,6 +43,59 @@ int main(int argc, char **argv) {
         asset.blocks.push_back({1, 1, 1, "minecraft:stone"});
         const auto valid = asset.toJson();
         QString error;
+        {
+            wb::WorldOptions options;
+            options.width=options.depth=64;
+            options.flat=true;
+            auto roads=wb::World::create(options);
+            auto &state=roads.creation;
+            state.roadNodes={{"a","A",{-12,24,-12}},{"b","B",{12,75,12}}};
+            state.roadEdges={{"path","a","b",1,"minecraft:stone"}};
+            auto &path=state.roadEdges.front();
+            path.followTerrain=true;
+            check(roads.rebuildCreation(error),"diagonal road builds");
+            const auto before=roads.generated->heights;
+            check(before.size()==49,"single block path has one face-connected turn per diagonal step");
+            for(int k=-12;k<=12;++k) {
+                check(before.contains(roads.column(k,k)),"path includes centerline");
+                if(k>-12)check(before.contains(roads.column(k,k-1)) || before.contains(roads.column(k-1,k)),
+                               "one-block diagonal remains walkable");
+            }
+            std::swap(path.from,path.to);
+            check(roads.rebuildCreation(error) && roads.generated->heights==before,"path independent of endpoint order");
+            state.roadNodes[1].position.setZ(-12);
+            for(int width:{1,2,3,4,7,8}) {
+                path.width=width;
+                check(roads.rebuildCreation(error),"moved road rebuild");
+                int painted=0;
+                for(int z=-32;z<32;++z)painted+=roads.generated->heights.contains(roads.column(0,z));
+                check(painted==width && !roads.generated->heights.contains(roads.column(12,12)),
+                      "exact cross section and previous path removed");
+            }
+        }
+        {
+            wb::TerrainInstance example;
+            example.id="math";example.name="Math";
+            wb::PcgGraph graph;
+            graph.id=example.id;graph.name=example.name;
+            graph.nodes={{"a","constant",{{"value",.25}}},{"sum","add",{{"b",.25},{"uiX",160}}},
+                         {"map","remap",{{"inMin",0},{"inMax",.25},{"outMin",0},{"outMax",.4}}},
+                         {"limit","clamp",{{"min",.1},{"max",.7}}},{"height","output_height",{}}};
+            graph.connections={{"a","value","sum","a"},{"sum","value","map","value"},
+                               {"map","value","limit","value"},{"limit","value","height","value"}};
+            example.recipe=example.draft=graph.toJson();
+            wb::upgradeTerrainGraph(example);
+            const auto upgraded=example.recipe;
+            wb::upgradeTerrainGraph(example);
+            check(example.recipe==upgraded && example.draft==upgraded &&
+                  upgraded["connections"]==graph.toJson()["connections"] &&
+                  upgraded["nodes"].toArray()[1].toObject()["parameters"].toObject()["uiX"]==160,
+                  "user math graph retains layout, wiring and draft");
+            std::atomic_bool stop{false};
+            check(wb::bakeTerrain(example,upgraded,error,stop,64) && example.image &&
+                  std::abs(int(example.image->values[0])-45875)<=1,
+                  "old add, extended remap and clamp preserve height");
+        }
         wb::StructureAsset decoded;
         check(wb::StructureAsset::fromJson(valid, decoded, error), "valid coordinates accepted");
         for (const auto &key : {"x", "y", "z"}) {

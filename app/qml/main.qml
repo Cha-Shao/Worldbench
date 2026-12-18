@@ -289,9 +289,15 @@ ApplicationWindow {
             Menu {
                 title:"新建节点地形"
                 enabled:!editor.commandBusy&&!editor.generatingTerrain
-                Action {text:"雪岭河谷";onTriggered:editor.generateTerrain("",{},1)}
-                Action {text:"赤岩峡谷";onTriggered:editor.generateTerrain("",{},2)}
-                Action {text:"峡谷与雪岭 · 跨区示例";onTriggered:editor.generateTerrain("",{},3)}
+                Action {text:"起伏丘陵 · 叠加";onTriggered:editor.generateTerrain("",{},4)}
+                Action {text:"独立山体 · 平滑取高";onTriggered:editor.generateTerrain("",{},5)}
+                Action {text:"河谷下切 · 沿样条";onTriggered:editor.generateTerrain("",{},6)}
+                Menu {
+                    title:"完整示例"
+                    Action {text:"雪岭河谷";onTriggered:editor.generateTerrain("",{},1)}
+                    Action {text:"赤岩峡谷";onTriggered:editor.generateTerrain("",{},2)}
+                    Action {text:"峡谷与雪岭 · 跨区示例";onTriggered:editor.generateTerrain("",{},3)}
+                }
             }
             Action { text: "导入高度图地貌 PNG…";enabled:!editor.assetBusy&&!editor.exportBusy;onTriggered:{heightmapDialog.currentFolder=editor.dialogFolder("heightmap");heightmapDialog.open()} }
             Action {text:"地表高度主题…";enabled:!editor.commandBusy&&!editor.exportBusy;onTriggered:surfaceThemeDialog.open()}
@@ -301,6 +307,7 @@ ApplicationWindow {
             Action { text:"新建 PCG 图"; enabled:!editor.commandBusy; onTriggered:win.newGraph(false) }
             Action { text:"新建地表材质"; enabled:!editor.commandBusy; onTriggered:win.newGraph(true) }
             Action { text:"导入资产…"; enabled:!editor.commandBusy; onTriggered:win.importAsset() }
+            Action { text:"新建路网资产";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
             Action { text:"道路网络"; onTriggered:win.openAsset("@road") }
         }
         WorkbenchMenu {

@@ -51,6 +51,8 @@ Rectangle {
     clip: true
     color: "#1b1c1e"
     function tone(type) {
+        if (host.terrainMode) return ({"生成":"#75b8d1","塑形":"#9caeeb","侵蚀":"#dca268",
+            "选区":"#bb99de","合成":"#df92a1","输出":"#80c3a1"})[host.categoryOf(type)] || "#74bfca"
         if (["weather","erode"].includes(type)) return "#d29562"
         if (["gradient","range","divide"].includes(type)) return "#bd99e1"
         if (type.startsWith("output_")) return "#80c3a1"
@@ -204,12 +206,14 @@ Rectangle {
         g.connections.push({fromNode:from.id,fromPort:"value",toNode:to.id,toPort:to.port})
     }
     property string category:""
+    property string hoverId:""
     function showMenu(p,s,old,context,filter) {
         category=filter||""
         menu.where = world(p)
         menu.origin = s || null
         menu.previous = old || null
         menu.context = !!context
+        hoverId = ""
         search.text = ""
         menu.x = Math.max(0,Math.min(width-menu.width,p.x))
         menu.y = Math.max(0,Math.min(height-menu.height,p.y))
@@ -226,7 +230,9 @@ Rectangle {
         }
         g.nodes.push({id:id,type:spec.type,parameters:Object.assign({},spec.parameters,{uiX:Math.round(x),uiY:Math.round(y)})})
         menu.close()
-        if (host.save(g)) choose([id])
+        if (host.save(g)) {
+            choose([id])
+        }
     }
     function press(m) {
         forceActiveFocus()
@@ -274,7 +280,11 @@ Rectangle {
             if (m.modifiers & Qt.ControlModifier) choose(beforeBox.filter(id=>!ids.includes(id)).concat(ids.filter(id=>!beforeBox.includes(id))))
             else if (m.modifiers & Qt.ShiftModifier) choose(beforeBox.concat(ids.filter(id=>!beforeBox.includes(id))))
             else choose(ids)
-        } else over = hit(cursor).pin || null
+        } else {
+            const item=hit(cursor)
+            over = item.pin || null
+            hoverId=item.id || ""
+        }
     }
     function release(m) {
         if (!mode) return
@@ -428,6 +438,9 @@ Rectangle {
                 required property int index
                 readonly property var modelData: board.nodes[index] || {id:"",type:""}
                 objectName: "pcgNode_" + modelData.id
+                ToolTip.delay:450
+                ToolTip.visible:board.host.terrainMode && !board.mode && !menu.visible && board.hoverId===modelData.id && ToolTip.text.length>0
+                ToolTip.text:board.host.spec(modelData.type).description || ""
                 readonly property var row: board.table[modelData.id] || {inputs:[],height:72}
                 readonly property point spot: board.position(modelData.id)
                 readonly property bool chosen: board.picked.includes(modelData.id)
@@ -536,7 +549,7 @@ Rectangle {
         onPositionChanged: m=>board.move(m)
         onReleased: m=>board.release(m)
         onCanceled: board.cancel()
-        onExited: if (!pressed) board.over = null
+        onExited: {board.hoverId=""; if (!pressed) board.over = null}
         onWheel: function(w) {
             if (!board.mode) board.zoomAt(Qt.point(w.x,w.y),Math.pow(1.14,w.angleDelta.y/120))
             w.accepted = true
@@ -603,20 +616,30 @@ Rectangle {
                 clip:true
                 boundsBehavior:Flickable.StopAtBounds
                 model: board.host.types.filter(s =>
+                    (!board.host.terrainMode || !s.type.startsWith("output_") || !board.nodes.some(n=>n.type===s.type)) &&
                     (!board.category || search.text || board.host.categoryOf(s.type)===board.category) &&
                     s.type !== (board.graph.surfaceMaterial ? "output_scatter" : "output_surface") &&
                     (!menu.origin || (menu.origin.output ? s.inputs.length>0 : !s.type.startsWith("output_"))) &&
-                    (s.name+" "+s.type).toLowerCase().includes(search.text.trim().toLowerCase()))
+                    (s.name+" "+s.type+" "+(s.category||"")).toLowerCase().includes(search.text.trim().toLowerCase()))
                 ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
+                    objectName:"pcgAdd_"+modelData.type
+                    ToolTip.delay:350
+                    ToolTip.visible:hover.containsMouse && menu.visible && !!modelData.description
+                    ToolTip.text:modelData.description||""
                     width: results.width-13
                     height: 30
                     radius: 3
                     color: hover.containsMouse ? Theme.hover : ListView.isCurrentItem ? Theme.selection : "transparent"
                     Rectangle { x:8; y:10; width:4; height:11; color:board.tone(modelData.type); radius:2 }
                     Text { x:22; anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
+                    Text {
+                        anchors.right:parent.right;anchors.rightMargin:9;anchors.verticalCenter:parent.verticalCenter
+                        color:Theme.muted;font.pixelSize:11
+                        text:modelData.category||""
+                    }
                     MouseArea { id:hover; anchors.fill:parent; hoverEnabled:true; onClicked:board.add(parent.modelData) }
                 }
                 Label { anchors.centerIn:parent; visible:!results.count; text:"没有匹配的节点"; color:Theme.secondary }

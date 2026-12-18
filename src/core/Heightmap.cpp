@@ -84,6 +84,8 @@ bool TerrainInstance::surface(int worldX, int worldZ, double &value, double &u, 
     alpha = opacity / 100.;
     if (mask)
         alpha *= mask->sample(u, v);
+    if (coverage)
+        alpha *= coverage->sample(u, v);
     if (blend == 4 && blendEdge > 0) {
         // Fade inside the transformed footprint. Separate axis weights also soften corners.
         auto edge = [&](double coordinate, double span) {
@@ -120,7 +122,7 @@ bool TerrainInstance::operator==(const TerrainInstance &o) const {
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled && inverted == o.inverted &&
-           recipe == o.recipe && same(original, o.original) && same(region, o.region) &&
+           recipe == o.recipe && same(original, o.original) && same(region, o.region) && same(coverage, o.coverage) &&
            same(image, o.image) && same(mask, o.mask) && same(edits, o.edits) && y == o.y && rotationX == o.rotationX &&
            rotationY == o.rotationY && rotationZ == o.rotationZ && scaleX == o.scaleX && scaleY == o.scaleY &&
            scaleZ == o.scaleZ;

@@ -293,7 +293,7 @@ class Editor : public QObject {
     bool roadPlacement() const { return m_roadPlacement; }
     Q_INVOKABLE void beginPlacement(const QString &id) {
         m_placementAsset = id;
-        m_roadPlacement = id == "@road";
+        m_roadPlacement = id == "@road" || (!id.isEmpty() && !roadStyle(id).isEmpty());
         setTool(-1);
         emit changed();
     }
@@ -317,6 +317,9 @@ class Editor : public QObject {
     Q_INVOKABLE bool importStructureAsset(const QUrl &url);
     Q_INVOKABLE bool saveAssetPreset(const QString &assetId, const QUrl &url);
     Q_INVOKABLE bool placeAssetInstance(const QString &assetId, int x = 0, int y = 0, int z = 0);
+    Q_INVOKABLE QString createRoadStyle(const QString &folder = {});
+    Q_INVOKABLE QVariantMap roadStyle(const QString &id) const;
+    Q_INVOKABLE bool placeRoadNode(const QString &styleId, int x, int y, int z);
     Q_INVOKABLE bool addRoadNode(int x, int y, int z);
     Q_INVOKABLE bool connectRoadNodes(const QString &from, const QString &to, int width = 5);
     Q_INVOKABLE bool addCaveMarker(const QString &assetId, const QString &kind, int x, int y, int z);
@@ -347,7 +350,7 @@ class Editor : public QObject {
     Q_INVOKABLE void copyMcpConfiguration();
     bool modified() const {
         return m_strokeChanged || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
-               m_state != m_savedState || m_resourceRevision != m_savedResourceRevision;
+               !m_savedTerrainDrafts.isEmpty() || m_state != m_savedState || m_resourceRevision != m_savedResourceRevision;
     }
     bool canUndo() const { return m_cursor > 0; }
     bool canRedo() const { return m_cursor < int(m_history.size()); }
@@ -529,7 +532,14 @@ class Editor : public QObject {
         uint64_t before, after;
         QString layoutKey;
         QJsonObject oldPositions, newPositions;
+        QString draftId, draftLibrary;
+        QJsonObject draftBefore, draftAfter;
     };
+    // Only uncommitted library drafts need an explicit flush. Placed instances
+    // are already part of the project snapshot.
+    QHash<QString,QJsonObject> m_savedTerrainDrafts;
+    bool flushTerrainDrafts();
+    bool applyTerrainDraft(const Entry &entry, bool forward);
     QString layoutKey(const QString &id,bool terrain) const;
     QVariantMap positionedGraph(QJsonObject graph,bool terrain) const;
     void storePositions(const QString &key,const QJsonObject &positions);

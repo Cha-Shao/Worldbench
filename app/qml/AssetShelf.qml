@@ -76,7 +76,7 @@ Rectangle {
     signal importRequested()
     signal graphRequested(bool material)
     function kindName(kind) {
-        return ({graph:"PCG 图",range:"PCG 范围预设",materialRange:"地表材质范围预设",open:"开放结构",closed:"封闭结构",material:"地表材质",terrain:"地形实例"})[kind] || kind
+        return ({graph:"PCG 图",range:"PCG 范围预设",materialRange:"地表材质范围预设",open:"开放结构",closed:"封闭结构",material:"地表材质",terrain:"地形实例",road:"路网资产"})[kind] || kind
     }
     color:Theme.window
     property string saveId:""
@@ -194,6 +194,7 @@ Rectangle {
                         MenuItem{text:"封闭结构";onTriggered:{let id=editor.structureEditor.create("新建封闭结构","closed");if(id)root.editorRequested(id)}}
                         MenuItem{text:"PCG 图";onTriggered:root.graphRequested(false)}
                         MenuItem{text:"地表材质";onTriggered:root.graphRequested(true)}
+                        MenuItem{text:"路网资产";onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
                     }
                 }
                 WorkbenchButton {visible:root.expanded;text:"导入…";flat:true;implicitHeight:26;onClicked:root.importRequested()}
@@ -285,7 +286,7 @@ Rectangle {
                             }
                         }
                         Text {text:card.modelData.name;width:parent.width;elide:Text.ElideRight;color:Theme.text;font.pixelSize:12}
-                        Text {text:card.modelData.isFolder?"文件夹":root.kindName(card.modelData.kind)+(card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
+                        Text {text:card.modelData.isFolder?"文件夹":root.kindName(card.modelData.kind)+(card.modelData.kind==="road"?" · "+card.modelData.width+" 格":card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
                     }
                     MouseArea {
                         id:drag;objectName:"libraryPointer-"+card.modelData.id;anchors.fill:parent;hoverEnabled:true;preventStealing:true

@@ -481,7 +481,7 @@ bool validateCreation(const CreationState &s, QString &error) {
         if (!s.folders.contains(path))
             return fail("资产引用了不存在的文件夹");
     if (!unique(s.graphs) || !unique(s.volumes) || !unique(s.assets) || !unique(s.presets) ||
-        !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
+        !unique(s.roadStyles) || !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
         return fail("创作对象ID必须唯一，单类最多4096项");
     for (auto &g : s.graphs) {
         if (!g.validate(error))
@@ -584,12 +584,22 @@ bool validateCreation(const CreationState &s, QString &error) {
     for (auto &p : s.presets)
         if (!assets.contains(p.assetId) || !validAssetTransform(p))
             return fail("结构需90°步进的Y旋转，比例范围非零±8；引用或坐标无效");
+    QSet<QString> styles;
+    for (const auto &style : s.roadStyles) {
+        BlockState block;
+        if (style.name.trimmed().isEmpty() || style.width<1 || style.width>64 ||
+            !parseCreationBlock(style.surface,block,error) || block.name=="minecraft:air")
+            return fail("路网资产名称、宽度或路面方块无效");
+        styles.insert(style.id);
+    }
     for (auto &n : s.roadNodes) {
+        if (!n.styleId.isEmpty() && !styles.contains(n.styleId)) return fail("道路节点引用的路网资产不存在");
         roads.insert(n.id);
         if (!finite(n.position))
             return fail("道路坐标无效");
     }
     for (auto &e : s.roadEdges) {
+        if (!e.styleId.isEmpty() && !styles.contains(e.styleId)) return fail("路段引用的路网资产不存在");
         BlockState block;
         if (!roads.contains(e.from) || !roads.contains(e.to) || e.from == e.to || e.width < 1 ||
             e.width > 64 || !std::isfinite(e.maxSlope) || e.maxSlope < 1 || e.maxSlope > 80 ||

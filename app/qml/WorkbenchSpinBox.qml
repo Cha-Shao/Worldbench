@@ -7,6 +7,8 @@ SpinBox {
  property bool compact:false
  property color axisColor:"transparent"
  property real dragStep:1
+ property bool variableDrag:false
+ property int dragQuantum:1
  property bool returnFocusToViewport:false
  signal scrubStarted()
  signal scrubFinished(bool cancelled)
@@ -54,6 +56,9 @@ SpinBox {
    id:mouse;anchors.fill:parent;acceptedButtons:Qt.LeftButton;preventStealing:true
    property bool hadFocus:false
    property real startX:0
+   property real lastX:0
+   property real positionValue:0
+   property bool cancelled:false
    property int startValue:0
    property int cancelValue:0
    property int anchor:0
@@ -61,16 +66,22 @@ SpinBox {
    property bool doubleTap:false
    property bool dragged:false
    cursorShape:selectText?Qt.IBeamCursor:Qt.SizeHorCursor
-   onPressed:function(e){doubleTap=false;dragged=false;hadFocus=input.activeFocus;startX=e.x;cancelValue=control.value;startValue=control.valueFromText(input.text,control.locale);anchor=input.positionAt(e.x,e.y);selectText=!!(e.modifiers&Qt.ShiftModifier);}
+   onPressed:function(e){doubleTap=false;dragged=false;cancelled=false;hadFocus=input.activeFocus;lastX=startX=e.x;cancelValue=control.value;startValue=control.valueFromText(input.text,control.locale);positionValue=startValue;anchor=input.positionAt(e.x,e.y);selectText=!control.variableDrag&&!!(e.modifiers&Qt.ShiftModifier);}
    onPositionChanged:function(e){
-    if(!pressed)return
+    if(!pressed||cancelled)return
     if(!selectText&&Math.abs(e.x-startX)>4&&!control.scrubbing){dragged=true;control.scrubbing=true;control.scrubStarted();input.forceActiveFocus()}
-    if(control.scrubbing){control.commitDrag(startValue+(e.x-startX)/3*control.dragStep)}
+    if(control.scrubbing){
+     // Apply the new sensitivity only to motion since the previous event.
+     const rate=!control.variableDrag?1:(e.modifiers&Qt.ShiftModifier) ? 0.1 : (e.modifiers&Qt.ControlModifier)?10:1
+     positionValue=Math.max(control.from,Math.min(control.to,positionValue+(e.x-lastX)*control.dragStep*rate/3))
+     lastX=e.x
+     control.commitDrag(Math.round(positionValue/control.dragQuantum)*control.dragQuantum)
+    }
     else if(selectText&&Math.abs(e.x-startX)>3)input.select(anchor,input.positionAt(e.x,e.y))
    }
    function finish(cancel){
     if(!control.scrubbing)return
-    if(cancel)control.commitDrag(cancelValue)
+    if(cancel){cancelled=true;control.commitDrag(cancelValue)}
     control.scrubbing=false;control.scrubFinished(cancel)
     input.deselect();input.focus=false;control.focus=false
     if(control.returnFocusToViewport&&editor.cameraController)editor.cameraController.forceActiveFocus()

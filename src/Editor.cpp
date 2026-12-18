@@ -76,6 +76,38 @@ bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect
     return a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges &&
            sameOutput(a, b, "output_surface", affected);
 }
+// Only the old and new footprints need fresh ground paint. Road generation
+// still runs before scatter so vegetation cannot survive on a new road.
+QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
+    if ((a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
+        a.volumes!=b.volumes || a.graphs!=b.graphs || a.presets!=b.presets ||
+        a.assets!=b.assets || a.caveMarkers!=b.caveMarkers) return {};
+    QRect result;
+    auto include=[&](const auto &state,const auto &other) {
+        QHash<QString,QVector3D> positions;
+        QHash<QString,wb::RoadNode> previous;
+        QHash<QString,wb::RoadEdge> edges;
+        for(const auto &n:other.roadNodes)previous.insert(n.id,n);
+        for(const auto &e:other.roadEdges)edges.insert(e.id,e);
+        QSet<QString> changed;
+        for(const auto &n:state.roadNodes) {
+            positions[n.id]=n.position;
+            if(previous.value(n.id)!=n)changed.insert(n.id);
+        }
+        for(const auto &e:state.roadEdges) {
+            if (!e.enabled || (edges.value(e.id)==e && !changed.contains(e.from) && !changed.contains(e.to))) continue;
+            auto at=[&](const QString &key) {
+                const auto p=positions.value(key);
+                return QPoint(qRound(p.x()),qRound(p.z()));
+            };
+            const int r=e.width/2+3;
+            result=result.united(QRect(at(e.from),at(e.to)).normalized().adjusted(-r,-r,r,r));
+        }
+    };
+    include(a,b);
+    include(b,a);
+    return result;
+}
 bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
     return a.presets == b.presets && a.assets == b.assets && a.caveMarkers == b.caveMarkers &&
            a.roadEdges.empty() && b.roadEdges.empty() && sameOutput(a, b, "output_scatter");
@@ -83,6 +115,19 @@ bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
 bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationState &after) {
     auto metadata = before;
     metadata.pcgAssets = after.pcgAssets;
+    metadata.roadStyles = after.roadStyles;
+    // Unconnected nodes never change the road surface.
+    if (before.roadEdges == after.roadEdges) {
+        auto connected = [](const wb::CreationState &state) {
+            auto nodes = state.roadNodes;
+            std::erase_if(nodes,[&](const auto &node) {
+                return std::none_of(state.roadEdges.begin(),state.roadEdges.end(),
+                    [&](const auto &e){return e.enabled && (e.from==node.id || e.to==node.id);});
+            });
+            return nodes;
+        };
+        if (connected(before)==connected(after)) metadata.roadNodes=after.roadNodes;
+    }
     metadata.folders = after.folders;
     metadata.assetFolders = after.assetFolders;
     if (before.volumes != after.volumes || before.graphs != after.graphs) {
@@ -481,7 +526,8 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
                               ? wb::validateCreation(candidate.creation, error)
                               : prepareCreation(candidate, error, true, reuseMaterials, reuseScatter,
                                     reuseScatter && !reuseMaterials && previousGenerated &&
-                                    !previousGenerated->paint.empty() ? paintChange : QRect{});
+                                    !previousGenerated->paint.empty() ? paintChange :
+                                    !terrainSceneChanged && !reuseMaterials ? roadEditArea(before,after) : QRect{});
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
     if (!prepared) {
         m_creationPending.reset();
@@ -830,6 +876,13 @@ void Editor::undo() {
     if (!canUndo())
         return;
     const auto &e = m_history[m_cursor - 1];
+    if (!e.draftId.isEmpty()) {
+        if (!applyTerrainDraft(e,false)) return;
+        --m_cursor;
+        emit layoutRestored();
+        emit placementChanged();
+        return;
+    }
     --m_cursor;
     if (!e.layoutKey.isEmpty()) {
         storePositions(e.layoutKey,e.oldPositions);
@@ -859,6 +912,13 @@ void Editor::redo() {
     if (!canRedo())
         return;
     const auto &e = m_history[m_cursor];
+    if (!e.draftId.isEmpty()) {
+        if (!applyTerrainDraft(e,true)) return;
+        ++m_cursor;
+        emit layoutRestored();
+        emit placementChanged();
+        return;
+    }
     ++m_cursor;
     if (!e.layoutKey.isEmpty()) {
         storePositions(e.layoutKey,e.newPositions);
@@ -881,6 +941,7 @@ void Editor::resetHistory() {
     m_instances = {};
     if (m_structureEditor) m_structureEditor->clearPartClipboard();
     m_ownedLibraryIds.clear();
+    m_savedTerrainDrafts.clear();
     m_caveCache.reset();
     m_caveAsset = {};
     m_caveMarkers.clear();
@@ -991,6 +1052,7 @@ bool Editor::save(const QUrl &url) {
     }
     if (auto *viewport = qobject_cast<Viewport *>(m_cameraController.data()))
         m_world.savedCamera = viewport->cameraState();
+    if (!flushTerrainDrafts()) return false;
     auto portableWorld = m_world;
     std::erase_if(portableWorld.heights.instances, [&](const auto &t) { return t.libraryOnly && m_sharedCatalog["entries"].toObject().contains(t.id); });
     if (!wb::saveProject(path, portableWorld, error, [session](QString &message) { return session->unchanged(message); })) {
@@ -1254,6 +1316,8 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
             area = wb::terrainChangeArea(m_world, command);
         else if (reuseScatter && !reuseMaterials && previousGenerated && !previousGenerated->paint.empty())
             area = paintChange;
+        else if (sameGround && !reuseMaterials)
+            area = roadEditArea(before.creation,candidate.creation);
         std::shared_ptr<const wb::MeshScene> restored;
         bool reused = false;
         if (previousState && !isolated && !m_terrainSolo) {

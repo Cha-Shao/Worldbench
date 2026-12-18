@@ -7,7 +7,7 @@ ColumnLayout {
  id:panel;objectName:"terrainInstanceControls";spacing:10
  property var instance:editor.terrainDetails
  enabled:!editor.assetBusy
- Label{text:panel.instance.libraryOnly?"高度图地貌资产":"高度图地貌实例";font.pixelSize:16;Layout.margins:12}
+ Label{text:panel.instance.libraryOnly?"地形资产":"地形实例";font.pixelSize:16;Layout.margins:12}
  WorkbenchTextField {objectName:"terrainName";text:panel.instance.name||"";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;maximumLength:128;selectByMouse:true;onEditingFinished:if(panel.instance.valid && !editor.renameLibraryAsset(panel.instance.id,text))text=panel.instance.name}
  Label{text:(panel.instance.source||"")+"\n"+(panel.instance.pixelsX||0)+" × "+(panel.instance.pixelsZ||0)+" 像素 · 已嵌入工程";wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.margins:12;color:Theme.secondary}
  WorkbenchCheckBox {text:panel.instance.libraryOnly?"放置后默认启用":"启用此实例";checked:panel.instance.enabled||false;Layout.leftMargin:8;onToggled:editor.setTerrainOption("enabled",checked)}
@@ -43,7 +43,7 @@ ColumnLayout {
   Label{text:"边缘羽化 %";visible:panel.instance.blend!==4} WorkbenchSpinBox{returnFocusToViewport:true;visible:panel.instance.blend!==4;Layout.fillWidth:true;from:0;to:50;value:panel.instance.feather||0;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("feather",value)}
  }
  Label{objectName:"smartBlendHint";visible:panel.instance.blend===4;text:panel.instance.inverted?"按较低的高度下挖。接合平滑越大，坑边越柔和，交界最多额外降低平滑值的四分之一。边缘过渡控制坑边与原地面的衔接范围。":"按目标高度平滑取较高。接合平滑越大，接壤越柔和；交界最多额外抬高平滑值的¼。边缘过渡在实例范围内收回到地面，小实例自动限制到半宽。两项设0恢复硬取较高；蒙版和影响强度仍生效。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
- Label{text:"上方实例后计算；叠加模式把映射值作为高度增量。蒙版黑色不影响、白色完全影响。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
+ Label{text:panel.instance.coverage?"实例蒙版已连接。黑色保留下层，白色使用当前实例。导入的 PNG 和边缘羽化会进一步限制范围。":"将节点接到「实例蒙版输出」可控制与下层地形的衔接。上方实例后计算，叠加模式把高度作为增量。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
  RowLayout{visible:!panel.instance.libraryOnly;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   WorkbenchButton {text:"上移";enabled:panel.instance.canUp||false;Layout.fillWidth:true;onClicked:editor.moveTerrain(1)}
   WorkbenchButton {text:"下移";enabled:panel.instance.canDown||false;Layout.fillWidth:true;onClicked:editor.moveTerrain(-1)}

@@ -157,6 +157,9 @@ QVariantMap Editor::creationState() const {
         assets.append(o);
     }
     data["assets"] = assets;
+    QJsonArray styles;
+    for(const auto &style:m_world.creation.roadStyles)styles.append(style.toJson());
+    data["roadStyles"]=styles;
     QJsonArray pcgAssets;
     for (const auto &a : m_world.creation.pcgAssets)
         pcgAssets.append(a.toJson());
@@ -276,6 +279,8 @@ QVariantList Editor::libraryAssets() const {
     }
     for (const auto &g : m_world.creation.graphs)
         add(g.id, g.name, g.surfaceMaterial ? "material" : "graph", "graphs", 64, 64, 64, qHash(g.toJson()));
+    for (const auto &style : m_world.creation.roadStyles)
+        add(style.id,style.name,"road","roadStyles",style.width,1,style.width,qHash(style.toJson()));
     QSet<QString> representedTerrain;
     for (const auto &t : m_world.heights.instances)
         if (t.librarySourceId.isEmpty()) representedTerrain.insert(t.id);
@@ -341,8 +346,10 @@ bool Editor::prepareLibraryNames(wb::CreationState &creation, std::vector<wb::Te
     QSet<QString> used, localIds;
     auto rememberLocal = [&](const auto &items) { for (const auto &a : items) { localIds.insert(a.id); if (!migrate) existing[a.id] = a.name; } };
     rememberLocal(m_world.creation.assets); rememberLocal(m_world.creation.graphs);
+    rememberLocal(m_world.creation.roadStyles);
     rememberLocal(m_world.creation.pcgAssets); rememberLocal(m_world.heights.instances);
     auto markNext = [&](const auto &items) { for (const auto &a : items) localIds.insert(a.id); };
+    markNext(creation.roadStyles);
     markNext(creation.assets); markNext(creation.graphs); markNext(creation.pcgAssets); markNext(terrains);
     if (!migrate) for (auto it = existing.begin(); it != existing.end(); ++it)
         if (!localIds.contains(it.key())) used.insert(it.value().toCaseFolded());
@@ -360,6 +367,7 @@ bool Editor::prepareLibraryNames(wb::CreationState &creation, std::vector<wb::Te
     collect(creation.assets);
     collect(creation.graphs);
     collect(creation.pcgAssets);
+    collect(creation.roadStyles);
     collect(terrains);
     for (auto *name : renames) {
         *name = name->trimmed();
@@ -478,10 +486,14 @@ QVariantList Editor::assetPresets() const {
     return creationState()["presets"].toList();
 }
 QVariantList Editor::roadNodes() const {
-    return creationState()["roadNodes"].toList();
+    QVariantList rows;
+    for (const auto &node : m_world.creation.roadNodes) rows.append(node.toJson().toVariantMap());
+    return rows;
 }
 QVariantList Editor::roadEdges() const {
-    return creationState()["roadEdges"].toList();
+    QVariantList rows;
+    for (const auto &edge : m_world.creation.roadEdges) rows.append(edge.toJson().toVariantMap());
+    return rows;
 }
 QVariantList Editor::caveMarkers() const {
     return creationState()["caveMarkers"].toList();
@@ -661,8 +673,23 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             ok = edit(next.presets);
         else if (kind == "roadNodes")
             ok = edit(next.roadNodes);
-        else if (kind == "roadEdges")
+        else if (kind == "roadStyles") {
+            ok = edit(next.roadStyles);
+            if (ok && action=="patch") {
+                for (const auto &style : next.roadStyles)
+                    if (style.id==id)
+                        for (auto &edge : next.roadEdges)
+                            if (edge.styleId==id) {
+                                edge.width=style.width;
+                                edge.surface=style.surface;
+                            }
+            }
+        } else if (kind == "roadEdges") {
             ok = edit(next.roadEdges);
+            // A per-segment material or width override detaches just this segment.
+            if (ok && action=="patch" && (changes.contains("width") || changes.contains("surface")))
+                for (auto &edge : next.roadEdges) if (edge.id==id) edge.styleId.clear();
+        }
         else if (kind == "caveMarkers")
             ok = edit(next.caveMarkers);
         else if (kind == "pcgAssets")
@@ -1039,11 +1066,13 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                     rename(payload.creation.assets);
                     rename(payload.creation.graphs);
                     rename(payload.creation.pcgAssets);
+                    rename(payload.creation.roadStyles);
                     rename(payload.heights.instances);
                 }
             } else if (entry.file.suffix().compare("wblib", Qt::CaseInsensitive) == 0) {
                 if (wb::loadProject(entry.file.absoluteFilePath(), payload, error)) {
-                    if (payload.creation.pcgAssets.size() == 1) id = payload.creation.pcgAssets.front().id;
+                    if (payload.creation.roadStyles.size()==1) id=payload.creation.roadStyles.front().id;
+                    else if (payload.creation.pcgAssets.size() == 1) id = payload.creation.pcgAssets.front().id;
                     else if (payload.heights.instances.size() == 1) id = payload.heights.instances.front().id;
                     else if (payload.creation.graphs.size() == 1) id = payload.creation.graphs.front().id;
                     else if (payload.creation.assets.size() == 1) id = payload.creation.assets.front().id;
@@ -1060,6 +1089,7 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                 }
             }
             if (!id.isEmpty() && store.entries().contains(id)) {
+                for (auto &a : payload.creation.roadStyles) if (a.id==id) {a.id=fresh("road-style");id=a.id;break;}
                 for (auto &a : payload.creation.pcgAssets)
                     if (a.id == id) {
                         a.id = fresh("pcg-asset");
@@ -1086,7 +1116,7 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                 auto rename = [&](auto &items) { for (auto &a : items) if (a.id == id) {
                     a.name = numberedName(a.name, names, false); names.insert(a.name.toCaseFolded());
                 }};
-                rename(payload.creation.assets); rename(payload.creation.graphs); rename(payload.creation.pcgAssets); rename(payload.heights.instances);
+                rename(payload.creation.assets); rename(payload.creation.graphs); rename(payload.creation.pcgAssets); rename(payload.creation.roadStyles); rename(payload.heights.instances);
                 payload.creation.assetFolders[id] = entry.folder;
                 // Imported graphs carry their own dependencies. Only the root is
                 // listed; records embed those dependencies for later placement.
@@ -1244,6 +1274,10 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
         return false;
     std::vector<wb::TerrainInstance> sources;
     const auto row = m_sharedCatalog["entries"].toObject()[id].toObject();
+    if (row["kind"]=="road") {
+        if (!prepareLibraryAsset(id)) return false;
+        return placeRoadNode(id,x,y-1,z);
+    }
     if (row["kind"] == "terrain") {
         wb::SharedLibrary store(m_sharedLibraryPath); wb::World payload; QString error;
         if (!store.read(error) || !store.load(id, payload, error)) { emit failure(error); return false; }
@@ -1261,6 +1295,9 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
         if (t.id == id) {
             if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
             t.libraryOnly = false;
+            // A placed instance follows the last successful source build.
+            // Library drafts belong to the open source editor only.
+            t.draft = {};
             t.edits.reset(); // A library placement starts from the immutable source, never a scene copy's brush history.
             t.id = fresh("heightmap");
             t.x = x - (t.width - 1) / 2;
@@ -1308,22 +1345,68 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
     setSelectedNode(p.id);
     return true;
 }
+QString Editor::createRoadStyle(const QString &folder) {
+    if (commandBusy() || exportBusy()) return {};
+    auto next=m_world.creation;
+    const QString id=fresh("road-style");
+    next.roadStyles.push_back({id,"新建路网"});
+    if (!folder.isEmpty() && m_sharedCatalog["folders"].toArray().contains(folder)) {
+        if (!next.folders.contains(folder)) next.folders.append(folder);
+        next.assetFolders[id]=folder;
+    }
+    return commitCreation(std::move(next),"新建路网资产") ? id : QString{};
+}
+QVariantMap Editor::roadStyle(const QString &id) const {
+    for(const auto &style:m_world.creation.roadStyles)
+        if(style.id==id)return style.toJson().toVariantMap();
+    return {};
+}
 bool Editor::addRoadNode(int x, int y, int z) {
+    return placeRoadNode({},x,y,z);
+}
+bool Editor::placeRoadNode(const QString &styleId,int x,int y,int z) {
+    if (commandBusy() || !m_world.contains(x,y,z)) return false;
     auto next = m_world.creation;
-    wb::RoadNode n{fresh("road-node"),
-                   "道路节点 " + QString::number(next.roadNodes.size() + 1),
-                   {float(x), float(y), float(z)},
-                   true};
+    QString name = "道路节点";
+    if (!styleId.isEmpty()) {
+        auto style=roadStyle(styleId);
+        if (style.isEmpty()) return false;
+        name=style.value("name").toString();
+    }
+    wb::RoadNode n{fresh("road-node"), name+" · "+QString::number(next.roadNodes.size()+1),
+                   {float(x), float(y), float(z)}, true, styleId};
     next.roadNodes.push_back(n);
-    if (!commitCreation(std::move(next), "新增道路节点"))
-        return false;
+    if (!commitCreation(std::move(next), "新增道路节点")) return false;
     setSelectedNode(n.id);
     return true;
 }
 bool Editor::connectRoadNodes(const QString &from, const QString &to, int width) {
+    if (commandBusy() || from==to) return false;
     auto next = m_world.creation;
-    next.roadEdges.push_back({fresh("road-edge"), from, to, width, "minecraft:gravel", false, false, true});
-    return commitCreation(std::move(next), "连接道路节点");
+    for (const auto &edge:next.roadEdges)
+        if ((edge.from==from && edge.to==to) || (edge.from==to && edge.to==from)) {
+            emit failure("这两个节点已有道路");
+            return false;
+        }
+    auto node=[&](const QString &id) {
+        return std::find_if(next.roadNodes.begin(),next.roadNodes.end(),[&](const auto &n){return n.id==id && n.enabled;});
+    };
+    const auto a=node(from),b=node(to);
+    if (a==next.roadNodes.end() || b==next.roadNodes.end() ||
+        (qRound(a->position.x())==qRound(b->position.x()) && qRound(a->position.z())==qRound(b->position.z()))) {
+        emit failure("请连接两个不同位置的可用道路节点");
+        return false;
+    }
+    wb::RoadEdge edge{fresh("road-edge"),from,to,width,"minecraft:gravel"};
+    edge.styleId=a->styleId.isEmpty()?b->styleId:a->styleId;
+    edge.followTerrain=true;
+    for(const auto &style:next.roadStyles)
+        if(style.id==edge.styleId) {
+            edge.surface=style.surface;
+            edge.width=style.width;
+        }
+    next.roadEdges.push_back(edge);
+    return commitCreation(std::move(next),"生成贴地道路");
 }
 bool Editor::addCaveMarker(const QString &id, const QString &kind, int x, int y, int z) {
     auto next = m_world.creation;
@@ -1346,7 +1429,7 @@ QVariantMap Editor::evaluatePcg(const QString &id, double x, double z) const {
 }
 bool Editor::placeAt(int x, int y, int z) {
     if (m_roadPlacement)
-        return addRoadNode(x, y, z);
+        return m_placementAsset=="@road" ? addRoadNode(x,y,z) : placeAssetInstance(m_placementAsset,x,y+1,z);
     if (m_placementAsset.isEmpty())
         return false;
     bool ok = placeAssetInstance(m_placementAsset, x, y + 1, z);
@@ -1655,15 +1738,24 @@ int Editor::requestField(const QString &graphId, const QString &nodeId, bool ter
         watch->deleteLater();
         if (!stop->load() && ticket == m_fieldTicket) emit fieldReady(ticket, watch->result());
     });
-    watch->setFuture(QtConcurrent::run([world=m_world, graphId, nodeId, terrain, stop]() -> QString {
-        try {
+    if (terrain) {
+        wb::TerrainInstance copy;
+        for (const auto &instance : m_world.heights.instances)
+            if (instance.id == graphId) {copy = instance; break;}
+        watch->setFuture(QtConcurrent::run([copy = std::move(copy),nodeId,stop]() -> QString {
+            if (!stop->load() && copy.image) {
+                try {return wb::terrainPreview(copy,nodeId,*stop);}
+                catch (const std::exception &) {}
+            }
+            return {};
+        }));
+    } else {
+        watch->setFuture(QtConcurrent::run([world=m_world, graphId, nodeId, stop]() -> QString {
             if (stop->load()) return {};
-            if (!terrain) return renderField(world, graphId, nodeId, {}, stop.get());
-            for (auto &instance : world.heights.instances)
-                if (instance.id == graphId) return wb::terrainPreview(instance, nodeId, *stop);
-        } catch (const std::exception &) {}
-        return {};
-    }));
+            try {return renderField(world, graphId, nodeId, {}, stop.get());}
+            catch (const std::exception &) {return {};}
+        }));
+    }
     return ticket;
 }
 QVariantMap Editor::assetSlice(const QString &id, int y, bool classified) {

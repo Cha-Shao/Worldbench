@@ -112,6 +112,7 @@ QVariantMap Editor::terrainDetails() const {
             {"name", i.name},
             {"source", i.sourceName},
             {"mask", i.maskName},
+            {"coverage", bool(i.coverage)},
             {"pixelsX", i.image->width},
             {"pixelsZ", i.image->depth},
             {"y", i.y},
@@ -605,14 +606,73 @@ bool Editor::stageTerrain(const QString &id,const QVariantMap &graph) {
     auto draft=QJsonObject::fromVariantMap(graph);
     QString error;
     if(draft["id"].toString()!=id || !wb::validateDraft(draft,error)) {emit failure(error);return false;}
-    auto next=m_world.heights.instances;
-    for(auto &i:next)if(i.id==id) {
-        i.draft=draft;
-        commitTerrain(std::move(next),"已保存地形草稿 · 构建后应用");
-        for(auto &t:m_world.heights.instances)if(t.id==id)return t.draft==draft;
-        return false;
+    for (const auto &t : m_world.heights.instances) {
+        if (t.id != id) continue;
+        if (t.draft == draft) return true;
+        Entry entry{{}, m_state, m_nextState++};
+        entry.draftId = id;
+        if (t.libraryOnly) entry.draftLibrary = m_sharedLibraryPath;
+        entry.draftBefore = t.draft;
+        entry.draftAfter = draft;
+        if (!applyTerrainDraft(entry, true)) return false;
+        m_history.erase(m_history.begin() + m_cursor, m_history.end());
+        m_history.push_back(std::move(entry));
+        if (m_history.size() > 64) m_history.erase(m_history.begin());
+        m_cursor = int(m_history.size());
+        emit placementChanged();
+        return true;
     }
     return false;
+}
+
+bool Editor::applyTerrainDraft(const Entry &entry, bool forward) {
+    // A graph edit cannot change the baked height field. Do not invalidate
+    // height caches, regenerate the scene or serialize the raster on this path.
+    if (!entry.draftLibrary.isEmpty() && entry.draftLibrary != m_sharedLibraryPath) {
+        emit failure("请切回编辑这张地形图时的素材库再撤销或重做");
+        return false;
+    }
+    auto &terrains = m_world.heights.instances;
+    if (!entry.draftLibrary.isEmpty() && std::none_of(terrains.begin(), terrains.end(),
+        [&](const auto &t){return t.id == entry.draftId;}) && !prepareLibraryAsset(entry.draftId))
+        return false;
+    for (auto &t : terrains) {
+        if (t.id != entry.draftId) continue;
+        if (t.draft != (forward ? entry.draftBefore : entry.draftAfter)) {
+            emit failure("地形草稿版本已改变，已保留当前内容");
+            return false;
+        }
+        const auto &next = forward ? entry.draftAfter : entry.draftBefore;
+        if (t.libraryOnly) {
+            if (!m_savedTerrainDrafts.contains(t.id)) m_savedTerrainDrafts[t.id] = t.draft;
+            if (m_savedTerrainDrafts.value(t.id) == next) m_savedTerrainDrafts.remove(t.id);
+        }
+        t.draft = next;
+        m_state = forward ? entry.after : entry.before;
+        ++m_revision;
+        m_status = "地形草稿已更新 · 保存保留节点，构建后应用到场景";
+        return true;
+    }
+    emit failure("此地形已移除，无法恢复节点");
+    return false;
+}
+
+bool Editor::flushTerrainDrafts() {
+    if (m_savedTerrainDrafts.isEmpty()) return true;
+    auto before = m_world;
+    int found = 0;
+    for (auto &t : before.heights.instances) {
+        if (!t.libraryOnly || !m_savedTerrainDrafts.contains(t.id)) continue;
+        t.draft = m_savedTerrainDrafts.value(t.id);
+        ++found;
+    }
+    QString error;
+    if (found != m_savedTerrainDrafts.size() ||
+        !publishLibraryChanges(before, m_world, error) || !m_savedTerrainDrafts.isEmpty()) {
+        emit failure("未能保存地形草稿，请检查资产库版本。" + error);
+        return false;
+    }
+    return true;
 }
 void Editor::cancelTerrainGeneration() { if (m_generationStop) m_generationStop->store(true); }
 void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int style,int edge) {
@@ -621,10 +681,18 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
     if (id.isEmpty()) {
         source.id="heightmap-"+QUuid::createUuid().toString(QUuid::Id128);
         source.name=style==3?"峡谷与雪岭":style==2?"赤岩峡谷":"雪岭河谷";
+        if (style>=4 && style<=6) {
+            source.name=style==4?"起伏丘陵":style==5?"独立山体":"河谷下切";
+            source.blend=style==5?4:1;
+            source.low=style==5?32:0;
+            source.high=style==5?192:style==4?36:24;
+            source.inverted=style==6;
+            source.feather=0;
+        }
         source.sourceName="Worldbench";
         source.libraryOnly=true;
         source.width=source.depth=512;
-        source.low=48;source.high=202;
+        if (style<4) {source.low=48;source.high=202;}
         source.x=source.z=-256;
     } else {
         for (auto &t:m_world.heights.instances) if (t.id==id) source=t;
@@ -664,6 +732,7 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
                 copy.recipe=result.first.recipe;
                 copy.region=result.first.region;
                 copy.channels=result.first.channels;
+                copy.coverage=result.first.coverage;
             }
         }
         commitTerrain(std::move(next),"地形生成完成");

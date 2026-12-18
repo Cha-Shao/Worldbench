@@ -262,6 +262,104 @@ int main(int argc, char **argv) {
         v->setRawInput(false);
         check(QTest::qWaitFor([&] { return !editor.meshBusy() && v->frameCounter()->load() > 0; }, 15000),
               "initial GPU render");
+        if (app.arguments().contains("--road-workflow")) {
+            const auto folder=app.arguments().value(app.arguments().indexOf("--road-workflow")+1);
+            check(!folder.isEmpty() && QDir().mkpath(folder), "road evidence folder");
+            auto named=[&](QString name){return visualItem(win->contentItem(),name);};
+            auto wait=[&]{
+                check(QTest::qWaitFor([&]{return !editor.assetBusy() && !editor.meshBusy();},30000),"road scene ready");
+                check(QTest::qWaitFor([&]{return !win->property("autoCloseResources").toBool();},10000),
+                    "resource progress closed before road gesture");
+                QTest::qWait(120);
+            };
+            const auto resource=qEnvironmentVariable("WB_REAL_PACK");
+            if (!resource.isEmpty()) QSettings().setValue("resources/defaultSources",QStringList{resource});
+            check(editor.createWorld(128,42,10,4,-60,false),"undulating test ground");
+            editor.setTool(-1);
+            win->resize(1550,900);
+            win->setProperty("projectHubOpen",false);
+            wait();
+            const auto style=editor.createRoadStyle("");
+            check(!style.isEmpty(),"create road asset");
+            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"road asset tab");
+            check(QTest::qWaitFor([&]{return named("roadAssetWidth") && named("roadAssetWidth")->isVisible();}),"road asset inspector");
+            wait();
+            win->grabWindow().save(folder+"/road-style.png");
+            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
+                {"changes",QVariantMap{{"width",4},{"surface","minecraft:stone_bricks"}}}}),"configure road asset");
+            check(QMetaObject::invokeMethod(win,"activate",Q_ARG(QVariant,QVariant(QString()))),"scene tab");
+            v->setShowInstanceIcons(true);
+            v->applyCamera({{"position",QJsonArray{0,85,58}},{"yaw",0.},{"pitch",-53.}});
+            wait();
+            auto drop=[&](double u,double t){
+                check(v->dropAsset(style,v->width()*u,v->height()*t),"drop road asset on ground");
+                return editor.selectedNode();
+            };
+            const auto first=drop(.37,.45),second=drop(.63,.56);
+            check(first!=second && editor.world().creation.roadNodes.size()==2,"two independent nodes");
+            wait();
+            auto port=[&](const QString &id){
+                auto *p=named("roadSocket_"+id);
+                check(p && p->isVisible(),"visible road connection port");
+                return p->mapToScene({10,10}).toPoint();
+            };
+            const auto a=port(first),b=port(second);
+            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,a);
+            QTest::mouseMove(win,(a+b)/2,15);
+            QTest::mouseMove(win,b,15);
+            QTest::qWait(150);
+            win->grabWindow().save(folder+"/road-drag.png");
+            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,b);
+            wait();
+            const auto &world=editor.world();
+            check(world.creation.roadEdges.size()==1,"drag connects road");
+            check(world.creation.roadEdges[0].width==4 && world.creation.roadEdges[0].followTerrain &&
+                world.creation.roadEdges[0].surface=="minecraft:stone_bricks","uses source style");
+            check(!editor.connectRoadNodes(second,first,5),"no duplicate reverse road");
+            if(auto *dialog=win->findChild<QObject *>("errorDialog"))QMetaObject::invokeMethod(dialog,"close");
+            check(!world.generated->heights.empty(),"road paint exists");
+            for (auto [index,h]:world.generated->heights) {
+                const int x=world.originX+index%world.width,z=world.originZ+index/world.width;
+                check(h==int(world.heights[index]) && world.palette[world.block(x,h,z)].name=="minecraft:stone_bricks",
+                    "road follows each terrain column");
+            }
+            win->grabWindow().save(folder+"/road-linked.png");
+            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
+                {"changes",QVariantMap{{"width",3},{"surface","minecraft:gravel"}}}}),"edit linked style");
+            check(world.creation.roadEdges.front().width==3 && world.creation.roadEdges.front().surface=="minecraft:gravel",
+                "style updates placed edge");
+            editor.undo();
+            check(world.creation.roadEdges.front().width==4,"undo style");
+            const auto project=QUrl::fromLocalFile(settingsRoot.filePath("roads.wbench"));
+            check(editor.save(project) && editor.open(project),"save and reopen roads");
+            wait();
+            check(editor.world().creation.roadStyles.size()==1 && editor.world().creation.roadEdges.size()==1 &&
+                  editor.world().creation.roadEdges.front().styleId==style,"roads round trip");
+            check(editor.creationEdit("remove",{{"kind","roadNodes"},{"id",first}}) &&
+                  editor.world().creation.roadEdges.empty(),"deleting node removes road");
+            editor.undo();
+            check(editor.world().creation.roadEdges.size()==1,"undo restores road");
+            wait();
+            std::cout<<"road round trip restored"<<std::endl;
+            check(editor.createProject(QUrl::fromLocalFile(settingsRoot.path()),"RoadCopy",128,128,42,12,0,-60,true),
+                  "create independent road project");
+            wait();
+            editor.setLibraryScope("shared");
+            std::cout<<"place shared road"<<std::endl;
+            check(editor.placeAssetInstance(style,0,13,0),"place a shared road source");
+            wait();
+            editor.setLibraryScope("project");
+            check(editor.prepareLibraryAsset(style) && editor.roadStyle(style)["width"]==4,
+                  "road asset installed in project");
+            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
+                    {"changes",QVariantMap{{"width",6}}}}),"independent project road edit");
+            editor.setLibraryScope("shared");
+            check(!editor.copyLibraryAsset(style,"project"),"do not overwrite divergent project road");
+            editor.setLibraryScope("project");
+            check(editor.roadStyle(style)["width"]==6,"local style survives failed copy");
+            std::cout<<"PASS road UI "<<checks<<std::endl;
+            return 0;
+        }
         if (app.arguments().contains("--pcg-performance")) {
             const int at = app.arguments().indexOf("--pcg-performance");
             const auto path = app.arguments().value(at + 1);
@@ -302,6 +400,110 @@ int main(int argc, char **argv) {
             }
             editor.setTool(-1);
             measure("open", [&] { check(editor.open(QUrl::fromLocalFile(path)), "load project copy"); });
+            if (app.arguments().contains("--terrain-graph")) {
+                const auto id = editor.world().heights.instances.front().librarySourceId;
+                check(!id.isEmpty() && editor.prepareLibraryAsset(id), "open terrain source");
+                auto graph = editor.terrainGraph(id);
+                auto nodes = graph["nodes"].toList();
+                const auto initial = graph;
+                const auto ground = editor.world().generated;
+                for (int k = 0; k < 3; ++k) {
+                    nodes.append(QVariantMap{{"id", "new-" + QString::number(k)}, {"type", "fractal"},
+                        {"parameters", QVariantMap{{"seed",42+k},{"uiX",50+k*240},{"uiY",520}}}});
+                    graph["nodes"] = nodes;
+                    QElapsedTimer timer;
+                    timer.start();
+                    check(editor.stageTerrain(id,graph), "create draft node");
+                    std::cout<<"stage terrain node "<<k<<" "<<timer.nsecsElapsed()/1e6<<" ms"<<std::endl;
+                    check(editor.world().generated == ground, "draft leaves scene intact");
+                }
+                for (int k=0;k<3;++k) editor.undo();
+                check(editor.terrainGraph(id)==initial, "terrain draft undo");
+                std::cout<<"terrain draft undo restored input"<<std::endl;
+                win->resize(2176,920);
+                check(QMetaObject::invokeMethod(win, "openAsset", Q_ARG(QVariant, QVariant(id))), "open graph workspace");
+                auto named = [&](QString name) {return visualItem(win->contentItem(),name);};
+                check(QTest::qWaitFor([&]{return named("terrainInstanceSidebar") && named("terrainAssetViewport") &&
+                    named("pcgGraphEditor") && named("pcgCanvas");},10000), "terrain workspace ready");
+                auto *side=named("terrainInstanceSidebar"), *preview=named("terrainAssetViewport");
+                auto *view=named("pcgGraphEditor"), *canvas=named("pcgCanvas");
+                QTest::qWait(600);
+                check(side->mapToScene({side->width(),0}).x()<=preview->mapToScene({0,0}).x()+1,
+                    "instance controls stay left of preview");
+                check(QMetaObject::invokeMethod(canvas,"frame",Q_ARG(QVariant,QVariant(false))), "frame graph");
+                QTest::qWait(600);
+                win->grabWindow().save(folder+"/terrain-base.png");
+                view->setProperty("selected","slope");
+                QTest::qWait(1300);
+                check(win->grabWindow().save(folder+"/terrain-workspace.png"), "capture terrain workspace");
+                auto *card=named("pcgNode_slope");
+                check(card && card->isVisible(), "fresh slope selector loads");
+                QTest::mouseMove(win,card->mapToScene({70,12}).toPoint());
+                QTest::qWait(800);
+                check(win->grabWindow().save(folder+"/terrain-tooltip.png"), "capture terrain tooltip");
+                QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,canvas->mapToScene({35,35}).toPoint());
+                QTest::qWait(400);
+                check(win->grabWindow().save(folder+"/terrain-menu.png"), "capture terrain menu");
+                QTest::qWait(150);
+                auto *choice=named("pcgAdd_fractal");
+                check(choice && choice->isVisible(), "fractal menu entry");
+                QElapsedTimer click;
+                auto itemPos=choice->mapToScene({45,choice->height()/2}).toPoint();
+                QTest::mouseMove(win,itemPos);
+                QTest::qWait(60);
+                click.start();
+                QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier,itemPos);
+                std::cout<<"menu press "<<click.elapsed()<<" ms"<<std::endl;
+                QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier,itemPos);
+                std::cout<<"menu handler "<<click.elapsed()<<" ms, parameter ready "<<bool(named("pcgParameter_scale"))<<std::endl;
+                check(QTest::qWaitFor([&]{return editor.terrainPending(id) && named("pcgParameter_scale");},5000),
+                    "menu click creates node");
+                std::cout<<"menu to new node inspector "<<click.elapsed()<<" ms"<<std::endl;
+                QTest::qWait(550);
+                check(win->grabWindow().save(folder+"/terrain-added.png"), "capture terrain selection");
+                auto scrub=[&](Qt::KeyboardModifiers modifiers, bool cancel) {
+                    auto *field=named("pcgParameter_scale");
+                    check(field && field->isVisible(),"scale field visible");
+                    auto point=field->mapToScene({field->width()/2,field->height()/2}).toPoint();
+                    const auto value=field->property("value").toInt();
+                    QTest::mousePress(win,Qt::LeftButton,modifiers,point,20);
+                    auto move=[&](int amount,Qt::KeyboardModifiers keys) {
+                        QPointF to=point+QPoint(amount,0);
+                        QMouseEvent mouse(QEvent::MouseMove,to,to,win->mapToGlobal(to.toPoint()),Qt::NoButton,Qt::LeftButton,keys);
+                        QCoreApplication::sendEvent(win,&mouse);
+                    };
+                    move(30,modifiers);
+                    const int change=field->property("value").toInt()-value;
+                    if(cancel) {
+                        QTest::keyClick(win,Qt::Key_Escape);
+                        move(36,Qt::NoModifier);
+                    }
+                    QTest::mouseRelease(win,Qt::LeftButton,modifiers,point+QPoint(cancel?36:30,0));
+                    QTest::qWait(100);
+                    if(cancel) check(named("pcgParameter_scale")->property("value").toInt()==value,
+                        "Escape remains cancelled through additional motion");
+                    return change;
+                };
+                const int fine=scrub(Qt::ShiftModifier,true);
+                const int normal=scrub(Qt::NoModifier,true);
+                const int coarse=scrub(Qt::ControlModifier,false);
+                std::cout<<"drag input change "<<fine<<" "<<normal<<" "<<coarse<<std::endl;
+                check(fine>0 && normal==10*fine && coarse==10*normal,"three numeric drag rates");
+                editor.undo();
+                check(editor.terrainPending(id),"undo numeric gesture alone");
+                editor.undo();
+                check(editor.terrainGraph(id)==initial, "real menu undo");
+                editor.redo();
+                check(editor.terrainPending(id) && editor.modified(),"redo edit is unsaved");
+                const auto expected=editor.terrainGraph(id);
+                check(editor.save(QUrl()),"save pending library draft");
+                check(editor.open(QUrl::fromLocalFile(path)),"reopen project after draft save");
+                check(QTest::qWaitFor([&]{return !editor.assetBusy() && !editor.meshBusy();},90000),"reopened editor ready");
+                check(editor.prepareLibraryAsset(id),"load saved terrain");
+                check(editor.terrainGraph(id)==expected,"library draft survives explicit save and reopen");
+                std::cout<<"PASS terrain UI "<<checks<<std::endl;
+                return 0;
+            }
             auto capture = [&](QString id, QString ref, QString name) {
                 editor.selectSceneNode(id, false);
                 check(QTest::qWaitFor([&] {

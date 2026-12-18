@@ -30,6 +30,7 @@ bool sameLibraryContent(wb::World a, const wb::World &b) {
     };
     names(a.creation.assets, b.creation.assets);
     names(a.creation.graphs, b.creation.graphs);
+    names(a.creation.roadStyles, b.creation.roadStyles);
     names(a.creation.pcgAssets, b.creation.pcgAssets);
     names(a.heights.instances, b.heights.instances);
     return a.creation == b.creation && a.heights.instances == b.heights.instances;
@@ -108,6 +109,7 @@ bool Editor::setLibraryPath(const QUrl &directory) {
         emit failure("请选择专用资产库文件夹，不能使用磁盘根目录、程序文件目录或原库的父子目录");
         return false;
     }
+    if (!wasProject && !flushTerrainDrafts()) return false;
     wb::SharedLibrary source(current), destination(path);
     QString error;
     m_heightmapLoading = true;
@@ -166,6 +168,8 @@ wb::World Editor::libraryPayload(const wb::World &source, const QString &id) {
         state.graphs.push_back(*graph);
         assets = wb::scatterReferences(*graph);
     }
+    for (const auto &style : source.creation.roadStyles)
+        if (style.id == id) state.roadStyles.push_back(style);
     for (const auto &value : source.creation.pcgAssets)
         if (value.id == id)
             state.pcgAssets.push_back(value);
@@ -202,6 +206,11 @@ QJsonObject Editor::libraryRow(const wb::World &world, const QString &id) {
     for (const auto &g : world.creation.graphs)
         if (g.id == id)
             fill(g.name, g.surfaceMaterial ? "material" : "graph", "graphs", 64, 64, 64);
+    for (const auto &style : world.creation.roadStyles)
+        if (style.id == id) {
+            fill(style.name,"road","roadStyles",style.width,1,style.width);
+            row["surface"]=style.surface;
+        }
     for (const auto &a : world.creation.pcgAssets)
         if (a.id == id) {
             const auto size = a.volume.max - a.volume.min;
@@ -238,9 +247,11 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
     removed(before.creation.assets, after.creation.assets);
     removed(before.creation.graphs, after.creation.graphs);
     removed(before.creation.pcgAssets, after.creation.pcgAssets);
+    removed(before.creation.roadStyles, after.creation.roadStyles);
     changed(before.creation.assets, after.creation.assets);
     changed(before.creation.graphs, after.creation.graphs);
     changed(before.creation.pcgAssets, after.creation.pcgAssets);
+    changed(before.creation.roadStyles, after.creation.roadStyles);
     if (before.creation.caveMarkers != after.creation.caveMarkers)
         for (const auto &a : after.creation.assets)
             if (!ids.contains(a.id))
@@ -324,6 +335,9 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
     m_libraryRevision = 0;
     for (const auto &id : ids + removedIds)
         m_loadedLibraryVersions[id] = store.entries()[id].toObject()["record"].toString();
+    if (!migrate)
+        for (const auto &id : ids)
+            if (store.entries().contains(id)) m_savedTerrainDrafts.remove(id);
     for (const auto &id : createdIds)
         m_ownedLibraryIds.insert(id);
     return true;
@@ -371,10 +385,11 @@ bool Editor::prepareLibraryAsset(const QString &id) {
     };
     if (!payload.heights.instances.empty())
         std::erase_if(candidate.heights.instances,
-                      [&](const auto &t) { return t.libraryOnly && t.id != id; });
+                      [&](const auto &t) { return t.libraryOnly && t.id != id && !m_savedTerrainDrafts.contains(t.id); });
     merge(candidate.creation.assets, payload.creation.assets);
     merge(candidate.creation.graphs, payload.creation.graphs);
     merge(candidate.creation.pcgAssets, payload.creation.pcgAssets);
+    merge(candidate.creation.roadStyles, payload.creation.roadStyles);
     merge(candidate.creation.caveMarkers, payload.creation.caveMarkers);
     merge(candidate.heights.instances, payload.heights.instances);
     if (!wb::validateCreation(candidate.creation, error) ||
@@ -418,6 +433,8 @@ bool Editor::writeLibraryMetadata(const QString &id, const QString &key, const Q
         for (auto &a : m_world.creation.graphs)
             if (a.id == id)
                 a.name = value;
+        for (auto &a : m_world.creation.roadStyles)
+            if (a.id == id) a.name = value;
         for (auto &a : m_world.creation.pcgAssets)
             if (a.id == id)
                 a.name = value;
@@ -459,6 +476,7 @@ bool Editor::removeLibraryAsset(const QString &id) {
         return false;
     }
     m_ownedLibraryIds.remove(id);
+    m_savedTerrainDrafts.remove(id);
     m_sharedCatalog = store.catalog;
     m_libraryRevision = 0;
     ++m_revision;
@@ -482,6 +500,10 @@ QString Editor::libraryDeleteReason(const QString &id, const QString &folder) co
     for (const auto &t : m_world.heights.instances)
         if (!t.libraryOnly && ids.contains(t.librarySourceId))
             return "当前场景正在使用这个目录内的地形资产，请先移除相应实例";
+    for (const auto &node : m_world.creation.roadNodes)
+        if (ids.contains(node.styleId)) return "请先移除或更换使用这项路网资产的节点";
+    for (const auto &edge : m_world.creation.roadEdges)
+        if (ids.contains(edge.styleId)) return "请先移除或更换使用这项路网资产的道路";
     for (const auto &p : m_world.creation.presets)
         if (ids.contains(p.assetId))
             return "当前场景正在使用此结构资产，请先移除相应实例";
@@ -531,6 +553,7 @@ void Editor::setLibraryScope(const QString &scope) {
     const auto path = scope == "shared" ? m_globalLibraryPath : m_projectContentPath;
     if (path.isEmpty() || path == m_sharedLibraryPath)
         return;
+    if (!flushTerrainDrafts()) return;
     wb::SharedLibrary store(path);
     QString error;
     if (!store.read(error)) {
@@ -546,7 +569,7 @@ void Editor::setLibraryScope(const QString &scope) {
     emit changed();
 }
 bool Editor::copyLibraryAsset(const QString &id, const QString &scope) {
-    if (commandBusy() || exportBusy())
+    if (commandBusy() || exportBusy() || !flushTerrainDrafts())
         return false;
     auto path = scope == "project"  ? m_projectContentPath
                 : scope == "shared" ? m_globalLibraryPath
@@ -745,6 +768,8 @@ bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, cons
         ids << a.id;
     for (const auto &a : world.creation.pcgAssets)
         ids << a.id;
+    for (const auto &a : world.creation.roadStyles)
+        ids << a.id;
     for (const auto &a : sources.heights.instances)
         if (a.librarySourceId.isEmpty())
             ids << a.id;
@@ -790,5 +815,5 @@ bool Editor::createProject(const QUrl &parent, const QString &name, int width, i
     }
 }
 bool Editor::copyProject(const QUrl &parent, const QString &name) {
-    return writeDirectoryProject(parent, name, m_world, true);
+    return flushTerrainDrafts() && writeDirectoryProject(parent, name, m_world, true);
 }

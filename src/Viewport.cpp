@@ -1499,7 +1499,11 @@ QVariantList Viewport::creationOverlay() const {
         if (p.enabled)
             add(p.id, p.name, p.position, "asset");
     for (const auto &n : creation.roadNodes)
-        if (n.enabled)
-            add(n.id, n.name, n.position + QVector3D(0, 1, 0), "road");
+        if (n.enabled) {
+            auto p=n.position;
+            if (!n.styleId.isEmpty() && m_editor->world().contains(qRound(p.x()),0,qRound(p.z())))
+                p.setY(m_editor->world().height(qRound(p.x()),qRound(p.z())));
+            add(n.id,n.name,p+QVector3D(0,1,0),"road");
+        }
     return objects;
 }

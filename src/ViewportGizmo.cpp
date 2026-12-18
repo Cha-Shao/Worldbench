@@ -133,6 +133,8 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
             kind = "road";
             t.name = n.name;
             anchor = n.position + QVector3D(0, 1, 0);
+            if (!n.styleId.isEmpty() && m_editor->world().contains(qRound(anchor.x()),0,qRound(anchor.z())))
+                anchor.setY(m_editor->world().height(qRound(anchor.x()),qRound(anchor.z()))+1);
         }
     if (kind.isEmpty())
         return false;

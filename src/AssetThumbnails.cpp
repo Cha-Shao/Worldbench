@@ -312,6 +312,19 @@ QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id
     image.fill(QColor("#20282a"));
     QPainter painter(&image);
     painter.scale(density, density);
+    for (const auto &style : world.creation.roadStyles) {
+        if (style.id!=id) continue;
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto sprite=blockSprite(world.assets.get(),style.surface);
+        for(int i=0;i<7;++i) {
+            const int x=10+i*23,y=52-int(std::sin(i*.9)*13);
+            painter.drawImage(QRect(x-20,y-22,44,44),sprite);
+        }
+        painter.setPen(QPen(QColor("#9ccddb"),2));
+        painter.setBrush(QColor("#1d3243"));
+        painter.drawEllipse(QPoint(12,52),5,5);
+        painter.drawEllipse(QPoint(148,62),5,5);
+    }
     for (const auto &a : world.creation.assets)
         if (a.id == id)
             drawStructure(painter, a, world.assets.get());

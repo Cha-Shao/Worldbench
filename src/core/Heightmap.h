@@ -37,11 +37,11 @@ struct TerrainInstance {
     // the scene height field until a copy is placed.
     bool libraryOnly = false;
     std::shared_ptr<const HeightmapData> image, mask;
-    std::shared_ptr<const HeightmapData> original, region;
+    std::shared_ptr<const HeightmapData> original, region, coverage;
     using Image = std::shared_ptr<const HeightmapData>;
     std::array<Image,5> channels{};
-    std::array<Image,9> rasters() const {
-        return {image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4]};
+    std::array<Image,10> rasters() const {
+        return {image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4],coverage};
     }
     QJsonObject recipe, draft;
     std::shared_ptr<const TerrainEdits> edits;
@@ -63,6 +63,7 @@ struct TerrainInstance {
 };
 QJsonObject terrainRecipe(const TerrainInstance &instance, int style = 0);
 QJsonArray terrainCatalog();
+void upgradeTerrainGraph(TerrainInstance &);
 using TerrainProgress = std::function<void(int,QString)>;
 bool validateDraft(const QJsonObject &,QString &);
 bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &error, const std::atomic_bool &stop,

@@ -38,6 +38,7 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                    {"region", index(i.region)},
                                    {"channels", QJsonArray{index(i.channels[0]),index(i.channels[1]),index(i.channels[2]),
                                                           index(i.channels[3]),index(i.channels[4])}},
+                                   {"coverage", index(i.coverage)},
                                    {"draft", i.draft},
                                    {"recipe", i.recipe},
                                    {"x", i.x},
@@ -140,10 +141,14 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
         i.image = images[a["image"].toInt()];
         if (a["mask"].toInt() >= 0)
             i.mask = images[a["mask"].toInt()];
-        for (auto key : {"original", "region"}) {
+        for (auto key : {"original", "region", "coverage"}) {
             if (a.contains(key) && !integer(a[key], -1, int(images.size())-1)) return fail();
             int n = a[key].toInt(-1);
-            if (n >= 0) (QString(key) == "original" ? i.original : i.region) = images[n];
+            if (n >= 0) {
+                if (QString(key) == "original") i.original = images[n];
+                else if (QString(key) == "region") i.region = images[n];
+                else i.coverage = images[n];
+            }
         }
         if (a.contains("channels")) {
             auto values=a["channels"].toArray();
@@ -183,6 +188,7 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
         i.scaleX = a["scaleX"].toInt(100);
         i.scaleY = a["scaleY"].toInt(100);
         i.scaleZ = a["scaleZ"].toInt(100);
+        upgradeTerrainGraph(i);
         next.push_back(std::move(i));
     }
     if (!validateTerrain(next, error))
