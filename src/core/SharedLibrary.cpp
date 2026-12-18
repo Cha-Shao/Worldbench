@@ -60,21 +60,8 @@ QString trashRoot(const QString &root) {
                                "-" + QUuid::createUuid().toString(QUuid::Id128));
 }
 QByteArray encodeAsset(QJsonObject row, const World &world, QString &error) {
-    QTemporaryFile tmp;
-    if (!tmp.open()) {
-        error = "无法创建资产暂存文件";
-        return {};
-    }
-    auto path = tmp.fileName();
-    tmp.remove();
-    if (!saveProject(path, world, error))
-        return {};
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly) || f.size() > MaxAsset) {
-        error = "资产负载无法读取或超过1GiB";
-        return {};
-    }
-    auto bytes = f.readAll();
+    auto bytes=encodeProject(world,error);
+    if (bytes.isEmpty()) return {};
     row.remove("path");
     row.remove("record");
     row.remove("previewKey");
@@ -190,14 +177,7 @@ bool SharedLibrary::readAsset(const QString &path, QJsonObject &row, World *worl
         error = "资产内容校验失败：" + path;
         return false;
     }
-    QTemporaryFile tmp;
-    if (!tmp.open() || tmp.write(bytes) != bytes.size() || !tmp.flush()) {
-        error = "资产读取暂存失败";
-        return false;
-    }
-    auto tempPath = tmp.fileName();
-    tmp.close();
-    if (!loadProject(tempPath, *world, error))
+    if (!decodeProject(bytes,*world,error))
         return false;
     const auto id = row.value("id").toString();
     bool found = false;

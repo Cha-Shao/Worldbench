@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QBuffer>
 #include <QtEndian>
 #include <cmath>
 #include <set>
@@ -63,8 +64,7 @@ bool backupLegacy(const QString &path, QString &error, bool instanceFormat) {
 }
 } // namespace
 
-bool saveProject(const QString &path, const World &world, QString &error,
-                 const std::function<bool(QString &)> &beforeCommit) {
+static bool writeProject(QIODevice &file, const World &world, QString &error, bool *hasInstances=nullptr) {
     try {
         Environment environment;
         if (!validateTerrain(world.heights.instances, error) ||
@@ -72,7 +72,7 @@ bool saveProject(const QString &path, const World &world, QString &error,
             !validateCreation(world.creation, error) ||
             !loadEnvironment(saveEnvironment(world.environment), environment, error))
             return false;
-        QSaveFile file(path);
+
         auto fail = [&](QString message) {
             error = message;
             return false;
@@ -87,7 +87,7 @@ bool saveProject(const QString &path, const World &world, QString &error,
             totalRaw += raw.size();
             if (raw.isEmpty() || raw.size() > MaxBlock || totalRaw > MaxFile || blocks.size() >= MaxRecords)
                 return fail("工程分块数据超过当前1 GiB/200000块预算，未覆盖原文件");
-            const auto compressed = qCompress(raw, 6);
+            const auto compressed = qCompress(raw, 1);
             if (file.pos() + compressed.size() > MaxFile)
                 return fail("工程超过1 GiB文件预算");
             entry["offset"] = double(file.pos());
@@ -123,7 +123,7 @@ bool saveProject(const QString &path, const World &world, QString &error,
         std::set<const HeightmapData *> seen;
         int asset = 0;
         for (const auto &instance : world.heights.instances)
-            for (const auto &image : {instance.image, instance.mask})
+            for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
                 if (image && seen.insert(image.get()).second)
                     if (!writeGrid(image->values, image->width, image->depth,
                                    {{"kind", "image"}, {"asset", asset++}}))
@@ -228,24 +228,20 @@ bool saveProject(const QString &path, const World &world, QString &error,
         const auto raw = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
         if (raw.size() > MaxManifest)
             return fail("分块工程索引超过16 MiB预算");
-        const auto compressed = qCompress(raw, 6);
+        const auto compressed = qCompress(raw, 1);
         const qint64 offset = file.pos();
         if (offset + compressed.size() > MaxFile)
             return fail("工程超过1 GiB文件预算");
         if (file.write(compressed) != compressed.size())
             return fail(file.errorString());
         const bool instanceFormat = metadata["format"].toInt() >= 13;
+        if (hasInstances) *hasInstances=instanceFormat;
         QByteArray header = QByteArray(metadata["format"].toInt() == 15 ? "WBENCH15" : instanceFormat ? "WBENCH13" : "WBENCH09", 8) + QByteArray(12, '\0') + digest(raw);
         qToLittleEndian<uint64_t>(uint64_t(offset), header.data() + 8);
         qToLittleEndian<uint32_t>(uint32_t(compressed.size()), header.data() + 16);
         if (!file.seek(0) || file.write(header) != header.size())
             return fail(file.errorString());
-        if (beforeCommit && !beforeCommit(error))
-            return false;
-        if (!backupLegacy(path, error, instanceFormat))
-            return false;
-        if (!file.commit())
-            return fail(file.errorString());
+
         return true;
     } catch (const std::bad_alloc &) {
         error = "保存内存不足，未覆盖原文件";
@@ -253,13 +249,27 @@ bool saveProject(const QString &path, const World &world, QString &error,
     }
 }
 
-bool loadProject(const QString &path, World &world, QString &error) {
+bool saveProject(const QString &path, const World &world, QString &error,
+                 const std::function<bool(QString &)> &beforeCommit) {
+    QSaveFile file(path);
+    bool instanceFormat=false;
+    if (!writeProject(file,world,error,&instanceFormat) || (beforeCommit && !beforeCommit(error))) return false;
+    if (!backupLegacy(path,error,instanceFormat)) return false;
+    if (file.commit()) return true;
+    error=file.errorString();
+    return false;
+}
+QByteArray encodeProject(const World &world,QString &error) {
+    QBuffer buffer;
+    if (!writeProject(buffer,world,error)) return {};
+    return buffer.data();
+}
+static bool readProject(QIODevice &file,const QString &path, World &world, QString &error) {
     try {
         auto fail = [&](QString message) {
             error = message;
             return false;
         };
-        QFile file(path);
         if (!file.open(QIODevice::ReadOnly))
             return fail(file.errorString());
         const auto header = file.read(HeaderSize);
@@ -498,5 +508,13 @@ bool loadProject(const QString &path, World &world, QString &error) {
         error = "读取工程内存不足，当前工程未替换";
         return false;
     }
+}
+bool loadProject(const QString &path, World &world, QString &error) {
+    QFile file(path);
+    return readProject(file,path,world,error);
+}
+bool decodeProject(QByteArray &bytes, World &world, QString &error) {
+    QBuffer buffer(&bytes);
+    return readProject(buffer,{},world,error);
 }
 } // namespace wb

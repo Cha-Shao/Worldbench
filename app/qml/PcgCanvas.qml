@@ -405,9 +405,10 @@ Rectangle {
         scale: board.zoom
         transformOrigin: Item.TopLeft
         Repeater {
-            model: board.links
+            model: board.links.length
             delegate: Wire {
-                required property var modelData
+                required property int index
+                readonly property var modelData: board.links[index] || {fromNode:"",toNode:"",toPort:""}
                 objectName: "pcgWire_"+modelData.toNode+"_"+modelData.toPort
                 a: board.pin(modelData.fromNode,true,0)
                 b: board.endOf(board.socket(modelData.toNode,false,modelData.toPort))
@@ -416,10 +417,11 @@ Rectangle {
             }
         }
         Repeater {
-            model: board.nodes
+            model: board.nodes.length
             delegate: Rectangle {
                 id: card
-                required property var modelData
+                required property int index
+                readonly property var modelData: board.nodes[index] || {id:"",type:""}
                 objectName: "pcgNode_" + modelData.id
                 readonly property var row: board.table[modelData.id] || {inputs:[],height:72}
                 readonly property point spot: board.position(modelData.id)
@@ -595,7 +597,7 @@ Rectangle {
                 Layout.fillWidth:true
                 clip:true
                 boundsBehavior:Flickable.StopAtBounds
-                model: editor.pcgNodeTypes.filter(s =>
+                model: board.host.types.filter(s =>
                     s.type !== (board.graph.surfaceMaterial ? "output_scatter" : "output_surface") &&
                     (!menu.origin || (menu.origin.output ? s.inputs.length>0 : !s.type.startsWith("output_"))) &&
                     (s.name+" "+s.type).toLowerCase().includes(search.text.trim().toLowerCase()))

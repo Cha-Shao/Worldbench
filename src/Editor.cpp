@@ -726,7 +726,7 @@ void Editor::pushCommand(wb::Command c, bool notify) {
             for (const auto &layer : m_world.heights.layers)
                 layer.deltas->uniqueBytes(layerMaps);
             for (const auto &instance : m_world.heights.instances)
-                for (const auto &image : {instance.image, instance.mask})
+                for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
                     if (image)
                         images.insert(image.get());
             for (const auto &e : m_history) {
@@ -755,7 +755,7 @@ void Editor::pushCommand(wb::Command c, bool notify) {
                 for (const auto &list : {e.command.terrainBefore, e.command.terrainAfter})
                     if (list)
                         for (const auto &instance : *list)
-                            for (const auto &image : {instance.image, instance.mask})
+                            for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
                                 if (image && images.insert(image.get()).second)
                                     b += image->values.size() * 2 +
                                          image->bounds.size() * sizeof(wb::HeightmapData::Bounds);
@@ -963,8 +963,8 @@ struct Editor::ProjectRead {
             if (!session->acquire(lockError))
                 session.reset(); // Allow read-only viewing and Save As.
         }
-        QByteArray before;
-        if (!wb::ProjectSession::stamp(path, before, error) || !wb::loadProject(path, next, error)) {
+        QByteArray before = session ? session->baseline() : QByteArray{};
+        if ((!session && !wb::ProjectSession::stamp(path, before, error)) || !wb::loadProject(path, next, error)) {
             if (error.isEmpty()) error = "工程读取失败";
             return;
         }

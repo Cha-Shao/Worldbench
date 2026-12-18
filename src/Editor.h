@@ -40,6 +40,7 @@ class Editor : public QObject {
     Q_PROPERTY(QVariantMap fullRender READ fullRender NOTIFY fullRenderChanged)
     Q_PROPERTY(int exportProgress READ exportProgress NOTIFY changed)
     Q_PROPERTY(QString projectName READ projectName NOTIFY changed)
+    Q_PROPERTY(bool generatingTerrain READ generatingTerrain NOTIFY generationChanged)
     Q_PROPERTY(QString projectPath READ projectPath NOTIFY changed)
     Q_PROPERTY(bool projectReadOnly READ projectReadOnly NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY placementChanged)
@@ -263,6 +264,13 @@ class Editor : public QObject {
         if (m_creationCancellable && m_creationControl)
             m_creationControl->cancelled = true;
     }
+    Q_INVOKABLE int requestField(const QString &graphId, const QString &nodeId, bool terrain);
+    Q_INVOKABLE QVariantMap terrainGraph(const QString &id) const;
+    Q_INVOKABLE QVariantList terrainTypes() const;
+    Q_INVOKABLE void generateTerrain(const QString &id, const QVariantMap &graph, int style = 0);
+    Q_INVOKABLE void cancelTerrainGeneration();
+    Q_INVOKABLE bool exportTerrainImage(const QString &id, const QUrl &url);
+    Q_INVOKABLE bool createLandscapeMaterial(int style);
     Q_INVOKABLE QString pcgPreview(const QString &graphId, const QString &nodeId,
                                    const QString &volumeId = QString()) const;
     Q_INVOKABLE QVariantMap assetSlice(const QString &id, int y, bool classified = false);
@@ -347,6 +355,7 @@ class Editor : public QObject {
     bool exportBusy() const { return m_exportActive; }
     int exportProgress() const { return m_exportProgress; }
     QString projectName() const;
+    bool generatingTerrain() const { return bool(m_generationStop); }
     QString projectPath() const { return m_path; }
     QString status() const { return m_status; }
     QString sceneStats() const;
@@ -375,6 +384,9 @@ class Editor : public QObject {
     Q_INVOKABLE bool renderFullMap(const QUrl &path, int width = 1280, int height = 720, int samples = 4);
     Q_INVOKABLE void cancelFullRender();
   signals:
+    void fieldReady(int ticket, QString url);
+    void terrainCreated(QString id);
+    void generationChanged();
     void structureThumbnailReady(const QString &id, const QString &key, const QString &url);
     void changed();
     void placementChanged();
@@ -493,6 +505,8 @@ class Editor : public QObject {
     int m_seaPending = 12;
     std::set<int> desiredChunks() const;
     wb::BrushOptions m_brushOptions;
+    int m_fieldTicket = 0;
+    std::shared_ptr<std::atomic_bool> m_fieldStop, m_generationStop;
     wb::World m_world;
     std::shared_ptr<const wb::MeshScene> m_scene;
     std::unique_ptr<wb::TerrainStroke> m_stroke;

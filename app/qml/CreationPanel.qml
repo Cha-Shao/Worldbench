@@ -39,7 +39,20 @@ Pane {
  Component {id:structurePage;AssetEditor {assetId:panel.asset.id||"";kind:panel.kind;onPlaceRequested:panel.placeRequested()}}
  Component {
   id:terrainPage
-  SplitView {
+  ColumnLayout {
+   spacing:0
+   RowLayout {
+    Layout.fillWidth:true;Layout.margins:6
+    WorkbenchButton {text:"三维预览";checkable:true;checked:!showGraph.checked;onClicked:showGraph.checked=false}
+    WorkbenchButton {id:showGraph;text:"地形生成图";checkable:true}
+    Label {text:showGraph.checked?"修改会重新生成此地貌 · Ctrl+Z 撤销":"调整尺寸与高度后拖入场景";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
+    WorkbenchComboBox {id:style;model:["高山雪线","峡谷岩层","峡谷至雪岭"]}
+    WorkbenchButton {text:"创建配套材质";enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
+   }
+   PcgGraphEditor {Layout.fillWidth:true;Layout.fillHeight:true;visible:showGraph.checked;terrainMode:true;graphId:panel.asset.id||""}
+   SplitView {
+   visible:!showGraph.checked
+   Layout.fillWidth:true;Layout.fillHeight:true
    Item {
     SplitView.fillWidth:true
     VoxelViewport {id:terrainView;objectName:"terrainAssetViewport";textureAnisotropy:panel.controller.cameraController?.textureAnisotropy ?? 8;anchors.fill:parent;editor:panel.controller.assetInspector}
@@ -55,6 +68,7 @@ Pane {
    }
    WorkbenchScrollView {
        id:terrainControls;SplitView.preferredWidth:320;clip:true;contentWidth:availableWidth;TerrainPanel {width:terrainControls.availableWidth;enabled:editor.selectedNode===panel.asset.id&&!editor.assetBusy}}
+  }
   }
  }
  Component {

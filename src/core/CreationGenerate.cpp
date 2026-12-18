@@ -790,6 +790,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             if (!sourceEnabled)
                                 continue;
                         }
+                        const bool useRegion=std::any_of(plan.instructions.begin(),plan.instructions.end(),
+                            [](auto &n){return n.type=="region" || bool(n.subgraph);});
                         auto sampleCache = std::make_shared<GeneratedCreation::ScatterSamples>();
                         if (phase == 1 && !terrainDirty.isEmpty() && w.generated) {
                             const auto old = w.generated->scatterSamples.value(volume.id);
@@ -849,6 +851,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 }
                                 const int h = int(sample.height); const double mask = sample.mask;
                                 if (mask <= 0) continue;
+                                if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
                                 sample.parameters = &volume.overrides;
                                 auto values = plan.evaluateValues(sample);
                                 for (const auto &output : outputs) {
@@ -859,7 +862,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     if (phase == 0 && n.type == "output_surface") {
                                         if (out->heights.contains(w.column(x, z)))
                                             continue;
-                                        if (value < p["threshold"].toDouble(.5) ||
+                                        if ((p["probability"].toBool() ? random01(x,z,seed+13)>=value :
+                                             value < p["threshold"].toDouble(.5)) ||
                                             random01(x, z, seed) > mask)
                                             continue;
                                         QString surface = p["block"].toString("minecraft:stone");

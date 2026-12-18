@@ -26,6 +26,12 @@ const std::vector<NodeSpec> specs{
     {"local_z", "局部 Z", "", {}},
     {"world_height", "最终高度", "", {}},
     {"base_height", "生成前高度", "", {}},
+    {"region", "地形区域权重", "", {}},
+    {"invert", "反相", "value", {{"value",0}}},
+    {"subtract", "相减", "a,b", {{"a",1},{"b",0}}},
+    {"snowline", "雪线蒙版", "", {{"altitude",128},{"feather",18},{"maxSlope",55},{"warp",10}}},
+    {"cliff", "陡坡裸岩", "", {{"minSlope",28},{"feather",18}}},
+    {"meadow", "谷地植被", "", {{"min",63},{"max",118},{"feather",12},{"maxSlope",36}}},
     {"slope", "坡度（度）", "", {}},
     {"normal_y", "法线 Y", "", {}},
     {"mask", "范围 / 贡献蒙版", "", {}},
@@ -47,6 +53,7 @@ const std::vector<NodeSpec> specs{
      "value",
      {{"value", 1},
       {"threshold", 0.5},
+      {"probability", false},
       {"block", "minecraft:stone"},
       {"under", "minecraft:dirt"},
       {"depth", 3},
@@ -268,6 +275,19 @@ std::vector<double> PcgPlan::evaluateValues(const PcgSample &s) const {
             r = s.height;
         else if (t == "base_height")
             r = s.baseHeight;
+        else if (t == "region") r=s.region;
+        else if (t == "invert") r=1-v;
+        else if (t == "subtract") r=a-b;
+        else if (t == "snowline" || t == "cliff" || t == "meadow") {
+            auto ease=[](double x) {x=std::clamp(x,0.,1.); return x*x*(3-2*x);};
+            const double width=std::max(.01,p("feather"));
+            if (t=="cliff") r=ease((s.slope-p("minSlope"))/width);
+            else {
+                double soil=ease((p("maxSlope")-s.slope)/12.);
+                if (t=="meadow") r=soil*ease((s.height-p("min"))/width)*ease((p("max")-s.height)/width);
+                else r=soil*ease(.5+(s.height-p("altitude")+p("warp")*(2*noise(s.x/24,s.z/24,s.seed)-1))/width);
+            }
+        }
         else if (t == "slope")
             r = s.slope;
         else if (t == "normal_y")

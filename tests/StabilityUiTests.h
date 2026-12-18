@@ -63,6 +63,75 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
     auto settle = [&] { check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 30000), "stability scene settles"); };
     settle();
     check(editor.createWorld(32, 1, 10, 0, -60, true), "small stability world");
+    {
+        QString error;
+        std::atomic_bool stop{false};
+        wb::TerrainInstance land;
+        land.id="region-test";land.name="Test"; land.width=land.depth=512;
+        auto recipe=wb::terrainRecipe(land,3);
+        QElapsedTimer timer;
+        timer.start();
+        check(wb::bakeTerrain(land,recipe,error,stop) && land.region && land.image,"bake mixed biome");
+        std::cout<<"terrain 512 generation ms "<<timer.restart()<<std::endl;
+        check(wb::regionAt({land},100,240,{})<.1 && wb::regionAt({land},410,240,{})>.9,"position dependent biome fields");
+        auto world=editor.world();
+        world.heights.instances.push_back(land);
+        auto bytes=wb::encodeProject(world,error);
+        check(!bytes.isEmpty(),"encode generated landscape");
+        std::cout<<"terrain project encode ms "<<timer.restart()<<std::endl;
+        wb::World parsed;
+        check(wb::decodeProject(bytes,parsed,error) && parsed.heights.instances.front()==land,"graph and region roundtrip");
+        std::cout<<"terrain project decode ms "<<timer.restart()<<std::endl;
+        auto old=land;
+        old.recipe={};old.region.reset();old.rotationY=42;old.inverted=true;
+        auto source=old.image;
+        check(wb::bakeTerrain(old,wb::terrainRecipe(old),error,stop) && old.image==source && old.inverted &&
+              old.rotationY==42,"legacy input is exact passthrough");
+        auto again=land;
+        check(wb::bakeTerrain(again,recipe,error,stop) && *again.image==*land.image,"repeatable terrain");
+        stop.store(true);
+        check(!wb::bakeTerrain(land,recipe,error,stop) && land.image==source,"cancel keeps prior result");
+        Editor generator;
+        check(generator.createWorld(128,1,10,0,-60,true),"generator fixture");
+        generator.generateTerrain("",{},3);
+        check(QTest::qWaitFor([&]{return !generator.generatingTerrain();},15000) &&
+              !generator.world().heights.instances.empty(),"new terrain asset");
+        auto id=generator.world().heights.instances.back().id;
+        auto png=files.filePath("height.png");
+        check(generator.exportTerrainImage(id,QUrl::fromLocalFile(png)) && wb::loadHeightmap(png,error) &&
+              *wb::loadHeightmap(png,error)==*source,"lossless PNG");
+        check(generator.createLandscapeMaterial(3),"mixed landscape material");
+        wb::WorldOptions options;
+        options.width=options.depth=256;
+        options.flat=true;
+        auto mixed=wb::World::create(options);
+        land.x=mixed.originX; land.z=mixed.originZ;
+        land.width=land.depth=256; land.low=48;land.high=202;
+        mixed.heights.instances.push_back(land);
+        mixed.creation.graphs=generator.world().creation.graphs;
+        wb::PcgVolume range;
+        range.id="landscape";
+        range.graphId=mixed.creation.graphs.back().id;
+        range.min={float(land.x),0,float(land.z)};
+        range.max=range.min+QVector3D(256,256,256);
+        mixed.creation.volumes.push_back(range);
+        check(mixed.rebuildCreation(error),"apply generated material across regions");
+        int hot=0,snow=0,grass=0;
+        QImage colors(256,256,QImage::Format_RGB32);
+        for (int z=0;z<256;++z) for (int x=0;x<256;++x) {
+            int wx=land.x+x,wz=land.z+z;
+            int h=mixed.height(wx,wz);
+            QString name=mixed.palette[mixed.block(wx,h,wz)].name;
+            hot+=x<80 && (name=="minecraft:terracotta" || name=="minecraft:blackstone");
+            snow+=x>180 && name=="minecraft:snow_block";
+            grass+=x>180 && name=="minecraft:grass_block";
+            colors.setPixel(x,z,qRgb(std::clamp(h,0,255),name=="minecraft:terracotta"?1:name=="minecraft:blackstone"?2:
+                name=="minecraft:snow_block"?3:name=="minecraft:grass_block"?4:0,int(wb::regionAt(mixed.heights.instances,wx,wz,{})*255)));
+        }
+        std::cout<<"terrain west rock, east snow, east grass "<<hot<<" "<<snow<<" "<<grass<<std::endl;
+        check(hot>1000 && snow>100 && grass>100,"climate zones use actual world blocks");
+        if (qEnvironmentVariableIsSet("WB_LANDSCAPE_EVIDENCE")) colors.save(qEnvironmentVariable("WB_LANDSCAPE_EVIDENCE"));
+    }
     const auto project = QUrl::fromLocalFile(files.filePath("shared.wbench"));
     check(editor.save(project), "first editor saves fixture");
     {
@@ -192,6 +261,18 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                   "dragged curve anchored on socket");
             QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,move);
             check(editor.world().creation != original, "card movement persisted");
+            auto *other = named("pcgNode_surface");
+            QPoint start2 = other->mapToScene({56,14}).toPoint();
+            auto oldB=wire->property("b").toPointF();
+            QElapsedTimer latency;
+            latency.start();
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start2,1);
+            QTest::mouseMove(window,start2+QPoint(0,48),1);
+            check(QTest::qWaitFor([&]{return wire->property("b").toPointF()!=oldB;},1000),
+                  "second node tracks immediately after moving first");
+            std::cout<<"second PCG drag ms "<<latency.elapsed()<<std::endl;
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,start2+QPoint(0,48));
+            editor.undo();
             editor.undo();
             check(editor.world().creation == original, "single undo restores layout");
             auto pin = [&](const QString &name) {

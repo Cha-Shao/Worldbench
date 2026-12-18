@@ -119,6 +119,7 @@ bool TerrainInstance::operator==(const TerrainInstance &o) const {
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled && inverted == o.inverted &&
+           recipe == o.recipe && same(original, o.original) && same(region, o.region) &&
            same(image, o.image) && same(mask, o.mask) && same(edits, o.edits) && y == o.y && rotationX == o.rotationX &&
            rotationY == o.rotationY && rotationZ == o.rotationZ && scaleX == o.scaleX && scaleY == o.scaleY &&
            scaleZ == o.scaleZ;
@@ -182,7 +183,7 @@ uint64_t terrainMemoryBytes(const std::vector<TerrainInstance> &instances) {
     QSet<const HeightmapData *> seen;
     uint64_t bytes = 0;
     for (const auto &i : instances)
-        for (const auto &image : {i.image, i.mask})
+        for (const auto &image : {i.image, i.mask, i.original, i.region})
             if (image && !seen.contains(image.get())) {
                 seen.insert(image.get());
                 bytes += image->values.capacity() * sizeof(uint16_t) +
@@ -223,7 +224,7 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
             return false;
         }
         ids.insert(i.id);
-        for (auto image : {i.image, i.mask}) {
+        for (auto image : {i.image, i.mask, i.original, i.region}) {
             if (!image || images.contains(image.get()))
                 continue;
             if (image->width < 1 || image->depth < 1 || image->width > MaxHeightmapEdge ||

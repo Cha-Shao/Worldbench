@@ -6,6 +6,7 @@
 #include <QMatrix4x4>
 #include "TerrainEdits.h"
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -35,6 +36,8 @@ struct TerrainInstance {
     // the scene height field until a copy is placed.
     bool libraryOnly = false;
     std::shared_ptr<const HeightmapData> image, mask;
+    std::shared_ptr<const HeightmapData> original, region;
+    QJsonObject recipe;
     std::shared_ptr<const TerrainEdits> edits;
     int x = 0, z = 0, width = 128, depth = 128;
     int y = 0, rotationX = 0, rotationY = 0, rotationZ = 0;
@@ -52,6 +55,11 @@ struct TerrainInstance {
     double apply(double base, int worldX, int worldZ) const;
     bool operator==(const TerrainInstance &other) const;
 };
+QJsonObject terrainRecipe(const TerrainInstance &instance, int style = 0);
+QJsonArray terrainCatalog();
+bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &error, const std::atomic_bool &stop);
+QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop);
+double regionAt(const std::vector<TerrainInstance> &instances, int x, int z, const QString &source);
 inline constexpr int MaxHeightmapEdge = 8192;
 inline constexpr size_t MaxTerrainPixels = 64 * 1024 * 1024;
 inline constexpr uint64_t MaxTerrainBytes = 256ull * 1024 * 1024;

@@ -2,6 +2,8 @@
 #include "Viewport.h"
 #include <QFileInfo>
 #include <QUuid>
+#include <QSaveFile>
+#include <QImage>
 #include <QtConcurrent>
 #include <algorithm>
 #include <cmath>
@@ -268,7 +270,7 @@ void Editor::importHeightmap(const QUrl &url, bool mask) {
         r.image = wb::loadHeightmap(path, r.error);
         if (r.image)
             for (const auto &instance : sources)
-                for (const auto &image : {instance.image, instance.mask})
+                for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
                     if (image && *image == *r.image) {
                         r.image = image;
                         return r;
@@ -580,4 +582,73 @@ void Editor::focusTerrain() {
         return;
     const auto &i = m_world.heights.instances[index];
     viewport->jumpTo(i.x + i.width / 2, i.z + i.depth / 2);
+}
+
+QVariantList Editor::terrainTypes() const {return wb::terrainCatalog().toVariantList();}
+QVariantMap Editor::terrainGraph(const QString &id) const {
+    for (auto &i:m_world.heights.instances) if (i.id==id) return wb::terrainRecipe(i).toVariantMap();
+    return {};
+}
+void Editor::cancelTerrainGeneration() { if (m_generationStop) m_generationStop->store(true); }
+void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int style) {
+    if (commandBusy() || generatingTerrain()) return;
+    wb::TerrainInstance source;
+    if (id.isEmpty()) {
+        source.id="heightmap-"+QUuid::createUuid().toString(QUuid::Id128);
+        source.name=style==3?"峡谷与雪岭":style==2?"赤岩峡谷":"雪岭河谷";
+        source.sourceName="Worldbench";
+        source.libraryOnly=true;
+        source.width=source.depth=512;
+        source.low=48;source.high=202;
+        source.x=source.z=-256;
+    } else {
+        for (auto &t:m_world.heights.instances) if (t.id==id) source=t;
+        if (!source.image) return;
+    }
+    auto recipe=style?wb::terrainRecipe(source,style):QJsonObject::fromVariantMap(graph);
+    const auto revision=m_revision;
+    auto stop=m_generationStop=std::make_shared<std::atomic_bool>(false);
+    emit generationChanged();
+    using Result=std::pair<wb::TerrainInstance,QString>;
+    auto *job=new QFutureWatcher<Result>(this);
+    connect(job,&QFutureWatcher<Result>::finished,this,[this,job,source,id,revision,stop]{
+        job->deleteLater();
+        m_generationStop.reset();
+        emit generationChanged();
+        if (stop->load()) return;
+        auto result=job->result();
+        if (!result.second.isEmpty()) {emit failure(result.second);return;}
+        if (m_revision!=revision || commandBusy()) {emit failure("工程已改变，已丢弃旧生成结果");return;}
+        auto next=m_world.heights.instances;
+        if (id.isEmpty()) next.push_back(result.first);
+        else {
+            auto found=std::find(next.begin(),next.end(),source);
+            if (found==next.end()) return;
+            *found=result.first;
+        }
+        commitTerrain(std::move(next),"地形生成完成");
+        for (auto &t:m_world.heights.instances) if (t.id==source.id && t.recipe==result.first.recipe) {
+            if (id.isEmpty()) {setSelectedNode(source.id); emit terrainCreated(source.id);}
+            break;
+        }
+    });
+    job->setFuture(QtConcurrent::run([source,recipe,stop]() mutable -> Result {
+        QString error;
+        try {
+            if (!wb::bakeTerrain(source,recipe,error,*stop) && error.isEmpty()) error="生成已中止";
+        } catch (const std::exception &e) {error=QString::fromUtf8(e.what());}
+        return {source,error};
+    }));
+}
+bool Editor::exportTerrainImage(const QString &id,const QUrl &url) {
+    for (auto &t:m_world.heights.instances) if (t.id==id && t.image && url.isLocalFile()) {
+        auto &data=*t.image;
+        QImage image(data.width,data.depth,QImage::Format_Grayscale16);
+        if (image.isNull()) break;
+        for (int z=0;z<data.depth;++z)
+            std::copy_n(data.values.data()+z*data.width,data.width,reinterpret_cast<quint16*>(image.scanLine(z)));
+        QSaveFile file(url.toLocalFile());
+        if (file.open(QIODevice::WriteOnly) && image.save(&file,"PNG") && file.commit()) return true;
+    }
+    emit failure("高度图导出失败");return false;
 }

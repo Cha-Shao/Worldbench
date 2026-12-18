@@ -48,6 +48,7 @@ class ProjectSession {
         return refresh(error);
     }
     const QString &path() const { return m_path; }
+    const QByteArray &baseline() const { return m_baseline; }
     void setBaseline(const QByteArray &value) { m_baseline = value; }
     bool refresh(QString &error) { m_baseline.clear(); return stamp(m_path, m_baseline, error); }
     bool unchanged(QString &error) const {

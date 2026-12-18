@@ -91,6 +91,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&!editor.commandBusy&&!editor.exportBusy)editor.refreshLibrary()
     Connections { target:editor; function onWorldReset(){win.activate("");openTabs.clear()} }
     Connections { target:editor.structureEditor; function onAssetOpened(id){if(win.inBuilder&&win.activeId!==id)win.openAsset(id)} }
+    Connections {target:editor;function onTerrainCreated(id){win.openAsset(id)}}
     function newGraph(material) {
         if (editor.createPcgGraph("",material)) openAsset(editor.pcgGraphs[editor.pcgGraphs.length-1].id)
     }
@@ -285,6 +286,13 @@ ApplicationWindow {
             Action { text: "材质涂绘"; onTriggered: editor.tool = 4 }
             Action { text: "平滑地形"; onTriggered: editor.tool = 5 }
             MenuSeparator {}
+            Menu {
+                title:"新建节点地形"
+                enabled:!editor.commandBusy&&!editor.generatingTerrain
+                Action {text:"雪岭河谷";onTriggered:editor.generateTerrain("",{},1)}
+                Action {text:"赤岩峡谷";onTriggered:editor.generateTerrain("",{},2)}
+                Action {text:"峡谷与雪岭 · 跨区示例";onTriggered:editor.generateTerrain("",{},3)}
+            }
             Action { text: "导入高度图地貌 PNG…";enabled:!editor.assetBusy&&!editor.exportBusy;onTriggered:{heightmapDialog.currentFolder=editor.dialogFolder("heightmap");heightmapDialog.open()} }
             Action {text:"地表高度主题…";enabled:!editor.commandBusy&&!editor.exportBusy;onTriggered:surfaceThemeDialog.open()}
         }

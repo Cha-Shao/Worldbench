@@ -745,6 +745,44 @@ bool Editor::createPcgGraph(const QString &name, bool surfaceMaterial) {
     next.graphs.push_back(graph);
     return commitCreation(std::move(next), "新增PCG图");
 }
+bool Editor::createLandscapeMaterial(int style) {
+    auto next=m_world.creation;
+    wb::PcgGraph g;
+    g.id=fresh("pcg");
+    g.surfaceMaterial=true;
+    g.version=2;
+    g.name=style==3?"峡谷至雪岭":style==2?"峡谷岩层":"高山雪线";
+    auto node=[&](QString id,QString type,int x,int y,QJsonObject p={}) {
+        p["uiX"]=x;p["uiY"]=y;
+        g.nodes.push_back({id,type,p});
+    };
+    auto link=[&](QString a,QString b,QString port="value"){g.connections.push_back({a,"value",b,port});};
+    auto paint=[&](QString id,QString mask,QString block,QString under,int y) {
+        node(id,"output_surface",644,y,{{"block","minecraft:"+block},{"under","minecraft:"+under},
+             {"depth",3},{"probability",true}});
+        link(mask,id);
+    };
+    if (style!=1) {
+        node("base","constant",36,24);
+        paint("red","base","terracotta","red_sandstone",24);
+        node("rocks","cliff",36,134);
+        paint("basalt","rocks","blackstone","basalt",134);
+    }
+    if (style!=2) {
+        node("cold",style==3?"region":"constant",36,258);
+        paint("scree","cold","stone","stone",258);
+        node("green","meadow",36,396,{{"maxSlope",48}});
+        node("ice","snowline",36,544,{{"altitude",110},{"maxSlope",75},{"feather",22}});
+        node("grassMask","multiply",336,372);
+        node("snowMask","multiply",336,524);
+        link("cold","grassMask","a");link("green","grassMask","b");
+        link("cold","snowMask","a");link("ice","snowMask","b");
+        paint("grass","grassMask","grass_block","dirt",396);
+        paint("snow","snowMask","snow_block","stone",544);
+    }
+    next.graphs.push_back(g);
+    return commitCreation(std::move(next),"创建地貌材质");
+}
 bool Editor::addPcgVolume(const QString &graphId) {
     const auto id =
         graphId.isEmpty() && !m_world.creation.graphs.empty() ? m_world.creation.graphs.front().id : graphId;
@@ -1494,7 +1532,8 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     }
     return ok;
 }
-QString Editor::pcgPreview(const QString &graphId, const QString &nodeId, const QString &volumeId) const {
+static QString renderField(const wb::World &m_world, const QString &graphId, const QString &nodeId,
+                           const QString &volumeId, const std::atomic_bool *stop = nullptr) {
     const auto *graph = wb::libraryGraph(m_world.creation, graphId);
     if (!graph)
         return {};
@@ -1537,6 +1576,7 @@ QString Editor::pcgPreview(const QString &graphId, const QString &nodeId, const 
     image.fill(Qt::black);
     for (int z = 0; z < 128; ++z)
         for (int x = 0; x < 128; ++x) {
+            if (!x && stop && stop->load()) return {};
             int wx = int(std::floor(footprint.x() + (x + .5) * footprint.width() / 128)),
                 wz = int(std::floor(footprint.y() + (z + .5) * footprint.height() / 128));
             if (!m_world.contains(wx, 0, wz) || !sourceEnabled || !volume.visible || !volume.enabled)
@@ -1565,7 +1605,8 @@ QString Editor::pcgPreview(const QString &graphId, const QString &nodeId, const 
             double v =
                 plan.evaluateValues({double(wx), double(wz), double(h), double(m_world.heights.base(column)),
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
-                                     mask, volume.seed, 1, &volume.overrides})[index];
+                                     mask, volume.seed, 1, &volume.overrides,
+                                     wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId)})[index];
             int c = int(std::clamp(v, 0., 1.) * 255);
             image.setPixel(x, z, qRgb(c, c, c));
         }
@@ -1574,6 +1615,29 @@ QString Editor::pcgPreview(const QString &graphId, const QString &nodeId, const 
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
     return "data:image/png;base64," + QString::fromLatin1(bytes.toBase64());
+}
+QString Editor::pcgPreview(const QString &graphId, const QString &nodeId, const QString &volumeId) const {
+    return renderField(m_world, graphId, nodeId, volumeId);
+}
+int Editor::requestField(const QString &graphId, const QString &nodeId, bool terrain) {
+    if (m_fieldStop) m_fieldStop->store(true);
+    auto stop = m_fieldStop = std::make_shared<std::atomic_bool>(false);
+    int ticket = ++m_fieldTicket;
+    auto *watch = new QFutureWatcher<QString>(this);
+    connect(watch, &QFutureWatcher<QString>::finished, this, [this, ticket, watch, stop] {
+        watch->deleteLater();
+        if (!stop->load() && ticket == m_fieldTicket) emit fieldReady(ticket, watch->result());
+    });
+    watch->setFuture(QtConcurrent::run([world=m_world, graphId, nodeId, terrain, stop]() -> QString {
+        try {
+            if (stop->load()) return {};
+            if (!terrain) return renderField(world, graphId, nodeId, {}, stop.get());
+            for (auto &instance : world.heights.instances)
+                if (instance.id == graphId) return wb::terrainPreview(instance, nodeId, *stop);
+        } catch (const std::exception &) {}
+        return {};
+    }));
+    return ticket;
 }
 QVariantMap Editor::assetSlice(const QString &id, int y, bool classified) {
     for (auto &a : m_world.creation.assets)

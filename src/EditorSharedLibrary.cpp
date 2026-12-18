@@ -289,7 +289,19 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
         auto row = libraryRow(after, id);
         if (row.isEmpty())
             continue;
-        if (row["collection"] != "assets") row["thumbnail"] = renderLibraryThumbnail(after, id);
+        if (row["collection"] != "assets") {
+            auto oldGraph=wb::libraryGraph(before.creation,id), newGraph=wb::libraryGraph(after.creation,id);
+            bool same=oldGraph && newGraph && oldGraph->connections==newGraph->connections &&
+                oldGraph->nodes.size()==newGraph->nodes.size() && !existing["thumbnail"].toString().isEmpty();
+            for (size_t k=0;same && k<oldGraph->nodes.size();++k) {
+                auto oldNode=oldGraph->nodes[k], newNode=newGraph->nodes[k];
+                for (auto key:{"uiX","uiY"}) {
+                    oldNode.parameters.remove(key); newNode.parameters.remove(key);
+                }
+                same=oldNode==newNode;
+            }
+            row["thumbnail"] = same ? existing["thumbnail"].toString() : renderLibraryThumbnail(after, id);
+        }
         if (!existing.isEmpty()) {
             row["folder"] = existing["folder"];
             row["name"] = existing["name"];

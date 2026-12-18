@@ -234,6 +234,7 @@ struct PcgSample {
     uint32_t seed = 1;
     double input = 1;
     const QJsonObject *parameters = nullptr;
+    double region = 0;
 };
 struct PcgPlan;
 struct PcgInstruction {
