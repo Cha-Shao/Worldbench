@@ -122,9 +122,15 @@ Pane {
        }}
       }
       property var terrain:panel.asset
+      property string boundTerrain:""
       function refresh(){
           if(!terrain || !terrain.id || !visible)return
-          if(!workspace.target && !graphView.unbuilt)panel.controller.showAssetPreview(terrain.id)
+          // A pending graph also needs its inspector bound before the
+          // asynchronous node preview arrives. Keep the last valid mesh
+          // when editing this same graph.
+          if(boundTerrain!==terrain.id || (!workspace.target && !graphView.unbuilt)) {
+              if(panel.controller.showAssetPreview(terrain.id))boundTerrain=terrain.id
+          }
           preview.restart()
       }
       onTerrainChanged:refresh()
