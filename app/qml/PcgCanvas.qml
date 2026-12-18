@@ -51,6 +51,8 @@ Rectangle {
     clip: true
     color: "#1b1c1e"
     function tone(type) {
+        if (["weather","erode"].includes(type)) return "#d29562"
+        if (["gradient","range","divide"].includes(type)) return "#bd99e1"
         if (type.startsWith("output_")) return "#80c3a1"
         if (["constant","parameter","input","subgraph"].includes(type)) return "#82aee6"
         if (["noise","mask","paint_mask"].includes(type)) return "#ce9b6d"
@@ -201,7 +203,9 @@ Rectangle {
             !(old && c.toNode === old.toNode && c.toPort === old.toPort))
         g.connections.push({fromNode:from.id,fromPort:"value",toNode:to.id,toPort:to.port})
     }
-    function showMenu(p,s,old,context) {
+    property string category:""
+    function showMenu(p,s,old,context,filter) {
+        category=filter||""
         menu.where = world(p)
         menu.origin = s || null
         menu.previous = old || null
@@ -244,9 +248,9 @@ Rectangle {
         const ctrl = m.modifiers & Qt.ControlModifier, shift = m.modifiers & Qt.ShiftModifier
         if (target.id) {
             if (ctrl && picked.includes(target.id)) { choose(picked.filter(id=>id!==target.id)); return }
+            mode = "move"
             if (!picked.includes(target.id)) choose(ctrl || shift ? picked.concat(target.id) : [target.id])
             else choose(picked,target.id)
-            mode = "move"
         } else {
             beforeBox = picked.slice()
             mode = "box"
@@ -286,7 +290,7 @@ Rectangle {
                 n.parameters.uiX = p.x
                 n.parameters.uiY = p.y
             }
-            host.save(g)
+            host.commitMove(g,picked)
         } else if (mode === "wire" && dragged) {
             if (!target.id) showMenu(cursor,s,old,false)
             else if (compatible(s,target.pin)) {
@@ -329,6 +333,7 @@ Rectangle {
     }
     onActiveFocusChanged: if (!activeFocus && mode && !menu.visible) cancel()
     onNodesChanged: {
+        if (mode && host && host.committingMove) return
         if (mode) cancel()
         if (host) {
             const ids = picked.filter(id=>nodes.some(n=>n.id===id))
@@ -483,7 +488,7 @@ Rectangle {
                         Text {
                             x:24; y:-height/2
                             color: Theme.text
-                            text: ({a:"A",b:"B",t:"权重",value:"数值"})[modelData] || modelData
+                            text: ({a:"A",b:"B",t:"权重",mask:"遮罩",guide:"位移引导",value:board.host.terrainMode?"高度":"数值"})[modelData] || modelData
                         }
                     }
                 }
@@ -598,6 +603,7 @@ Rectangle {
                 clip:true
                 boundsBehavior:Flickable.StopAtBounds
                 model: board.host.types.filter(s =>
+                    (!board.category || search.text || board.host.categoryOf(s.type)===board.category) &&
                     s.type !== (board.graph.surfaceMaterial ? "output_scatter" : "output_surface") &&
                     (!menu.origin || (menu.origin.output ? s.inputs.length>0 : !s.type.startsWith("output_"))) &&
                     (s.name+" "+s.type).toLowerCase().includes(search.text.trim().toLowerCase()))

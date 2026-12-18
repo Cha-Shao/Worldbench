@@ -586,7 +586,7 @@ void Editor::focusTerrain() {
 
 QVariantList Editor::terrainTypes() const {return wb::terrainCatalog().toVariantList();}
 QVariantMap Editor::terrainGraph(const QString &id) const {
-    for (auto &i:m_world.heights.instances) if (i.id==id) return wb::terrainRecipe(i).toVariantMap();
+    for (auto &i:m_world.heights.instances) if (i.id==id) return positionedGraph(wb::terrainRecipe(i),true);
     return {};
 }
 void Editor::cancelTerrainGeneration() { if (m_generationStop) m_generationStop->store(true); }

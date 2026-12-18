@@ -13,6 +13,8 @@
 #include <QSet>
 #include <QUuid>
 #include <QtConcurrent>
+#include <QSettings>
+#include <QCryptographicHash>
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -462,7 +464,7 @@ QVariantList Editor::caveMarkers() const {
 }
 QVariantMap Editor::graphData(const QString &id) const {
     if (const auto *graph = wb::libraryGraph(m_world.creation, id))
-        return graph->toJson().toVariantMap();
+        return positionedGraph(graph->toJson(),false);
     return {};
 }
 QVariantMap Editor::assetData(const QString &id) const {
@@ -1670,22 +1672,14 @@ Editor *Editor::assetInspector() {
     }
     return m_assetInspector.get();
 }
-bool Editor::showAssetPreview(const QString &id) {
-    if (!prepareLibraryAsset(id)) return false;
-    auto found = std::find_if(m_world.creation.assets.begin(), m_world.creation.assets.end(),
-                              [&](auto &a) { return a.id == id; });
-    auto *inspector = assetInspector();
-    if (found == m_world.creation.assets.end()) {
-        const auto &terrains = m_world.heights.instances;
-        auto terrain =
-            std::find_if(terrains.begin(), terrains.end(), [&](const auto &t) { return t.id == id; });
-        if (terrain == terrains.end())
-            return false;
-        auto previewTerrain = *terrain;
+void Editor::displayRelief(wb::TerrainInstance previewTerrain) {
+    auto inspector=assetInspector();
+    const auto id=previewTerrain.id;
+
         previewTerrain.libraryOnly = false;
         if (inspector->m_inspectionId == id && !inspector->m_world.heights.instances.empty() &&
             inspector->m_world.heights.instances.front() == previewTerrain)
-            return true;
+            return;
         wb::WorldOptions options;
         options.width = options.depth = 32;
         options.flat = true;
@@ -1704,6 +1698,41 @@ bool Editor::showAssetPreview(const QString &id) {
         emit inspector->changed();
         if (reframe)
             emit inspector->worldReset();
+        return;
+}
+void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split) {
+    if (m_reliefStop) m_reliefStop->store(true);
+    for(auto &t:m_world.heights.instances) if(t.id==id) {
+        if(graph.isEmpty() && node.isEmpty()) {displayRelief(t);return;}
+        auto stop=m_reliefStop=std::make_shared<std::atomic_bool>(false);
+        auto *watch=new QFutureWatcher<wb::TerrainInstance>(this);
+        connect(watch,&QFutureWatcherBase::finished,this,[this,stop,watch,id]{
+            watch->deleteLater();
+            if(stop->load() || !m_assetInspector || m_assetInspector->m_inspectionId!=id) return;
+            auto result=watch->result();
+            if(result.image) displayRelief(std::move(result));
+        });
+        watch->setFuture(QtConcurrent::run([copy=wb::TerrainInstance(t),recipe=QJsonObject::fromVariantMap(graph),node,split,stop]() mutable {
+            try {copy.image=wb::previewHeight(copy,recipe,node,split,*stop);}
+            catch(const std::exception &) {copy.image.reset();}
+            return copy;
+        }));
+        return;
+    }
+}
+bool Editor::showAssetPreview(const QString &id) {
+    if(m_reliefStop) m_reliefStop->store(true);
+    if (!prepareLibraryAsset(id)) return false;
+    auto found = std::find_if(m_world.creation.assets.begin(), m_world.creation.assets.end(),
+                              [&](auto &a) { return a.id == id; });
+    auto *inspector = assetInspector();
+    if (found == m_world.creation.assets.end()) {
+        const auto &terrains = m_world.heights.instances;
+        auto terrain =
+            std::find_if(terrains.begin(), terrains.end(), [&](const auto &t) { return t.id == id; });
+        if (terrain == terrains.end())
+            return false;
+        displayRelief(*terrain);
         return true;
     }
     if (inspector->m_world.assets == m_world.assets && !inspector->m_world.creation.assets.empty() &&
@@ -1741,5 +1770,64 @@ bool Editor::showAssetPreview(const QString &id) {
     inspector->dirtyAll();
     emit inspector->changed();
     emit inspector->worldReset();
+    return true;
+}
+
+// A graph's local arrangement is independent of its generation and library revisions.
+QString Editor::layoutKey(const QString &id,bool terrain) const {
+    const auto identity=m_sharedLibraryPath+(terrain?"/terrain/":"/graph/")+id;
+    return "canvas/"+QString::fromLatin1(QCryptographicHash::hash(identity.toUtf8(),QCryptographicHash::Sha256).toHex());
+}
+QVariantMap Editor::positionedGraph(QJsonObject graph,bool terrain) const {
+    const auto key=layoutKey(graph["id"].toString(),terrain);
+    if (!m_positions.contains(key))
+        m_positions.insert(key,QJsonDocument::fromJson(QSettings().value(key).toByteArray()).object());
+    const auto positions=m_positions.value(key);
+    if (positions.isEmpty()) return graph.toVariantMap();
+    auto nodes=graph["nodes"].toArray();
+    for (int k=0;k<nodes.size();++k) {
+        auto node=nodes[k].toObject();
+        auto xy=positions.value(node["id"].toString()).toArray();
+        if (xy.size()!=2) continue;
+        auto p=node["parameters"].toObject();
+        p["uiX"]=xy[0];p["uiY"]=xy[1];
+        node["parameters"]=p;
+        nodes[k]=node;
+    }
+    graph["nodes"]=nodes;
+    return graph.toVariantMap();
+}
+void Editor::storePositions(const QString &key,const QJsonObject &positions) {
+    m_positions[key]=positions;
+    m_pendingPositions.insert(key);
+    m_layoutTimer.start(900);
+}
+void Editor::flushPositions() {
+    if (m_pendingPositions.isEmpty()) return;
+    QSettings settings;
+    for (const auto &key:m_pendingPositions)
+        settings.setValue(key,QJsonDocument(m_positions.value(key)).toJson(QJsonDocument::Compact));
+    m_pendingPositions.clear();
+}
+bool Editor::moveGraphNodes(const QString &id,bool terrain,const QVariantList &positions) {
+    if (id.isEmpty() || positions.isEmpty() || positions.size()>256 || commandBusy()) return false;
+    const auto key=layoutKey(id,terrain);
+    const auto previous=m_positions.value(key);
+    auto next=previous;
+    for (auto value:positions) {
+        auto row=value.toMap();
+        const auto node=row["id"].toString();
+        double x=row["x"].toDouble(),y=row["y"].toDouble();
+        if (node.isEmpty() || !std::isfinite(x) || !std::isfinite(y) ||
+            std::abs(x)>1e7 || std::abs(y)>1e7) return false;
+        next[node]=QJsonArray{x,y};
+    }
+    if (previous==next) return true;
+    m_history.erase(m_history.begin()+m_cursor,m_history.end());
+    m_history.push_back({{},m_state,m_state,key,previous,next});
+    if (m_history.size()>64) m_history.erase(m_history.begin());
+    m_cursor=int(m_history.size());
+    storePositions(key,next);
+    emit placementChanged();
     return true;
 }

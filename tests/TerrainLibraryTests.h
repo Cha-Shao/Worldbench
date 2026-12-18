@@ -76,6 +76,9 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(QTest::qWaitFor([&] { return editor.terrainDetails()["valid"].toBool() &&
         editor.selectedNode() == sourceId && !editor.assetInspector()->meshBusy() &&
         editor.assetInspector()->scene()->vertices > 0; }, 30000), "library source editor has controls and relief preview");
+    auto *canvas=window->findChild<QQuickItem *>("pcgCanvas");
+    auto *view=window->findChild<QQuickItem *>("terrainAssetViewport");
+    check(canvas && view && canvas->isVisible() && view->isVisible(),"graph and relief share workspace");
     const auto previewRevision = editor.assetInspector()->revision();
     check(editor.showAssetPreview(sourceId) && editor.assetInspector()->revision() == previewRevision,
           "unchanged library preview reuses its snapshot");

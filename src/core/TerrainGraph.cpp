@@ -36,7 +36,11 @@ QJsonArray catalog() {
     add("radial","圆形衰减",{},{{"radius",.46},{"centerX",.5},{"centerZ",.5}});
     add("divide","区域分界",{},{{"centerX",.5},{"feather",.25},{"warp",24},{"seed",42}});
     add("valley","曲流河谷",{},{{"radius",.23},{"centerX",.5},{"warp",65},{"seed",8}});
-    add("terrace","阶地",{"value"},{{"steps",9},{"softness",.25}});
+    add("displace","位移扭曲",{"value","guide"},{{"distance",32},{"direction",30}});
+    add("weather","热力风化",{"value","mask"},{{"iterations",6},{"talus",.012},{"strength",.55}});
+    add("erode","流水侵蚀",{"value","mask"},{{"iterations",4},{"strength",.45}});
+    add("screen","滤色叠加",{"a","b"},{{"strength",1}});
+    add("terrace","阶地",{"value","mask"},{{"steps",9},{"softness",.25}});
     add("blur","平滑",{"value"},{{"radius",2}});
     add("gradient","坡面蒙版",{"value"},{{"amplitude",25}});
     add("invert","反相",{"value"});
@@ -117,6 +121,46 @@ struct Raster {
             auto a=get("a"), b=get("b"), t=get("t"), v=get("value");
             if (size_t(w)*h*(fields.size()+1)>48u*1024*1024) return fail("中间结果超过 192 MiB，请减少并行分支或降低分辨率");
             auto result=std::make_shared<Field>(w*h);
+            auto guide=get("guide"), mask=get("mask");
+            if ((op=="erode" || op=="weather") && v) {
+                if (size_t(w)*h*(fields.size()+4)>48u*1024*1024) return fail("自然化缓存超出预算");
+                *result=*v;
+                Field delta(w*h), water(w*h), flow(w*h);
+                const bool erosion=op=="erode";
+                const double strength=std::clamp(num("strength"),0.,1.);
+                const double threshold=std::max(0.,num("talus"))*512/std::max(w,h);
+                for(int pass=0;pass<std::clamp(int(num("iterations")),1,32);++pass) {
+                    std::fill(delta.begin(),delta.end(),0.f);
+                    std::fill(water.begin(),water.end(),1.f);
+                    // Route rainfall down the steepest neighbour. Use separate buffers so
+                    // traversing the grid in the opposite direction produces the same flow.
+                    for(int step=0;step<(erosion?6:1);++step) {
+                        std::fill(flow.begin(),flow.end(),0.f);
+                        for(int z=0;z<h;++z) {
+                            if(stop.load()) return false;
+                            for(int x=0;x<w;++x) {
+                                int k=z*w+x, down=k;
+                                for(int j:{x?k-1:k,x+1<w?k+1:k,z?k-w:k,z+1<h?k+w:k})
+                                    if((*result)[j]<(*result)[down]) down=j;
+                                if(down==k) continue;
+                                double slope=(*result)[k]-(*result)[down];
+                                double amount=erosion?std::min(.09*slope,.008*std::sqrt(water[k])*slope):
+                                    .24*std::max(0.,slope-threshold);
+                                if(mask) amount*=std::clamp((*mask)[k],0.f,1.f);
+                                amount*=strength;
+                                delta[k]-=float(amount);
+                                delta[down]+=float(amount*(erosion?.25:1.));
+                                flow[down]+=water[k];
+                            }
+                        }
+                        water.swap(flow);
+                    }
+                    for(size_t k=0;k<delta.size();++k) (*result)[k]+=delta[k];
+                }
+                fields.insert(id,result);
+                for(auto dep:inputs.value(id)) if(--uses[dep]==0 && dep!=target && dep!=second) fields.remove(dep);
+                continue;
+            }
             unsigned seed=unsigned(int(num("seed")));
             double scale=std::max(1.,num("scale")), warp=std::clamp(num("warp"),-4096.,4096.);
             int layers=std::clamp(int(num("octaves")),1,10);
@@ -151,7 +195,15 @@ struct Raster {
                     else if (op=="divide" || op=="valley") {
                         double d=u-cx+warp/512*(noise(0,Z/140,seed)*2-1+.25*(noise(1,Z/42,seed)-.5));
                         r=op=="divide"?smooth(.5+d/feather):smooth(std::abs(d)/radius);
-                    } else if (op=="invert") r=1-r;
+                    } else if (op=="displace" && guide) {
+                        double angle=num("direction")*.01745329252;
+                        double offset=(std::clamp(double((*guide)[k]),0.,1.)-.5)*std::clamp(num("distance"),-4096.,4096.)/256.;
+                        double px=x+offset*w*std::cos(angle), pz=z+offset*h*std::sin(angle);
+                        int i=int(std::floor(px)),j=int(std::floor(pz));
+                        r=std::lerp(std::lerp(sample(i,j),sample(i+1,j),px-i),
+                                    std::lerp(sample(i,j+1),sample(i+1,j+1),px-i),pz-j);
+                    } else if (op=="screen") r=std::lerp(A,1-(1-A)*(1-B),std::clamp(num("strength"),0.,1.));
+                    else if (op=="invert") r=1-r;
                     else if (op=="terrace") {
                         double level=std::floor(r*steps);
                         r=(level+smooth((r*steps-level-.5)/softness+.5))/steps;
@@ -174,6 +226,7 @@ struct Raster {
                         double d=num("inMax")-num("inMin");
                         r=std::lerp(num("outMin"),num("outMax"),std::abs(d)<1e-9?0.:(r-num("inMin"))/d);
                     }
+                    if(mask && v) r=std::lerp(double((*v)[k]),r,std::clamp(double((*mask)[k]),0.,1.));
                     (*result)[k]=float(std::clamp(r,-1e8,1e8));
                 }
             }
@@ -283,6 +336,22 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     i.original=source;
     i.image=image; i.region=region;
     return true;
+}
+Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString &node,
+                    double split,const std::atomic_bool &stop) {
+    Raster r{i.original?i.original:i.image,192,192,stop};
+    if(!r.prepare(g)) return {};
+    const auto target=node.isEmpty()?r.height:node;
+    if(!r.nodes.contains(target)) return {};
+    const auto compare=split>=0?r.inputs.value(target).value("value"):QString();
+    if(!r.run(target,compare) || stop.load()) return {};
+    if(!compare.isEmpty()) {
+        auto &dst=*r.fields[target];
+        const auto &src=*r.fields[compare];
+        for(int z=0;z<r.h;++z)
+            for(int x=0;x<std::clamp(split,0.,1.)*r.w;++x) dst[z*r.w+x]=src[z*r.w+x];
+    }
+    return r.image(target);
 }
 QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop) {
     Raster r{i.original?i.original:i.image,192,192,stop};

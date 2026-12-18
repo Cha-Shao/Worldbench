@@ -457,11 +457,13 @@ MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples)
     pose.rotate(terrain.rotationX, 1, 0, 0);
     pose.rotate(terrain.rotationZ, 0, 0, 1);
     std::vector<QVector3D> points;
+    std::vector<float> elevations;
     for (int z = 0; z < nz; ++z)
         for (int x = 0; x < nx; ++x) {
             float u = float(x) / (nx - 1), v = float(z) / (nz - 1);
-            points.push_back(
-                pose.map(QVector3D((u - .5f) * sx, float(image.sample(u, v) - .5) * (terrain.inverted ? -sy : sy), (v - .5f) * sz)));
+            const float height=float(image.sample(u,v));
+            elevations.push_back(terrain.inverted?1-height:height);
+            points.push_back(pose.map(QVector3D((u-.5f)*sx,(elevations.back()-.5f)*sy,(v-.5f)*sz)));
         }
     for (int z = 0; z < nz; ++z)
         for (int x = 0; x < nx; ++x) {
@@ -469,8 +471,13 @@ MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples)
             auto dx = points[z * nx + std::min(nx - 1, x + 1)] - points[z * nx + std::max(0, x - 1)];
             auto dz = points[std::min(nz - 1, z + 1) * nx + x] - points[std::max(0, z - 1) * nx + x];
             auto n = QVector3D::crossProduct(dz, dx).normalized(), p = points[i];
+            static const QVector3D ramp[]={{.12f,.32f,.33f},{.24f,.49f,.30f},{.54f,.64f,.34f},
+                {.69f,.61f,.40f},{.49f,.44f,.40f},{.66f,.67f,.70f},{.96f,.98f,1.f}};
+            const float level=std::clamp(elevations[i],0.f,1.f)*6;
+            const int j=std::min(5,int(level));
+            const auto color=ramp[j]+(ramp[j+1]-ramp[j])*(level-j);
             mesh->opaque.push_back(
-                {p.x(), p.y(), p.z(), n.x(), n.y(), n.z(), .62f, .71f, .53f, 1.f, -1.f, -1.f});
+                {p.x(), p.y(), p.z(), n.x(), n.y(), n.z(), color.x(),color.y(),color.z(),1.f,-1.f,-1.f});
             if (x + 1 < nx && z + 1 < nz) {
                 uint32_t a = i, b = i + nx;
                 mesh->opaqueIndices.insert(mesh->opaqueIndices.end(), {a, b, a + 1, a + 1, b, b + 1});

@@ -40,35 +40,81 @@ Pane {
  Component {
   id:terrainPage
   ColumnLayout {
+   id:workspace
    spacing:0
+   readonly property string target:lockResult.checked?"":graphView.detailId
+   readonly property bool comparable:!!target && (graphView.graph.connections||[]).some(c=>c.toNode===target && c.toPort==="value")
+   function updatePreview() {
+       if(!visible || !panel.asset.id || editor.generatingTerrain)return
+       const draft=graphView.pendingTerrain
+       const selected=graphView.node(target)
+       const compare=comparable && compareInput.checked
+       const useNode=selected && (selected.type!=="output_height" || compare)
+       editor.previewGraphTerrain(panel.asset.id,draft || (useNode?graphView.graph:{}),useNode?target:"",compare?divider.value:-1)
+   }
+   Timer {id:preview;interval:65;onTriggered:workspace.updatePreview()}
+   onTargetChanged:preview.restart()
+   onVisibleChanged:if(visible)preview.restart()
+   Connections {target:editor;function onGenerationChanged(){if(!editor.generatingTerrain)preview.restart()}}
    RowLayout {
     Layout.fillWidth:true;Layout.margins:6
-    WorkbenchButton {text:"三维预览";checkable:true;checked:!showGraph.checked;onClicked:showGraph.checked=false}
-    WorkbenchButton {id:showGraph;text:"地形生成图";checkable:true}
-    Label {text:showGraph.checked?"修改会重新生成此地貌 · Ctrl+Z 撤销":"调整尺寸与高度后拖入场景";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
+    Label {text:"地形生成图";font.bold:true;color:Theme.text}
+    WorkbenchCheckBox {id:lockResult;text:"锁定最终输出";onToggled:preview.restart()}
+    WorkbenchCheckBox {id:compareInput;enabled:workspace.comparable;text:"对比输入";onToggled:preview.restart()}
+    Slider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:preview.restart()}
+    Label {text:editor.generatingTerrain?"正在构建…":graphView.node(workspace.target)?graphView.spec(graphView.node(workspace.target).type).name:"最终高度";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
     WorkbenchComboBox {id:style;model:["高山雪线","峡谷岩层","峡谷至雪岭"]}
     WorkbenchButton {text:"创建配套材质";enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
    }
-   PcgGraphEditor {Layout.fillWidth:true;Layout.fillHeight:true;visible:showGraph.checked;terrainMode:true;graphId:panel.asset.id||""}
    SplitView {
-   visible:!showGraph.checked
-   Layout.fillWidth:true;Layout.fillHeight:true
-   Item {
-    SplitView.fillWidth:true
-    VoxelViewport {id:terrainView;objectName:"terrainAssetViewport";textureAnisotropy:panel.controller.cameraController?.textureAnisotropy ?? 8;anchors.fill:parent;editor:panel.controller.assetInspector}
-    ViewportIconButton {
-     x:12;y:12;glyph:"sun";hint:"地貌光照预览";checkable:true;checked:panel.controller.assetInspector.environmentDetails.enabled
-     onClicked:panel.controller.assetInspector.setEnvironment({enabled:!panel.controller.assetInspector.environmentDetails.enabled})
+    Layout.fillWidth:true;Layout.fillHeight:true
+    orientation:Qt.Vertical
+    SplitView {
+     SplitView.preferredHeight:Math.round(workspace.height*.46)
+     SplitView.minimumHeight:125
+     Item {
+      SplitView.fillWidth:true
+      VoxelViewport {id:terrainView;objectName:"terrainAssetViewport";textureAnisotropy:panel.controller.cameraController?.textureAnisotropy ?? 8;anchors.fill:parent;editor:panel.controller.assetInspector}
+      ViewportIconButton {
+       x:12;y:12;glyph:"sun";hint:"地貌光照预览";checkable:true;checked:panel.controller.assetInspector.environmentDetails.enabled
+       onClicked:panel.controller.assetInspector.setEnvironment({enabled:!panel.controller.assetInspector.environmentDetails.enabled})
+      }
+      Rectangle {
+       anchors {bottom:parent.bottom;left:parent.left;margins:12}
+       color:"#cc17191b";radius:4;width:226;height:38
+       Label {x:10;y:3;text:"低地";color:Theme.text;font.pixelSize:11}
+       Label {x:95;y:3;text:"山岩";color:Theme.text;font.pixelSize:11}
+       Label {x:187;y:3;text:"高峰";color:Theme.text;font.pixelSize:11}
+       Rectangle {x:10;y:23;width:206;height:6;gradient:Gradient {
+        orientation:Gradient.Horizontal
+        GradientStop{position:0;color:"#1f5254"}
+        GradientStop{position:.25;color:"#628f50"}
+        GradientStop{position:.5;color:"#b09c66"}
+        GradientStop{position:.7;color:"#807670"}
+        GradientStop{position:1;color:"#f5faff"}
+       }}
+      }
+      property var terrain:panel.asset
+      function refresh(){
+          if(!terrain || !terrain.id || !visible)return
+          if(!workspace.target)panel.controller.showAssetPreview(terrain.id)
+          preview.restart()
+      }
+      onTerrainChanged:refresh()
+      onVisibleChanged:refresh()
+      Component.onCompleted:refresh()
+     }
+     WorkbenchScrollView {
+       id:terrainControls;SplitView.preferredWidth:285;clip:true;contentWidth:availableWidth
+       TerrainPanel {width:terrainControls.availableWidth;enabled:editor.selectedNode===panel.asset.id&&!editor.assetBusy&&!editor.generatingTerrain}
+     }
     }
-    property var terrain:panel.asset
-    function refresh(){if(terrain && terrain.id && visible)panel.controller.showAssetPreview(terrain.id)}
-    onTerrainChanged:refresh()
-    onVisibleChanged:refresh()
-    Component.onCompleted:refresh()
+    PcgGraphEditor {
+     id:graphView;SplitView.minimumHeight:190;SplitView.fillHeight:true;terrainMode:true;graphId:panel.asset.id||""
+     onPendingTerrainChanged:preview.restart()
+     onFieldSignatureChanged:preview.restart()
+    }
    }
-   WorkbenchScrollView {
-       id:terrainControls;SplitView.preferredWidth:320;clip:true;contentWidth:availableWidth;TerrainPanel {width:terrainControls.availableWidth;enabled:editor.selectedNode===panel.asset.id&&!editor.assetBusy}}
-  }
   }
  }
  Component {

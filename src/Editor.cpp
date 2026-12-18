@@ -75,6 +75,8 @@ Editor::Editor(QObject *parent)
     QSettings settings;
     m_exactRadiusChunks = std::clamp(settings.value("performance/exactRadiusChunks", 4).toInt(), 1, 12);
     m_terrainMemoryPercent = std::clamp(settings.value("performance/terrainMemoryPercent", 50).toInt(), 5, 80);
+    m_layoutTimer.setSingleShot(true);
+    connect(&m_layoutTimer,&QTimer::timeout,this,&Editor::flushPositions);
     initializeSharedLibrary();
     initializeTerrainImporter();
     initializeFullRender();
@@ -528,6 +530,7 @@ bool Editor::eventFilter(QObject *object, QEvent *event) {
     return QObject::eventFilter(object, event);
 }
 Editor::~Editor() {
+    flushPositions();
     cancelFullRender();
     m_fullRenderWatcher.waitForFinished();
     if (m_shortcutRecording) qApp->removeEventFilter(this);
@@ -782,6 +785,12 @@ void Editor::undo() {
         return;
     const auto &e = m_history[m_cursor - 1];
     --m_cursor;
+    if (!e.layoutKey.isEmpty()) {
+        storePositions(e.layoutKey,e.oldPositions);
+        emit layoutRestored();
+        emit placementChanged();
+        return;
+    }
     m_world.apply(e.command, false);
     m_state = e.before;
     ++m_revision;
@@ -805,6 +814,12 @@ void Editor::redo() {
         return;
     const auto &e = m_history[m_cursor];
     ++m_cursor;
+    if (!e.layoutKey.isEmpty()) {
+        storePositions(e.layoutKey,e.newPositions);
+        emit layoutRestored();
+        emit placementChanged();
+        return;
+    }
     m_world.apply(e.command, true);
     m_state = e.after;
     ++m_revision;

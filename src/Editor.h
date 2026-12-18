@@ -255,6 +255,7 @@ class Editor : public QObject {
     bool exactPreviewEnabled() const { return m_exactPreviewEnabled; }
     void setExactPreviewEnabled(bool value);
     Editor *assetInspector();
+    Q_INVOKABLE void previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split);
     Q_INVOKABLE bool showAssetPreview(const QString &id);
     bool inspectionOnly() const { return m_inspectionOnly; }
     bool creationBusy() const { return m_creationBusy; }
@@ -264,6 +265,7 @@ class Editor : public QObject {
         if (m_creationCancellable && m_creationControl)
             m_creationControl->cancelled = true;
     }
+    Q_INVOKABLE bool moveGraphNodes(const QString &id, bool terrain, const QVariantList &positions);
     Q_INVOKABLE int requestField(const QString &graphId, const QString &nodeId, bool terrain);
     Q_INVOKABLE QVariantMap terrainGraph(const QString &id) const;
     Q_INVOKABLE QVariantList terrainTypes() const;
@@ -384,6 +386,7 @@ class Editor : public QObject {
     Q_INVOKABLE bool renderFullMap(const QUrl &path, int width = 1280, int height = 720, int samples = 4);
     Q_INVOKABLE void cancelFullRender();
   signals:
+    void layoutRestored();
     void fieldReady(int ticket, QString url);
     void terrainCreated(QString id);
     void generationChanged();
@@ -467,6 +470,8 @@ class Editor : public QObject {
     static wb::World libraryPayload(const wb::World &world, const QString &id);
     static QString renderLibraryThumbnail(const wb::World &world, const QString &id);
     static QJsonObject libraryRow(const wb::World &world, const QString &id);
+    void displayRelief(wb::TerrainInstance terrain);
+    std::shared_ptr<std::atomic_bool> m_reliefStop;
     QString m_inspectionId;
     mutable QCache<QString, QString> m_thumbnailCache{256};
     QSet<QString> m_pendingThumbnails;
@@ -515,7 +520,16 @@ class Editor : public QObject {
     struct Entry {
         wb::Command command;
         uint64_t before, after;
+        QString layoutKey;
+        QJsonObject oldPositions, newPositions;
     };
+    QString layoutKey(const QString &id,bool terrain) const;
+    QVariantMap positionedGraph(QJsonObject graph,bool terrain) const;
+    void storePositions(const QString &key,const QJsonObject &positions);
+    mutable QHash<QString,QJsonObject> m_positions;
+    QTimer m_layoutTimer;
+    QSet<QString> m_pendingPositions;
+    void flushPositions();
     std::vector<Entry> m_history;
     int m_cursor = 0, m_tool = 0, m_radius = 4, m_strength = 1, m_material = wb::Stone, m_exportProgress = 0;
     uint64_t m_state = 0, m_savedState = 0, m_nextState = 1, m_meshSerial = 0, m_epoch = 0, m_jobEpoch = 0;

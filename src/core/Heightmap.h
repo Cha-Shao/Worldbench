@@ -58,6 +58,8 @@ struct TerrainInstance {
 QJsonObject terrainRecipe(const TerrainInstance &instance, int style = 0);
 QJsonArray terrainCatalog();
 bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &error, const std::atomic_bool &stop);
+std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, const QJsonObject &,
+        const QString &,double,const std::atomic_bool &);
 QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop);
 double regionAt(const std::vector<TerrainInstance> &instances, int x, int z, const QString &source);
 inline constexpr int MaxHeightmapEdge = 8192;

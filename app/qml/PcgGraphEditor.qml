@@ -26,6 +26,30 @@ Rectangle {
 
  property string message: ""
  property string signature:""
+ property bool committingMove:false
+ property string detailId:""
+ onSelectedChanged: {
+     if(canvasView.mode) detailDelay.restart()
+     else detailId=selected
+ }
+ Timer {
+     id:detailDelay
+     interval:35
+     onTriggered:{
+         if(canvasView.mode){restart();return}
+         root.detailId=root.selected
+     }
+ }
+ function commitMove(g,ids) {
+     const changes=g.nodes.filter(n=>ids.includes(n.id)).map(n=>({id:n.id,x:n.parameters.uiX,y:n.parameters.uiY}))
+     if(!editor.moveGraphNodes(g.id,terrainMode,changes))return
+     committingMove=true
+     canvasView.delta=Qt.point(0,0)
+     graph=g
+     signature=JSON.stringify(g)
+     committingMove=false
+     message="已调整布局 · Ctrl+Z 撤销"
+ }
  property bool parameterGesture:false
  function beginParameter(){if(terrainMode){terrainScrubbing=true;return}parameterGesture=editor.beginCreationParameterEdit()}
  function finishParameter(cancel){
@@ -48,12 +72,20 @@ Rectangle {
      canvasView.resetView()
  }
  Component.onCompleted: { refresh(); canvasView.resetView() }
- Connections {target:editor;function onChanged(){root.refresh()}}
+ Connections {target:editor;function onChanged(){root.refresh()} function onLayoutRestored(){root.refresh()}}
  function clone(){return JSON.parse(JSON.stringify(graph))}
  readonly property var catalog: {
      const entries = Object.create(null)
      for (const s of types) entries[s.type] = s
      return entries
+ }
+ function categoryOf(t) {
+     if(t.startsWith("output_"))return "输出"
+     if(["ridge","fractal","grayscale","radial","constant","valley"].includes(t))return "生成"
+     if(["weather","erode"].includes(t))return "自然化"
+     if(["divide","gradient","range"].includes(t))return "选择"
+     if(["add","subtract","multiply","mix","screen","min","max"].includes(t))return "合成"
+     return "调整"
  }
  function spec(type){return catalog[type] || {name:type,inputs:[],parameters:{}}}
  function save(g) {
@@ -68,21 +100,25 @@ Rectangle {
      refresh()
      return ok
  }
- function patchParam(key,value,preview){let g=clone();for(let n of g.nodes)if(n.id===selected)n.parameters[key]=value;if(preview&&terrainMode)pendingTerrain=g;else if(preview)editor.previewCreationParameter("graph",g);else save(g)}
- function paramName(k){return ({seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"阶地柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材料 [{block,weight}]",assets:"加权资产 [{id,weight}]",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
+ function patchParam(key,value,preview){if(detailId!==selected)return;let g=clone();for(let n of g.nodes)if(n.id===selected)n.parameters[key]=value;if(preview&&terrainMode)pendingTerrain=g;else if(preview)editor.previewCreationParameter("graph",g);else save(g)}
+ function paramName(k){return ({strength:"强度 0–1",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"阶地柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材料 [{block,weight}]",assets:"加权资产 [{id,weight}]",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
  function node(id){for(let n of graph.nodes||[])if(n.id===id)return n;return null}
  ColumnLayout {
   anchors.fill:parent;spacing:0
   RowLayout {
    Layout.fillWidth:true;Layout.margins:8
    WorkbenchButton {text:"＋ 添加节点"; enabled:!!root.graph.id; onClicked:canvasView.showMenu(Qt.point(24,12))}
-   WorkbenchButton {text:"聚焦所选"; enabled:canvasView.picked.length>0; onClicked:canvasView.frame(true)}
+   Repeater {
+       model:root.terrainMode && root.width>1000?["生成","调整","自然化","合成","选择","输出"]:[]
+       delegate:WorkbenchButton {required property string modelData;text:modelData;onClicked:canvasView.showMenu(Qt.point(x,12),null,null,false,modelData)}
+   }
+   WorkbenchButton {text:"聚焦所选";visible:!root.terrainMode; enabled:canvasView.picked.length>0; onClicked:canvasView.frame(true)}
    WorkbenchButton {text:"显示全部"; onClicked:canvasView.frame(false)}
    WorkbenchCheckBox {text:"网格吸附"; checked:true; onToggled:canvasView.snapping=checked}
    WorkbenchButton {text:"拆分旧混合图";visible:root.graph.version===1 && (root.graph.nodes||[]).some(n=>n.type==="output_surface") && (root.graph.nodes||[]).some(n=>n.type==="output_scatter");onClicked:editor.splitMixedGraph(root.graphId)}
    Item {Layout.fillWidth:true}
    WorkbenchButton {visible:root.terrainMode&&editor.generatingTerrain;text:"生成中 · 取消";onClicked:editor.cancelTerrainGeneration()}
-   WorkbenchButton {visible:root.terrainMode;text:"导出 16 位 PNG";onClicked:heightFile.open()}
+   WorkbenchButton {visible:root.terrainMode;enabled:!editor.generatingTerrain;text:"导出 16 位 PNG";onClicked:heightFile.open()}
    WorkbenchButton {text:"导入图…";visible:!root.terrainMode;onClicked:{graphFile.fileMode=FileDialog.OpenFile;graphFile.currentFolder=editor.dialogFolder("pcgGraphImport");graphFile.open()}}
    WorkbenchButton {text:"保存图…";visible:!root.rangePreset&&!root.terrainMode;enabled:!!root.graph.id;onClicked:{graphFile.fileMode=FileDialog.SaveFile;graphFile.currentFolder=editor.dialogFolder("pcgGraphSave");graphFile.open()}}
   }
@@ -101,12 +137,12 @@ Rectangle {
     SplitView.preferredWidth:285;SplitView.minimumWidth:240;clip:true;contentWidth:availableWidth
     ColumnLayout {
      width:nodeDetailsScroll.availableWidth;spacing:8
-     property var current:root.node(root.selected)
+     property var current:root.node(root.detailId)
      Label {text:parent.current?root.spec(parent.current.type).name:"节点详情";font.bold:true;Layout.margins:12;font.pixelSize:14}
      Label {visible:!parent.current; text:"拖动端口连线，松到空白处添加节点。Alt 单击断线，Ctrl 拖动已连接的输入可改接。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.margins:12;color:Theme.muted}
      Image {
-      id:fieldPreview;visible:!!root.selected; Layout.fillWidth:true;Layout.preferredHeight:180;fillMode:Image.PreserveAspectFit;cache:false
-      property string activeNode: root.selected
+      id:fieldPreview;visible:!!root.detailId; Layout.fillWidth:true;Layout.preferredHeight:180;fillMode:Image.PreserveAspectFit;cache:false
+      property string activeNode: root.detailId
       property int ticket:-1
       onActiveNodeChanged: {ticket=-1; source=""; previewDelay.restart() }
       Connections { target:editor; function onFieldReady(number,url){if(number===fieldPreview.ticket)fieldPreview.source=url} }
@@ -116,34 +152,34 @@ Rectangle {
           interval: 100
           onTriggered: {
               if (canvasView.mode) {restart();return}
-              fieldPreview.ticket = root.visible && root.node(root.selected) ? editor.requestField(root.graphId,root.selected,root.terrainMode) : -1
+              fieldPreview.ticket = root.visible && root.node(root.detailId) ? editor.requestField(root.graphId,root.detailId,root.terrainMode) : -1
           }
       }
 
-      MouseArea {anchors.fill:parent;enabled:!!root.node(root.selected)&&root.node(root.selected).type==="paint_mask"
-       function paint(m){let vols=editor.pcgVolumes.filter(v=>v.graphId===root.graph.id),v=vols.length?vols[0]:{footprint:[-32,-32,64,64]};let size=Math.min(width,height),left=(width-size)/2,top=(height-size)/2;if(m.x<left||m.x>left+size||m.y<top||m.y>top+size)return;let pts=(root.node(root.selected).parameters.points||[]).slice();pts.push([v.footprint[0]+(m.x-left)/size*v.footprint[2],v.footprint[1]+(m.y-top)/size*v.footprint[3]]);root.patchParam("points",pts)}
+      MouseArea {anchors.fill:parent;enabled:!!root.node(root.detailId)&&root.node(root.detailId).type==="paint_mask"
+       function paint(m){let vols=editor.pcgVolumes.filter(v=>v.graphId===root.graph.id),v=vols.length?vols[0]:{footprint:[-32,-32,64,64]};let size=Math.min(width,height),left=(width-size)/2,top=(height-size)/2;if(m.x<left||m.x>left+size||m.y<top||m.y>top+size)return;let pts=(root.node(root.detailId).parameters.points||[]).slice();pts.push([v.footprint[0]+(m.x-left)/size*v.footprint[2],v.footprint[1]+(m.y-top)/size*v.footprint[3]]);root.patchParam("points",pts)}
        onClicked:function(m){paint(m)}
       }
      }
-     Label{Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary;visible:!!root.selected;text:root.terrainMode?"黑色为 0，白色为 1。区域权重可在地表材质和散点图直接读取。":"字段预览：黑0 / 白1。手绘蒙版节点可点击图像绘制圆盘；范围取当前图的第一个实例。"}
-     WorkbenchComboBox {visible:!!root.node(root.selected)&&root.node(root.selected).type==="subgraph";Layout.fillWidth:true;Layout.margins:12;model:editor.pcgGraphs.filter(g=>g.id!==root.graphId);textRole:"name";valueRole:"id";onActivated:root.patchParam("graph",editor.graphData(currentValue))}
+     Label{Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary;visible:!!root.detailId;text:root.terrainMode?"黑色为 0，白色为 1。区域权重可在地表材质和散点图直接读取。":"字段预览：黑0 / 白1。手绘蒙版节点可点击图像绘制圆盘；范围取当前图的第一个实例。"}
+     WorkbenchComboBox {visible:!!root.node(root.detailId)&&root.node(root.detailId).type==="subgraph";Layout.fillWidth:true;Layout.margins:12;model:visible?editor.pcgGraphs.filter(g=>g.id!==root.graphId):[];textRole:"name";valueRole:"id";onActivated:root.patchParam("graph",editor.graphData(currentValue))}
      Repeater {
-      model:{const n=root.node(root.selected);return n?Object.keys(Object.assign({},root.spec(n.type).parameters,n.parameters)).filter(k=>k!=="uiX"&&k!=="uiY"&&k!=="graph"&&k!=="points"):[]}
+      model:{const n=root.node(root.detailId);return n?Object.keys(Object.assign({},root.spec(n.type).parameters,n.parameters)).filter(k=>k!=="uiX"&&k!=="uiY"&&k!=="graph"&&k!=="points"):[]}
       delegate:ColumnLayout {
        required property string modelData
        Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-       property var value:{const n=root.node(root.selected);return n?Object.assign({},root.spec(n.type).parameters,n.parameters)[modelData]:""}
+       property var value:{const n=root.node(root.detailId);return n?Object.assign({},root.spec(n.type).parameters,n.parameters)[modelData]:""}
        Label {text:root.paramName(modelData);color:Theme.secondary}
        WorkbenchTextField {visible:typeof parent.value!=="boolean"&&typeof parent.value!=="number";Layout.fillWidth:true;text:typeof parent.value==="object"?JSON.stringify(parent.value):String(parent.value)
         onEditingFinished:{const old=parent.value;try{let value=typeof old==="number"?Number(text):typeof old==="boolean"?text==="true":typeof old==="object"?JSON.parse(text):text;if(typeof value==="number"&&!isFinite(value))return;root.patchParam(parent.modelData,value)}catch(e){root.message="参数格式错误："+e}}
        }
        WorkbenchSpinBox {visible:typeof parent.value==="number";Layout.fillWidth:true;from:-100000000;to:100000000;property real multiplier:1000;value:Number(parent.value)*multiplier;textFromValue:function(v){return String(v/multiplier)};valueFromText:function(t){return Math.round(Number(t)*multiplier)};stepSize:100;objectName:"pcgParameter_"+parent.modelData;onScrubStarted:root.beginParameter();onScrubFinished:function(cancelled){root.finishParameter(cancelled)};onValueModified:root.patchParam(parent.modelData,value/multiplier,scrubbing)}
        WorkbenchCheckBox {visible:typeof parent.value==="boolean";checked:parent.value===true;text:"启用";onToggled:root.patchParam(parent.modelData,checked)}
-       WorkbenchComboBox {visible:modelData==="block"||modelData==="under";Layout.fillWidth:true;model:visible?editor.blockCatalog(""):[];textRole:"title";valueRole:"name";onActivated:root.patchParam(parent.modelData,currentValue)}
-       WorkbenchComboBox {visible:modelData==="assetId";Layout.fillWidth:true;model:visible?editor.structureAssets:[];textRole:"name";valueRole:"id";onActivated:root.patchParam("assetId",currentValue)}
+       WorkbenchComboBox {visible:modelData==="block"||modelData==="under";Layout.fillWidth:true;displayText:parent.value===undefined?"":String(parent.value);property bool loaded:false;onPressedChanged:if(pressed)loaded=true;model:loaded?editor.blockCatalog(""):[];textRole:"title";valueRole:"name";onActivated:root.patchParam(parent.modelData,currentValue)}
+       WorkbenchComboBox {visible:modelData==="assetId";Layout.fillWidth:true;displayText:currentText||"选择结构";property bool loaded:false;onPressedChanged:if(pressed)loaded=true;model:loaded?editor.structureAssets:[];textRole:"name";valueRole:"id";onActivated:root.patchParam("assetId",currentValue)}
       }
      }
-     Label {visible:!root.selected;text:"数量："+editor.creationState.scatterCount+" 个散布实例\n生成："+editor.creationState.generatedCells+" 个方块";Layout.margins:12;color:Theme.secondary}
+     Label {visible:!root.terrainMode&&!root.detailId;text:visible?"数量："+editor.creationState.scatterCount+" 个散布实例\n生成："+editor.creationState.generatedCells+" 个方块":"";Layout.margins:12;color:Theme.secondary}
     }
    }
   }

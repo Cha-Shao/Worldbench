@@ -82,6 +82,20 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
         wb::World parsed;
         check(wb::decodeProject(bytes,parsed,error) && parsed.heights.instances.front()==land,"graph and region roundtrip");
         std::cout<<"terrain project decode ms "<<timer.restart()<<std::endl;
+        auto mesh=wb::buildTerrainAssetPreview(land);
+        float dark=1,light=0;
+        for(auto &v:mesh->opaque){dark=std::min(dark,v.r);light=std::max(light,v.r);}
+        check(light-dark>.3,"terrain preview has elevation colours");
+        for(QString op:{"erode","weather","displace","screen"}) {
+            wb::PcgGraph test;
+            test.id=land.id;
+            test.nodes={{"in","grayscale",{}},{"op",op,{}},{"out","output_height",{}}};
+            test.connections={{"in","value","op",op=="screen"?"a":"value"},{"op","value","out","value"}};
+            if(op=="screen" || op=="displace")test.connections.push_back({"in","value","op",op=="screen"?"b":"guide"});
+            auto left=wb::previewHeight(land,test.toJson(),"op",-1,stop);
+            auto right=wb::previewHeight(land,test.toJson(),"in",-1,stop);
+            check(left && right && *left!=*right,"terrain modifier changes elevations");
+        }
         auto old=land;
         old.recipe={};old.region.reset();old.rotationY=42;old.inverted=true;
         auto source=old.image;
@@ -259,22 +273,24 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             auto *out = named("pcgPin_constant:out");
             check(out && (center(out)-wire->mapToScene(wire->property("a").toPointF()).toPoint()).manhattanLength() < 2,
                   "dragged curve anchored on socket");
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,move);
-            check(editor.world().creation != original, "card movement persisted");
+            auto endpoint=wire->property("a").toPointF();
+            QElapsedTimer latency;
+            latency.start();
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,move,1);
+            check(wire->property("a").toPointF()==endpoint && editor.world().creation==original,
+                  "release retains position without rewriting asset");
             auto *other = named("pcgNode_surface");
             QPoint start2 = other->mapToScene({56,14}).toPoint();
             auto oldB=wire->property("b").toPointF();
-            QElapsedTimer latency;
-            latency.start();
             QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start2,1);
             QTest::mouseMove(window,start2+QPoint(0,48),1);
             check(QTest::qWaitFor([&]{return wire->property("b").toPointF()!=oldB;},1000),
                   "second node tracks immediately after moving first");
-            std::cout<<"second PCG drag ms "<<latency.elapsed()<<std::endl;
+            std::cout<<"release to next PCG drag ms "<<latency.elapsed()<<std::endl;
             QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,start2+QPoint(0,48));
             editor.undo();
             editor.undo();
-            check(editor.world().creation == original, "single undo restores layout");
+            check(wire->property("a").toPointF()==a && wire->property("b").toPointF()==oldB, "two undo steps restore layout");
             auto pin = [&](const QString &name) {
                 auto *p = named("pcgPin_"+name);
                 check(p && p->isVisible(), "visible port found");

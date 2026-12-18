@@ -143,14 +143,16 @@ void drawTerrain(QPainter &p, const wb::TerrainInstance &terrain) {
     for (size_t i = 0; i < mesh->opaqueIndices.size(); i += 3) {
         Face face{};
         float shade = 0;
+        QVector3D tint;
         for (int k = 0; k < 3; ++k) {
             const auto &v = mesh->opaque[mesh->opaqueIndices[i + k]];
             face.polygon << QPointF(v.x - v.z, (v.x + v.z) * .42 - v.y);
             face.depth += v.x + v.z + v.y * .84f;
+            tint+=QVector3D(v.r,v.g,v.b)/3.f;
             shade += std::max(0.f, QVector3D::dotProduct(light, {v.nx, v.ny, v.nz}));
         }
         const float lum = .4f + shade * .2f;
-        face.color = QColor::fromRgbF(lum * .76f, lum * .84f, lum * .67f);
+        face.color = QColor::fromRgbF(lum*tint.x(),lum*tint.y(),lum*tint.z());
         faces.push_back(std::move(face));
     }
     std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) { return a.depth < b.depth; });
