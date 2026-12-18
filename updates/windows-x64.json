@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.31",
+      "tag_name": "v1.1.0-pre.32",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.31",
-      "body": "地形支持左右或上下分屏、拖动快速预览与手动高清构建。新增样条河流、山脊、盆地、汇流和沉积，材质与植被可读取多路地形输出。改进大范围 PCG、方块贴图接缝与网格可见度。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.32",
+      "body": "地形可按长边 4096、8192、16384 手动构建。新增刀锋山脊、倾斜岩层与断崖、崖脚碎石坡和植被群落斑块。扩大地表范围，为同一工程的大块地表增加本机缓存。高分辨率构建需要较多内存，请保留旧工程备份。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.31-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.31/Worldbench-1.1.0-pre.31-setup.exe",
-          "size": 48679488,
-          "digest": "sha256:36ec2acf9de33a871a1e65ed3e648a75066a979d2ee7a863e98e0418ccc708ae"
+          "name": "Worldbench-1.1.0-pre.32-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.32/Worldbench-1.1.0-pre.32-setup.exe",
+          "size": 48690768,
+          "digest": "sha256:66dfebbcee6a3a5e6b282f9d308f7503e9910d35c538b0290462561531e2914e"
         },
         {
-          "name": "Worldbench-1.1.0-pre.31-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.31/Worldbench-1.1.0-pre.31-win-x64.zip",
-          "size": 62803140,
-          "digest": "sha256:2ff2727ecd7b43436fce17700158a0efb4ebbda5721869b3aa8ce6e51534c20d"
+          "name": "Worldbench-1.1.0-pre.32-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.32/Worldbench-1.1.0-pre.32-win-x64.zip",
+          "size": 62814205,
+          "digest": "sha256:615a5a9ad49cd20d42a954972fe693e9c97bd5f84875f13451af564fd60e11ff"
         }
       ]
     }
