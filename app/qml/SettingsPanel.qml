@@ -154,7 +154,7 @@ Item {
                         Item {Layout.fillWidth:true}
                         WorkbenchButton {objectName:"resetTerrainMemory";text:"恢复 50%";onClicked:editor.terrainMemoryPercent=50}
                     }
-                    Label {text:"控制场景网格与颜色数据的工作额度，默认50%，可设5%–80%；修改后自动重新构建，不改变地形精度。撤销、原始地形、构建临时数据和显存另有开销，软件总占用可能高于此值。未放置的资产库素材不计入场景网格。显存上传另按显卡驱动报告的额度控制。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.secondary}
+                    Label {text:"地形、已放置资产、散点网格和颜色页共用此预算。相同散点网格只计一次。默认 50%，可设 5%–80%，修改后自动重新构建。撤销、原始地形、构建临时数据和显存另有开销，软件总占用可能高于此值。未放置的资产库素材不计入场景网格。显存上传另按显卡驱动报告的额度控制。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.secondary}
                     Label { text: "全精度区域半径（区块）"; color: Theme.text; Layout.leftMargin: 20 }
                     RowLayout { Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
                         WorkbenchSlider { id: exactRadius; from: 1; to: 12; stepSize: 1; snapMode: Slider.SnapAlways; value: editor.exactRadiusChunks; Layout.fillWidth: true; onMoved: editor.exactRadiusChunks = Math.round(value) }

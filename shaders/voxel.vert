@@ -1,5 +1,6 @@
 #version 440
 layout(location=0) in vec3 position;
+layout(location=4) in vec3 instanceOffset;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 color;
 layout(location=3) in vec2 texcoord;
@@ -13,4 +14,4 @@ void main(){
     // MSAA can shade a covered sample whose pixel centre lies outside the face.
     // The original inset UV identifies the tile even when the centre crosses it.
     atlasTile=floor(texcoord*u.renderData.z/32.0)*32.0;
-    textureUV=texcoord;worldPos=position;faceNormal=normal;if(u.renderData.y>.5){worldPos=(u.model*vec4(position,1)).xyz;faceNormal=normalize(transpose(inverse(mat3(u.model)))*normal);}baseColor=color;gl_Position=u.mvp*vec4(worldPos,1.0);}
+    textureUV=texcoord;worldPos=position+instanceOffset;faceNormal=normal;if(u.renderData.y>.5){worldPos=(u.model*vec4(position,1)).xyz;faceNormal=normalize(transpose(inverse(mat3(u.model)))*normal);}baseColor=color;gl_Position=u.mvp*vec4(worldPos,1.0);}

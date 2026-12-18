@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "MemoryBudget.h"
 #include "RenderSupport.h"
 #include <QMatrix4x4>
 #include <meshoptimizer.h>
@@ -205,7 +206,7 @@ MeshPtr nextLevel(const MeshPtr &previous, float ratio, float tolerance) {
 std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revision,
                                                    std::vector<MeshScene::Cluster> *clusters,
                                                    const MeshScene *previousScene,
-                                                   const QString &onlyPlacement) {
+                                                   const QString &onlyPlacement, uint64_t objectBudget) {
     std::vector<MeshScene::Object> result;
     if (!w.generated)
         return result;
@@ -223,7 +224,8 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     }
     std::unordered_map<int, int> heights;
     size_t meshBytes = 0;
-    constexpr size_t objectBudget = 256ull * 1024 * 1024;
+    if (!objectBudget)
+        objectBudget = terrainMemoryBudget(physicalMemoryBytes(), 50);
     auto bytes = [](const MeshPtr &mesh) {
         return (mesh->opaque.size() + mesh->transparent.size() + mesh->water.size()) * sizeof(Vertex) +
                mesh->opaqueIndices.size() * sizeof(uint32_t);
@@ -231,7 +233,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     auto account = [&](const MeshPtr &mesh) {
         meshBytes += bytes(mesh);
         if (meshBytes > objectBudget)
-            throw std::runtime_error("资产显示网格超过256MiB预算；请减小散布范围或密度");
+            throw std::runtime_error("资产网格超过场景工作内存，请在偏好设置的性能页调整工作内存比例");
     };
     auto sample = [&](int x, int y, int z) -> Block {
         if (!w.contains(x, y, z))
@@ -246,7 +248,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     if (previousScene && previousScene->assets == w.assets &&
         previousScene->worldArea == QRect(w.originX, w.originZ, w.width, w.depth))
         for (const auto &object : previousScene->objects)
-            cached[object.id].push_back(&object);
+            if (!object.instanced) cached[object.id].push_back(&object);
     QHash<QString, QString> exemplar;
     for (auto it = cached.cbegin(); it != cached.cend(); ++it) {
         const auto &entry = *it->front();
@@ -268,6 +270,11 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         mesh->upper += offset;
         return mesh;
     };
+    // Compare the actual surviving cells, not just the asset ID. Rotations,
+    // clipping and per-block edits may leave different shapes of the same asset.
+    using Shape = std::vector<std::pair<int64_t, Block>>;
+    std::map<QString, std::map<Shape, size_t>> prototypes;
+    std::map<size_t, size_t> copies;
     for (size_t i = 0; i < keys.size(); ++i) {
         if (keys[i].empty())
             continue;
@@ -280,6 +287,23 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         shape->reserve(keys[i].size());
         for (auto key : keys[i])
             shape->emplace_back(int64_t(key) - origin, w.generated->cells.at(key));
+        const bool scatter = object.ownerId != object.id;
+        if (scatter) {
+            const auto &variants = prototypes[object.placement.assetId];
+            if (auto it = variants.find(*shape); it != variants.end()) {
+                const auto &source = result[it->second];
+                auto entry = source;
+                entry.id = object.id;
+                entry.ownerId = object.ownerId;
+                entry.placement = object.placement;
+                entry.meshOffset = QVector3D(qRound(root.x()), qRound(root.y()), qRound(root.z())) -
+                    QVector3D(qRound(source.placement.position.x()), qRound(source.placement.position.y()),
+                              qRound(source.placement.position.z()));
+                copies.emplace(result.size(), it->second);
+                result.push_back(std::move(entry));
+                continue;
+            }
+        }
         // All sections share one shape key: a change on either side of a seam
         // invalidates both neighbours, and whole-instance moves can reuse every section.
         auto found = cached.constFind(object.id);
@@ -355,6 +379,10 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                 throw std::runtime_error("单资产显示网格超过128MiB预算");
             account(mesh);
             MeshScene::Object entry{object.id, object.ownerId, object.placement, mesh, {}, shape};
+            if (scatter && !tiled && mesh->transparent.empty() && mesh->water.empty()) {
+                entry.instanced = true;
+                prototypes[object.placement.assetId].emplace(*shape, result.size());
+            }
             auto first = simplify(w, mesh, .28f, .027f);
             account(first);
             entry.lods.push_back(std::move(first));
@@ -367,6 +395,10 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     constexpr std::array<float, 5> tolerances{.027f, .05f, .10f, .20f, .42f};
     for (size_t i = 0; i < result.size(); ++i) {
         auto &entry = result[i];
+        if (auto copy = copies.find(i); copy != copies.end()) {
+            entry.lods = result[copy->second].lods;
+            continue;
+        }
         if (auto found = reused.find(i); found != reused.end()) {
             const auto &old = *found->second;
             const auto delta = entry.placement.position - old.placement.position;
@@ -400,7 +432,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         std::map<std::tuple<QString, int, int>, std::vector<size_t>> groups;
         for (size_t i = 0; i < result.size(); ++i) {
             const auto &o = result[i];
-            if (o.id == o.ownerId || o.lods.empty() || !o.mesh->transparent.empty() || !o.mesh->water.empty())
+            if (o.instanced || o.id == o.ownerId || o.lods.empty() || !o.mesh->transparent.empty() || !o.mesh->water.empty())
                 continue;
             groups[{o.ownerId, int(std::floor(o.mesh->center.x() / 64)),
                     int(std::floor(o.mesh->center.z() / 64))}]

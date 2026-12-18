@@ -264,6 +264,29 @@ int main(int argc, char **argv) {
         world.creation.volumes.push_back(volume);
         check(world.rebuildCreation(error) && !world.generated->scatterPoints.empty(),
               "scatter produces structures");
+        {
+            auto forest = world;
+            auto &range = forest.creation.volumes.back();
+            range.min = {-48, -63, -48};
+            range.max = {48, 319, 48};
+            range.transition = 0;
+            check(forest.rebuildCreation(error), "dense forest fixture");
+            const auto meshes = buildCreationMeshes(forest, 1, nullptr, nullptr, {}, 1024 * 1024);
+            check(meshes.size() == forest.generated->scatterPoints.size() && meshes.size() > 40,
+                  "dense forest fits narrow budget with every placement");
+            std::set<const ChunkMesh *> unique;
+            for (const auto &obj : meshes) {
+                auto center = obj.mesh->center + obj.meshOffset;
+                check(obj.instanced && (center - obj.placement.position).length() < 5,
+                      "shared tree remains at its own coordinates");
+                unique.insert(obj.mesh.get());
+            }
+            check(unique.size() < meshes.size(), "repeated trees share vertex data");
+            bool refused = false;
+            try { buildCreationMeshes(forest, 2, nullptr, nullptr, {}, 1); }
+            catch (const std::runtime_error &) { refused = true; }
+            check(refused, "insufficient scene allowance still protects the process");
+        }
         auto points = world.generated->scatterPoints;
         auto cells = world.generated->cells;
         check(world.rebuildCreation(error) && world.generated->scatterPoints == points &&

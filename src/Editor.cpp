@@ -1569,16 +1569,7 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
                         account(*object, -1);
                         *object = std::move(replacements.front());
                         account(*object, 1);
-                        uint64_t objectBytes = 0;
-                        for (const auto &obj : scene->objects) {
-                            objectBytes += placementMeshBytes(*obj.mesh);
-                            for (const auto &lod : obj.lods)
-                                if (lod != obj.mesh)
-                                    objectBytes += placementMeshBytes(*lod);
-                        }
-                        for (const auto &cluster : scene->clusters)
-                            objectBytes += placementMeshBytes(*cluster.mesh);
-                        if (objectBytes > 256ull * 1024 * 1024)
+                        if (scene->bufferBytes + scene->colorBytes > terrainMemoryBytes())
                             return false;
                     }
                     scene->generated = after;
@@ -1782,7 +1773,7 @@ void Editor::startMesh() {
                 next->clusters = old->clusters;
                 next->editedBounds = old->editedBounds;
             } else {
-                next->objects = wb::buildCreationMeshes(snapshot, serial, &next->clusters, old.get());
+                next->objects = wb::buildCreationMeshes(snapshot, serial, &next->clusters, old.get(), {}, memoryBudget);
                 for (const auto *store : {&snapshot.overrides, &snapshot.layerCells})
                   for (auto [key, block] : *store) {
                     if (snapshot.isAir(block))
@@ -1843,7 +1834,9 @@ void Editor::startMesh() {
                 bytes += cost(*c.mesh);
             for (const auto &m : next->chunks)
                 bytes += cost(*m);
+            std::set<const wb::ChunkMesh *> counted;
             for (const auto &object : next->objects) {
+                if (!counted.insert(object.mesh.get()).second) continue;
                 bytes += cost(*object.mesh);
                 for (const auto &lod : object.lods)
                     if (lod != object.mesh)
@@ -1899,7 +1892,9 @@ void Editor::startMesh() {
                 next->bufferBytes += cost(*c.mesh);
             for (const auto &mesh : next->chunks)
                 account(*mesh, false);
+            counted.clear();
             for (const auto &object : next->objects) {
+                if (!counted.insert(object.mesh.get()).second) continue;
                 account(*object.mesh, false);
                 for (const auto &lod : object.lods)
                     if (lod != object.mesh)

@@ -476,7 +476,7 @@ void Viewport::updatePreviewDetail() {
                 }
             }
             for (const auto &obj : scene->objects) {
-                QVector3D offset;
+                QVector3D offset = obj.meshOffset;
                 if (obj.id == obj.ownerId)
                     for (const auto &placement : scene->creation.presets)
                         if (placement.id == obj.id) {

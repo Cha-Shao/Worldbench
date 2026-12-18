@@ -64,6 +64,10 @@ struct MeshScene {
         MeshPtr mesh;
         std::vector<MeshPtr> lods;
         std::shared_ptr<const std::vector<std::pair<int64_t, Block>>> shape;
+        // Opaque scatter instances retain their own placement and share world-space
+        // vertices relative to the first matching copy.
+        QVector3D meshOffset;
+        bool instanced = false;
     };
     struct Cluster {
         MeshPtr mesh;
@@ -107,7 +111,7 @@ std::set<int> editedTerrainChunks(const World &world);
 std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t revision,
                                                    std::vector<MeshScene::Cluster> *clusters = nullptr,
                                                    const MeshScene *previous = nullptr,
-                                                   const QString &onlyPlacement = {});
+                                                   const QString &onlyPlacement = {}, uint64_t objectBudget = 0);
 MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples = 129);
 using PreviewTints = std::map<std::tuple<int, int, int>, QVector3D>;
 MeshPtr buildAssetGhost(World world, const StructureAsset &asset, const PreviewTints &tints = {});

@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
                     for(float x : {mesh->lower.x(),mesh->upper.x()})
                         for(float y : {mesh->lower.y(),mesh->upper.y()})
                             for(float z : {mesh->lower.z(),mesh->upper.z()}) {
-                                const auto p=v->viewProjection()*QVector4D(x,y,z,1);
+                                const auto p=v->viewProjection()*QVector4D(QVector3D(x,y,z)+object.meshOffset,1);
                                 if(p.w()>.15f) footprint << QPointF((p.x()/p.w()+1)*a.width()*.5,(1-p.y()/p.w())*a.height()*.5);
                             }
                     objects+=footprint.boundingRect().toAlignedRect().adjusted(-3,-3,3,3);

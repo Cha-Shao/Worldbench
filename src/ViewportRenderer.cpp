@@ -121,6 +121,10 @@ class Renderer final : public QQuickRhiItemRenderer {
     double m_decay = 0;
     QElapsedTimer m_clock;
     bool m_shadowReady = false, m_reflectionReady = false;
+    // Slot zero is a zero offset for ordinary geometry. Scatter draws select
+    // contiguous runs of offsets in the same frame buffer, one run per LOD/pass.
+    struct InstanceRange { quint32 offset = 0, count = 1; };
+    std::unique_ptr<QRhiBuffer> m_instances;
     size_t m_uploadBytes = 0;
     int m_draws = 0, m_shadowQuality = 2;
     std::array<int, 2> m_shadowSizes{4096, 2048};
@@ -261,11 +265,13 @@ class Renderer final : public QQuickRhiItemRenderer {
             {{QRhiShaderStage::Vertex, shader(vert)}, {QRhiShaderStage::Fragment, shader(frag)}});
         if (!sky) {
             QRhiVertexInputLayout layout;
-            layout.setBindings({QRhiVertexInputBinding(sizeof(wb::Vertex))});
+            layout.setBindings({QRhiVertexInputBinding(sizeof(wb::Vertex)),
+                                QRhiVertexInputBinding(12, QRhiVertexInputBinding::PerInstance)});
             layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
                                   {0, 1, QRhiVertexInputAttribute::Float3, 12},
                                   {0, 2, QRhiVertexInputAttribute::Float4, 24},
-                                  {0, 3, QRhiVertexInputAttribute::Float2, 40}});
+                                  {0, 3, QRhiVertexInputAttribute::Float2, 40},
+                                  {1, 4, QRhiVertexInputAttribute::Float3, 0}});
             p->setVertexInputLayout(layout);
         }
         p->setTopology(lines ? QRhiGraphicsPipeline::Lines : QRhiGraphicsPipeline::Triangles);
@@ -751,16 +757,16 @@ class Renderer final : public QQuickRhiItemRenderer {
             update();
     }
     void draw(QRhiCommandBuffer *cb, QRhiBuffer *v, int count, QRhiBuffer *indices = nullptr,
-              int indexCount = 0) {
+              int indexCount = 0, InstanceRange instances = {0, 1}) {
         if (!v || !count)
             return;
-        const QRhiCommandBuffer::VertexInput input(v, 0);
+        const QRhiCommandBuffer::VertexInput input[] = {{v, 0}, {m_instances.get(), instances.offset}};
         if (indices && indexCount) {
-            cb->setVertexInput(0, 1, &input, indices, 0, QRhiCommandBuffer::IndexUInt32);
-            cb->drawIndexed(indexCount);
+            cb->setVertexInput(0, 2, input, indices, 0, QRhiCommandBuffer::IndexUInt32);
+            cb->drawIndexed(indexCount, instances.count);
         } else {
-            cb->setVertexInput(0, 1, &input);
-            cb->draw(count);
+            cb->setVertexInput(0, 2, input);
+            cb->draw(count, instances.count);
         }
         ++m_draws;
     }
@@ -879,6 +885,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_objectTransforms.clear();
         int objectTriangles = 0, objectLods = 0;
         int batches = 0;
+        std::map<wb::MeshPtr, std::vector<QVector3D>> scatter;
         std::vector<bool> grouped(m_scene ? m_scene->objects.size() : 0);
         if (m_scene && !m_inspection)
             for (const auto &cluster : m_scene->clusters) {
@@ -915,6 +922,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     continue;
                 const auto &object = m_scene->objects[i];
                 QMatrix4x4 transform = objectTransform(object);
+                transform.translate(object.meshOffset);
                 auto mesh = object.mesh;
                 // Use the closest point on each transformed section, including tilted instances.
                 QVector3D lo(1e9f, 1e9f, 1e9f), hi = -lo;
@@ -949,6 +957,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                                    : mesh->opaqueIndices.size() / 3);
                 objectTriangles += int((mesh->transparent.size() + mesh->water.size()) / 3);
                 objectLods += mesh != object.mesh;
+                if (object.instanced) {
+                    scatter[mesh].push_back(object.meshOffset);
+                    continue;
+                }
                 // Submit the same vertex/index buffers twice, with independent transforms.
                 QMatrix4x4 outline;
                 outline.translate(m_duplicateOffset);
@@ -1124,6 +1136,51 @@ class Renderer final : public QQuickRhiItemRenderer {
             collect(m_seaPreview);
         for (const auto &[mesh, transform] : m_objectTransforms)
             collect(mesh);
+        // Separate visibility lists keep off-camera casters and reflections.
+        using Ranges = std::map<wb::MeshPtr, InstanceRange>;
+        Ranges mainRuns, mirrorRuns;
+        std::array<Ranges, 2> shadowRuns;
+        std::vector<std::array<float, 3>> offsets(1, {0, 0, 0});
+        auto gather = [&](const wb::MeshPtr &mesh, const auto &positions, const QMatrix4x4 &view,
+                          Ranges &runs, auto &list) {
+            auto first = offsets.size();
+            for (const auto &position : positions) {
+                auto matrix = view;
+                matrix.translate(position);
+                if (wb::visibleMesh(*mesh, matrix))
+                    offsets.push_back({position.x(), position.y(), position.z()});
+            }
+            if (offsets.size() == first) return;
+            runs.emplace(mesh, InstanceRange{quint32(first * 12), quint32(offsets.size() - first)});
+            list.push_back(mesh);
+        };
+        for (const auto &[mesh, positions] : scatter) {
+            if (!upload(mesh, updates)) {
+                if (m_metrics) m_metrics->uploadFailed = true;
+                continue;
+            }
+            gather(mesh, positions, m_matrix, mainRuns, visible);
+            if (updateReflection) gather(mesh, positions, reflectedView, mirrorRuns, reflected);
+            for (int i = 0; i < 2; ++i)
+                if (updateCascades[i]) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
+        }
+        batches += int(mainRuns.size());
+        const int instanceBytes = int(offsets.size() * 12);
+        if (!m_instances || m_instances->size() < instanceBytes) {
+            auto buffer = std::unique_ptr<QRhiBuffer>(rhi()->newBuffer(
+                QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, std::max(4096, instanceBytes * 2)));
+            if (!buffer->create()) {
+                if (m_metrics) m_metrics->uploadFailed = true;
+                updates->release();
+                return;
+            }
+            m_instances = std::move(buffer);
+        }
+        updates->updateDynamicBuffer(m_instances.get(), 0, instanceBytes, offsets.data());
+        auto runFor = [](const Ranges &runs, const wb::MeshPtr &mesh) {
+            auto it = runs.find(mesh);
+            return it == runs.end() ? InstanceRange{} : it->second;
+        };
         std::erase_if(copies, [&](const auto &copy) { return !upload(copy.first, updates); });
         if (m_metrics) m_metrics->previewCopies = int(copies.size()) + (m_additive && m_buildingMesh ? 1 : 0);
         if (selected && !upload(selected, updates))
@@ -1283,7 +1340,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                     cb->setShaderResources(c.objectUniform ? c.objectShadowBindings[i].get()
                                            : c.colors      ? m_shadowSurfaceBindings[i].get()
                                                            : m_shadowBindings[i].get());
-                    draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount);
+                    draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount,
+                         runFor(shadowRuns[i], src));
                 }
                 cb->endPass();
             }
@@ -1300,7 +1358,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                         ? (reflectedPass ? c.objectReflectionBindings.get() : c.objectBindings.get())
                     : reflectedPass ? (c.colors ? c.reflectionBindings.get() : m_reflectionBindings.get())
                                     : (c.colors ? c.mainBindings.get() : m_mainBindings.get()));
-                draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount);
+                draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount,
+                     runFor(reflectedPass ? mirrorRuns : mainRuns, src));
             }
         };
         if (updateReflection) {
@@ -1329,7 +1388,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 for (const auto &mesh : visible) {
                     const auto &occluder = m_chunks.at(mesh);
                     draw(cb, occluder.opaque.get(), occluder.opaqueCount, occluder.indices.get(),
-                         occluder.indexCount);
+                         occluder.indexCount, runFor(mainRuns, mesh));
                 }
             }
             cb->setGraphicsPipeline(m_maskPipe.get());
