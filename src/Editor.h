@@ -255,7 +255,7 @@ class Editor : public QObject {
     bool exactPreviewEnabled() const { return m_exactPreviewEnabled; }
     void setExactPreviewEnabled(bool value);
     Editor *assetInspector();
-    Q_INVOKABLE void previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split);
+    Q_INVOKABLE void previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split,int edge=320);
     Q_INVOKABLE bool showAssetPreview(const QString &id);
     bool inspectionOnly() const { return m_inspectionOnly; }
     bool creationBusy() const { return m_creationBusy; }
@@ -269,7 +269,9 @@ class Editor : public QObject {
     Q_INVOKABLE int requestField(const QString &graphId, const QString &nodeId, bool terrain);
     Q_INVOKABLE QVariantMap terrainGraph(const QString &id) const;
     Q_INVOKABLE QVariantList terrainTypes() const;
-    Q_INVOKABLE void generateTerrain(const QString &id, const QVariantMap &graph, int style = 0);
+    Q_INVOKABLE bool stageTerrain(const QString &id,const QVariantMap &graph);
+    Q_INVOKABLE bool terrainPending(const QString &id) const;
+    Q_INVOKABLE void generateTerrain(const QString &id, const QVariantMap &graph, int style = 0,int edge=0);
     Q_INVOKABLE void cancelTerrainGeneration();
     Q_INVOKABLE bool exportTerrainImage(const QString &id, const QUrl &url);
     Q_INVOKABLE bool createLandscapeMaterial(int style);
@@ -390,6 +392,8 @@ class Editor : public QObject {
     void fieldReady(int ticket, QString url);
     void terrainCreated(QString id);
     void generationChanged();
+    void terrainBuildProgress(int percent,QString message);
+    void terrainBuildFinished(bool success,QString message);
     void structureThumbnailReady(const QString &id, const QString &key, const QString &url);
     void changed();
     void placementChanged();

@@ -115,7 +115,8 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
 }
 bool TerrainInstance::operator==(const TerrainInstance &o) const {
     auto same = [](const auto &a, const auto &b) { return a == b || (a && b && *a == *b); };
-    return id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
+    for (size_t k=0;k<channels.size();++k) if (!same(channels[k],o.channels[k])) return false;
+    return draft==o.draft && id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled && inverted == o.inverted &&
@@ -183,7 +184,7 @@ uint64_t terrainMemoryBytes(const std::vector<TerrainInstance> &instances) {
     QSet<const HeightmapData *> seen;
     uint64_t bytes = 0;
     for (const auto &i : instances)
-        for (const auto &image : {i.image, i.mask, i.original, i.region})
+        for (const auto &image : i.rasters())
             if (image && !seen.contains(image.get())) {
                 seen.insert(image.get());
                 bytes += image->values.capacity() * sizeof(uint16_t) +
@@ -197,7 +198,9 @@ bool sameSceneTerrain(const std::vector<TerrainInstance> &a, const std::vector<T
         while (i != a.end() && i->libraryOnly) ++i;
         while (j != b.end() && j->libraryOnly) ++j;
         if (i == a.end() || j == b.end()) return i == a.end() && j == b.end();
-        if (*i != *j) return false;
+        auto aScene=*i,bScene=*j;
+        aScene.draft={}; bScene.draft={};
+        if (aScene != bScene) return false;
         ++i; ++j;
     }
 }
@@ -224,7 +227,7 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
             return false;
         }
         ids.insert(i.id);
-        for (auto image : {i.image, i.mask, i.original, i.region}) {
+        for (auto image : i.rasters()) {
             if (!image || images.contains(image.get()))
                 continue;
             if (image->width < 1 || image->depth < 1 || image->width > MaxHeightmapEdge ||

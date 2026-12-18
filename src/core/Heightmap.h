@@ -6,6 +6,7 @@
 #include <QMatrix4x4>
 #include "TerrainEdits.h"
 #include <array>
+#include <functional>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -37,7 +38,12 @@ struct TerrainInstance {
     bool libraryOnly = false;
     std::shared_ptr<const HeightmapData> image, mask;
     std::shared_ptr<const HeightmapData> original, region;
-    QJsonObject recipe;
+    using Image = std::shared_ptr<const HeightmapData>;
+    std::array<Image,5> channels{};
+    std::array<Image,9> rasters() const {
+        return {image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4]};
+    }
+    QJsonObject recipe, draft;
     std::shared_ptr<const TerrainEdits> edits;
     int x = 0, z = 0, width = 128, depth = 128;
     int y = 0, rotationX = 0, rotationY = 0, rotationZ = 0;
@@ -57,10 +63,14 @@ struct TerrainInstance {
 };
 QJsonObject terrainRecipe(const TerrainInstance &instance, int style = 0);
 QJsonArray terrainCatalog();
-bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &error, const std::atomic_bool &stop);
+using TerrainProgress = std::function<void(int,QString)>;
+bool validateDraft(const QJsonObject &,QString &);
+bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &error, const std::atomic_bool &stop,
+                 int edge=0, const TerrainProgress &progress={});
 std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, const QJsonObject &,
-        const QString &,double,const std::atomic_bool &);
+        const QString &,double,const std::atomic_bool &,int edge=192);
 QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop);
+std::array<double,5> terrainChannelsAt(const std::vector<TerrainInstance> &,int,int,const QString &);
 double regionAt(const std::vector<TerrainInstance> &instances, int x, int z, const QString &source);
 inline constexpr int MaxHeightmapEdge = 8192;
 inline constexpr size_t MaxTerrainPixels = 64 * 1024 * 1024;

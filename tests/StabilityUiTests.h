@@ -96,6 +96,31 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             auto right=wb::previewHeight(land,test.toJson(),"in",-1,stop);
             check(left && right && *left!=*right,"terrain modifier changes elevations");
         }
+        {
+            auto t=land;
+            wb::PcgGraph network; network.id=t.id;
+            network.nodes={{"in","grayscale",{}},{"ridge","crest",{}},{"lake","basin",{}},
+                {"stream","river",{}},{"rain","flow",{}},{"mud","deposit",{}},{"out","output_height",{}},
+                {"wet","output_wetness",{}},{"bank","output_riverbank",{}},{"path","spline",{}}};
+            auto wire=[&](QString a,QString b,QString port="value"){network.connections.push_back({a,"value",b,port});};
+            wire("in","ridge"); wire("ridge","lake");wire("lake","stream");wire("stream","rain");
+            wire("rain","wet");wire("path","bank");wire("stream","mud");wire("rain","mud","guide");wire("mud","out");
+            t.draft=network.toJson();
+            auto saved=world;
+            saved.heights.instances={t};
+            auto binary=wb::encodeProject(saved,error);
+            check(wb::decodeProject(binary,saved,error)&&saved.heights.instances.front()==t,"draft survives reopen");
+            int progress=0;
+            check(wb::bakeTerrain(t,t.draft,error,stop,256,[&](int n,QString){progress=n;}) &&
+                t.image->width==256 && t.channels[0] && t.channels[4] && progress>90 &&
+                t.draft.isEmpty(),"manual build produces separate channels");
+            // Use the interior control point, outside the instance edge feather.
+            auto values=wb::terrainChannelsAt({t},332,194,t.id);
+            check(values[4]>.9 && values[1]==0,"bank follows spline, disconnected channel stays clear");
+            saved.heights.instances={t};
+            binary=wb::encodeProject(saved,error);
+            check(wb::decodeProject(binary,saved,error)&&saved.heights.instances.front()==t,"channel roundtrip");
+        }
         auto old=land;
         old.recipe={};old.region.reset();old.rotationY=42;old.inverted=true;
         auto source=old.image;

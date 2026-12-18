@@ -1608,7 +1608,8 @@ static QString renderField(const wb::World &m_world, const QString &graphId, con
                 plan.evaluateValues({double(wx), double(wz), double(h), double(m_world.heights.base(column)),
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, &volume.overrides,
-                                     wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId)})[index];
+                                     wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId),
+                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId)})[index];
             int c = int(std::clamp(v, 0., 1.) * 255);
             image.setPixel(x, z, qRgb(c, c, c));
         }
@@ -1700,7 +1701,7 @@ void Editor::displayRelief(wb::TerrainInstance previewTerrain) {
             emit inspector->worldReset();
         return;
 }
-void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split) {
+void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split,int edge) {
     if (m_reliefStop) m_reliefStop->store(true);
     for(auto &t:m_world.heights.instances) if(t.id==id) {
         if(graph.isEmpty() && node.isEmpty()) {displayRelief(t);return;}
@@ -1712,8 +1713,8 @@ void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,cons
             auto result=watch->result();
             if(result.image) displayRelief(std::move(result));
         });
-        watch->setFuture(QtConcurrent::run([copy=wb::TerrainInstance(t),recipe=QJsonObject::fromVariantMap(graph),node,split,stop]() mutable {
-            try {copy.image=wb::previewHeight(copy,recipe,node,split,*stop);}
+        watch->setFuture(QtConcurrent::run([copy=wb::TerrainInstance(t),recipe=QJsonObject::fromVariantMap(graph),node,split,stop,edge]() mutable {
+            try {copy.image=wb::previewHeight(copy,recipe,node,split,*stop,edge);}
             catch(const std::exception &) {copy.image.reset();}
             return copy;
         }));

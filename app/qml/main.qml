@@ -401,6 +401,48 @@ ApplicationWindow {
         if (!allowClose) { close.accepted = false; requestAction("close") }
     }
     SaveSelectionDialog { id: saveSelection; onPathRequested: win.chooseSave() }
+    Window {
+        id: buildWindow
+        objectName:"terrainBuildWindow"
+        transientParent:win
+        flags:Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
+        title:"Worldbench · 地形构建"
+        width:510;height:344;minimumWidth:380;minimumHeight:245;color:Theme.window
+        property int percent:0
+        property string heading:""
+        function line(message){buildLog.append(Qt.formatTime(new Date(),"hh:mm:ss")+"    "+message)}
+        onClosing:function(e){if(editor.generatingTerrain){e.accepted=false;if(percent<97)editor.cancelTerrainGeneration()}}
+        Connections {
+            target:editor
+            function onTerrainBuildProgress(value,message){
+                if(value===0){buildLog.clear();buildWindow.showNormal();buildWindow.raise()}
+                buildWindow.percent=value
+                buildWindow.heading=message
+                buildWindow.line(message)
+            }
+            function onTerrainBuildFinished(success,message){
+                if(success)buildWindow.percent=100
+                buildWindow.heading=message
+                buildWindow.line(message)
+            }
+        }
+        ColumnLayout {
+            anchors.fill:parent;anchors.margins:16;spacing:12
+            Label {Layout.fillWidth:true;text:buildWindow.heading;color:Theme.text;wrapMode:Text.WordWrap}
+            BlueProgressBar {Layout.fillWidth:true;from:0;to:100;value:buildWindow.percent}
+            ScrollView {
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true
+                TextArea {id:buildLog;readOnly:true;selectByMouse:true;textFormat:Text.PlainText;color:Theme.secondary
+                    background:Rectangle{color:Theme.panel}
+                    onTextChanged:cursorPosition=length}
+            }
+            RowLayout {
+                Label {text:buildWindow.percent+"%";color:Theme.accent;Layout.fillWidth:true}
+                WorkbenchButton {text:editor.generatingTerrain?"取消构建":"关闭";enabled:!editor.generatingTerrain || buildWindow.percent<97
+                    onClicked:editor.generatingTerrain?editor.cancelTerrainGeneration():buildWindow.close()}
+            }
+        }
+    }
     ExportProgress { id: exportProgress; transientParent: win }
     SurfaceThemeDialog{id:surfaceThemeDialog}
     RowLayout {

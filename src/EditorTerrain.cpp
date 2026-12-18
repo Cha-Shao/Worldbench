@@ -4,6 +4,8 @@
 #include <QUuid>
 #include <QSaveFile>
 #include <QImage>
+#include <QPointer>
+#include <QCoreApplication>
 #include <QtConcurrent>
 #include <algorithm>
 #include <cmath>
@@ -270,7 +272,7 @@ void Editor::importHeightmap(const QUrl &url, bool mask) {
         r.image = wb::loadHeightmap(path, r.error);
         if (r.image)
             for (const auto &instance : sources)
-                for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
+                for (const auto &image : instance.rasters())
                     if (image && *image == *r.image) {
                         r.image = image;
                         return r;
@@ -586,11 +588,33 @@ void Editor::focusTerrain() {
 
 QVariantList Editor::terrainTypes() const {return wb::terrainCatalog().toVariantList();}
 QVariantMap Editor::terrainGraph(const QString &id) const {
-    for (auto &i:m_world.heights.instances) if (i.id==id) return positionedGraph(wb::terrainRecipe(i),true);
+    for (auto &i:m_world.heights.instances) if (i.id==id) {
+        auto recipe=i.draft.isEmpty()?wb::terrainRecipe(i):i.draft;
+        recipe["id"]=id;
+        return positionedGraph(recipe,true);
+    }
     return {};
 }
+bool Editor::terrainPending(const QString &id) const {
+    for(auto &i:m_world.heights.instances)if(i.id==id)return !i.draft.isEmpty();
+    return false;
+}
+bool Editor::stageTerrain(const QString &id,const QVariantMap &graph) {
+    if(commandBusy() || generatingTerrain())return false;
+    auto draft=QJsonObject::fromVariantMap(graph);
+    QString error;
+    if(draft["id"].toString()!=id || !wb::validateDraft(draft,error)) {emit failure(error);return false;}
+    auto next=m_world.heights.instances;
+    for(auto &i:next)if(i.id==id) {
+        i.draft=draft;
+        commitTerrain(std::move(next),"已保存地形草稿 · 构建后应用");
+        for(auto &t:m_world.heights.instances)if(t.id==id)return t.draft==draft;
+        return false;
+    }
+    return false;
+}
 void Editor::cancelTerrainGeneration() { if (m_generationStop) m_generationStop->store(true); }
-void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int style) {
+void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int style,int edge) {
     if (commandBusy() || generatingTerrain()) return;
     wb::TerrainInstance source;
     if (id.isEmpty()) {
@@ -608,34 +632,57 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
     auto recipe=style?wb::terrainRecipe(source,style):QJsonObject::fromVariantMap(graph);
     const auto revision=m_revision;
     auto stop=m_generationStop=std::make_shared<std::atomic_bool>(false);
+    if(m_reliefStop)m_reliefStop->store(true);
     emit generationChanged();
+    emit terrainBuildProgress(0,"检查地形图与输入");
     using Result=std::pair<wb::TerrainInstance,QString>;
     auto *job=new QFutureWatcher<Result>(this);
     connect(job,&QFutureWatcher<Result>::finished,this,[this,job,source,id,revision,stop]{
         job->deleteLater();
-        m_generationStop.reset();
-        emit generationChanged();
-        if (stop->load()) return;
+        auto finish=[&](bool ok,QString message) {
+            m_generationStop.reset();
+            emit generationChanged();
+            emit terrainBuildFinished(ok,message);
+        };
+        if(stop->load()){finish(false,"已取消，保留上次构建");return;}
         auto result=job->result();
-        if (!result.second.isEmpty()) {emit failure(result.second);return;}
-        if (m_revision!=revision || commandBusy()) {emit failure("工程已改变，已丢弃旧生成结果");return;}
+        if (!result.second.isEmpty()) {finish(false,result.second);return;}
+        if (m_revision!=revision || commandBusy()) {finish(false,"工程已改变，已丢弃过期结果");return;}
+        emit terrainBuildProgress(97,"验证资产并更新地形");
         auto next=m_world.heights.instances;
         if (id.isEmpty()) next.push_back(result.first);
         else {
             auto found=std::find(next.begin(),next.end(),source);
-            if (found==next.end()) return;
+            if (found==next.end()) {finish(false,"地形已移除");return;}
             *found=result.first;
+            if(source.libraryOnly)for(auto &copy:next)if(copy.librarySourceId==source.id &&
+                copy.image && source.image && (copy.image==source.image || *copy.image==*source.image) &&
+                copy.draft.isEmpty() && copy.recipe==source.recipe) {
+                copy.image=result.first.image;
+                copy.original=result.first.original;
+                copy.recipe=result.first.recipe;
+                copy.region=result.first.region;
+                copy.channels=result.first.channels;
+            }
         }
         commitTerrain(std::move(next),"地形生成完成");
-        for (auto &t:m_world.heights.instances) if (t.id==source.id && t.recipe==result.first.recipe) {
+        for (auto &t:m_world.heights.instances) if (t.id==source.id && t.recipe==result.first.recipe &&
+            t.draft.isEmpty() && t.image && *t.image==*result.first.image) {
+            finish(true,QString("构建完成 · %1 × %2").arg(t.image->width).arg(t.image->depth));
             if (id.isEmpty()) {setSelectedNode(source.id); emit terrainCreated(source.id);}
-            break;
+            return;
         }
+        finish(false,"地形提交失败，已保留原结果");
     });
-    job->setFuture(QtConcurrent::run([source,recipe,stop]() mutable -> Result {
+    auto report=[owner=QPointer<Editor>(this),stop](int percent,QString text) {
+        QMetaObject::invokeMethod(QCoreApplication::instance(),[stop,percent,text,owner]{
+            if(owner && owner->m_generationStop==stop && !stop->load())emit owner->terrainBuildProgress(percent,text);
+        },Qt::QueuedConnection);
+    };
+    job->setFuture(QtConcurrent::run([source,recipe,stop,edge,report]() mutable -> Result {
         QString error;
         try {
-            if (!wb::bakeTerrain(source,recipe,error,*stop) && error.isEmpty()) error="生成已中止";
+            if (!wb::bakeTerrain(source,recipe,error,*stop,edge,report) && error.isEmpty()) error="生成已中止";
         } catch (const std::exception &e) {error=QString::fromUtf8(e.what());}
         return {source,error};
     }));

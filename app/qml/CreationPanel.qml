@@ -2,6 +2,7 @@ import "Theme.js" as Theme
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import Worldbench 1.0
 
 Pane {
@@ -42,6 +43,9 @@ Pane {
   ColumnLayout {
    id:workspace
    spacing:0
+   Settings {id:prefs;category:"TerrainWorkspace";property int splitMode:0}
+   readonly property bool horizontal:width>=1130 && (prefs.splitMode===1 || (prefs.splitMode===0 && width>height*1.75))
+   readonly property bool moving:graphView.terrainScrubbing || divider.pressed
    readonly property string target:lockResult.checked?"":graphView.detailId
    readonly property bool comparable:!!target && (graphView.graph.connections||[]).some(c=>c.toNode===target && c.toPort==="value")
    function updatePreview() {
@@ -50,27 +54,38 @@ Pane {
        const selected=graphView.node(target)
        const compare=comparable && compareInput.checked
        const useNode=selected && (selected.type!=="output_height" || compare)
-       editor.previewGraphTerrain(panel.asset.id,draft || (useNode?graphView.graph:{}),useNode?target:"",compare?divider.value:-1)
+       editor.previewGraphTerrain(panel.asset.id,draft || (useNode || graphView.unbuilt ? graphView.graph:{}),useNode?target:"",compare?divider.value:-1,moving?72:320)
    }
-   Timer {id:preview;interval:65;onTriggered:workspace.updatePreview()}
+   Timer {id:preview;interval:workspace.moving?34:130;onTriggered:workspace.updatePreview()}
+   function queuePreview(){if(!moving || !preview.running)preview.restart()}
+   onMovingChanged:preview.restart()
    onTargetChanged:preview.restart()
    onVisibleChanged:if(visible)preview.restart()
    Connections {target:editor;function onGenerationChanged(){if(!editor.generatingTerrain)preview.restart()}}
    RowLayout {
     Layout.fillWidth:true;Layout.margins:6
-    Label {text:"地形生成图";font.bold:true;color:Theme.text}
+    WorkbenchComboBox {objectName:"terrainLayout";model:["自动分屏","左右分屏","上下分屏"];currentIndex:prefs.splitMode
+     onActivated:prefs.splitMode=currentIndex
+     Layout.preferredWidth:112
+    }
     WorkbenchCheckBox {id:lockResult;text:"锁定最终输出";onToggled:preview.restart()}
     WorkbenchCheckBox {id:compareInput;enabled:workspace.comparable;text:"对比输入";onToggled:preview.restart()}
-    Slider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:preview.restart()}
+    Slider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:workspace.queuePreview()}
     Label {text:editor.generatingTerrain?"正在构建…":graphView.node(workspace.target)?graphView.spec(graphView.node(workspace.target).type).name:"最终高度";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
-    WorkbenchComboBox {id:style;model:["高山雪线","峡谷岩层","峡谷至雪岭"]}
-    WorkbenchButton {text:"创建配套材质";enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
+    Label {text:workspace.moving?"快速预览":graphView.unbuilt?"中精度 · 待构建":workspace.target?"节点预览":"已构建";color:graphView.unbuilt?Theme.accent:Theme.secondary}
+    WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:["原尺寸","512","1024","2048"];currentIndex:3}
+    WorkbenchButton {objectName:"buildTerrain";text:"构建";enabled:!!graphView.graph.id&&!editor.commandBusy&&!editor.generatingTerrain
+      onClicked:editor.generateTerrain(graphView.graphId,graphView.graph,0,[0,512,1024,2048][resolution.currentIndex])}
+    WorkbenchComboBox {id:style;visible:workspace.width>1080;model:["高山雪线","峡谷岩层","峡谷至雪岭"]}
+    WorkbenchButton {text:"创建配套材质";visible:style.visible;enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
    }
    SplitView {
     Layout.fillWidth:true;Layout.fillHeight:true
-    orientation:Qt.Vertical
+    orientation:workspace.horizontal?Qt.Horizontal:Qt.Vertical
     SplitView {
      SplitView.preferredHeight:Math.round(workspace.height*.46)
+     SplitView.preferredWidth:Math.round(workspace.width*.46)
+     SplitView.minimumWidth:workspace.horizontal?470:0
      SplitView.minimumHeight:125
      Item {
       SplitView.fillWidth:true
@@ -110,8 +125,8 @@ Pane {
      }
     }
     PcgGraphEditor {
-     id:graphView;SplitView.minimumHeight:190;SplitView.fillHeight:true;terrainMode:true;graphId:panel.asset.id||""
-     onPendingTerrainChanged:preview.restart()
+     id:graphView;SplitView.minimumWidth:workspace.horizontal?530:0;SplitView.fillWidth:workspace.horizontal;SplitView.minimumHeight:190;SplitView.fillHeight:!workspace.horizontal;terrainMode:true;graphId:panel.asset.id||""
+     onPendingTerrainChanged:workspace.queuePreview()
      onFieldSignatureChanged:preview.restart()
     }
    }

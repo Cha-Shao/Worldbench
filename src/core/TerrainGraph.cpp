@@ -5,6 +5,8 @@
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <QPointF>
+#include <numeric>
 
 namespace wb {
 namespace {
@@ -25,6 +27,7 @@ double noise(double x, double z, unsigned seed) {
     return std::lerp(std::lerp(lattice(i,j,seed),lattice(i+1,j,seed),u),
                      std::lerp(lattice(i,j+1,seed),lattice(i+1,j+1,seed),u),v);
 }
+const QStringList channelNames{"output_wetness","output_erosion","output_sediment","output_rockiness","output_riverbank"};
 QJsonArray catalog() {
     QJsonArray result;
     auto add = [&](const char *type, const char *name, QJsonArray ports, QJsonObject p = {}) {
@@ -36,6 +39,13 @@ QJsonArray catalog() {
     add("radial","圆形衰减",{},{{"radius",.46},{"centerX",.5},{"centerZ",.5}});
     add("divide","区域分界",{},{{"centerX",.5},{"feather",.25},{"warp",24},{"seed",42}});
     add("valley","曲流河谷",{},{{"radius",.23},{"centerX",.5},{"warp",65},{"seed",8}});
+    const QJsonArray points{QJsonArray{.18,.05},QJsonArray{.65,.38},QJsonArray{.34,.68},QJsonArray{.7,.95}};
+    add("spline","样条范围",{},{{"points",points},{"radius",.075},{"softness",.8}});
+    add("river","样条河流",{"value","mask"},{{"points",points},{"radius",.042},{"softness",.72},{"level",.08}});
+    add("crest","样条山脊",{"value","mask"},{{"points",points},{"radius",.14},{"softness",1},{"strength",.35}});
+    add("basin","盆地",{"value","mask"},{{"centerX",.5},{"centerZ",.5},{"radius",.25},{"strength",.23}});
+    add("flow","汇流分析",{"value"},{{"strength",1}});
+    add("deposit","泥沙沉积",{"value","guide","mask"},{{"strength",.035}});
     add("displace","位移扭曲",{"value","guide"},{{"distance",32},{"direction",30}});
     add("weather","热力风化",{"value","mask"},{{"iterations",6},{"talus",.012},{"strength",.55}});
     add("erode","流水侵蚀",{"value","mask"},{{"iterations",4},{"strength",.45}});
@@ -49,6 +59,11 @@ QJsonArray catalog() {
         if (QStringList{"constant","add","multiply","min","max","mix","range","curve","remap","clamp"}.contains(row.toObject()["type"].toString()))
             result.append(row);
     add("output_height","高度输出",{"value"});
+    add("output_wetness","湿度输出",{"value"});
+    add("output_erosion","侵蚀量输出",{"value"});
+    add("output_sediment","沉积量输出",{"value"});
+    add("output_rockiness","裸岩输出",{"value"});
+    add("output_riverbank","河岸权重输出",{"value"});
     add("output_region","区域权重输出",{"value"});
     return result;
 }
@@ -64,6 +79,8 @@ struct Raster {
     QHash<QString,std::shared_ptr<Field>> fields;
     QString height, region;
     QStringList order;
+    std::array<QString,5> channels{};
+    TerrainProgress progress;
     bool fail(QString reason) { error=reason; return false; }
     bool visit(const QString &id) {
         if (marks.value(id)==2) return true;
@@ -82,8 +99,20 @@ struct Raster {
             auto n=v.toObject();
             auto id=n["id"].toString(), t=n["type"].toString();
             if (id.isEmpty() || nodes.contains(id) || !specs.contains(t)) return fail("地形节点无效");
-            for (auto value:n["parameters"].toObject())
-                if (!value.isDouble() || std::abs(value.toDouble())>1e7) return fail("地形参数超出范围");
+            auto params=n["parameters"].toObject();
+            if(params.contains("points")) {
+                auto pts=params.take("points").toArray();
+                if(pts.size()<2 || pts.size()>64) return fail("样条需要 2 至 64 个控制点");
+                for(auto pt:pts) {
+                    if(pt.toArray().size()!=2) return fail("无效的样条点");
+                    for(auto c:pt.toArray()) if(!c.isDouble() || c.toDouble()<0 || c.toDouble()>1) return fail("样条坐标须在 0 至 1 之间");
+                }
+            }
+            for(auto value:params) if(!value.isDouble() || std::abs(value.toDouble())>1e7) return fail("地形参数超出范围");
+            if(auto k=channelNames.indexOf(t);k>=0) {
+                if(!channels[k].isEmpty())return fail("同一地形通道只能有一个输出");
+                channels[k]=id;
+            }
             nodes[id]=n;
             if (t=="output_height" || t=="output_region") {
                 auto &slot=t=="output_height"?height:region;
@@ -105,15 +134,22 @@ struct Raster {
         if (height.isEmpty()) return fail("请保留一个高度输出");
         return true;
     }
-    bool run(const QString &target, const QString &second={}) {
+    bool run(const QString &target, const QString &second={},bool build=false) {
         QSet<QString> needed{target,second};
+        if(build) for(auto &c:channels) if(!c.isEmpty()) needed.insert(c);
         for (auto it=order.crbegin();it!=order.crend();++it)
             if (needed.contains(*it)) for (auto id:inputs.value(*it)) needed.insert(id);
+        uses.clear();
+        for(auto &id:needed) for(auto &dep:inputs.value(id))++uses[dep];
+        const auto keep=[&](const QString &key){return key==target || key==second ||
+            (build && std::find(channels.begin(),channels.end(),key)!=channels.end());};
+        int done=0;
         for (const auto &id:order) {
             if (!needed.contains(id)) continue;
             if (stop.load()) return false;
             auto n=nodes.value(id);
             auto op=n["type"].toString();
+            if(progress)progress(3+88*done++/std::max(1,int(needed.size())),specs.value(op)["name"].toString());
             auto p=specs.value(op)["parameters"].toObject(), values=n["parameters"].toObject();
             for (auto it=values.begin();it!=values.end();++it) p[it.key()]=it.value();
             auto num=[&](const char *k){return p.value(k).toDouble();};
@@ -158,9 +194,78 @@ struct Raster {
                     for(size_t k=0;k<delta.size();++k) (*result)[k]+=delta[k];
                 }
                 fields.insert(id,result);
-                for(auto dep:inputs.value(id)) if(--uses[dep]==0 && dep!=target && dep!=second) fields.remove(dep);
+                for(auto dep:inputs.value(id)) if(--uses[dep]==0 && !keep(dep)) fields.remove(dep);
                 continue;
             }
+            if(op=="flow" && v) {
+                // D8 drainage, from sources to sinks in topological order.
+                if(size_t(w)*h*(fields.size()+4)>48u*1024*1024)return fail("汇流缓存超出预算");
+                std::vector<int> down(w*h,-1),queue;
+                std::vector<unsigned char> incoming(w*h);
+                queue.reserve(w*h);
+                std::fill(result->begin(),result->end(),1.f);
+                for(int z=0;z<h;++z) {
+                    if(stop.load())return false;
+                    for(int x=0;x<w;++x) {
+                        const int k=z*w+x;
+                        float best=0;
+                        for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx) {
+                            if(x+dx<0||x+dx>=w||z+dz<0||z+dz>=h)continue;
+                            int j=k+dz*w+dx;
+                            float fall=((*v)[k]-(*v)[j])*(dx&&dz?.707107f:1.f);
+                            if(fall>best){best=fall;down[k]=j;}
+                        }
+                        if(down[k]>=0)++incoming[down[k]];
+                    }
+                }
+                for(int k=0;k<w*h;++k)if(!incoming[k])queue.push_back(k);
+                for(size_t j=0;j<queue.size();++j) {
+                    if((j&16383)==0 && stop.load())return false;
+                    int k=queue[j],d=down[k];
+                    if(d>=0){(*result)[d]+=(*result)[k];if(!--incoming[d])queue.push_back(d);}
+                    (*result)[k]=float(std::clamp(std::log((*result)[k])*num("strength")/std::log(double(std::max(2,w*h))),0.,1.));
+                }
+                fields.insert(id,result);
+                for(auto dep:inputs.value(id))if(--uses[dep]==0 && !keep(dep))fields.remove(dep);
+                continue;
+            }
+            const bool path=op=="spline"||op=="river"||op=="crest";
+            if(path) {
+                // Catmull-Rom polyline rasterized only within its feather radius.
+                auto pts=p["points"].toArray();
+                auto point=[&](int k){
+                    auto pair=pts.at(std::clamp(k,0,int(pts.size())-1)).toArray();
+                    return QPointF(pair.at(0).toDouble(),pair.at(1).toDouble());
+                };
+                double radius=std::clamp(num("radius"),.001,1.);
+                double soft=std::clamp(num("softness"),.001,1.);
+                auto last=point(0);
+                for(int j=0;j+1<pts.size();++j) {
+                    auto a=point(j-1),b=point(j),c=point(j+1),d=point(j+2);
+                    for(int k=1;k<=16;++k) {
+                        double t=k/16.;
+                        auto end=b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
+                        auto vec=end-last;
+                        double denom=std::max(1e-15,QPointF::dotProduct(vec,vec));
+                        int x0=std::max(0,int((std::min(last.x(),end.x())-radius)*(w-1)));
+                        int x1=std::min(w-1,int((std::max(last.x(),end.x())+radius)*(w-1))+1);
+                        int z0=std::max(0,int((std::min(last.y(),end.y())-radius)*(h-1)));
+                        int z1=std::min(h-1,int((std::max(last.y(),end.y())+radius)*(h-1))+1);
+                        for(int z=z0;z<=z1;++z) {
+                            if(stop.load())return false;
+                            for(int x=x0;x<=x1;++x) {
+                                auto offset=QPointF(x/double(std::max(1,w-1)),z/double(std::max(1,h-1)))-last;
+                                offset-=std::clamp(QPointF::dotProduct(offset,vec)/denom,0.,1.)*vec;
+                                double dist=std::sqrt(QPointF::dotProduct(offset,offset));
+                                auto &r=(*result)[z*w+x];
+                                r=std::max(r,float(smooth((1-dist/radius)/soft)));
+                            }
+                        }
+                        last=end;
+                    }
+                }
+            }
+            const double level=num("level"),strength=num("strength");
             unsigned seed=unsigned(int(num("seed")));
             double scale=std::max(1.,num("scale")), warp=std::clamp(num("warp"),-4096.,4096.);
             int layers=std::clamp(int(num("octaves")),1,10);
@@ -175,7 +280,15 @@ struct Raster {
                     int k=z*w+x;
                     double u=double(x)/std::max(1,w-1), q=double(z)/std::max(1,h-1);
                     double X=u*512, Z=q*512, r=v?(*v)[k]:def, A=a?(*a)[k]:av,B=b?(*b)[k]:bv;
-                    if (op=="grayscale") r=source?source->sample(u,q):0;
+                    if(op=="spline") r=(*result)[k];
+                    else if(op=="river") r=std::lerp(r,std::min(r,level),double((*result)[k]));
+                    else if(op=="crest") r+=strength*(*result)[k];
+                    else if(op=="basin") r-=strength*(1-smooth(std::hypot(u-cx,q-cz)/radius));
+                    else if(op=="deposit") {
+                        double slope=std::hypot(sample(x+1,z)-sample(x-1,z),sample(x,z+1)-sample(x,z-1))*std::max(w,h);
+                        r+=strength*(guide?std::clamp((*guide)[k],0.f,1.f):1.f)/(1+slope);
+                    }
+                    else if (op=="grayscale") r=source?source->sample(u,q):0;
                     else if (op=="fractal" || op=="ridge") {
                         double dx=X+warp*(noise(X/94,Z/94,seed+9)-.5)*2;
                         double dz=Z+warp*(noise(X/94,Z/94,seed+11)-.5)*2;
@@ -231,7 +344,7 @@ struct Raster {
                 }
             }
             fields.insert(id,result);
-            for (auto dep:inputs.value(id)) if (--uses[dep]==0 && dep!=target && dep!=second) fields.remove(dep);
+            for (auto dep:inputs.value(id)) if (--uses[dep]==0 && !keep(dep)) fields.remove(dep);
         }
         return fields.contains(target);
     }
@@ -297,16 +410,32 @@ QJsonObject terrainRecipe(const TerrainInstance &i,int style) {
     }
     return g.toJson();
 }
-bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const std::atomic_bool &stop) {
+bool validateDraft(const QJsonObject &g,QString &error) {
+    std::atomic_bool stop{false};
+    Raster r{{},1,1,stop};
+    if(r.prepare(g))return true;
+    error=r.error; return false;
+}
+bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const std::atomic_bool &stop,
+                 int edge,const TerrainProgress &progress) {
     auto source=i.original?i.original:i.image;
-    const int w=i.image?i.image->width:512,h=i.image?i.image->depth:512;
+    int w=i.image?i.image->width:512,h=i.image?i.image->depth:512;
+    if(edge>0) {
+        double scale=double(std::clamp(edge,2,2048))/std::max(w,h);
+        w=std::max(1,int(std::round(w*scale)));h=std::max(1,int(std::round(h*scale)));
+    }
+    if(progress)progress(1,QString("准备 %1 × %2 高度与通道").arg(w).arg(h));
     Raster r{source,w,h,stop};
     if (!r.prepare(g)) {error=r.error;return false;}
+    r.progress=progress;
+    bool extra=false;
+    for(auto &ch:r.channels)if(!ch.isEmpty()) {
+        extra=true;
+        if(!r.inputs.value(ch).contains("value")) {error="请连接所有地形通道输出";return false;}
+    }
     auto input=r.inputs.value(r.height).value("value");
     if (input.isEmpty() || (!r.region.isEmpty() && !r.inputs.value(r.region).contains("value"))) {
-        if (!i.image || stop.load()) {error="请连接高度及区域输出";return false;}
-        i.recipe=g; // Keep the last successful bake while the user rewires a terminal.
-        return true;
+        error="请连接高度及区域输出";return false;
     }
     auto evaluation=[](QJsonObject recipe) {
         QJsonArray nodes;
@@ -319,27 +448,36 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
         recipe["nodes"]=nodes;
         return recipe;
     };
-    if (i.image && !stop.load() && evaluation(g)==evaluation(terrainRecipe(i))) {
-        i.recipe=g;
+    if (!progress && !edge && i.image && !stop.load() && evaluation(g)==evaluation(terrainRecipe(i))) {
+        i.recipe=g; i.draft={};
         return true;
     }
     if (stop.load()) return false;
     Image image,region;
-    if (source && r.nodes.value(input)["type"]=="grayscale" && r.region.isEmpty()) image=source;
+    if (!extra && source && w==source->width && h==source->depth && r.nodes.value(input)["type"]=="grayscale" && r.region.isEmpty()) image=source;
     else {
         if (size_t(w)*h>2048u*2048) {error="生成上限为 419 万像素，原图保持不变";return false;}
-        if (!r.run(r.height,r.region)) {error=r.error;return false;}
+        if (!r.run(r.height,r.region,true)) {error=r.error;return false;}
+        if(progress)progress(93,"写入高度与区域通道");
         image=r.image(r.height);region=r.image(r.region);
     }
     if (stop.load()) return false;
+    decltype(i.channels) channels{};
+    for(size_t k=0;k<channels.size();++k) {
+        if(!r.channels[k].isEmpty())channels[k]=r.image(r.channels[k]);
+        if(stop.load())return false;
+    }
+    i.channels=std::move(channels);
     i.recipe=g;
+    i.draft={};
     i.original=source;
     i.image=image; i.region=region;
     return true;
 }
 Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString &node,
-                    double split,const std::atomic_bool &stop) {
-    Raster r{i.original?i.original:i.image,192,192,stop};
+                    double split,const std::atomic_bool &stop,int edge) {
+    edge=std::clamp(edge,32,512);
+    Raster r{i.original?i.original:i.image,edge,edge,stop};
     if(!r.prepare(g)) return {};
     const auto target=node.isEmpty()?r.height:node;
     if(!r.nodes.contains(target)) return {};
@@ -355,7 +493,7 @@ Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString 
 }
 QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop) {
     Raster r{i.original?i.original:i.image,192,192,stop};
-    if (!r.prepare(terrainRecipe(i)) || !r.run(id)) return {};
+    if (!r.prepare(i.draft.isEmpty()?terrainRecipe(i):i.draft) || !r.run(id)) return {};
     QImage preview(r.w,r.h,QImage::Format_Grayscale8);
     auto field=r.fields.value(id);
     for (int z=0;z<r.h;++z) for (int x=0;x<r.w;++x)
@@ -364,6 +502,17 @@ QString terrainPreview(const TerrainInstance &i,const QString &id,const std::ato
     buffer.open(QIODevice::WriteOnly);
     preview.save(&buffer,"PNG");
     return "data:image/png;base64,"+QString::fromLatin1(buffer.data().toBase64());
+}
+std::array<double,5> terrainChannelsAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
+    std::array<double,5> values{};
+    for(auto &i:instances) {
+        if(i.libraryOnly || !i.enabled || (!source.isEmpty() && i.id!=source))continue;
+        double y,u,v,alpha;
+        if(i.surface(x,z,y,u,v,alpha))
+            for(size_t k=0;k<values.size();++k)
+                if(i.channels[k])values[k]=std::lerp(values[k],i.channels[k]->sample(u,v),alpha);
+    }
+    return values;
 }
 double regionAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
     double result=0;

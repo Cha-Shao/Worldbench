@@ -729,7 +729,7 @@ void Editor::pushCommand(wb::Command c, bool notify) {
             for (const auto &layer : m_world.heights.layers)
                 layer.deltas->uniqueBytes(layerMaps);
             for (const auto &instance : m_world.heights.instances)
-                for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
+                for (const auto &image : instance.rasters())
                     if (image)
                         images.insert(image.get());
             for (const auto &e : m_history) {
@@ -758,7 +758,7 @@ void Editor::pushCommand(wb::Command c, bool notify) {
                 for (const auto &list : {e.command.terrainBefore, e.command.terrainAfter})
                     if (list)
                         for (const auto &instance : *list)
-                            for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
+                            for (const auto &image : instance.rasters())
                                 if (image && images.insert(image.get()).second)
                                     b += image->values.size() * 2 +
                                          image->bounds.size() * sizeof(wb::HeightmapData::Bounds);
@@ -1680,7 +1680,7 @@ void Editor::startMesh() {
         next->seaSurface = float(snapshot.seaLevel + 1);
         try {
             if (inspection && !snapshot.heights.instances.empty()) {
-                auto mesh = wb::buildTerrainAssetPreview(snapshot.heights.instances.front());
+                auto mesh = wb::buildTerrainAssetPreview(snapshot.heights.instances.front(), 385);
                 next->chunks = {mesh};
                 next->chunkIds = {0};
                 next->vertices = mesh->opaque.size();

@@ -187,6 +187,7 @@ Block World::baseBlock(int x, int y, int z) const {
     if (generated) {
         if (const auto *cell = generated->cells.get(key(x, y, z)))
             return *cell;
+        if (const auto *paint = generated->paintAt(x-originX,y,z-originZ)) return *paint;
     }
     if (const auto *cell = layerCells.get(key(x, y, z))) return *cell;
     const int h = height(x, z);
@@ -206,6 +207,7 @@ Block World::block(int x, int y, int z) const {
     if (generated) {
         if (const auto *cell = generated->cells.get(k))
             return *cell;
+        if (const auto *paint = generated->paintAt(x-originX,y,z-originZ)) return *paint;
     }
     if (edit != overrides.end()) return edit->second;
     if (const auto *cell = layerCells.get(k)) return *cell;
@@ -226,6 +228,7 @@ Block World::blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *
     if (layer && (edit == overrides.end() || terrainOverrideKeys.contains(k))) {
         if (const auto *cell = layer->cells.get(k))
             return *cell;
+        if (const auto *paint = layer->paintAt(x-originX,y,z-originZ)) return *paint;
     }
     if (edit != overrides.end()) return edit->second;
     if (const auto *cell = layerCells.get(k)) return *cell;
@@ -329,6 +332,8 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
             columnHeight = generatedOnly ? MinY : terrainOnly ? int(heights[column(c[0], c[2])]) : height(c[0], c[2]);
         }
         const auto *generatedCell = generatedOnly && generated ? generated->cells.get(key(c[0],c[1],c[2])) : nullptr;
+        if (generatedOnly && generated && !generatedCell)
+            generatedCell=generated->paintAt(c[0]-originX,c[1],c[2]-originZ);
         const Block b = generatedOnly ? (generatedCell ? *generatedCell : Air) : terrainOnly ? terrainBlock(c[0], c[1], c[2], columnHeight)
                                     : blockAtHeight(c[0], c[1], c[2], columnHeight);
         float closest = modelMaxDistance + 1;

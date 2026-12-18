@@ -698,17 +698,41 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             }
                     }
                 }
-            size_t columns = 0, cachedSamples = 0;
-            auto runs = std::make_shared<std::vector<GeneratedCreation::MaterialRun>>();
+            size_t columns=0,cachedSamples=0,scatterBudget=0,paintLayers=0;
+            // Share untouched tiles. Recompute complete intersected tiles so
+            // stale layers cannot survive a change to an output mask.
+            if(localMaterials && !w.generated->paint.empty()) {
+                int x=(terrainDirty.left()-w.originX)&~63,z=(terrainDirty.top()-w.originZ)&~63;
+                int r=(terrainDirty.right()-w.originX)|63,b=(terrainDirty.bottom()-w.originZ)|63;
+                terrainDirty=QRect(x+w.originX,z+w.originZ,r-x+1,b-z+1);
+            }
             const auto cached = (reuseMaterials || localMaterials) && w.generated ? w.generated->materialRuns : nullptr;
-            out->materialRuns = cached && !localMaterials ? cached : runs;
-            if (cached)
+            auto runs=std::make_shared<std::vector<GeneratedCreation::MaterialRun>>();
+            out->materialRuns=cached && !localMaterials ? cached : runs;
+            if(cached) {
+                for(const auto &[key,tile]:w.generated->paint) {
+                    QRect bounds(w.originX+(key%256)*64,w.originZ+(key/256)*64,64,64);
+                    if(localMaterials && terrainDirty.intersects(bounds)) continue;
+                    out->paint[key]=tile;
+                    paintLayers+=tile->layers.size();
+                }
                 for (const auto &run : *cached) {
                     if (localMaterials && terrainDirty.contains(run.x, run.z)) continue;
                     if (localMaterials) runs->push_back(run);
                     for (int i = 0; i < run.depth; ++i)
                         put(run.x, run.y - i, run.z, i ? run.under : run.surface);
                 }
+            }
+            size_t surfaceArea=0;
+            for(auto &v:w.creation.volumes) if(v.enabled && v.visible) {
+                auto g=std::find_if(w.creation.graphs.begin(),w.creation.graphs.end(),[&](auto &g){return g.id==v.graphId;});
+                if(g!=w.creation.graphs.end() && g->enabled && std::any_of(g->nodes.begin(),g->nodes.end(),
+                    [](auto &n){return n.type=="output_surface";})) {
+                    auto rect=v.footprint().toAlignedRect().intersected({w.originX,w.originZ,w.width,w.depth});
+                    if(!rect.isEmpty())surfaceArea+=size_t(rect.width())*rect.height();
+                }
+            }
+            const bool tiled=surfaceArea>250000 || (cached && !w.generated->paint.empty());
             for (int phase = 0; phase < 2; ++phase)
                 for (auto &volume : w.creation.volumes)
                     if (volume.enabled && volume.visible) {
@@ -749,13 +773,15 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         }
                         if (x0 >= x1 || z0 >= z1)
                             continue;
-                        if (phase == 0) {
-                            columns += size_t(x1 - x0) * (z1 - z0);
-                            if (columns > 1000000)
-                                throw std::runtime_error("PCG本次求值超过100万列预算，请将范围分拆或缩小");
+                        if (outputs.empty() || (phase == 0 && cached && !localMaterials)) continue;
+                        if(phase==0) {
+                            columns+=size_t(x1-x0)*(z1-z0);
+                            if(columns>16777216) throw std::runtime_error("地表计算超过 1677 万列，请缩小重叠范围");
+                        } else {
+                            for(auto &o:outputs)
+                                scatterBudget+=size_t((x1-x0)/o.spacing+2)*((z1-z0)/o.spacing+2);
+                            if(scatterBudget>8388608) throw std::runtime_error("散点采样超过 838 万次，请增大采样格距");
                         }
-                        if (outputs.empty() || (phase == 0 && cached && !localMaterials))
-                            continue;
                         std::vector<std::vector<int>> candidates;
                         if (phase == 1) {
                             candidates.resize(z1 - z0);
@@ -792,6 +818,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         }
                         const bool useRegion=std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](auto &n){return n.type=="region" || bool(n.subgraph);});
+                        const bool useChannels=std::any_of(plan.instructions.begin(),plan.instructions.end(),
+                            [](auto &n){return n.type=="wetness" || n.type=="erosion" || n.type=="sediment" ||
+                                n.type=="rockiness" || n.type=="riverbank" || bool(n.subgraph);});
                         auto sampleCache = std::make_shared<GeneratedCreation::ScatterSamples>();
                         if (phase == 1 && !terrainDirty.isEmpty() && w.generated) {
                             const auto old = w.generated->scatterSamples.value(volume.id);
@@ -852,6 +881,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 const int h = int(sample.height); const double mask = sample.mask;
                                 if (mask <= 0) continue;
                                 if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
+                                if(useChannels) sample.channels=terrainChannelsAt(w.heights.instances,x,z,volume.sourceId);
                                 sample.parameters = &volume.overrides;
                                 auto values = plan.evaluateValues(sample);
                                 for (const auto &output : outputs) {
@@ -885,18 +915,17 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         Block top = block(surface),
                                               under = block(p["under"].toString("minecraft:dirt"));
                                         int depth = std::clamp(p["depth"].toInt(3), 1, 64);
-                                        // Caching is optional; bound storage even when many material outputs
-                                        // overlap.
-                                        if (runs) {
-                                            if (runs->size() < 2000000)
-                                                runs->push_back({x, h, z, depth, top, under});
-                                            else {
-                                                out->materialRuns.reset();
-                                                runs.reset();
-                                            }
+                                        if (tiled) {
+                                            if (++paintLayers>16777216) throw std::runtime_error("地表叠层超过 1677 万条，请减少重复输出");
+                                            auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
+                                            if(!tile) tile=std::make_shared<GeneratedCreation::PaintTile>();
+                                            auto &head=tile->heads[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
+                                            tile->layers.push_back({int16_t(h),int16_t(depth),top,under,head});
+                                            head=uint32_t(tile->layers.size());
+                                        } else {
+                                            runs->push_back({x,h,z,depth,top,under});
+                                            for (int y=h;y>h-depth;--y) put(x,y,z,y==h?top:under);
                                         }
-                                        for (int y = h; y > h - depth; --y)
-                                            put(x, y, z, y == h ? top : under);
                                     } else if (phase == 1 && n.type == "output_scatter") {
                                         int spacing = std::clamp(p["spacing"].toInt(12), 2, 128);
                                         int gx = floorDiv(x, spacing), gz = floorDiv(z, spacing);

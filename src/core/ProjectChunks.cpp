@@ -123,7 +123,7 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
         std::set<const HeightmapData *> seen;
         int asset = 0;
         for (const auto &instance : world.heights.instances)
-            for (const auto &image : {instance.image, instance.mask, instance.original, instance.region})
+            for (const auto &image : instance.rasters())
                 if (image && seen.insert(image.get()).second)
                     if (!writeGrid(image->values, image->width, image->depth,
                                    {{"kind", "image"}, {"asset", asset++}}))

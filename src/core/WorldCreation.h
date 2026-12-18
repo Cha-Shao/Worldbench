@@ -9,6 +9,7 @@
 #include <QString>
 #include <QVector3D>
 #include <cstdint>
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -235,6 +236,7 @@ struct PcgSample {
     double input = 1;
     const QJsonObject *parameters = nullptr;
     double region = 0;
+    std::array<double,5> channels{};
 };
 struct PcgPlan;
 struct PcgInstruction {
@@ -278,6 +280,30 @@ struct GeneratedCreation {
         uint32_t surface, under;
     };
     std::shared_ptr<const std::vector<MaterialRun>> materialRuns;
+    // Dense paint uses shared 64-column tiles. A column can have several
+    // overlapping depths, with the most recent output taking priority.
+    struct PaintTile {
+        struct Layer {int16_t top,depth; uint32_t surface,under,previous;};
+        std::array<uint32_t,4096> heads{};
+        std::vector<Layer> layers;
+    };
+    using PaintTiles=std::unordered_map<int,std::shared_ptr<PaintTile>>;
+    PaintTiles paint;
+    static int tileKey(int x,int z) {return (z>>6)*256+(x>>6);}
+    static int tileIndex(int x,int z) {return (z&63)*64+(x&63);}
+    const uint32_t *paintAt(int x,int y,int z) const {
+        if (paint.empty()) return nullptr;
+        auto it=paint.find(tileKey(x,z));
+        if (it==paint.end()) return nullptr;
+        auto &tile=*it->second;
+        for (auto n=tile.heads[tileIndex(x,z)];n;) {
+            auto &layer=tile.layers[n-1];
+            if (y<=layer.top && y>layer.top-layer.depth)
+                return y==layer.top?&layer.surface:&layer.under;
+            n=layer.previous;
+        }
+        return nullptr;
+    }
     using ScatterSamples = std::unordered_map<int, PcgSample>;
     QHash<QString, std::shared_ptr<const ScatterSamples>> scatterSamples;
     uint64_t evaluatedSurfaceColumns = 0, sampledScatterColumns = 0;

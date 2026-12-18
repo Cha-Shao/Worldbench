@@ -3,6 +3,7 @@ layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 faceNormal;
 layout(location=2) in vec4 baseColor;
 layout(location=3) in vec2 textureUV;
+layout(location=4) flat in vec2 atlasTile;
 layout(binding=1) uniform sampler2D atlas;
 layout(location=0) out vec4 fragColor;
 layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;} u;
@@ -56,10 +57,10 @@ vec4 filteredTexture(){
     float lod=log2(minor)+0.45*smoothstep(1.0,3.0,major);
     bool blockAtlas=all(equal(size,vec2(u.renderData.z)));
     if(blockAtlas)lod=min(lod,5.0);
-    vec2 tile=floor(textureUV*size/32.0)*32.0;
+    vec2 tile=atlasTile;
     float border=.5*exp2(ceil(lod));
     vec4 result=vec4(0);
-    if(textureUV.x<0.0)return vec4(1);
+    if(atlasTile.x<0.0)return vec4(1);
     for(int i=0;i<taps;++i){
         vec2 uv=textureUV+axis*((float(i)+.5)/float(taps)-.5)*major/size;
         if(blockAtlas)uv=clamp(uv,(tile+border)/size,(tile+32.0-border)/size);
@@ -71,7 +72,7 @@ vec4 filteredTexture(){
         result=mix(result,average,smoothstep(12.0,32.0,major));
     }
     if(blockAtlas && major<1.0){
-        vec4 pixel=texelFetch(atlas,ivec2(clamp(textureUV*size,vec2(0),size-1.0)),0);
+        vec4 pixel=texelFetch(atlas,ivec2(clamp(textureUV*size,tile,tile+31.0)),0);
         result=mix(pixel,result,smoothstep(.5,1.0,major));
     }
     return result;
@@ -84,7 +85,7 @@ void main(){
     vec3 col=sampled.rgb*light;
     vec2 uv=abs(faceNormal.y)>0.5?worldPos.xz:(abs(faceNormal.x)>0.5?worldPos.zy:worldPos.xy);
     vec2 cell=abs(fract(uv-0.5)-0.5)/max(fwidth(uv),vec2(0.0001));
-    vec2 lines=(1.0-smoothstep(vec2(0.0),vec2(0.65),cell))*
+    vec2 lines=(1.0-smoothstep(vec2(0.24),vec2(1.14),cell))*
                (1.0-smoothstep(vec2(.18),vec2(.65),fwidth(uv)));
     float edge=max(lines.x,lines.y);
 
@@ -105,7 +106,7 @@ void main(){
         col=col/(vec3(1.0)+col*.35);
     }
     if(u.renderData.w>.5)
-        col*=1.0-edge*.17*(1.0-smoothstep(100.0,300.0,distance(worldPos,u.camera.xyz)));
+        col*=1.0-edge*.32*(1.0-smoothstep(100.0,300.0,distance(worldPos,u.camera.xyz)));
     // Beer-Lambert extinction along the actual visible ray inside the water.
     // The terrain/structures below the surface are fogged, not the surface alpha.
     if(u.waterFog.z>.5 && min(worldPos.y,u.camera.y)<u.water.w){

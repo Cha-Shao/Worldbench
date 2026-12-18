@@ -36,6 +36,9 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                    {"mask", index(i.mask)},
                                    {"original", index(i.original)},
                                    {"region", index(i.region)},
+                                   {"channels", QJsonArray{index(i.channels[0]),index(i.channels[1]),index(i.channels[2]),
+                                                          index(i.channels[3]),index(i.channels[4])}},
+                                   {"draft", i.draft},
                                    {"recipe", i.recipe},
                                    {"x", i.x},
                                    {"z", i.z},
@@ -142,6 +145,17 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
             int n = a[key].toInt(-1);
             if (n >= 0) (QString(key) == "original" ? i.original : i.region) = images[n];
         }
+        if (a.contains("channels")) {
+            auto values=a["channels"].toArray();
+            if (values.size()!=int(i.channels.size())) return fail();
+            for (int k=0;k<values.size();++k) {
+                if (!integer(values[k],-1,int(images.size())-1)) return fail();
+                int n=values[k].toInt();
+                if (n>=0) i.channels[k]=images[n];
+            }
+        }
+        if (a.contains("draft") && !a["draft"].isObject()) return fail();
+        i.draft=a["draft"].toObject();
         i.recipe = a["recipe"].toObject();
         if (a.contains("recipe") && !a["recipe"].isObject()) return fail();
         i.x = a["x"].toInt();

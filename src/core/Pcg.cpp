@@ -26,6 +26,11 @@ const std::vector<NodeSpec> specs{
     {"local_z", "局部 Z", "", {}},
     {"world_height", "最终高度", "", {}},
     {"base_height", "生成前高度", "", {}},
+    {"wetness","地形 · 湿度","",{}},
+    {"erosion","地形 · 侵蚀量","",{}},
+    {"sediment","地形 · 沉积量","",{}},
+    {"rockiness","地形 · 裸岩","",{}},
+    {"riverbank","地形 · 河岸权重","",{}},
     {"region", "地形区域权重", "", {}},
     {"invert", "反相", "value", {{"value",0}}},
     {"subtract", "相减", "a,b", {{"a",1},{"b",0}}},
@@ -275,6 +280,11 @@ std::vector<double> PcgPlan::evaluateValues(const PcgSample &s) const {
             r = s.height;
         else if (t == "base_height")
             r = s.baseHeight;
+        else if (t=="wetness") r=s.channels[0];
+        else if (t=="erosion") r=s.channels[1];
+        else if (t=="sediment") r=s.channels[2];
+        else if (t=="rockiness") r=s.channels[3];
+        else if (t=="riverbank") r=s.channels[4];
         else if (t == "region") r=s.region;
         else if (t == "invert") r=1-v;
         else if (t == "subtract") r=a-b;

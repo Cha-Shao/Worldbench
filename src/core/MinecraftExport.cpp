@@ -318,6 +318,12 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
         if (w.generated)
             for (auto &[key, b] : w.generated->cells)
                 validateMaterial(b);
+        if (w.generated)
+            for (const auto &[id,tile]:w.generated->paint)
+                for (const auto &layer:tile->layers) {
+                    validateMaterial(layer.surface);
+                    if (layer.depth>1) validateMaterial(layer.under);
+                }
         QString themeError;
         if (!validateTheme(w.theme, w.palette.size(), themeError))
             throw std::runtime_error(themeError.toStdString());
