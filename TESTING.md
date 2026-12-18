@@ -1,6 +1,6 @@
 # Worldbench 1.1.0-pre.30 · CN 测试单
 
-源码以 build-info.json 的 source_commit 为准。CM 已按反馈归档，CN 待用户验收。使用预发布更新，或打开 dist/Worldbench-1.1.0-pre.30/Worldbench.exe。准备一个临时工程、旧地貌和多资产目录。
+源码 0e41c9b。自动回归 39/39、隔离升级、公开下载通过。CM 已按反馈归档，CN 待用户验收。使用预发布更新，或打开 dist/Worldbench-1.1.0-pre.30/Worldbench.exe。准备一个临时工程、旧地貌和多资产目录。
 
 | 编号 | 操作 | 预期 |
 | --- | --- | --- |
