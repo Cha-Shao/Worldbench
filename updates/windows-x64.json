@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.34",
+      "tag_name": "v1.1.0-pre.35",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.34",
-      "body": "优化大地图的地表材质、植被散布和局部雕刻，复用近期编辑结果加快撤销重做。山路和栅栏在远景不再带出整块方块台阶，近景保留真实模型。场景详情新增地表材质、PCG 图、结构和绑定地貌的引用缩略图。原有工程可直接打开。已知情况：Esc 取消拖动自动测试曾失败一次，同一版本独立连续复测两次通过，原因待查。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.35",
+      "body": "地形编辑器改为左侧实例信息、三维预览和节点画布，新增实例蒙版与地形合成器。新建节点只更新草稿，Ctrl+S 保存，点击构建后应用到场景。Shift 拖动精调，Ctrl 拖动快速调节。旧示例的专用地形节点已移除，打开时保留已构建结果并生成新图。重新构建前建议保留旧工程副本。新增路网资产，拖入场景放置节点，拖动节点旁的加号到另一点生成随地表铺设的道路。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.34-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.34/Worldbench-1.1.0-pre.34-setup.exe",
-          "size": 48721056,
-          "digest": "sha256:16b5dd1082e3ad0886595a5312a22d0ee7ae6d00c561de89f376752a0e528984"
+          "name": "Worldbench-1.1.0-pre.35-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.35/Worldbench-1.1.0-pre.35-setup.exe",
+          "size": 48739512,
+          "digest": "sha256:b44103c533d83ff7b1c19855fda03afe1152f6e63736e4b985d20d1f2d727515"
         },
         {
-          "name": "Worldbench-1.1.0-pre.34-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.34/Worldbench-1.1.0-pre.34-win-x64.zip",
-          "size": 62859455,
-          "digest": "sha256:75dcb9dcb21c0b5e2d0634d203cf832bf3f44708b4658bc7c956d66661eef63b"
+          "name": "Worldbench-1.1.0-pre.35-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.35/Worldbench-1.1.0-pre.35-win-x64.zip",
+          "size": 62895654,
+          "digest": "sha256:67c687c03a1f4274e9d1829972c7b7d0a678143e5ce0d05cf494228c1590d90a"
         }
       ]
     }
