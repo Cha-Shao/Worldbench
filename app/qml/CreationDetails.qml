@@ -30,7 +30,61 @@ ColumnLayout {
  }
  Label {text:root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":"道路对象";font.bold:true;Layout.margins:12}
  WorkbenchTextField {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
- WorkbenchComboBox {visible:root.objectKind==="volumes";Layout.fillWidth:true;Layout.margins:12;model:editor.pcgGraphs;textRole:"name";valueRole:"id";currentIndex:model.findIndex(g=>g.id===root.detailsData.graphId);onActivated:root.patch("graphId",currentValue)}
+ component ReferenceImage: Rectangle {
+  id:preview
+  required property string assetId
+  required property string version
+  property string url:""
+  Layout.preferredWidth:88; Layout.preferredHeight:52
+  color:Theme.field; radius:Theme.radius; border.color:Theme.border; clip:true
+  function request() {
+   url = visible && assetId && version ? editor.requestStructureThumbnail(assetId, version) : ""
+  }
+  onAssetIdChanged:{url="";Qt.callLater(request)}
+  onVersionChanged:{url="";Qt.callLater(request)}
+  onVisibleChanged:Qt.callLater(request)
+  Component.onCompleted:Qt.callLater(request)
+  Connections {
+   target:editor
+   function onStructureThumbnailReady(id,key,data) {
+    if (id===preview.assetId && key===preview.version) preview.url=data
+   }
+  }
+  Image {
+   objectName:"referenceImage-"+preview.assetId
+   anchors.fill:parent; anchors.margins:2; fillMode:Image.PreserveAspectFit
+   asynchronous:true; smooth:true; mipmap:true; source:preview.url
+  }
+  Label {anchors.centerIn:parent;visible:!preview.url;text:preview.version?"…":"—";color:Theme.muted}
+ }
+ RowLayout {
+  id:reference
+  objectName:"creationAssetReference"
+  readonly property bool range:root.objectKind==="volumes"
+  visible:range||root.objectKind==="presets"
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;spacing:9
+  ReferenceImage {
+   assetId:(reference.range?root.detailsData.graphId:root.detailsData.assetId)||""
+   version:root.detailsData.referenceKey||""
+  }
+  ColumnLayout {
+   Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
+   Label {text:reference.range?(root.detailsData.surfaceMaterial?"地表材质":"散布图"):"结构资产";color:Theme.secondary}
+   WorkbenchComboBox {
+    visible:reference.range;Layout.fillWidth:true;Layout.minimumWidth:0
+    model:visible?editor.pcgGraphs:[];textRole:"name";valueRole:"id"
+    currentIndex:model.findIndex(g=>g.id===root.detailsData.graphId)
+    onActivated:root.patch("graphId",currentValue)
+    ToolTip.text:displayText;ToolTip.visible:hovered&&contentItem.truncated
+   }
+   Label {
+    visible:!reference.range;Layout.fillWidth:true;Layout.minimumWidth:0
+    text:root.detailsData.referenceName||root.detailsData.assetId||"";elide:Text.ElideRight
+    HoverHandler {id:assetHover}
+    ToolTip.text:text;ToolTip.visible:truncated&&assetHover.hovered
+   }
+  }
+ }
  Repeater {
   model:root.objectKind==="volumes"?[{key:"min",name:"范围下界"},{key:"max",name:"范围上界"},{key:"rotation",name:"旋转（度）"}]:root.objectKind==="presets"?[{key:"position",name:"位移"},{key:"rotation",name:"旋转（Y 轴90°步进）"},{key:"scale",name:"整数缩放 / 负值镜像"}]:root.objectKind==="roadNodes"?[{key:"position",name:"节点位置"}]:[]
   delegate:ColumnLayout {
@@ -72,7 +126,20 @@ ColumnLayout {
   WorkbenchSpinBox {objectName:"creation_seed";from:0;to:1000000;value:{root.valueEpoch;return root.detailsData.seed===undefined?1:root.detailsData.seed}
    onScrubStarted:root.beginParameter();onScrubFinished:function(cancelled){root.finishParameter(cancelled)};onValueModified:root.patch("seed",value,scrubbing)}
   Label{text:"绑定地貌实例（空为独立范围）";color:Theme.secondary}
-  WorkbenchComboBox {Layout.fillWidth:true;model:[{id:"",name:"独立范围"}].concat(editor.sceneNodes.filter(n=>n.kind==="heightmap"));textRole:"name";valueRole:"id";currentIndex:model.findIndex(n=>n.id===(root.detailsData.sourceId||""));onActivated:root.patch("sourceId",currentValue)}
+  RowLayout {
+   Layout.fillWidth:true;spacing:9
+   ReferenceImage {
+    visible:assetId!==""
+    assetId:root.detailsData.sourceId||""
+    version:root.detailsData.terrainKey||""
+   }
+   WorkbenchComboBox {
+    Layout.fillWidth:true;Layout.minimumWidth:0
+    model:[{id:"",name:"独立范围"}].concat(editor.sceneNodes.filter(n=>n.kind==="heightmap"))
+    textRole:"name";valueRole:"id";currentIndex:model.findIndex(n=>n.id===(root.detailsData.sourceId||""))
+    onActivated:root.patch("sourceId",currentValue)
+   }
+  }
   WorkbenchCheckBox {text:"仅实际贡献区域";checked:root.detailsData.contributionOnly!==false;onToggled:root.patch("contributionOnly",checked)}
  }
  WorkbenchButton {objectName:"storePcgAsset";Layout.margins:12;text:"将范围加入资产库";visible:root.objectKind==="volumes";onClicked:editor.storePcgAsset(root.detailsData.id)}

@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <bitset>
 namespace wb {
-std::set<int> editedTerrainChunks(const World &w) {
+std::set<int> editedTerrainChunks(const World &w, std::set<int> *overlays) {
+    if (overlays) overlays->clear();
     std::set<int> ids;
     for (const auto *store : {&w.overrides, &w.layerCells})
         for (const auto &[id, page] : store->pages()) {
@@ -18,8 +19,20 @@ std::set<int> editedTerrainChunks(const World &w) {
                 };
                 // Material-only soil changes are represented by the far surface's
                 // color page. Keep exact patches only for non-heightfield geometry.
-                if (actual == natural || (opaqueCube(actual) && opaqueCube(natural)))
+                // Paths and farmland are 15/16 high. Resolve the missing sixteenth
+                // only in near chunks, exactly like the surrounding voxel steps.
+                const auto &name = w.palette[actual].name;
+                const bool shallowSoil = y == height && !w.models[actual]->translucent &&
+                    (name == "minecraft:dirt_path" || name == "minecraft:farmland" ||
+                     name == "minecraft:grass_path");
+                if (actual == natural || ((opaqueCube(actual) || shallowSoil) && opaqueCube(natural)))
                     continue;
+                // Added blocks above dry land can be drawn over continuous ground.
+                // A cut or underwater modification still needs a complete patch.
+                if (overlays && natural == Air && actual != Water && block == actual) {
+                    overlays->insert(id);
+                    continue;
+                }
                 ids.insert(id);
                 // A changed boundary voxel can expose a face in its neighbour.
                 for (const auto &offset : {QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(0, 1)}) {
@@ -29,10 +42,12 @@ std::set<int> editedTerrainChunks(const World &w) {
                 }
             }
         }
+    if (overlays)
+        for (int id : ids) overlays->erase(id);
     return ids;
 }
 MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creationOnly, bool isolatedAsset,
-                       bool omitObjects) {
+                       bool omitObjects, bool overlayOnly) {
     auto mesh = std::make_shared<ChunkMesh>();
     mesh->revision = rev;
     mesh->center = {float(cx * 16 + 8), 20, float(cz * 16 + 8)};
@@ -104,7 +119,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                         if (const auto *page = store->page(gz * w.chunksX() + gx))
                             markCells(*page);
             }
-    if (w.generated)
+    if (w.generated && !overlayOnly)
         for (int dz = -1; dz <= 1; ++dz)
             for (int dx = -1; dx <= 1; ++dx) {
                 int gx = cx - w.originX / 16 + dx, gz = cz - w.originZ / 16 + dz;
@@ -126,9 +141,13 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                                        heights[lz + 1][lx], heights[lz + 1][lx + 2]})
                            : World::MinY;
             for (int y = World::MinY; y < std::min(World::MaxY, maxY); ++y) {
-                if (creationOnly && !exceptions[lz][lx].test(y - World::MinY))
+                if ((creationOnly || overlayOnly) && !exceptions[lz][lx].test(y - World::MinY))
                     continue;
                 if (y > World::MinY && y < surface && !exceptions[lz][lx].test(y - World::MinY))
+                    continue;
+                if (overlayOnly && (y <= std::max(heights[lz + 1][lx + 1], w.seaLevel) ||
+                                    (!w.overrides.contains(w.key(x, y, z)) &&
+                                     !w.layerCells.contains(w.key(x, y, z)))))
                     continue;
                 const Block b = blockAt(x, y, z);
                 if (b == Air)

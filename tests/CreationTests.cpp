@@ -843,6 +843,60 @@ int main(int argc, char **argv) {
                   loadProject(path, warm, error) && warm.generated->evaluatedSurfaceColumns == 262144 &&
                   warm.block(-192, 24, 64) == Sand, "material changes invalidate the file cache");
         }
+        {
+            // Tiled material changes and sparse vegetation edits must agree with a
+            // cold build, including across neighbouring chunks and paint pages.
+            auto w = World::create(WorldOptions{512, 42, -60, 24, 0, true});
+            auto graph = surface();
+            PcgGraph vegetation;
+            vegetation.id = "trees";
+            vegetation.nodes = {{"scatter", "output_scatter", {{"assetId","tree"}, {"spacing",9}, {"density",1.}}}};
+            w.creation.graphs = {graph, vegetation};
+            w.creation.assets = {tree()};
+            PcgVolume v;
+            v.id = "paint"; v.transition = 0; v.graphId = graph.id;
+            v.min = {-256,-63,-256}; v.max = {256,319,256};
+            w.creation.volumes.push_back(v);
+            v.id = "stand"; v.graphId = vegetation.id;
+            w.creation.volumes.push_back(v);
+            check(w.rebuildCreation(error) && w.generated->scatterPoints.size()>100,
+                  "dense material with independent tree output");
+            auto verify = [&](const World &edited) {
+                auto cold = edited;
+                check(cold.rebuildCreation(error), "rebuild edited vegetation from scratch");
+                const auto &a = *edited.generated, &b = *cold.generated;
+                check(a.cells == b.cells && a.geometryCells == b.geometryCells && a.objectCells == b.objectCells &&
+                      a.scatterPoints == b.scatterPoints && a.paint.size() == b.paint.size(),
+                      "incremental vegetation, occupancy and surface match independent generation");
+                for (const auto &[id,t] : a.paint) {
+                    const auto &other = *b.paint.at(id);
+                    check(t->heads == other.heads && t->layers == other.layers,
+                          "updated tile border and soil layers are exact");
+                }
+            };
+            const auto old = w.generated;
+            w.creation.graphs.front().nodes.back().parameters["block"] = "minecraft:sand";
+            check(w.rebuildCreation(error,{},false,true) && w.generated->sampledScatterColumns == 0 &&
+                  w.generated->geometryIdentity == old->geometryIdentity && w.block(0,24,0) == Sand &&
+                  *old->paintAt(256,24,256) == Stone, "repaint preserves old scene and vegetation");
+            verify(w);
+            auto it = std::find_if(w.generated->scatterPoints.begin(),w.generated->scatterPoints.end(),
+                [](QVector3D p){ return !(int(p.x()) & 15) && std::abs(p.z()) < 230 && std::abs(p.x()) < 230; });
+            check(it != w.generated->scatterPoints.end(), "tree canopy crosses chunk boundary");
+            const auto root = *it;
+            const int x = int(root.x()), z = int(root.z());
+            w.heights.set(w.column(x,z), 27);
+            check(w.rebuildCreation(error,{},false,false,QRect(x,z,1,1)) &&
+                  w.generated->sampledScatterColumns < 30 && w.generated->evaluatedSurfaceColumns <= 16384,
+                  "small ground edit resamples only local candidates");
+            verify(w);
+            // A new obstruction invalidates the old winner and requires ordered replay.
+            w.setBlock(x,28,z,Stone);
+            check(w.rebuildCreation(error,{},false,false,QRect(x,z,1,1)) &&
+                  w.generated->scatterPoints.size()+1 == old->scatterPoints.size(),
+                  "collision removes an entire tree, not just the obstructed block");
+            verify(w);
+        }
         std::cout << "Creation tests passed: " << checks << "\n";
         return 0;
     } catch (const std::exception &e) {

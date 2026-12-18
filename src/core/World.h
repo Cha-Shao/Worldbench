@@ -241,6 +241,7 @@ class TerrainStroke {
     QRect area;
 };
 std::set<int> affectedChunks(const World &world, const Command &command);
+QRect terrainChangeArea(const World &world, const Command &command);
 bool creationAffectedByTerrain(const World &world, const Command &command);
 int floorDiv(int value, int divisor);
 } // namespace wb

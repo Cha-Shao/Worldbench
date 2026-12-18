@@ -73,7 +73,22 @@ int main(int argc, char **argv) {
         check(wb::editedTerrainChunks(materialOnly).empty(), "surface material edits use distant color pages");
         materialOnly.layerCells[materialOnly.key(101, 23, 10)] = wb::Dirt;
         check(wb::editedTerrainChunks(materialOnly).empty(), "instance soil records do not pin exact terrain");
+        const auto pathBlock = materialOnly.intern({"minecraft:dirt_path", {}});
+        auto pathModel = std::make_shared<wb::BlockModel>(*materialOnly.models[wb::Dirt]);
+        pathModel->full = false;
+        materialOnly.models[pathBlock] = pathModel;
+        materialOnly.setBlock(100, 24, 10, pathBlock);
+        std::set<int> overlays;
+        check(wb::editedTerrainChunks(materialOnly, &overlays).empty() && overlays.empty() &&
+                  materialOnly.block(100,24,10) == pathBlock, "distant paths keep the continuous hillside and near block");
+        materialOnly.setBlock(101, 25, 10, wb::Stone);
+        check(wb::editedTerrainChunks(materialOnly, &overlays).empty() && overlays.size() == 1,
+              "above-ground additions render separately without a 16 x 16 hole");
+        const auto overlay = wb::buildChunkMesh(materialOnly, 6, 0, 1, false, false, true, true);
+        check(!overlay->opaque.empty() && overlay->opaque.size() <= 36, "overlay contains only the added block");
         materialOnly.setBlock(100, 20, 10, wb::Air);
+        check(!wb::editedTerrainChunks(materialOnly, &overlays).empty() && overlays.empty(),
+              "a cavity takes precedence over an overlay on the same page");
         check(!wb::editedTerrainChunks(materialOnly).empty(), "real old cavities retain geometric representation");
         for (int tool : {1, 5}) {
             auto natural = wb::World::create(options);
@@ -106,6 +121,16 @@ int main(int argc, char **argv) {
         const auto materials = wb::surfaceMaterials(w);
         auto before = wb::buildSurfaceMesh(w, tile, materials, 1);
         check(covers(*before, 100.25f, 10.25f), "fixture surface covers edited column");
+        auto painted = w;
+        painted.setBlock(102,24,10,wb::Stone);
+        auto paintTile = tile;
+        paintTile.mesh = before;
+        const auto repainted = wb::recolorSurface(painted,paintTile,materials,8);
+        const auto independent = wb::buildSurfaceMesh(painted,tile,materials,9);
+        check(repainted && repainted->surfaceColors == independent->surfaceColors &&
+              repainted->opaqueIndices == independent->opaqueIndices &&
+              repainted->surfaceGeometry == before->surfaceGeometry,
+              "repainting matches full terrain without replacing immutable GPU geometry");
         const std::vector<QRect> cuts{{96, 0, 16, 16}};
         auto after = wb::buildSurfaceMesh(w, tile, materials, 2, 1.f, nullptr, {}, cuts);
         check(!covers(*after, 100.25f, 10.25f) && after->editCutouts == cuts,

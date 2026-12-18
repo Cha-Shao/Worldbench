@@ -446,14 +446,14 @@ void clipHoles(ChunkMesh &mesh, const World &w, const QRect &area, const QRect &
 }
 } // namespace
 MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const SurfaceMaterials &materials,
-                                const std::set<int> &columns, uint64_t revision) {
-    if (!tile.mesh->editCutouts.empty())
+                                const std::set<int> &columns, uint64_t revision, bool colorOnly) {
+    if (!colorOnly && !tile.mesh->editCutouts.empty())
         return buildSurfaceMesh(w, tile, materials, revision, 1.f, nullptr,
                                 tile.mesh->surfaceCutout, tile.mesh->editCutouts);
     auto mesh = std::make_shared<ChunkMesh>(*tile.mesh);
     mesh->revision = revision;
     const auto r = tile.area;
-    if (mesh->beforeHoles) {
+    if (!colorOnly && mesh->beforeHoles) {
         mesh->opaque = mesh->beforeHoles->vertices;
         mesh->opaqueIndices = mesh->beforeHoles->indices;
         mesh->referenceVertices = mesh->beforeHoles->referenceVertices;
@@ -490,6 +490,8 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
                 mesh->surfaceColors.setPixelColor(tx - r.x() + 1, tz - r.y() + 1, color);
             }
     }
+    if (colorOnly) return mesh->surfaceColors == tile.mesh->surfaceColors ? tile.mesh : mesh;
+    mesh->surfaceGeometry = std::make_shared<const char>(0);
     const auto exact = mesh->surfaceCutout;
     clipHoles(*mesh, w, r, exact);
     mesh->lower.setY(World::MaxY);
@@ -500,6 +502,57 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
             mesh->upper.setY(std::max(mesh->upper.y(), v.y));
         }
     mesh->center = (mesh->upper + mesh->lower) * .5f;
+    return mesh;
+}
+static QImage surfaceColorPage(const World &w, const FarTile &tile, const SurfaceMaterials &in,
+                               const SurfaceGrid *grid, const std::atomic_bool *cancelled) {
+    const auto r = tile.area;
+    QImage colors;
+    // Color is independent of adaptive topology: a one-column painted feature
+    // must remain visible even when the terrain there is a single flat triangle.
+    const int colorWidth = r.width() + 3, colorHeight = r.height() + 3;
+    colors = QImage(colorWidth, colorHeight, QImage::Format_RGBA8888);
+    if (colors.isNull())
+        throw std::bad_alloc();
+    bool uniformColor = true;
+    QColor firstColor;
+    for (int z = -1; z <= r.height() + 1; ++z) {
+        if (cancelled && cancelled->load())
+            return {};
+        for (int x = -1; x <= r.width() + 1; ++x) {
+            const int wx = std::clamp(r.x() + x, w.originX, w.originX + w.width - 1);
+            const int wz = std::clamp(r.y() + z, w.originZ, w.originZ + w.depth - 1);
+            const int h = x >= 0 && x <= r.width() && z >= 0 && z <= r.height()
+                              ? (grid ? int(grid->heights[z * (tile.step + 1) + x]) - 1 : int(w.heights[w.column(wx,wz)]))
+                              : w.height(wx, wz);
+            const auto block = w.blockAtHeight(wx, h, wz, h);
+            const auto c = in.colors.at(block);
+            // Holes/non-heightfield geometry remain a separately labelled R2
+            // task. Do not make whole triangles disappear because one texel is air.
+            const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f), std::clamp(c.y(), 0.f, 1.f),
+                                                std::clamp(c.z(), 0.f, 1.f), 1.f);
+            if (x == -1 && z == -1)
+                firstColor = color;
+            uniformColor = uniformColor && color == firstColor;
+            colors.setPixelColor(x + 1, z + 1, color);
+        }
+    }
+    // Flat grass/sand regions must not consume four bytes per column over an
+    // entire 8K/16K map. A uniform page is represented exactly by one texel.
+    if (uniformColor) {
+        colors = QImage(1, 1, QImage::Format_RGBA8888);
+        colors.fill(firstColor);
+    }
+    return colors;
+}
+MeshPtr recolorSurface(const World &w, const FarTile &tile, const SurfaceMaterials &in, uint64_t revision,
+                       const std::atomic_bool *cancelled) {
+    auto page = surfaceColorPage(w, tile, in, nullptr, cancelled);
+    if (page.isNull()) return {};
+    if (page == tile.mesh->surfaceColors) return tile.mesh;
+    auto mesh = std::make_shared<ChunkMesh>(*tile.mesh);
+    mesh->surfaceColors = std::move(page);
+    mesh->revision = revision;
     return mesh;
 }
 MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMaterials &in, uint64_t revision,
@@ -547,41 +600,10 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
     mesh->provisional = tolerance > 1.f;
     mesh->surfaceError = topology.certifiedError;
     mesh->sampleCount = uint64_t(r.width() + 1) * (r.height() + 1);
-    // Color is independent of adaptive topology: a one-column painted feature
-    // must remain visible even when the terrain there is a single flat triangle.
     const int colorWidth = r.width() + 3, colorHeight = r.height() + 3;
-    mesh->surfaceColors = QImage(colorWidth, colorHeight, QImage::Format_RGBA8888);
-    if (mesh->surfaceColors.isNull())
-        throw std::bad_alloc();
-    bool uniformColor = true;
-    QColor firstColor;
-    for (int z = -1; z <= r.height() + 1; ++z) {
-        if (cancelled && cancelled->load())
-            return {};
-        for (int x = -1; x <= r.width() + 1; ++x) {
-            const int wx = std::clamp(r.x() + x, w.originX, w.originX + w.width - 1);
-            const int wz = std::clamp(r.y() + z, w.originZ, w.originZ + w.depth - 1);
-            const int h = x >= 0 && x <= r.width() && z >= 0 && z <= r.height()
-                              ? int(grid.heights[z * side + x]) - 1
-                              : int(sourceHeight(wx, wz)) - 1;
-            const auto block = w.blockAtHeight(wx, h, wz, h);
-            const auto c = in.colors.at(block);
-            // Holes/non-heightfield geometry remain a separately labelled R2
-            // task. Do not make whole triangles disappear because one texel is air.
-            const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f), std::clamp(c.y(), 0.f, 1.f),
-                                                std::clamp(c.z(), 0.f, 1.f), 1.f);
-            if (x == -1 && z == -1)
-                firstColor = color;
-            uniformColor = uniformColor && color == firstColor;
-            mesh->surfaceColors.setPixelColor(x + 1, z + 1, color);
-        }
-    }
-    // Flat grass/sand regions must not consume four bytes per column over an
-    // entire 8K/16K map. A uniform page is represented exactly by one texel.
-    if (uniformColor) {
-        mesh->surfaceColors = QImage(1, 1, QImage::Format_RGBA8888);
-        mesh->surfaceColors.fill(firstColor);
-    }
+    mesh->surfaceGeometry = std::make_shared<const char>(0);
+    mesh->surfaceColors = surfaceColorPage(w, tile, in, &grid, cancelled);
+    if (mesh->surfaceColors.isNull()) return {};
     std::vector<int32_t> ids(grid.heights.size(), -1);
     auto vertex = [&](int x, int z) -> uint32_t {
         x = std::min(x, r.width());

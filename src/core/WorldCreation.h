@@ -245,12 +245,24 @@ struct PcgInstruction {
     QJsonObject parameters;
     int a = -1, b = -1, t = -1, value = -1;
     std::shared_ptr<const PcgPlan> subgraph;
+    // Decode once when compiling the graph, outside the per-column loop.
+    enum class Op { Parameter, Input, Subgraph, Constant, WorldX, WorldZ, LocalX, LocalZ,
+        WorldHeight, BaseHeight, Community, Wetness, Erosion, Sediment, Rockiness, Riverbank,
+        Region, Invert, Subtract, Snowline, Cliff, Meadow, Slope, NormalY, Mask, Seed, Noise,
+        PaintMask, Add, Multiply, Min, Max, Mix, Compare, Range, Remap, Curve, Clamp, Output };
+    Op op = Op::Output;
+    double aDefault = 0, bDefault = 0, valueDefault = 1;
+    std::array<double, 5> args{};
+    QString parameterName;
+    std::vector<std::array<double, 2>> points;
+    void decode();
 };
 struct PcgPlan {
     std::vector<PcgInstruction> instructions;
     int output = -1;
     double evaluate(const PcgSample &sample) const;
     std::vector<double> evaluateValues(const PcgSample &sample) const;
+    void evaluateValues(const PcgSample &sample, std::vector<double> &values) const;
 };
 bool compileGraph(const PcgGraph &graph, PcgPlan &plan, QString &error);
 QJsonArray pcgNodeCatalog();
@@ -264,6 +276,15 @@ struct GeneratedCreation {
     // World immediately after roads and scatter, before individually placed structures.
     std::shared_ptr<const GeneratedCreation> procedural;
     std::vector<QVector3D> reservationWitnesses;
+    // Only shared across repaints with identical object geometry and ownership.
+    std::shared_ptr<const char> geometryIdentity = std::make_shared<const char>(0);
+    // Bounds include rejected candidates: removing a ground obstruction may admit one.
+    struct ScatterFootprint {
+        QRect bounds; // Includes the sample itself, even with an off-centre pivot.
+        int owner = -1;
+    };
+    std::vector<ScatterFootprint> scatterFootprints;
+    bool footprintsComplete = true;
     std::set<int> placementPages;
     struct PlacementStamp {
         AssetPreset transform;
@@ -283,7 +304,11 @@ struct GeneratedCreation {
     // Dense paint uses shared 64-column tiles. A column can have several
     // overlapping depths, with the most recent output taking priority.
     struct PaintTile {
-        struct Layer {int16_t top,depth; uint32_t surface,under,previous;};
+        struct Layer {
+            int16_t top, depth;
+            uint32_t surface, under, previous;
+            bool operator==(const Layer &) const = default;
+        };
         std::array<uint32_t,4096> heads{};
         std::vector<Layer> layers;
     };

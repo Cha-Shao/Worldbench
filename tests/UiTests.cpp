@@ -262,6 +262,143 @@ int main(int argc, char **argv) {
         v->setRawInput(false);
         check(QTest::qWaitFor([&] { return !editor.meshBusy() && v->frameCounter()->load() > 0; }, 15000),
               "initial GPU render");
+        if (app.arguments().contains("--pcg-performance")) {
+            const int at = app.arguments().indexOf("--pcg-performance");
+            const auto path = app.arguments().value(at + 1);
+            const auto folder = app.arguments().value(at + 2);
+            check(!folder.isEmpty() && QDir().mkpath(folder), "evidence directory");
+            auto settle = [&] {
+                check(QTest::qWaitFor([&] { return !editor.meshBusy() && !editor.assetBusy(); }, 180000),
+                      "final scene published");
+                const auto frame = v->frameCounter()->load();
+                v->update();
+                check(QTest::qWaitFor([&] {
+                    return v->frameCounter()->load() > frame &&
+                           v->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision &&
+                           !v->renderMetrics()->uploadFailed.load();
+                }, 60000), "final revision presented");
+            };
+            auto measure = [&](const char *name, auto action) {
+                const auto old = editor.world().generated;
+                const auto previous = editor.scene();
+                QElapsedTimer timer; timer.start();
+                action();
+                const auto commit = timer.elapsed();
+                settle();
+                const auto &generated = editor.world().generated;
+                const bool fromHistory = QString::fromLatin1(name).contains("undo") ||
+                    QString::fromLatin1(name).contains("redo") || QString::fromLatin1(name).contains("return");
+                std::cout << name << " commit " << commit << " visible " << timer.elapsed()
+                          << " ms columns " << (fromHistory ? -1ll : old == generated ? 0ll : qint64(generated->evaluatedSurfaceColumns))
+                          << " scatter " << (fromHistory ? -1ll : old == generated ? 0ll : qint64(generated->sampledScatterColumns))
+                          << " far " << (previous == editor.scene() ? 0 : editor.scene()->updatedFarTiles)
+                          << " mesh " << (previous == editor.scene() ? 0 : editor.scene()->buildMilliseconds)
+                          << " ms" << std::endl;
+            };
+            const auto resource = app.arguments().value(at + 3);
+            if (!resource.isEmpty()) {
+                check(QFileInfo::exists(resource), "project resource pack exists");
+                QSettings().setValue("resources/defaultSources", QStringList{resource});
+            }
+            editor.setTool(-1);
+            measure("open", [&] { check(editor.open(QUrl::fromLocalFile(path)), "load project copy"); });
+            auto capture = [&](QString id, QString ref, QString name) {
+                editor.selectSceneNode(id, false);
+                check(QTest::qWaitFor([&] {
+                    auto *item = visualItem(win->contentItem(), "referenceImage-" + ref);
+                    return item && item->isVisible() && item->property("status").toInt() == 1;
+                }, 15000), "selected reference thumbnail loaded");
+                check(win->grabWindow().save(folder + "/" + name + ".png"), "scene reference capture");
+            };
+            const auto initial = editor.world().creation;
+            std::optional<wb::PcgVolume> surface, forest;
+            for (const auto &volume : initial.volumes) {
+                const auto *g = wb::libraryGraph(initial, volume.graphId);
+                if (!g || !volume.enabled || !volume.visible) continue;
+                if (g->surfaceMaterial && !surface) surface = volume;
+                if (!g->surfaceMaterial && !forest) forest = volume;
+            }
+            check(surface && forest && !initial.presets.empty(), "fixture contains material, scatter, placement");
+            const auto house = initial.presets.front();
+            if (!resource.isEmpty()) check(editor.world().assets != nullptr, "real block models restored");
+            editor.setTool(-1);
+            const auto savedCamera = v->cameraState();
+            v->applyCamera({{"position",QJsonArray{house.position.x()-95, house.position.y()+260,
+                           house.position.z()+280}}, {"yaw", 18.}, {"pitch", -41.}});
+            settle();
+            capture(surface->id, surface->graphId, "material");
+            capture(forest->id, forest->graphId, "scatter");
+            capture(house.id, house.assetId, "placement");
+            v->applyCamera(savedCamera);
+            settle();
+            auto patch = [&](QString id, QString key, QVariant value) {
+                check(editor.creationEdit("patch", {{"id",id},{"kind",id==house.id?"presets":"volumes"},
+                    {"changes",QVariantMap{{key,value}}}}), "commit project copy changes");
+            };
+            measure("move", [&] { patch(house.id,"position",QVariantList{house.position.x()+1,
+                house.position.y(),house.position.z()}); });
+            measure("move-undo", [&] { editor.undo(); });
+            editor.selectSceneNode(surface->id, false);
+            measure("rename", [&] { patch(surface->id,"name",surface->name + "_test"); });
+            measure("rename-undo", [&] { editor.undo(); });
+            measure("material", [&] { patch(surface->id,"seed",(surface->seed+1)%1000000); });
+            measure("material-undo", [&] { editor.undo(); });
+            check(initial == editor.world().creation, "material undo restored project");
+            measure("material-redo", [&] { editor.redo(); });
+            check(initial != editor.world().creation, "material redo applied");
+            measure("material-return", [&] { editor.undo(); });
+            auto patchVolume = *surface;
+            patchVolume.id = "local-material-benchmark";
+            patchVolume.name = "局部材质测试";
+            patchVolume.min = {-32,-63,-32}; patchVolume.max = {32,319,32};
+            patchVolume.seed += 2;
+            measure("local-material", [&] {
+                check(editor.creationEdit("add",{{"kind","volumes"},
+                    {"changes",patchVolume.toJson().toVariantMap()}}), "add local surface layer");
+            });
+            check(editor.world().generated->evaluatedSurfaceColumns < 50000,
+                  "overlapping layer only refreshes its own footprint plus tile border");
+            measure("local-material-undo", [&] {editor.undo();});
+            editor.selectSceneNode(forest->id, false);
+            measure("scatter", [&] { patch(forest->id,"seed",(forest->seed+1)%1000000); });
+            measure("scatter-undo", [&] { editor.undo(); });
+            check(initial == editor.world().creation, "round-trip all changes");
+            editor.addSculptLayer();
+            settle();
+            editor.setTool(0);
+            editor.setStrength(4);
+            const int h = editor.world().height(0,0);
+            measure("brush", [&] {
+                editor.beginStroke();
+                editor.stamp({true,0,h,0,{},{0,1,0},wb::Grass},false);
+                editor.endStroke();
+            });
+            check(editor.world().height(0,0) != h, "local brush applied");
+            measure("brush-undo", [&] { editor.undo(); });
+            check(editor.world().height(0,0) == h, "local brush reverted");
+            const auto &points = editor.world().generated->scatterPoints;
+            check(!points.empty(), "tree editing fixture");
+            const auto tree = points[points.size()/2];
+            const int tx = int(tree.x()), tz = int(tree.z()), ground = editor.world().height(tx,tz);
+            const auto original = editor.world().generated;
+            measure("forest-brush", [&] {
+                editor.beginStroke();
+                editor.stamp({true,tx,ground,tz,{},{0,1,0},wb::Grass},false);
+                editor.endStroke();
+            });
+            check(editor.world().height(tx,tz) != ground, "tree brush applied");
+            auto full = editor.world();
+            QString error;
+            check(full.rebuildCreation(error) &&
+                  full.generated->scatterPoints == editor.world().generated->scatterPoints &&
+                  full.generated->cells == editor.world().generated->cells &&
+                  full.generated->objectCells == editor.world().generated->objectCells,
+                  "tree contact matches independent rebuild");
+            measure("forest-undo", [&] { editor.undo(); });
+            check(editor.world().height(tx,tz) == ground && editor.world().generated->cells == original->cells,
+                  "tree brush undo restores cells");
+            return 0;
+        }
         if (app.arguments().contains("--drops-only")) {
             QTemporaryDir files;
             const auto project = QUrl::fromLocalFile(files.filePath("中文 project.wbench"));

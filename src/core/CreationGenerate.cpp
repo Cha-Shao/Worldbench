@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <future>
+#include <thread>
 namespace wb {
 namespace {
 bool air(const QString &s) {
@@ -363,6 +365,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         terrainDirty = {};
     if (!terrainDirty.isEmpty()) terrainDirty.adjust(-1, -1, 1, 1); // Slope reads neighbours.
     const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
+    const QRect scatterDirty = terrainDirty; // Painting may expand this to whole 64x64 pages below.
+    const bool repaintOnly = reuseScatter && !reuseMaterials;
+    if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
     if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.roadEdges.empty())
         return out;
@@ -430,6 +435,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         }
         QHash<QString, CaveAnalysis> caves;
         size_t cachedStampCells = 0;
+        // Palette states depend on the quarter turn and mirrors, not tree position.
+        std::array<QHash<QString, Block>, 16> rotatedBlocks;
         auto place = [&](const AssetPreset &p, bool scatter, int embed = 0, QString owner = {}) -> bool {
             auto a = assets.value(p.assetId);
             if (!a || a->placement == "ignore")
@@ -495,12 +502,21 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     if (air(b.state))
                         continue;
                     if (previousState != b.state || previousState.isEmpty()) {
-                        BlockState state;
-                        QString e;
-                        if (!parseCreationBlock(b.state, state, e))
-                            throw std::runtime_error(e.toStdString());
-                        auto transformed = transformStructureState(state, turn, mx, mz);
-                        value = a->placement == "carve" ? Air : block(transformed.label());
+                        auto &states = rotatedBlocks[turn + 4 * int(mx) + 8 * int(mz)];
+                        const auto it = states.constFind(b.state);
+                        if (it != states.cend()) {
+                            value = *it;
+                        } else {
+                            BlockState state;
+                            QString e;
+                            if (!parseCreationBlock(b.state, state, e))
+                                throw std::runtime_error(e.toStdString());
+                            if (a->placement != "carve") {
+                                value = block(transformStructureState(state, turn, mx, mz).label());
+                                states.insert(b.state, value);
+                            }
+                        }
+                        if (a->placement == "carve") value = Air;
                         previousState = b.state;
                     }
                     for (int yy = 0; yy < sy; ++yy)
@@ -545,6 +561,21 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     if (!w.contains(int(v.x()), int(v.y()), int(v.z())) || int(v.y()) == World::MinY)
                         throw std::runtime_error("结构超出地图或高度边界；移动范围后重试，未裁掉任何方块");
             // A whole scatter candidate is accepted or rejected; no clipped half-trees.
+            if (scatter && out->footprintsComplete) {
+                if (out->scatterFootprints.size() >= 200000) {
+                    out->footprintsComplete = false;
+                    out->scatterFootprints.clear();
+                } else {
+                    // Use actual writes (including non-integral pivots and scaled mirrors).
+                    QRect footprint;
+                    for (const auto &[point, value] : writes) {
+                        const QRect cell(int(point.x()), int(point.z()), 1, 1);
+                        footprint = footprint.isEmpty() ? cell : footprint.united(cell);
+                    }
+                    const QRect root(int(p.position.x()), int(p.position.z()), 1, 1);
+                    out->scatterFootprints.push_back({footprint.united(root), -1});
+                }
+            }
             if (scatter)
                 for (auto &[v, b] : writes) {
                     int x = int(v.x()), y = int(v.y()), z = int(v.z());
@@ -588,6 +619,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             }
             const size_t objectIndex = out->objects.size();
             const bool solidInstance = a->placement == "place" || a->placement == "cave";
+            if (scatter && solidInstance && out->footprintsComplete)
+                out->scatterFootprints.back().owner = int(objectIndex);
             if (solidInstance)
                 out->objects.push_back({p.id, owner.isEmpty() ? p.id : owner, p});
             for (auto &[v, b] : writes) {
@@ -642,6 +675,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             const auto base = w.generated->procedural;
             *out = *base;
             out->procedural = base;
+            out->geometryIdentity = std::make_shared<const char>(0);
+            out->evaluatedSurfaceColumns = out->sampledScatterColumns = 0;
         } else {
             // Roads: explicit graph connections, surface-following or grade-controlled bridge/tunnel.
             for (auto &edge : w.creation.roadEdges)
@@ -733,7 +768,119 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 }
             }
             const bool tiled=surfaceArea>250000 || (cached && !w.generated->paint.empty());
-            for (int phase = 0; phase < 2; ++phase)
+            // A dense surface lives outside voxel pages. Preserve object cells,
+            // owner indices and reservations when only these paint tiles change.
+            const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
+                                  w.generated->materialRuns && w.generated->materialRuns->empty() &&
+                                  w.creation.roadEdges.empty();
+            bool probe = canShare && !repaintOnly && localMaterials && !reuseMaterials &&
+                         int64_t(scatterDirty.width()) * scatterDirty.height() <= 16384 &&
+                         w.generated->footprintsComplete && w.generated->surfaceHoles.empty();
+            QRect probeArea = scatterDirty;
+            std::vector<GeneratedCreation::ScatterFootprint> targets;
+            if (probe) {
+                const auto &base = *w.generated->procedural;
+                if (base.objects.size() != base.scatterPoints.size() || !base.entities.empty() ||
+                    !base.blockEntities.empty() || base.objectCells.size() != base.cells.size())
+                    probe = false;
+                for (const auto &f : base.scatterFootprints)
+                    if (f.bounds.intersects(scatterDirty)) {
+                        if (f.owner < 0) { probe = false; break; }
+                        probeArea = probeArea.united(f.bounds);
+                    }
+                if (int64_t(probeArea.width()) * probeArea.height() > 32768) probe = false;
+                QRect influence = probeArea;
+                if (probe) {
+                    for (const auto &f : base.scatterFootprints) {
+                        if (f.owner < 0) continue;
+                        const auto &root = base.objects[f.owner].placement.position;
+                        if (!probeArea.contains(int(root.x()), int(root.z()))) continue;
+                        targets.push_back(f);
+                        influence = influence.united(f.bounds);
+                    }
+                    if (targets.size() > 128) probe = false;
+                    // A rejected neighbour might become admissible after lifting a
+                    // tree. Use ordered replay in that case, including failed hits.
+                    for (const auto &f : base.scatterFootprints)
+                        if (f.owner < 0 && f.bounds.intersects(influence)) { probe = false; break; }
+                }
+            }
+            // A probe is only valid if no placement's foundation or portal depends on the terrain.
+            for (const auto &p : w.creation.presets) {
+                const auto *a = assets.value(p.assetId);
+                if (p.enabled && a && (a->placement != "place" || (!a->isOpen() && a->groundBlend != 0)))
+                    probe = false;
+            }
+            struct Request { AssetPreset instance; int embed; };
+            std::vector<Request> requests;
+            std::shared_ptr<GeneratedCreation> shifted;
+            auto updateContacts = [&]() -> bool {
+                if (requests.size() != targets.size()) return false;
+                if (targets.empty()) return true;
+                const auto &base = *w.generated->procedural;
+                auto next = std::make_shared<GeneratedCreation>(base);
+                for (size_t i = 0; i < targets.size(); ++i) {
+                    const auto &[bounds, owner] = targets[i];
+                    const auto &request = requests[i];
+                    auto &old = next->objects[owner].placement;
+                    const int dy = int(request.instance.position.y() - old.position.y());
+                    old.position.setY(request.instance.position.y());
+                    if (old != request.instance) return false;
+                    next->scatterPoints[owner] = old.position;
+                    const auto r = bounds.intersected(QRect(w.originX,w.originZ,w.width,w.depth));
+                    for (int cz=(r.top()-w.originZ)/16; cz<=(r.bottom()-w.originZ)/16; ++cz)
+                        for (int cx=(r.left()-w.originX)/16; cx<=(r.right()-w.originX)/16; ++cx) {
+                            const auto *page = base.objectCells.page(cz*w.chunksX()+cx);
+                            if (!page) continue;
+                            for (const auto &[key, id] : *page) {
+                                if (id != size_t(owner)) continue;
+                                int x,y,z;
+                                w.decode(key,x,y,z);
+                                y += dy;
+                                if (!w.contains(x,y,z) || y == World::MinY ||
+                                    y <= baseHeight(x,z) - request.embed || w.explicitOverride(w.key(x,y,z)))
+                                    return false;
+                                if (!dy) continue;
+                                const auto dest = w.key(x,y,z);
+                                const auto *other = base.objectCells.get(dest);
+                                if (other && *other != id) return false;
+                                for (const auto &box : reserved)
+                                    if (box.contains(QVector3D(x,y,z))) return false;
+                            }
+                        }
+                }
+                // Previous cells remain immutable while writes detach only touched pages.
+                for (const auto &[bounds, owner] : targets) {
+                    const int dy = int(next->scatterPoints[owner].y() - base.scatterPoints[owner].y());
+                    if (!dy) continue;
+                    std::vector<std::pair<uint64_t,Block>> moved;
+                    const auto r = bounds.intersected(QRect(w.originX,w.originZ,w.width,w.depth));
+                    for (int cz=(r.top()-w.originZ)/16; cz<=(r.bottom()-w.originZ)/16; ++cz)
+                        for (int cx=(r.left()-w.originX)/16; cx<=(r.right()-w.originX)/16; ++cx) {
+                            const auto *page = base.objectCells.page(cz*w.chunksX()+cx);
+                            if (!page) continue;
+                            for (const auto &[key,id] : *page)
+                                if (id == size_t(owner)) {
+                                    int x,y,z;
+                                    w.decode(key,x,y,z);
+                                    moved.emplace_back(w.key(x,y+dy,z),base.cells.at(key));
+                                    next->cells.erase(key);
+                                    next->objectCells.erase(key);
+                                    next->geometryCells.erase(key);
+                                }
+                        }
+                    for (const auto &[key,value] : moved) {
+                        if (next->geometryCells.contains(key)) return false;
+                        next->cells[key] = value;
+                        next->objectCells[key] = owner;
+                        next->geometryCells[key] = 1;
+                    }
+                    shifted = next;
+                }
+                return true;
+            };
+            for (int phase = 0; phase < 2; ++phase) {
+                if (phase == 1 && canShare && repaintOnly) break;
                 for (auto &volume : w.creation.volumes)
                     if (volume.enabled && volume.visible) {
                         auto graph = std::find_if(w.creation.graphs.begin(), w.creation.graphs.end(),
@@ -767,6 +914,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                   z0 = std::max(w.originZ, int(std::floor(footprint.top()))),
                                   x1 = std::min(w.originX + w.width, int(std::ceil(footprint.right()))),
                                   z1 = std::min(w.originZ + w.depth, int(std::ceil(footprint.bottom())));
+                        if (phase == 1 && probe) {
+                            x0 = std::max(x0, probeArea.left()); z0 = std::max(z0, probeArea.top());
+                            x1 = std::min(x1, probeArea.right()+1); z1 = std::min(z1, probeArea.bottom()+1);
+                        }
                         if (phase == 0 && localMaterials) {
                             x0 = std::max(x0, terrainDirty.left()); z0 = std::max(z0, terrainDirty.top());
                             x1 = std::min(x1, terrainDirty.right() + 1); z1 = std::min(z1, terrainDirty.bottom() + 1);
@@ -821,22 +972,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         const bool useChannels=std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](auto &n){return n.type=="wetness" || n.type=="erosion" || n.type=="sediment" ||
                                 n.type=="rockiness" || n.type=="riverbank" || bool(n.subgraph);});
-                        auto sampleCache = std::make_shared<GeneratedCreation::ScatterSamples>();
-                        if (phase == 1 && !terrainDirty.isEmpty() && w.generated) {
-                            const auto old = w.generated->scatterSamples.value(volume.id);
-                            if (old) *sampleCache = *old;
-                        }
-                        cachedSamples += sampleCache->size();
-                        for (int z = z0; z < z1; ++z) {
-                            checkpoint(10 + (z - z0) * 70 / std::max(1, z1 - z0),
-                                       phase == 0 ? "计算地表字段" : "计算植被分布");
-                            const int count = phase == 1 ? int(candidates[z - z0].size()) : x1 - x0;
-                            for (int k = 0; k < count; ++k) {
-                                const int x = phase == 1 ? candidates[z - z0][k] : x0 + k;
-                                const int index = w.column(x, z);
-                                auto computeSample = [&]() -> PcgSample {
-                                if (phase == 0) ++out->evaluatedSurfaceColumns; else ++out->sampledScatterColumns;
-                                const int h = height(x, z);
+                        const bool useSlope = std::any_of(plan.instructions.begin(),plan.instructions.end(),
+                            [](const auto &n){return n.type=="cliff" || n.type=="snowline" || n.type=="meadow" ||
+                                n.type=="slope" || n.type=="normal_y" || bool(n.subgraph);});
+                        const bool useBase = std::any_of(plan.instructions.begin(),plan.instructions.end(),
+                            [](const auto &n){return n.type=="base_height" || bool(n.subgraph);});
+                        auto computeSample = [&](int x, int z, auto &&ground) -> PcgSample {
+                                const int index = w.column(x,z);
+                                const int h = out->heights.empty() ? ground(x,z) : height(x,z);
                                 const auto local = inverse.map(QVector3D(x + .5f, h, z + .5f));
                                 if (local.x() < volume.min.x() || local.x() >= volume.max.x() ||
                                     local.z() < volume.min.z() || local.z() >= volume.max.z() ||
@@ -859,21 +1002,153 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 }
                                 if (mask <= 0)
                                     return {double(x), double(z), double(h), 0, 0, 0, 0, 0};
-                                double slope = std::atan(std::hypot(
-                                                   (baseHeight(std::min(x + 1, w.originX + w.width - 1), z) -
-                                                    baseHeight(std::max(x - 1, w.originX), z)) *
+                                double slope = useSlope ? std::atan(std::hypot(
+                                                   (ground(std::min(x + 1, w.originX + w.width - 1), z) -
+                                                    ground(std::max(x - 1, w.originX), z)) *
                                                        .5,
-                                                   (baseHeight(x, std::min(z + 1, w.originZ + w.depth - 1)) -
-                                                    baseHeight(x, std::max(z - 1, w.originZ))) *
+                                                   (ground(x, std::min(z + 1, w.originZ + w.depth - 1)) -
+                                                    ground(x, std::max(z - 1, w.originZ))) *
                                                        .5)) *
-                                               180 / 3.141592653589793;
-                                return {double(x), double(z), double(h), double(w.heights.base(index)),
+                                               180 / 3.141592653589793 : 0.;
+                                return {double(x), double(z), double(h), useBase ? double(w.heights.base(index)) : 0.,
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, nullptr};
+                        };
+                        if (phase == 0) {
+                            // Compile palette choices once. Resolve block IDs on first hit in
+                            // the original raster order so parallel workers never mutate World.
+                            struct Choice {
+                                QString name;
+                                double weight = 0;
+                                std::optional<Block> resolved;
+                            };
+                            struct Paint {
+                                bool probability;
+                                double threshold;
+                                int depth;
+                                Choice under;
+                                std::vector<Choice> top;
+                                double total = 0;
+                            };
+                            std::vector<Paint> paint;
+                            for (const auto &o : outputs) {
+                                const auto &p = plan.instructions[o.index].parameters;
+                                Paint m{p["probability"].toBool(), p["threshold"].toDouble(.5),
+                                        std::clamp(p["depth"].toInt(3),1,64),
+                                        {p["under"].toString("minecraft:dirt")},
+                                        {{p["block"].toString("minecraft:stone")}}};
+                                for (const auto &alt : p["alternatives"].toArray()) {
+                                    const auto obj = alt.toObject();
+                                    const double weight = std::max(0.,obj["weight"].toDouble(1));
+                                    m.top.push_back({obj["block"].toString(), weight});
+                                    m.total += weight;
+                                }
+                                paint.push_back(std::move(m));
+                            }
+                            struct Hit { int x, z, h, output, choice; };
+                            const int width = x1-x0;
+                            auto rows = [&](int begin,int end) {
+                                std::vector<Hit> hits;
+                                std::vector<double> values;
+                                std::vector<int> samples((width+2)*3);
+                                auto row = [&](int z) {return samples.data() + (z-begin+1)%3*(width+2);};
+                                auto fill = [&](int z) {
+                                    auto *p = row(z);
+                                    const int wz = std::clamp(z,w.originZ,w.originZ+w.depth-1);
+                                    for (int x=x0-1;x<=x1;++x)
+                                        *p++ = baseHeight(std::clamp(x,w.originX,w.originX+w.width-1),wz);
                                 };
+                                if (useSlope) { fill(begin-1); fill(begin); }
+                                for (int z=begin; z<end; ++z) {
+                                    fill(useSlope ? z+1 : z);
+                                    auto ground = [&](int x,int wz) {return row(wz)[x-x0+1];};
+                                    for (int x=x0; x<x1; ++x) {
+                                        if (!out->heights.empty() && out->heights.contains(w.column(x,z))) continue;
+                                        auto sample = computeSample(x,z,ground);
+                                        if (sample.mask <= 0) continue;
+                                        if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
+                                        if (useChannels) sample.channels=terrainChannelsAt(w.heights.instances,x,z,volume.sourceId);
+                                        sample.parameters = &volume.overrides;
+                                        plan.evaluateValues(sample, values);
+                                        for (int i=0; i<int(outputs.size()); ++i) {
+                                            const auto &o = outputs[i];
+                                            const auto &m = paint[i];
+                                            const double value = std::clamp(values[o.index],0.,1.);
+                                            if ((m.probability ? random01(x,z,o.seed+13)>=value : value<m.threshold)
+                                                || random01(x,z,o.seed)>sample.mask) continue;
+                                            int which = 0;
+                                            if (m.total > 0) {
+                                                double r = random01(x,z,o.seed+3)*m.total;
+                                                for (int j=1; j<int(m.top.size()); ++j) {
+                                                    r -= m.top[j].weight;
+                                                    if (r<=0) { which=j; break; }
+                                                }
+                                            }
+                                            hits.push_back({x,z,int(sample.height),i,which});
+                                        }
+                                    }
+                                }
+                                return hits;
+                            };
+                            auto commit = [&](const std::vector<Hit> &hits) {
+                                auto resolve = [&](Choice &choice) {
+                                    if (!choice.resolved) choice.resolved = block(choice.name);
+                                    return *choice.resolved;
+                                };
+                                for (const auto &[x,z,h,index,which] : hits) {
+                                    auto &m = paint[index];
+                                    Block top = resolve(m.top[which]), under = resolve(m.under);
+                                    if (tiled) {
+                                        if (++paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");
+                                        auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
+                                        if (!tile) tile=std::make_shared<GeneratedCreation::PaintTile>();
+                                        auto &head=tile->heads[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
+                                        tile->layers.push_back({int16_t(h),int16_t(m.depth),top,under,head});
+                                        head=uint32_t(tile->layers.size());
+                                    } else {
+                                        runs->push_back({x,h,z,m.depth,top,under});
+                                        for (int y=h;y>h-m.depth;--y) put(x,y,z,y==h?top:under);
+                                    }
+                                }
+                            };
+                            // Bounded strips limit peak scratch space and cancellation latency.
+                            const int workers = std::clamp(int(std::thread::hardware_concurrency())-2,1,12);
+                            const int strip = std::clamp(1048576/(width*int(outputs.size())),1,256);
+                            for (int z=z0; z<z1; z+=strip) {
+                                checkpoint(10+(z-z0)*70/(z1-z0),"计算地表字段");
+                                const int last = std::min(z1,z+strip);
+                                const int count = std::min({workers,last-z,std::max(1,(last-z)*width/8192)});
+                                if (count == 1) commit(rows(z,last));
+                                else {
+                                    std::vector<std::future<std::vector<Hit>>> jobs;
+                                    for (int n=0;n<count;++n)
+                                        jobs.push_back(std::async(std::launch::async, rows,
+                                            z+(last-z)*n/count,z+(last-z)*(n+1)/count));
+                                    for (auto &job : jobs) job.wait();
+                                    for (auto &job : jobs) commit(job.get());
+                                }
+                                out->evaluatedSurfaceColumns += uint64_t(last-z)*width;
+                            }
+                            continue;
+                        }
+                        std::vector<double> values;
+                        auto sampleCache = std::make_shared<GeneratedCreation::ScatterSamples>();
+                        if (phase == 1 && !scatterDirty.isEmpty() && w.generated) {
+                            const auto old = w.generated->scatterSamples.value(volume.id);
+                            if (old) *sampleCache = *old;
+                        }
+                        cachedSamples += sampleCache->size();
+                        for (int z = z0; z < z1; ++z) {
+                            checkpoint(10 + (z - z0) * 70 / std::max(1, z1 - z0),
+                                       phase == 0 ? "计算地表字段" : "计算植被分布");
+                            const int count = int(candidates[z - z0].size());
+                            for (int k = 0; k < count; ++k) {
+                                const int x = candidates[z - z0][k];
+                                const int index = w.column(x, z);
                                 const auto oldSample = sampleCache->find(index);
-                                auto sample = phase == 1 && !terrainDirty.contains(x,z) && oldSample != sampleCache->end()
-                                    ? oldSample->second : computeSample();
+                                const bool reuse = !scatterDirty.contains(x,z) && oldSample != sampleCache->end();
+                                if (!reuse) ++out->sampledScatterColumns;
+                                auto sample = reuse ? oldSample->second : computeSample(x,z,baseHeight);
                                 if (phase == 1 && (oldSample != sampleCache->end() || cachedSamples < 200000)) {
                                     if (oldSample == sampleCache->end()) ++cachedSamples;
                                     (*sampleCache)[index] = sample;
@@ -883,50 +1158,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
                                 if(useChannels) sample.channels=terrainChannelsAt(w.heights.instances,x,z,volume.sourceId);
                                 sample.parameters = &volume.overrides;
-                                auto values = plan.evaluateValues(sample);
+                                plan.evaluateValues(sample, values);
                                 for (const auto &output : outputs) {
                                     auto &n = plan.instructions[output.index];
                                     auto &p = n.parameters;
                                     double value = std::clamp(values[output.index], 0., 1.);
                                     uint32_t seed = output.seed;
-                                    if (phase == 0 && n.type == "output_surface") {
-                                        if (out->heights.contains(w.column(x, z)))
-                                            continue;
-                                        if ((p["probability"].toBool() ? random01(x,z,seed+13)>=value :
-                                             value < p["threshold"].toDouble(.5)) ||
-                                            random01(x, z, seed) > mask)
-                                            continue;
-                                        QString surface = p["block"].toString("minecraft:stone");
-                                        auto alternatives = p["alternatives"].toArray();
-                                        double total = 0;
-                                        for (auto a : alternatives)
-                                            total += std::max(0., a.toObject()["weight"].toDouble(1));
-                                        if (total > 0) {
-                                            double r = random01(x, z, seed + 3) * total;
-                                            for (auto a : alternatives) {
-                                                auto o = a.toObject();
-                                                r -= std::max(0., o["weight"].toDouble(1));
-                                                if (r <= 0) {
-                                                    surface = o["block"].toString();
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        Block top = block(surface),
-                                              under = block(p["under"].toString("minecraft:dirt"));
-                                        int depth = std::clamp(p["depth"].toInt(3), 1, 64);
-                                        if (tiled) {
-                                            if (++paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");
-                                            auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
-                                            if(!tile) tile=std::make_shared<GeneratedCreation::PaintTile>();
-                                            auto &head=tile->heads[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
-                                            tile->layers.push_back({int16_t(h),int16_t(depth),top,under,head});
-                                            head=uint32_t(tile->layers.size());
-                                        } else {
-                                            runs->push_back({x,h,z,depth,top,under});
-                                            for (int y=h;y>h-depth;--y) put(x,y,z,y==h?top:under);
-                                        }
-                                    } else if (phase == 1 && n.type == "output_scatter") {
+                                    if (n.type == "output_scatter") {
                                         int spacing = std::clamp(p["spacing"].toInt(12), 2, 128);
                                         int gx = floorDiv(x, spacing), gz = floorDiv(z, spacing);
                                         int px = gx * spacing + spacing / 4 +
@@ -970,6 +1208,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         instance.scale = {scale, scale, scale};
                                         instance.id = volume.id + "/" + n.id + "/" + QString::number(x) +
                                                       "/" + QString::number(z);
+                                        if (probe) {
+                                            requests.push_back({std::move(instance), embed});
+                                            continue;
+                                        }
                                         if (place(instance, true, embed, volume.id))
                                             out->scatterPoints.push_back(instance.position);
                                     }
@@ -978,8 +1220,39 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         }
                         if (phase == 1) out->scatterSamples[volume.id] = std::move(sampleCache);
                     }
-            for (const auto &[id, page] : out->cells.pages())
-                collectHoles(w, *out, id);
+                if (phase == 1 && probe && !updateContacts()) {
+                    // Changed membership or interaction: replay in original order.
+                    probe = false;
+                    shifted.reset();
+                    out->scatterSamples.clear();
+                    scatterBudget = cachedSamples = 0;
+                    --phase;
+                }
+            }
+            if (canShare && (repaintOnly || probe)) {
+                auto old = w.generated;
+                auto replacePaint = [&](const auto &previous) {
+                    auto next = std::make_shared<GeneratedCreation>(*previous);
+                    next->paint = out->paint;
+                    next->materialRuns = out->materialRuns;
+                    next->evaluatedSurfaceColumns = out->evaluatedSurfaceColumns;
+                    next->sampledScatterColumns = out->sampledScatterColumns;
+                    for (auto it = out->scatterSamples.cbegin(); it != out->scatterSamples.cend(); ++it)
+                        next->scatterSamples.insert(it.key(), it.value());
+                    return next;
+                };
+                if (!shifted) {
+                    auto result = replacePaint(old);
+                    result->procedural = replacePaint(old->procedural);
+                    checkpoint(100, "已复用结构与植被");
+                    return result;
+                }
+                out = replacePaint(shifted);
+                out->geometryIdentity = std::make_shared<const char>(0);
+            } else {
+                for (const auto &[id, page] : out->cells.pages())
+                    collectHoles(w, *out, id);
+            }
             out->procedural = std::make_shared<const GeneratedCreation>(*out);
         }
         placingManual = true;

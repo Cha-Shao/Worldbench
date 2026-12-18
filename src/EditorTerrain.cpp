@@ -426,6 +426,7 @@ void Editor::endTerrainEdit(bool cancel) {
         // interactive surface is being displayed. Revalidate ground contact once.
         if (prepareCreation(candidate, error, false)) {
             const auto previous = m_world.generated;
+            rememberGeneration(m_state, previous, false);
             m_world = std::move(candidate);
             dirtyCreation(previous);
         } else {

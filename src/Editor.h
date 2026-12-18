@@ -439,7 +439,10 @@ class Editor : public QObject {
     void dirtyAll();
     void dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before);
     void invalidateTerrainBounds(QRectF bounds);
-    bool dirtyCommand(const wb::Command &command, bool forward = true, bool publishLibrary = false);
+    bool dirtyCommand(const wb::Command &command, bool forward = true, bool publishLibrary = false,
+                      uint64_t previousState = 0);
+    void rememberGeneration(uint64_t state, const std::shared_ptr<const wb::GeneratedCreation> &generated,
+                            bool keepScene);
     void startMesh();
     void resetHistory();
     void pushCommand(wb::Command command, bool notify = true);
@@ -535,6 +538,12 @@ class Editor : public QObject {
     QSet<QString> m_pendingPositions;
     void flushPositions();
     std::vector<Entry> m_history;
+    struct RecentGeneration {
+        uint64_t state, resources, cost;
+        std::shared_ptr<const wb::GeneratedCreation> generated;
+        std::shared_ptr<const wb::MeshScene> scene;
+    };
+    std::vector<RecentGeneration> m_recentGenerations;
     int m_cursor = 0, m_tool = 0, m_radius = 4, m_strength = 1, m_material = wb::Stone, m_exportProgress = 0;
     uint64_t m_state = 0, m_savedState = 0, m_nextState = 1, m_meshSerial = 0, m_epoch = 0, m_jobEpoch = 0;
     bool m_strokeChanged = false;
@@ -550,6 +559,8 @@ class Editor : public QObject {
     uint64_t m_gesture = 0, m_jobGesture = 0;
     std::set<int> m_jobDirty;
     std::vector<QRect> m_jobFarRegions;
+    // Color pages and individual contacts cannot change the terrain silhouette.
+    std::set<int> m_colorPages, m_jobColorPages, m_colorColumns, m_jobColorColumns;
     bool m_jobAllFar = false;
     std::shared_ptr<std::atomic_bool> m_meshCancel;
     std::shared_ptr<std::atomic_int> m_surfaceCompleted;

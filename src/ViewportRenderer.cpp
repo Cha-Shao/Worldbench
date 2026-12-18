@@ -48,7 +48,7 @@ struct Target {
     }
 };
 struct GpuChunk {
-    std::unique_ptr<QRhiBuffer> opaque, transparent, water, indices;
+    std::shared_ptr<QRhiBuffer> opaque, transparent, water, indices;
     std::unique_ptr<QRhiTexture> colors;
     std::unique_ptr<QRhiShaderResourceBindings> mainBindings, reflectionBindings;
     std::unique_ptr<QRhiBuffer> objectUniform, objectReflectionUniform;
@@ -610,11 +610,24 @@ class Renderer final : public QQuickRhiItemRenderer {
         return (mesh.opaque.size() + mesh.transparent.size() + mesh.water.size()) * sizeof(wb::Vertex) +
                mesh.opaqueIndices.size() * sizeof(uint32_t) + mesh.surfaceColorBytes();
     }
+    // Repainted pages can share immutable vertex and index buffers with the
+    // displayed scene while their new color texture is staged independently.
+    std::map<std::shared_ptr<const char>, std::weak_ptr<const wb::ChunkMesh>> m_surfaceSources;
+    const GpuChunk *residentGeometry(const wb::MeshPtr &src) const {
+        if (!src->surfaceGeometry) return nullptr;
+        const auto it = m_surfaceSources.find(src->surfaceGeometry);
+        if (it == m_surfaceSources.end()) return nullptr;
+        const auto gpu = m_chunks.find(it->second.lock());
+        return gpu == m_chunks.end() ? nullptr : &gpu->second;
+    }
+    uint64_t uploadCost(const wb::MeshPtr &src) const {
+        return residentGeometry(src) ? src->surfaceColorBytes() : meshGpuBytes(*src);
+    }
     bool upload(const wb::MeshPtr &src, QRhiResourceUpdateBatch *updates) {
         if (m_chunks.contains(src))
             return true;
         GpuChunk dst;
-        auto vertices = [&](const std::vector<wb::Vertex> &data, std::unique_ptr<QRhiBuffer> &buffer,
+        auto vertices = [&](const std::vector<wb::Vertex> &data, std::shared_ptr<QRhiBuffer> &buffer,
                             int &count) -> bool {
             count = int(data.size());
             if (!count)
@@ -623,12 +636,21 @@ class Renderer final : public QQuickRhiItemRenderer {
             buffer.reset(rhi()->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, bytes));
             return buffer->create();
         };
-        if (!vertices(src->opaque, dst.opaque, dst.opaqueCount) ||
-            !vertices(src->transparent, dst.transparent, dst.transparentCount) ||
-            !vertices(src->water, dst.water, dst.waterCount))
+        const auto *geometry = residentGeometry(src);
+        if (geometry) {
+            dst.opaque = geometry->opaque;
+            dst.transparent = geometry->transparent;
+            dst.water = geometry->water;
+            dst.indices = geometry->indices;
+            dst.opaqueCount = geometry->opaqueCount;
+            dst.transparentCount = geometry->transparentCount;
+            dst.waterCount = geometry->waterCount;
+        } else if (!vertices(src->opaque, dst.opaque, dst.opaqueCount) ||
+                   !vertices(src->transparent, dst.transparent, dst.transparentCount) ||
+                   !vertices(src->water, dst.water, dst.waterCount))
             return false;
         dst.indexCount = int(src->opaqueIndices.size());
-        if (dst.indexCount) {
+        if (dst.indexCount && !geometry) {
             const auto bytes = quint32(src->opaqueIndices.size() * sizeof(uint32_t));
             dst.indices.reset(rhi()->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer, bytes));
             if (!dst.indices->create())
@@ -656,10 +678,12 @@ class Renderer final : public QQuickRhiItemRenderer {
             updates->uploadStaticBuffer(buffer, 0, bytes, data.data());
             m_uploadBytes += bytes;
         };
-        write(src->opaque, dst.opaque.get());
-        write(src->transparent, dst.transparent.get());
-        write(src->water, dst.water.get());
-        write(src->opaqueIndices, dst.indices.get());
+        if (!geometry) {
+            write(src->opaque, dst.opaque.get());
+            write(src->transparent, dst.transparent.get());
+            write(src->water, dst.water.get());
+            write(src->opaqueIndices, dst.indices.get());
+        }
         if (dst.colors) {
             updates->uploadTexture(dst.colors.get(), src->surfaceColors);
             if (src->surfaceColors.width() > 1 || src->surfaceColors.height() > 1)
@@ -667,6 +691,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_uploadBytes += src->surfaceColors.sizeInBytes();
         }
         m_chunks.emplace(src, std::move(dst));
+        if (src->surfaceGeometry) m_surfaceSources[src->surfaceGeometry] = src;
         m_uploadedThisFrame.insert(src);
         return true;
     }
@@ -701,11 +726,14 @@ class Renderer final : public QQuickRhiItemRenderer {
             for (const auto &cluster : m_stagingScene->clusters)
                 add(cluster.mesh);
             uint64_t peak = 0;
+            std::set<const char *> geometrySeen;
+            std::erase_if(m_surfaceSources, [](const auto &entry) { return entry.second.expired(); });
             for (const auto &[mesh, gpu] : m_chunks)
-                peak += meshGpuBytes(*mesh);
+                peak += mesh->surfaceGeometry && !geometrySeen.insert(mesh->surfaceGeometry.get()).second ?
+                            mesh->surfaceColorBytes() : meshGpuBytes(*mesh);
             for (const auto &mesh : m_stageMeshes)
                 if (!m_chunks.contains(mesh))
-                    peak += meshGpuBytes(*mesh);
+                    peak += uploadCost(mesh);
             void *device = nullptr;
 #ifdef Q_OS_WIN
             if (rhi()->backend() == QRhi::D3D11)
@@ -729,7 +757,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             while (m_stageCursor < m_stageMeshes.size()) {
                 const auto &mesh = m_stageMeshes[m_stageCursor];
                 if (!m_chunks.contains(mesh) && m_uploadBytes > startBytes &&
-                    (m_uploadBytes - startBytes + meshGpuBytes(*mesh) > 8ull * 1024 * 1024 ||
+                    (m_uploadBytes - startBytes + uploadCost(mesh) > 8ull * 1024 * 1024 ||
                      elapsed.elapsed() >= 4))
                     break;
                 if (!upload(mesh, updates)) {

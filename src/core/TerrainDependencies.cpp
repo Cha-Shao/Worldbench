@@ -2,6 +2,36 @@
 #include <cmath>
 
 namespace wb {
+QRect terrainChangeArea(const World &world, const Command &command) {
+    QRect area = command.heightArea;
+    auto column = [&](int x, int z) {
+        const QRect point(x, z, 1, 1);
+        area = area.isEmpty() ? point : area.united(point);
+    };
+    for (const auto &change : command.heights)
+        column(world.originX + change.index % world.width, world.originZ + change.index / world.width);
+    for (const auto &change : command.cells) {
+        if ((change.before < 0 || change.terrainBefore) && (change.after < 0 || change.terrainAfter))
+            continue;
+        int x, y, z;
+        world.decode(change.key, x, y, z);
+        column(x, z);
+    }
+    if (command.layersAfter && command.layersBefore)
+        for (int direction : {0, 1}) {
+            const auto &from = direction ? *command.layersAfter : *command.layersBefore;
+            const auto &to = direction ? *command.layersBefore : *command.layersAfter;
+            for (const auto &layer : from) {
+                const auto other = std::find_if(to.begin(), to.end(),
+                    [&](const auto &v) { return v.id == layer.id; });
+                if (!layer.enabled || (other != to.end() && other->enabled &&
+                    (other->deltas == layer.deltas || *other->deltas == *layer.deltas))) continue;
+                for (const auto &[index, value] : *layer.deltas)
+                    column(world.originX + index % world.width, world.originZ + index / world.width);
+            }
+        }
+    return area;
+}
 bool creationAffectedByTerrain(const World &world, const Command &command) {
     if (command.seaAfter)
         return true; // Water avoidance and shoreline materials affect generated placement.
@@ -14,24 +44,7 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
                              : command.editsAfter->heights.empty()))
         return false; // Instance-owned brush voxels, like legacy terrain voxels, compose below generated
                       // assets.
-    QRect area = command.heightArea;
-    auto column = [&](int x, int z) {
-        const QRect point(x, z, 1, 1);
-        area = area.isEmpty() ? point : area.united(point);
-    };
-    for (const auto &change : command.heights)
-        column(world.originX + change.index % world.width, world.originZ + change.index / world.width);
-    for (const auto &change : command.cells) {
-        // Terrain brush overrides compose below generated objects. Only explicit
-        // block edits can change a scatter candidate's collision acceptance.
-        if (change.terrainBefore && change.terrainAfter)
-            continue;
-        if ((change.before < 0 || change.terrainBefore) && (change.after < 0 || change.terrainAfter))
-            continue;
-        int x, y, z;
-        world.decode(change.key, x, y, z);
-        column(x, z);
-    }
+    QRect area = terrainChangeArea(world, command);
     if (command.terrainAfter) {
         for (int direction = 0; direction < 2; ++direction) {
             const auto *list = direction ? command.terrainAfter.get() : command.terrainBefore.get();
@@ -47,13 +60,6 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
                     }
                 }
         }
-    }
-    if (command.layersAfter) {
-        for (const auto *list : {command.layersBefore.get(), command.layersAfter.get()})
-            if (list)
-                for (const auto &layer : *list)
-                    for (const auto &[index, value] : *layer.deltas)
-                        column(world.originX + index % world.width, world.originZ + index / world.width);
     }
     if (area.isEmpty())
         return false;

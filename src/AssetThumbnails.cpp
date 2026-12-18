@@ -193,16 +193,21 @@ void drawGraph(QPainter &p, const wb::PcgGraph &graph, const wb::PcgVolume &volu
             double u = (x + .5) / n, v = (z + .5) / n;
             double localX = u * (volume.max.x() - volume.min.x()),
                    localZ = v * (volume.max.z() - volume.min.z());
-            double h =
-                std::lerp(volume.min.y(), double(volume.max.y()), .3 + .3 * u + .15 * std::sin(v * 6.28));
+            // A ridgeline spans low meadow, exposed cliffs and a summit.
+            // A flat 0-20 degree swatch never activated cliff/rock outputs.
+            const double ridge = std::clamp(u + .11 * std::sin(v * 8.) + .045 * std::sin(v * 19.), 0., 1.);
+            const double slope = 7. + 73. * std::exp(-std::pow((ridge - .66) / .23, 2.));
+            const double h = std::lerp(volume.min.y(), double(volume.max.y()), .06 + .88 * ridge);
             double mask =
                 std::clamp(std::min({u, 1 - u, v, 1 - v}) *
                                std::min(volume.max.x() - volume.min.x(), volume.max.z() - volume.min.z()) /
                                std::max(1.f, volume.transition),
                            0., 1.);
-            auto values =
-                plan.evaluateValues({volume.min.x() + localX, volume.min.z() + localZ, h, h, 20. * u, localX,
-                                     localZ, mask, volume.seed, 1, &volume.overrides});
+            wb::PcgSample sample{volume.min.x() + localX, volume.min.z() + localZ, h, h, slope, localX,
+                                 localZ, mask, volume.seed, 1, &volume.overrides};
+            sample.region = 1;
+            sample.channels = {1.-ridge, slope/90., (1.-ridge)*v, slope/80., std::max(0., 1.-ridge*6.)};
+            auto values = plan.evaluateValues(sample);
             QColor color("#384b43");
             for (size_t k = 0; k < plan.instructions.size(); ++k) {
                 auto &node = plan.instructions[k];
@@ -217,8 +222,8 @@ void drawGraph(QPainter &p, const wb::PcgGraph &graph, const wb::PcgVolume &volu
                         value * node.parameters["density"].toDouble(.5))
                     color = QColor("#8db55f");
             }
-            const double light = .75 + .23 * u;
-            p.fillRect(QRectF(45 + x * 2, 9 + z * 2, 2, 2),
+            const double light = .77 + .2 * ridge;
+            p.fillRect(QRectF(x * 160. / n, z * 90. / n, 160. / n + .1, 90. / n + .1),
                        QColor::fromRgbF(color.redF() * light, color.greenF() * light, color.blueF() * light));
         }
 }
@@ -234,12 +239,25 @@ QString Editor::requestStructureThumbnail(const QString &id, const QString &key)
     const auto lib = m_world.assets;
     const bool shared = !m_inspectionOnly && catalog["entries"].toObject().contains(id) &&
                         catalog["entries"].toObject()[id].toObject()["record"].toString() == key;
-    wb::StructureAsset source;
+    wb::World payload;
     if (!shared) {
+        // Only snapshot the requested project asset. The worker never reads
+        // mutable editor state or a similarly named shared library entry.
         for (const auto &a : m_world.creation.assets)
-            if (a.id == id) { source = a; break; }
-        if (source.id.isEmpty()) return {};
-        source.parts.clear();
+            if (a.id == id) {
+                payload.creation.assets.push_back(a);
+                payload.creation.assets.back().parts.clear();
+                break;
+            }
+        if (payload.creation.assets.empty()) {
+            if (const auto *graph = wb::libraryGraph(m_world.creation, id))
+                payload.creation.graphs.push_back(*graph);
+            else
+                for (const auto &t : m_world.heights.instances)
+                    if (t.id == id) { payload.heights.instances.push_back(t); break; }
+        }
+        if (payload.creation.assets.empty() && payload.creation.graphs.empty() &&
+            payload.heights.instances.empty()) return {};
     }
     m_pendingThumbnails.insert(cacheKey);
     auto watcher = new QFutureWatcher<QString>(this);
@@ -253,17 +271,14 @@ QString Editor::requestStructureThumbnail(const QString &id, const QString &key)
     });
     static QThreadPool pool;
     pool.setMaxThreadCount(2);
-    watcher->setFuture(QtConcurrent::run(&pool, [source = std::move(source), shared, lib, catalog, path, id] {
+    watcher->setFuture(QtConcurrent::run(&pool, [snapshot = std::move(payload), shared, lib, catalog, path, id]() mutable {
         try {
-            wb::World snapshot;
             if (shared) {
                 wb::SharedLibrary store(path);
                 store.catalog = catalog;
                 QString error;
                 if (!store.load(id, snapshot, error))
                     return catalog["entries"].toObject()[id].toObject()["thumbnail"].toString();
-            } else {
-                snapshot.creation.assets.push_back(source);
             }
             snapshot.assets = lib;
             return Editor::renderLibraryThumbnail(snapshot, id);

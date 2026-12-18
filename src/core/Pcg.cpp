@@ -238,6 +238,7 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             replace(copy.b, "b");
             replace(copy.t, "t");
             replace(copy.value, "value");
+            copy.decode();
             single.instructions.push_back(copy);
             double value = single.evaluate({});
             n.type = "constant";
@@ -245,122 +246,179 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             n.a = n.b = n.t = n.value = -1;
         }
     }
+    for (auto &instruction : plan.instructions) instruction.decode();
     return true; // Incomplete graphs are editable; unconnected outputs use visible defaults.
 }
 bool compileGraph(const PcgGraph &g, PcgPlan &p, QString &e) {
     return compileGraphDepth(g, p, e, 0);
 }
+void PcgInstruction::decode() {
+    static const QHash<QString, Op> types{
+        {"parameter", Op::Parameter},
+        {"input", Op::Input},
+        {"subgraph", Op::Subgraph},
+        {"constant", Op::Constant},
+        {"world_x", Op::WorldX},
+        {"world_z", Op::WorldZ},
+        {"local_x", Op::LocalX},
+        {"local_z", Op::LocalZ},
+        {"world_height", Op::WorldHeight},
+        {"base_height", Op::BaseHeight},
+        {"community", Op::Community},
+        {"wetness", Op::Wetness},
+        {"erosion", Op::Erosion},
+        {"sediment", Op::Sediment},
+        {"rockiness", Op::Rockiness},
+        {"riverbank", Op::Riverbank},
+        {"region", Op::Region},
+        {"invert", Op::Invert},
+        {"subtract", Op::Subtract},
+        {"snowline", Op::Snowline},
+        {"cliff", Op::Cliff},
+        {"meadow", Op::Meadow},
+        {"slope", Op::Slope},
+        {"normal_y", Op::NormalY},
+        {"mask", Op::Mask},
+        {"seed", Op::Seed},
+        {"noise", Op::Noise},
+        {"paint_mask", Op::PaintMask},
+        {"add", Op::Add},
+        {"multiply", Op::Multiply},
+        {"min", Op::Min},
+        {"max", Op::Max},
+        {"mix", Op::Mix},
+        {"compare", Op::Compare},
+        {"range", Op::Range},
+        {"remap", Op::Remap},
+        {"curve", Op::Curve},
+        {"clamp", Op::Clamp}
+    };
+    op = types.value(type, Op::Output);
+    auto p = [&](const char *key, double fallback = 0.) { return parameters.value(key).toDouble(fallback); };
+    aDefault = p("a");
+    bDefault = p("b");
+    valueDefault = p("value", 1);
+    switch (op) {
+    case Op::Parameter:
+        parameterName = parameters.value("name").toString();
+        args[0] = p("default", .5);
+        break;
+    case Op::Community:
+        args = {std::max(1.,p("scale",90)), double(parameters.value("seed").toInt(27)),
+                p("threshold",.43), std::max(.001,p("feather",.15))};
+        break;
+    case Op::Cliff: args = {p("minSlope"), std::max(.01,p("feather"))}; break;
+    case Op::Snowline:
+    case Op::Meadow:
+        args = {p("maxSlope"), std::max(.01,p("feather")), p("min"), p("max"), p("altitude")};
+        if (op == Op::Snowline) args[2] = p("warp");
+        break;
+    case Op::Noise:
+        args = {std::max(.01,p("scale",32)), double(std::clamp(int(p("octaves",3)),1,8)),
+                p("amplitude",1), p("offset")};
+        break;
+    case Op::PaintMask:
+        args[0] = std::max(.01,p("radius",8));
+        points.clear();
+        for (const auto &point : parameters.value("points").toArray()) {
+            const auto q = point.toArray();
+            if (q.size() == 2) points.push_back({q[0].toDouble(),q[1].toDouble()});
+        }
+        break;
+    case Op::Mix: args[0] = p("t",.5); break;
+    case Op::Compare: args[0] = p("threshold",.5); break;
+    case Op::Range: args = {p("min"), p("max",90), std::max(0.,p("feather",5))}; break;
+    case Op::Remap: args = {p("inMin"), p("inMax",100)-p("inMin"), p("outMin"), p("outMax",1)}; break;
+    case Op::Curve: args[0] = std::clamp(p("exponent",2),.01,100.); break;
+    case Op::Clamp: args = {p("min"), std::max(p("min"),p("max",1))}; break;
+    default: break;
+    }
+}
 std::vector<double> PcgPlan::evaluateValues(const PcgSample &s) const {
     std::vector<double> values;
-    values.reserve(instructions.size());
-    for (auto &n : instructions) {
-        auto p = [&](const char *k, double fallback = 0) { return n.parameters[k].toDouble(fallback); };
-        auto input = [&](int i, const char *k, double d = 0) { return i < 0 ? p(k, d) : values[i]; };
-        double a = input(n.a, "a"), b = input(n.b, "b"), v = input(n.value, "value", 1), r = 0;
-        auto t = n.type;
-        if (t == "parameter")
-            r = s.parameters ? s.parameters->value(n.parameters["name"].toString()).toDouble(p("default", .5))
-                             : p("default", .5);
-        else if (t == "input")
-            r = s.input;
-        else if (t == "subgraph") {
+    evaluateValues(s, values);
+    return values;
+}
+void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values) const {
+    using Op = PcgInstruction::Op;
+    values.resize(instructions.size());
+    size_t index = 0;
+    for (const auto &n : instructions) {
+        const auto &p = n.args;
+        const double a = n.a < 0 ? n.aDefault : values[n.a], b = n.b < 0 ? n.bDefault : values[n.b];
+        const double v = n.value < 0 ? n.valueDefault : values[n.value];
+        auto ease=[](double x) {x=std::clamp(x,0.,1.); return x*x*(3-2*x);};
+        double r = 0;
+        switch (n.op) {
+        case Op::Parameter: r = s.parameters ? s.parameters->value(n.parameterName).toDouble(p[0]) : p[0]; break;
+        case Op::Input: r = s.input; break;
+        case Op::Subgraph: {
             auto sub = s;
             sub.input = v;
             r = n.subgraph ? n.subgraph->evaluate(sub) : v;
-        } else if (t == "constant")
-            r = p("value", 1);
-        else if (t == "world_x")
-            r = s.x;
-        else if (t == "world_z")
-            r = s.z;
-        else if (t == "local_x")
-            r = s.localX;
-        else if (t == "local_z")
-            r = s.localZ;
-        else if (t == "world_height")
-            r = s.height;
-        else if (t == "base_height")
-            r = s.baseHeight;
-        else if(t=="community") {
-            double q=std::max(1.,p("scale",90));
-            auto seed=s.seed+uint32_t(n.parameters["seed"].toInt(27));
-            double field=.72*noise(s.x/q,s.z/q,seed)+.28*noise(3*s.x/q,3*s.z/q,seed+1);
-            double f=std::clamp(.5+(field-p("threshold",.43))/std::max(.001,p("feather",.15)),0.,1.);
-            r=f*f*(3-2*f);
+            break;
         }
-        else if (t=="wetness") r=s.channels[0];
-        else if (t=="erosion") r=s.channels[1];
-        else if (t=="sediment") r=s.channels[2];
-        else if (t=="rockiness") r=s.channels[3];
-        else if (t=="riverbank") r=s.channels[4];
-        else if (t == "region") r=s.region;
-        else if (t == "invert") r=1-v;
-        else if (t == "subtract") r=a-b;
-        else if (t == "snowline" || t == "cliff" || t == "meadow") {
-            auto ease=[](double x) {x=std::clamp(x,0.,1.); return x*x*(3-2*x);};
-            const double width=std::max(.01,p("feather"));
-            if (t=="cliff") r=ease((s.slope-p("minSlope"))/width);
-            else {
-                double soil=ease((p("maxSlope")-s.slope)/12.);
-                if (t=="meadow") r=soil*ease((s.height-p("min"))/width)*ease((p("max")-s.height)/width);
-                else r=soil*ease(.5+(s.height-p("altitude")+p("warp")*(2*noise(s.x/24,s.z/24,s.seed)-1))/width);
-            }
+        case Op::Constant: r = n.valueDefault; break;
+        case Op::WorldX: r = s.x; break;
+        case Op::WorldZ: r = s.z; break;
+        case Op::LocalX: r = s.localX; break;
+        case Op::LocalZ: r = s.localZ; break;
+        case Op::WorldHeight: r = s.height; break;
+        case Op::BaseHeight: r = s.baseHeight; break;
+        case Op::Community: {
+            auto seed = s.seed + uint32_t(int(p[1]));
+            double field = .72*noise(s.x/p[0],s.z/p[0],seed)+.28*noise(3*s.x/p[0],3*s.z/p[0],seed+1);
+            r = ease(.5+(field-p[2])/p[3]);
+            break;
         }
-        else if (t == "slope")
-            r = s.slope;
-        else if (t == "normal_y")
-            r = std::cos(s.slope * 3.141592653589793 / 180);
-        else if (t == "mask")
-            r = s.mask;
-        else if (t == "seed")
-            r = s.seed;
-        else if (t == "noise") {
-            double weight = 1, total = 0, scale = std::max(.01, p("scale", 32));
-            for (int i = 0; i < std::clamp(int(p("octaves", 3)), 1, 8); ++i) {
+        case Op::Wetness: r = s.channels[0]; break;
+        case Op::Erosion: r = s.channels[1]; break;
+        case Op::Sediment: r = s.channels[2]; break;
+        case Op::Rockiness: r = s.channels[3]; break;
+        case Op::Riverbank: r = s.channels[4]; break;
+        case Op::Region: r = s.region; break;
+        case Op::Invert: r = 1-v; break;
+        case Op::Subtract: r = a-b; break;
+        case Op::Cliff: r = ease((s.slope-p[0])/p[1]); break;
+        case Op::Meadow: r = ease((p[0]-s.slope)/12.)*ease((s.height-p[2])/p[1])*ease((p[3]-s.height)/p[1]); break;
+        case Op::Snowline:
+            r = ease((p[0]-s.slope)/12.)*ease(.5+(s.height-p[4]+p[2]*(2*noise(s.x/24,s.z/24,s.seed)-1))/p[1]);
+            break;
+        case Op::Slope: r = s.slope; break;
+        case Op::NormalY: r = std::cos(s.slope * 3.141592653589793 / 180); break;
+        case Op::Mask: r = s.mask; break;
+        case Op::Seed: r = s.seed; break;
+        case Op::Noise: {
+            double weight = 1, total = 0, scale = p[0];
+            for (int i = 0; i < int(p[1]); ++i) {
                 r += noise(s.x / scale, s.z / scale, s.seed + uint32_t(i) * 7919) * weight;
                 total += weight;
                 weight *= .5;
                 scale *= .5;
             }
-            r = r / total * p("amplitude", 1) + p("offset");
-        } else if (t == "paint_mask") {
-            double rad = std::max(.01, p("radius", 8));
-            for (auto point : n.parameters["points"].toArray()) {
-                auto q = point.toArray();
-                if (q.size() == 2)
-                    r = std::max(
-                        r, std::clamp(1 - std::hypot(s.x - q[0].toDouble(), s.z - q[1].toDouble()) / rad, 0.,
-                                      1.));
-            }
-        } else if (t == "add")
-            r = a + b;
-        else if (t == "multiply")
-            r = a * b;
-        else if (t == "min")
-            r = std::min(a, b);
-        else if (t == "max")
-            r = std::max(a, b);
-        else if (t == "mix")
-            r = std::lerp(a, b, std::clamp(input(n.t, "t", .5), 0., 1.));
-        else if (t == "compare")
-            r = v >= p("threshold", .5);
-        else if (t == "range") {
-            double feather = std::max(0., p("feather", 5));
-            r = v < p("min") || v > p("max", 90) ? 0
-                : feather > 0 ? std::clamp(std::min(v - p("min"), p("max", 90) - v) / feather, 0., 1.)
-                              : 1;
-        } else if (t == "remap") {
-            double d = p("inMax", 100) - p("inMin");
-            r = std::lerp(p("outMin"), p("outMax", 1), std::abs(d) > 1e-12 ? (v - p("inMin")) / d : 0);
-        } else if (t == "curve")
-            r = std::pow(std::clamp(v, 0., 1.), std::clamp(p("exponent", 2), .01, 100.));
-        else if (t == "clamp")
-            r = std::clamp(v, p("min"), std::max(p("min"), p("max", 1)));
-        else if (t.startsWith("output_"))
-            r = v;
-        values.push_back(std::isfinite(r) ? r : 0);
+            r = r / total * p[2] + p[3];
+            break;
+        }
+        case Op::PaintMask:
+            for (const auto &point : n.points)
+                r = std::max(r, std::clamp(1 - std::hypot(s.x-point[0],s.z-point[1])/p[0],0.,1.));
+            break;
+        case Op::Add: r = a+b; break;
+        case Op::Multiply: r = a*b; break;
+        case Op::Min: r = std::min(a,b); break;
+        case Op::Max: r = std::max(a,b); break;
+        case Op::Mix: r = std::lerp(a,b,std::clamp(n.t < 0 ? p[0] : values[n.t],0.,1.)); break;
+        case Op::Compare: r = v >= p[0]; break;
+        case Op::Range:
+            r = v < p[0] || v > p[1] ? 0 : p[2] > 0 ? std::clamp(std::min(v-p[0],p[1]-v)/p[2],0.,1.) : 1;
+            break;
+        case Op::Remap: r = std::lerp(p[2],p[3],std::abs(p[1]) > 1e-12 ? (v-p[0])/p[1] : 0); break;
+        case Op::Curve: r = std::pow(std::clamp(v,0.,1.),p[0]); break;
+        case Op::Clamp: r = std::clamp(v,p[0],p[1]); break;
+        case Op::Output: r = v; break;
+        }
+        values[index++] = std::isfinite(r) ? r : 0;
     }
-    return values;
 }
 double PcgPlan::evaluate(const PcgSample &s) const {
     auto values = evaluateValues(s);

@@ -23,6 +23,8 @@ struct ChunkMesh {
     }
     std::vector<Vertex> opaque, transparent, water;
     std::vector<uint32_t> opaqueIndices;
+    // Shared only by recolors of the exact same immutable terrain topology.
+    std::shared_ptr<const char> surfaceGeometry;
     QImage surfaceColors; // One resolved top-face color per column, including a one-column halo.
     uint64_t surfaceColorBytes() const {
         if (surfaceColors.isNull())
@@ -80,7 +82,7 @@ struct MeshScene {
     std::shared_ptr<const GeneratedCreation> generated;
     CreationState creation;
     VoxelPages<uint32_t> editedCells{128, 128}, instanceCells{128, 128};
-    std::set<int> editedChunkIds;
+    std::set<int> editedChunkIds, overlayChunkIds;
     std::shared_ptr<const SurfaceMaterials> surfaceMaterials;
     std::vector<MeshPtr> chunks;
     std::vector<int> chunkIds;
@@ -106,8 +108,9 @@ struct MeshScene {
     QString error;
 };
 MeshPtr buildChunkMesh(const World &world, int chunkX, int chunkZ, uint64_t revision,
-                       bool creationOnly = false, bool isolatedAsset = false, bool omitObjects = false);
-std::set<int> editedTerrainChunks(const World &world);
+                       bool creationOnly = false, bool isolatedAsset = false, bool omitObjects = false,
+                       bool overlayOnly = false);
+std::set<int> editedTerrainChunks(const World &world, std::set<int> *overlays = nullptr);
 std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t revision,
                                                    std::vector<MeshScene::Cluster> *clusters = nullptr,
                                                    const MeshScene *previous = nullptr,

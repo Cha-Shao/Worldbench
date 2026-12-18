@@ -327,6 +327,7 @@ void Editor::loadResources(const QStringList &paths, bool restoring, bool rememb
             clearDefaultResources();
         ++m_epoch;
         ++m_revision;
+        m_recentGenerations.clear();
         ++m_resourceRevision;
         dirtyAll();
         emit catalogChanged();

@@ -181,9 +181,33 @@ QVariantMap Editor::creationDetails() const {
                 auto row = value.toJson().toVariantMap();
                 row["kind"] = kind;
                 row["valid"] = true;
+                auto version = [&](size_t hash) {
+                    return QStringLiteral("project-") +
+                           QString::number(qHashMulti(0, hash, quintptr(m_world.assets.get()), m_resourceRevision));
+                };
                 if (row.contains("graphId")) {
                     const auto *graph = wb::libraryGraph(state, row["graphId"].toString());
                     row["surfaceMaterial"] = graph && graph->surfaceMaterial;
+                    if (graph) {
+                        row["referenceName"] = graph->name;
+                        row["referenceKey"] = version(qHash(graph->toJson()));
+                    }
+                    const auto source = row["sourceId"].toString();
+                    if (!source.isEmpty())
+                        for (const auto &terrain : m_world.heights.instances)
+                            if (terrain.id == source) {
+                                row["terrainKey"] = version(qHashMulti(0, quintptr(terrain.image.get()),
+                                    terrain.width, terrain.depth, terrain.low, terrain.high, terrain.inverted));
+                                break;
+                            }
+                } else if (kind == "presets") {
+                    for (const auto &a : state.assets)
+                        if (a.id == row["assetId"].toString()) {
+                            row["referenceName"] = a.name;
+                            row["referenceKey"] = version(qHashMulti(0, quintptr(a.blocks.identity()),
+                                a.width, a.height, a.depth));
+                            break;
+                        }
                 }
                 return row;
             }
