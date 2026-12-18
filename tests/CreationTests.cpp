@@ -801,6 +801,7 @@ int main(int argc, char **argv) {
             terrain.creation.graphs.push_back(graph);
             PcgVolume v;
             v.id = "persistent";
+            v.transition = 0; // Assert full coverage even at the outermost column.
             v.graphId = graph.id;
             v.min = {-256, -63, -256};
             v.max = {256, 319, 256};
