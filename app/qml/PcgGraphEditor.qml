@@ -12,6 +12,11 @@ Rectangle {
  property bool terrainMode:false
  readonly property var types: terrainMode ? editor.terrainTypes() : editor.pcgNodeTypes
  property string fieldSignature:""
+ GraphMacros {id:macros;host:root;board:canvasView}
+ readonly property alias macroTools:macros
+ function nodeSpec(n) {
+     return n?.type==="macro" && n.parameters?.definition?macros.spec(n.parameters.definition):spec(n?.type||"")
+ }
  property var pendingTerrain:null
  property bool terrainScrubbing:false
  property bool unbuilt:false
@@ -82,9 +87,9 @@ Rectangle {
      for (const s of types) entries[s.type] = s
      return entries
  }
- readonly property var groups:terrainMode?["生成","塑形","侵蚀","选区","合成","输出"]:["输入","空间","地形","噪声","选区","运算","输出"]
+ readonly property var groups:terrainMode?["生成","塑形","侵蚀","选区","合成","输出","宏"]:["输入","空间","地形","噪声","选区","运算","输出","宏"]
  readonly property var combineModes:["平滑取高","平滑取低","相加","相减","相乘","滤色","叠加细节","替换"]
- function categoryOf(t) {return spec(t).category||""}
+ function categoryOf(t) {return t==="macro"?"宏":spec(t).category||""}
  function stepFor(key,type) {
      if(["seed","octaves","steps","iterations","depth","spacing","minScale","maxScale","embed"].includes(key))
          return {step:1000,drag:key==="seed"?1000:250,quantum:1000}
@@ -165,14 +170,24 @@ Rectangle {
     ColumnLayout {
      width:nodeDetailsScroll.availableWidth;spacing:8
      property var current:root.node(root.detailId)
-     Label {text:parent.current?root.spec(parent.current.type).name:"节点详情";font.bold:true;Layout.margins:12;font.pixelSize:14}
+     Label {text:parent.current?root.nodeSpec(parent.current).name:"节点详情";font.bold:true;Layout.fillWidth:true;Layout.margins:12;font.pixelSize:14;elide:Text.ElideRight}
      Label {
       Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
       visible:!!parent.current && !!text
-      text:parent.current?(root.spec(parent.current.type).description||""):""
+      text:parent.current?(root.nodeSpec(parent.current).description||""):""
       wrapMode:Text.Wrap;color:Theme.secondary
      }
      Label {visible:!parent.current; text:root.terrainMode?"从生成节点开始，接到高度输出。用实例蒙版控制与其他地形的交界。右键添加节点，也可以从端口拖到空白处。":"拖动端口连线，松到空白处添加节点。Alt 单击断线，Ctrl 拖动已连接的输入可改接。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.margins:12;color:Theme.muted}
+     RowLayout {
+      visible:root.node(root.detailId)?.type==="macro";Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
+      WorkbenchButton {objectName:"unpackMacro";text:"展开编辑";Layout.fillWidth:true;onClicked:macros.unpack(root.detailId)}
+      WorkbenchButton {objectName:"storeMacro";text:"另存到宏库";Layout.fillWidth:true;onClicked:macros.storeCopy(root.node(root.detailId))}
+      WorkbenchButton {
+       objectName:"exportMacro";implicitWidth:32;ToolTip.visible:hovered;ToolTip.text:"导出宏及当前参数";Accessible.name:ToolTip.text
+       contentItem:Item {WorkbenchGlyph{kind:"输出";anchors.centerIn:parent}}
+       onClicked:macros.exportNode(root.detailId)
+      }
+     }
      Image {
       id:fieldPreview;visible:!!root.detailId; Layout.fillWidth:true;Layout.preferredHeight:180;fillMode:Image.PreserveAspectFit;cache:false
       property string activeNode: root.detailId
@@ -238,19 +253,37 @@ Rectangle {
       MouseArea {
        id:isolatePad;objectName:"isolatePad"
        anchors.centerIn:parent;width:Math.min(parent.width,parent.height);height:width
-       enabled:root.terrainMode && root.node(root.detailId)?.type==="isolate"
+       readonly property var selected:root.node(root.detailId)
+       readonly property var maskKeys:{
+        if(selected?.type!=="macro")return null
+        const d=selected.parameters.definition
+        const masks=d.nodes.filter(n=>n.type==="isolate")
+        if(masks.length!==1)return null
+        const mapping={}
+        for(const field of d.fields)if(field.node===masks[0].id)mapping[field.param]=field.key
+        if(mapping.centerX && mapping.centerZ)return mapping
+        return null
+       }
+       enabled:root.terrainMode && (selected?.type==="isolate" || !!maskKeys)
        visible:enabled;preventStealing:true;cursorShape:Qt.CrossCursor
        function shiftCenter(m){
         const g=root.clone(),p=g.nodes.find(n=>n.id===root.detailId).parameters
-        p.centerX=Math.max(0,Math.min(1,m.x/width))
-        p.centerZ=Math.max(0,Math.min(1,m.y/height))
+        p[maskKeys?.centerX||"centerX"]=Math.max(0,Math.min(1,m.x/width))
+        p[maskKeys?.centerZ||"centerZ"]=Math.max(0,Math.min(1,m.y/height))
         root.pendingTerrain=g
        }
        onPressed:function(m){root.beginParameter();shiftCenter(m)}
        onPositionChanged:function(m){if(pressed)shiftCenter(m)}
        onReleased:root.finishParameter(false)
        onCanceled:root.finishParameter(true)
-       readonly property var params:enabled?((root.pendingTerrain||root.graph).nodes.find(n=>n.id===root.detailId)?.parameters||{}):({})
+       readonly property var params:{
+        if(!enabled)return {}
+        const p=(root.pendingTerrain||root.graph).nodes.find(n=>n.id===root.detailId)?.parameters||{}
+        if(!maskKeys)return p
+        const values=Object.assign({},p.definition?.nodes.find(n=>n.type==="isolate")?.parameters||{})
+        for(const k of Object.keys(maskKeys))values[k]=p[maskKeys[k]]
+        return values
+       }
        clip:true
        Canvas {
         anchors.fill:parent
@@ -291,7 +324,14 @@ Rectangle {
         objectName:"pcgSubgraph";kind:"graph";excludeId:root.graphId
         selected:root.node(root.detailId)?.parameters.graph?.id||""
         label:root.node(root.detailId)?.parameters.graph?.name||""
-        onChosen:id=>root.patchParam("graph",editor.graphData(id))
+        allowClear:true
+        onChosen:id=>{
+            if(!id){root.patchParam("graph",{});return}
+            const result=editor.fieldGraph(id)
+            if(result.error){root.message=result.error;return}
+            root.patchParam("graph",result.graph)
+            root.message="已复制该图的数值分支。地表和散布设置保留在原图。"
+        }
        }
       }
      }
@@ -307,8 +347,8 @@ Rectangle {
       property string keys:{
        const n=root.node(root.detailId)
        if(!n)return ""
-       return Object.keys(Object.assign({},root.spec(n.type).parameters,n.parameters))
-           .filter(k=>!["uiX","uiY","graph","points"].includes(k)).join("|")
+       return Object.keys(Object.assign({},root.nodeSpec(n).parameters,n.parameters))
+           .filter(k=>!["uiX","uiY","graph","points","definition"].includes(k)).join("|")
       }
       model:keys?keys.split("|"):[]
       delegate:ColumnLayout {
@@ -317,14 +357,15 @@ Rectangle {
        Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
        readonly property var current:root.node(root.detailId)
        readonly property string kind:current?.type||""
-       readonly property var fieldValue:current?(current.parameters[modelData]??root.spec(kind).parameters[modelData]):undefined
+       readonly property var fieldValue:current?(current.parameters[modelData]??root.nodeSpec(current).parameters[modelData]):undefined
        readonly property bool blendMode:kind==="combine" && modelData==="mode"
        readonly property bool option:["extend","linear","rawGradient"].includes(modelData)
        readonly property bool material:modelData==="block"||modelData==="under"
        readonly property bool weighted:modelData==="assets"||modelData==="alternatives"
-       readonly property var sensitivity:root.stepFor(modelData,kind)
+       readonly property var exported:kind==="macro"?current.parameters.definition.fields.find(f=>f.key===modelData):null
+       readonly property var sensitivity:macros.sensitivity(current,modelData)
        visible:fieldValue!==undefined && !(kind==="combine" && modelData==="softness" && (current?.parameters.mode||0)>1)
-       Label {text:root.paramName(row.modelData);color:Theme.secondary}
+       Label {text:row.exported?.label||root.paramName(row.modelData);Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.secondary}
        Loader {
         Layout.fillWidth:true
         sourceComponent:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:

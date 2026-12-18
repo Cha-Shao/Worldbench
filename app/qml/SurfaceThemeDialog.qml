@@ -6,8 +6,6 @@ Dialog {
  id:dialog;objectName:"surfaceThemeDialog"
  title:"地表高度主题";modal:true;width:880;height:570
  x:(parent.width-width)/2;y:Math.max(5,(parent.height-height)/2)
- property int materialRow:0
- property string materialRole:"surface"
  ListModel{id:bands}
  function reload(){
   const t=editor.surfaceTheme
@@ -21,7 +19,10 @@ Dialog {
   for(var i=0;i<bands.count;i++){const b=bands.get(i);rows.push({minHeight:b.minHeight,name:b.name,surface:b.surface,subsurface:b.subsurface,depth:b.depth})}
   if(editor.applySurfaceTheme({enabled:enabledBox.checked,beaches:beaches.checked,noise:edgeNoise.value,scale:edgeScale.value,seed:seed.value,bands:rows}))reload()
  }
- function chooseMaterial(row,role){materialRow=row;materialRole=role;search.text="";picker.catalog=editor.blockCatalog("");picker.open()}
+ function chooseMaterial(index,role){
+  const row=ranges.itemAtIndex(index)
+  if(row)row.choose(role)
+ }
  onOpened:reload()
  contentItem:ColumnLayout {
   spacing:12
@@ -49,15 +50,30 @@ Dialog {
     required property int surface
     required property int subsurface
     required property int depth
-    id:row;width:ranges.width;spacing:8
+    id:row;width:ranges.width-14;spacing:8
     WorkbenchTextField {text:row.name;Layout.preferredWidth:132;selectByMouse:true;maximumLength:64;onTextEdited:bands.setProperty(row.index,"name",text)}
     Item {
      Layout.preferredWidth:115;Layout.preferredHeight:40
      Label{objectName:"themeDefaultBand";anchors.centerIn:parent;visible:row.index===0;text:"默认区间";color:Theme.secondary}
      WorkbenchSpinBox{objectName:"themeHeight"+row.index;anchors.fill:parent;visible:row.index>0;from:-63;to:318;value:row.minHeight;onValueModified:bands.setProperty(row.index,"minHeight",value)}
     }
-    WorkbenchButton {text:editor.themeMaterialLabel(row.surface);Layout.preferredWidth:170;onClicked:dialog.chooseMaterial(row.index,"surface");ToolTip.visible:hovered;ToolTip.text:"选择此区间的表层方块"}
-    WorkbenchButton {text:editor.themeMaterialLabel(row.subsurface);Layout.preferredWidth:170;onClicked:dialog.chooseMaterial(row.index,"subsurface");ToolTip.visible:hovered;ToolTip.text:"选择表层下方的方块"}
+    function choose(role){if(role==="surface")topBlock.open();else subBlock.open()}
+    function change(role,value){
+     const id=editor.resolveThemeMaterial(value)
+     if(id>=0)bands.setProperty(row.index,role,id)
+    }
+    ReferencePicker {
+     id:topBlock;objectName:"bandSurface_"+row.index;choicePrefix:"themeMaterialRow_"
+     Layout.preferredWidth:170;compact:true;allowManual:false;fullBlocksOnly:true
+     selected:editor.themeBlockName(row.surface);label:editor.themeMaterialLabel(row.surface)
+     onChosen:v=>row.change("surface",v)
+    }
+    ReferencePicker {
+     id:subBlock;objectName:"bandUnder_"+row.index;choicePrefix:"themeMaterialRow_"
+     Layout.preferredWidth:170;compact:true;allowManual:false;fullBlocksOnly:true
+     selected:editor.themeBlockName(row.subsurface);label:editor.themeMaterialLabel(row.subsurface)
+     onChosen:v=>row.change("subsurface",v)
+    }
     WorkbenchSpinBox{from:1;to:32;value:row.depth;Layout.preferredWidth:112;onValueModified:bands.setProperty(row.index,"depth",value)}
     WorkbenchButton {text:"×";Layout.preferredWidth:34;enabled:row.index>0;onClicked:bands.remove(row.index);ToolTip.visible:hovered;ToolTip.text:"删除此高度区间"}
    }
@@ -82,29 +98,5 @@ Dialog {
    WorkbenchButton {objectName:"applySurfaceTheme";text:"应用并预览";enabled:!editor.commandBusy&&!editor.exportBusy;onClicked:dialog.apply()}
    WorkbenchButton {text:"关闭";onClicked:dialog.close()}
   }
- }
- Dialog {
-  id:picker;objectName:"themeMaterialPicker";title:"选择主题方块";modal:true;width:440;height:490
-  x:(dialog.width-width)/2;y:35
-  property var catalog:[]
-  contentItem:ColumnLayout {
-   WorkbenchTextField {id:search;objectName:"themeMaterialSearch";Layout.fillWidth:true;placeholderText:"中文 / 拼音 / ID";selectByMouse:true;onTextEdited:searchTimer.restart()}
-   Timer{id:searchTimer;interval:160;onTriggered:picker.catalog=editor.blockCatalog(search.text)}
-   ListView {
-    id:materials;objectName:"themeMaterialList";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:picker.catalog
-    ScrollBar.vertical: WorkbenchScrollBar {}
-    delegate:ItemDelegate {
-     required property var modelData
-     objectName:"themeMaterialRow_"+modelData.name
-     width:materials.width;height:44
-     onClicked:{const id=editor.resolveThemeMaterial(modelData.name);if(id>=0){bands.setProperty(dialog.materialRow,dialog.materialRole,id);picker.close()}}
-     contentItem:RowLayout {
-      Rectangle{Layout.preferredWidth:28;Layout.preferredHeight:28;color:modelData.color;Image{anchors.fill:parent;source:modelData.thumbnail;smooth:false}}
-      ColumnLayout{Layout.fillWidth:true;spacing:0;Label{text:modelData.title;Layout.fillWidth:true;elide:Text.ElideRight}Label{text:modelData.name;Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:10;color:Theme.secondary}}
-     }
-    }
-   }
-  }
-  standardButtons:Dialog.Close
  }
 }

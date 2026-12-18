@@ -13,7 +13,12 @@
 <file alias="ToolRail.qml">qml/ToolRail.qml</file>
 <file alias="SettingsPanel.qml">qml/SettingsPanel.qml</file>
 <file alias="WorkbenchGlyph.qml">qml/WorkbenchGlyph.qml</file>
+<file alias="MenuSurface.qml">qml/MenuSurface.qml</file>
+<file alias="MenuHighlight.qml">qml/MenuHighlight.qml</file>
+<file alias="ReferenceOption.qml">qml/ReferenceOption.qml</file>
 <file alias="ContextAction.qml">qml/ContextAction.qml</file>
+<file alias="WaterDetails.qml">qml/WaterDetails.qml</file>
+<file alias="SceneNodePicker.qml">qml/SceneNodePicker.qml</file>
 <file alias="ReferencePicker.qml">qml/ReferencePicker.qml</file>
 <file alias="ReferenceThumb.qml">qml/ReferenceThumb.qml</file>
 <file alias="MaterialPicker.qml">qml/MaterialPicker.qml</file>
@@ -36,6 +41,7 @@
 <file alias="ProjectHub.qml">qml/ProjectHub.qml</file>
 <file alias="NewWorldDialog.qml">qml/NewWorldDialog.qml</file>
 <file alias="CreationPanel.qml">qml/CreationPanel.qml</file>
+<file alias="GraphMacros.qml">qml/GraphMacros.qml</file>
 <file alias="PcgCanvas.qml">qml/PcgCanvas.qml</file>
 <file alias="PcgGraphEditor.qml">qml/PcgGraphEditor.qml</file>
 <file alias="AssetEditor.qml">qml/AssetEditor.qml</file>

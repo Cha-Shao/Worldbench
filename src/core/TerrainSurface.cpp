@@ -184,6 +184,63 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
     const int width = r.width() + (r.x() + r.width() == w.originX + w.width - 1);
     const int depth = r.height() + (r.y() + r.height() == w.originZ + w.depth - 1);
     const int side = grid.size + 1;
+    // Emit runs of equal-level, equal-depth water. Exposed steps need just
+    // one vertical quad per column, including the whole face of a waterfall.
+    if (w.generated && w.generated->channels) {
+        const auto &channels = *w.generated->channels;
+        const auto area = channels.bounds.intersected(QRect(r.x(),r.y(),width,depth));
+        auto visibleTop = [&](int x,int z) -> int {
+            if (!channels.bounds.contains(x,z)) return World::MinY;
+            const auto it = channels.top.find(w.column(x,z));
+            if (it == channels.top.end() || it->second <= w.seaLevel) return World::MinY;
+            const int level = it->second;
+            const auto above = w.block(x,level+1,z);
+            return w.block(x,level,z)==Water && (above==Air || (above!=Water && w.models[above]->translucent))
+                ? level : World::MinY;
+        };
+        auto quad = [&](QVector3D a,QVector3D b,QVector3D c,QVector3D d,QVector3D n,float waterDepth) {
+            for (auto p : {a,b,c,a,c,d})
+                mesh.water.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),color.x(),color.y(),color.z(),
+                                      std::clamp(waterDepth/64.f,0.f,1.f),-1,-1});
+        };
+        // Two distant lakes should not make us scan the dry land between them.
+        const int stride = (w.width + 63) / 64;
+        for (int pz=(area.top()-w.originZ)/64; !area.isEmpty() && pz<=(area.bottom()-w.originZ)/64; ++pz)
+            for (int px=(area.left()-w.originX)/64; px<=(area.right()-w.originX)/64; ++px) {
+                const auto page=channels.wetPages.find(pz*stride+px);
+                if (page==channels.wetPages.end()) continue;
+                const auto wet=area.intersected(page->second);
+                if (wet.isEmpty()) continue;
+                for (int z=wet.top(); z<=wet.bottom(); ++z) {
+                    if (cancelled && cancelled->load()) return false;
+                    int start=0, roof=World::MinY, runDepth=0;
+                    for (int x=wet.left(); x<=wet.right()+1; ++x) {
+                        const bool skip=x>wet.right() || exactArea.contains(x,z) ||
+                            std::any_of(editCutouts.begin(),editCutouts.end(),[&](const QRect &a){return a.contains(x,z);});
+                        const int top=skip?World::MinY:visibleTop(x,z);
+                        const int bed=top==World::MinY?top:w.height(x,z);
+                        if (top!=roof || top-bed!=runDepth) {
+                            if (roof!=World::MinY) {
+                                const float a=float(start),b=float(x),y=float(roof+1),s=float(z);
+                                quad({a,y,s},{a,y,s+1},{b,y,s+1},{b,y,s},{0,1,0},float(runDepth));
+                            }
+                            start=x;roof=top;runDepth=top-bed;
+                        }
+                        if (top==World::MinY) continue;
+                        for (QPoint delta : {QPoint(1,0),QPoint(-1,0),QPoint(0,1),QPoint(0,-1)}) {
+                            const int i=x+delta.x(), j=z+delta.y();
+                            if (!w.contains(i,0,j)) continue;
+                            const int low=std::max({bed,w.seaLevel,visibleTop(i,j),w.height(i,j)});
+                            if (low>=top) continue;
+                            const QVector3D n(float(delta.x()),0,float(delta.y()));
+                            const QVector3D mid=QVector3D(x+.5f,float(top+1),z+.5f)+.5f*n;
+                            const QVector3D t(-n.z()*.5f,0,n.x()*.5f),drop(0,float(top-low),0);
+                            quad(mid-t,mid+t,mid+t-drop,mid-t-drop,n,float(top-low));
+                        }
+                    }
+                }
+            }
+    }
     using Run = std::pair<int, int>;
     std::map<Run, QRect> previous;
     auto depthAt = [&](int wx, int wz) {
@@ -473,7 +530,7 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
                 // Full surface tiles sample generated road heights on their one-texel border.
                 const bool interior = tx >= r.left() && tx <= r.right() + 1 &&
                                       tz >= r.top() && tz <= r.bottom() + 1;
-                const int h = interior ? w.heights[column] : w.height(x, z);
+                const int h = interior && (!w.generated || w.generated->heights.empty()) ? w.heights[column] : w.height(x, z);
                 const auto c = materials.colors.at(w.blockAtHeight(x, h, z, h));
                 const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f),
                                                     std::clamp(c.y(), 0.f, 1.f),
@@ -523,7 +580,7 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
             const int wx = std::clamp(r.x() + x, w.originX, w.originX + w.width - 1);
             const int wz = std::clamp(r.y() + z, w.originZ, w.originZ + w.depth - 1);
             const int h = x >= 0 && x <= r.width() && z >= 0 && z <= r.height()
-                              ? (grid ? int(grid->heights[z * (tile.step + 1) + x]) - 1 : int(w.heights[w.column(wx,wz)]))
+                              ? (grid ? int(grid->heights[z * (tile.step + 1) + x]) - 1 : w.height(wx,wz))
                               : w.height(wx, wz);
             const auto block = w.blockAtHeight(wx, h, wz, h);
             const auto c = in.colors.at(block);
@@ -580,7 +637,15 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             return {};
         for (int x = 0; x <= n; ++x) {
             const int wx = r.x() + std::min(x, r.width()), wz = r.y() + std::min(z, r.height());
-            grid.heights[size_t(z) * side + x] = float(heights[w.column(wx, wz)] + 1);
+            const int column = w.column(wx, wz);
+            if (w.generated && !w.generated->heights.empty()) {
+                const auto it = w.generated->heights.find(column);
+                if (it != w.generated->heights.end()) {
+                    grid.heights[size_t(z) * side + x] = float(it->second + 1);
+                    continue;
+                }
+            }
+            grid.heights[size_t(z) * side + x] = float(heights[column] + 1);
         }
     }
     const auto topology = triangulateSurface(grid, tolerance);

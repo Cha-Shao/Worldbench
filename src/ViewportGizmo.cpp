@@ -128,6 +128,12 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
             t.scaleY = int(std::abs(p.scale.y()) * 100);
             t.scaleZ = int(std::abs(p.scale.z()) * 100);
         }
+    for(const auto &n:state.waterNodes)
+        if(n.id==id && n.enabled) {
+            kind="water";
+            t.name=n.name;
+            anchor={n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f};
+        }
     for (const auto &n : state.roadNodes)
         if (n.id == id && n.enabled) {
             kind = "road";
@@ -198,7 +204,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     }
     if (!m_showInstanceIcons || m_builder) markers.clear();
     QVariantMap result{{"markers", markers}, {"axes", axes}, {"mode", m_gizmoMode}};
-    if (kind == "road" && m_gizmoMode != 0)
+    if ((kind == "road" || kind=="water") && m_gizmoMode != 0)
         return result;
     if (!selected || m_editor->tool() != -1)
         return result;

@@ -107,6 +107,19 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 mutate("creation", {"action": "set_sea_level", "y": invalid}, error=True)
             check(ready()["revision"] == sea_revision, "invalid sea values are atomic")
             mutate("undo")
+            def water_edit(kind, changes):
+                return mutate("creation", {"action":"edit", "operation":"add",
+                              "data":{"kind":kind, "changes":changes}})
+            for key, x, level in (("spring", -10, 82), ("pool", 10, 70)):
+                water_edit("waterNodes", {"id":key, "name":key, "position":[x,level,0],
+                           "width":7, "depth":4, "bank":4, "bed":"minecraft:stone", "followGround":False})
+            water_edit("waterEdges", {"id":"falls", "from":"pool", "to":"spring",
+                       "mode":"falls", "fallAt":50, "meander":0})
+            water = bridge.call("read_region", {"min":[-5,78,0], "max":[-5,83,0]})
+            check([water["palette"][i] for i in water["blocks"]] ==
+                  ["minecraft:stone"]+["minecraft:water[level=0]"]*4+["minecraft:air"],
+                  "connected high spring has a stone bed and four source layers")
+            for _ in range(3): mutate("undo")
             budget_info = initial_info["preview"]
             check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
                   abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,

@@ -1162,16 +1162,16 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(originalCylinder.shape == "cylinder", "draw creates parametric cylinder");
     check(originalCylinder.blocks[0].state == "minecraft:gold_block", "initial gold cylinder");
     clickTool("builderPartMaterial");
-    auto partPicker = findTool(window->contentItem(), "builderPartPicker");
+    auto partPicker = findTool(window->contentItem(), "builderPartMaterialResults");
     check(partPicker && partPicker->isVisible() && partPicker->height() > 200, "material popup visible");
-    auto partSearch = findTool(partPicker, "materialSearch");
+    auto partSearch = findTool(window->contentItem(), "builderPartMaterialSearch");
     check(partSearch, "material search in details");
     partSearch->forceActiveFocus();
     for (auto key : QByteArray("shitou"))
         QTest::keyClick(window, key);
-    QTest::qWaitFor([&] { return findTool(partPicker, "materialChoice_minecraft:stone") != nullptr; }, 2000);
+    check(QTest::qWaitFor([&] { return findTool(partPicker, "builderPartMaterialChoice_minecraft:stone") != nullptr; }, 2000), "material search matches Chinese pinyin");
     window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/part-material.png");
-    auto stoneChoice = findTool(partPicker, "materialChoice_minecraft:stone");
+    auto stoneChoice = findTool(partPicker, "builderPartMaterialChoice_minecraft:stone");
     check(stoneChoice && stoneChoice->isVisible(), "choose stone from part details");
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                       stoneChoice->mapToScene({stoneChoice->width() / 2, stoneChoice->height() / 2}).toPoint());

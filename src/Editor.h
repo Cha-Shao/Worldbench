@@ -93,12 +93,18 @@ class Editor : public QObject {
     Q_PROPERTY(QVariantList pcgVolumes READ pcgVolumes NOTIFY changed)
     Q_PROPERTY(QVariantList structureAssets READ structureAssets NOTIFY changed)
     Q_PROPERTY(QVariantList assetPresets READ assetPresets NOTIFY placementChanged)
+    Q_PROPERTY(QVariantList waterNodes READ waterNodes NOTIFY changed)
+    Q_PROPERTY(QVariantList waterEdges READ waterEdges NOTIFY changed)
     Q_PROPERTY(QVariantList roadNodes READ roadNodes NOTIFY changed)
     Q_PROPERTY(QVariantList roadEdges READ roadEdges NOTIFY changed)
     Q_PROPERTY(QVariantList caveMarkers READ caveMarkers NOTIFY changed)
   public:
     StructureEditor *structureEditor();
     QVariantList libraryAssets() const;
+    Q_PROPERTY(QVariantList referenceAssets READ referenceAssets NOTIFY changed)
+    QVariantList referenceAssets() const;
+    Q_INVOKABLE QVariantMap materialReference(const QString &state) const;
+    Q_INVOKABLE QVariantMap fieldGraph(const QString &id) const;
     Q_INVOKABLE QString assetThumbnail(const QString &id, const QString &key) const;
     Q_INVOKABLE QString requestStructureThumbnail(const QString &id, const QString &key);
     Q_PROPERTY(QStringList libraryFolders READ libraryFolders NOTIFY changed)
@@ -306,6 +312,18 @@ class Editor : public QObject {
     QVariantList pcgVolumes() const;
     QVariantList structureAssets() const;
     QVariantList assetPresets() const;
+    QVariantList waterNodes() const;
+    QVariantList waterEdges() const;
+    Q_INVOKABLE bool placeWater(int x,int y,int z,bool lake=false);
+    Q_INVOKABLE bool connectWater(const QString &from,const QString &to,const QString &mode="auto");
+    Q_INVOKABLE QVariantMap createGraphMacro(const QVariantMap &request);
+    Q_INVOKABLE QVariantList graphMacros(bool terrain) const;
+    Q_INVOKABLE bool storeGraphMacro(const QVariantMap &definition,bool replace=false);
+    Q_INVOKABLE bool removeGraphMacro(const QString &id);
+    Q_INVOKABLE bool exportGraphMacro(const QVariantMap &definition,const QUrl &file);
+    Q_INVOKABLE QVariantMap importGraphMacro(const QUrl &file,bool terrain);
+    Q_SIGNAL void macroLibraryChanged();
+    Q_INVOKABLE QString themeBlockName(int index) const;
     QVariantList roadNodes() const;
     QVariantList roadEdges() const;
     QVariantList caveMarkers() const;
@@ -495,7 +513,7 @@ class Editor : public QObject {
     mutable QVariantMap m_creationSummary;
     bool m_libraryNeedsSetup = false;
     mutable uint64_t m_libraryRevision = 0;
-    mutable QVariantList m_libraryRows;
+    mutable QVariantList m_libraryRows, m_referenceRows;
     struct CreationControl {
         std::atomic_bool cancelled{false};
         std::atomic_int progress{0};

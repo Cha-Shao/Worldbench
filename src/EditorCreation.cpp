@@ -160,6 +160,8 @@ QVariantMap Editor::creationState() const {
     QJsonArray styles;
     for(const auto &style:m_world.creation.roadStyles)styles.append(style.toJson());
     data["roadStyles"]=styles;
+    data["waterNodes"]=QJsonArray::fromVariantList(waterNodes());
+    data["waterEdges"]=QJsonArray::fromVariantList(waterEdges());
     QJsonArray pcgAssets;
     for (const auto &a : m_world.creation.pcgAssets)
         pcgAssets.append(a.toJson());
@@ -178,6 +180,14 @@ QVariantMap Editor::creationState() const {
 }
 QVariantMap Editor::creationDetails() const {
     const auto &state = renderCreation();
+    for(const auto &n:state.waterNodes)if(n.id==m_selectedNode) {
+        auto row=n.toJson().toVariantMap();
+        row["kind"]="waterNodes";row["valid"]=true;
+        row["level"]=wb::waterLevel(m_world,n);
+        row["minX"]=m_world.originX;row["maxX"]=m_world.originX+m_world.width-1;
+        row["minZ"]=m_world.originZ;row["maxZ"]=m_world.originZ+m_world.depth-1;
+        return row;
+    }
     auto rowFor = [&](const auto &items, const QString &kind) -> QVariantMap {
         for (const auto &value : items)
             if (value.id == m_selectedNode) {
@@ -295,22 +305,63 @@ QVariantList Editor::libraryAssets() const {
             qHashMulti(0, quintptr(t.image.get()), t.width, t.depth, t.high - t.low, t.scaleX, t.scaleY,
                        t.scaleZ, t.inverted, t.rotationX, t.rotationY, t.rotationZ));
     }
+    // Keep references to the loaded project meaningful when the browser
+    // is displaying another library. The shelf itself still shows only its files.
+    m_referenceRows.clear();
+    QSet<QString> loaded;
+    for (auto value : rows) {
+        auto row=value.toMap();
+        row["loaded"]=true;
+        loaded.insert(row["id"].toString());
+        m_referenceRows.append(row);
+    }
     if (!m_inspectionOnly) {
-        const auto shared = m_sharedCatalog["entries"].toObject();
-        QVariantList combined;
-        QSet<QString> shown;
-        for (auto it = shared.begin(); it != shared.end(); ++it) { auto row = it.value().toObject(); row.remove("thumbnail"); combined.append(row.toVariantMap()); shown.insert(it.key()); }
-        for (const auto &value : rows) {
-            const auto row = value.toMap(); const auto id = row["id"].toString();
-            bool represented = false;
-            for (const auto &t : m_world.heights.instances) if (t.id == id && !t.librarySourceId.isEmpty() && (shared.contains(t.librarySourceId) || m_sharedCatalog["removed"].toArray().contains(t.librarySourceId))) represented = true;
-            Q_UNUSED(represented); // Scene snapshots do not become virtual files in the active library.
+        const auto shared=m_sharedCatalog["entries"].toObject();
+        rows.clear();
+        for (auto it=shared.begin();it!=shared.end();++it) {
+            auto row=it.value().toObject();
+            row.remove("thumbnail");
+            const auto data=row.toVariantMap();
+            rows.append(data);
+            if (!loaded.contains(it.key())) m_referenceRows.append(data);
         }
-        rows = combined;
     }
     m_libraryRevision = m_revision;
     m_libraryRows = rows;
     return rows;
+}
+QVariantList Editor::referenceAssets() const {
+    if (m_libraryRevision!=m_revision) libraryAssets();
+    return m_referenceRows;
+}
+QVariantMap Editor::fieldGraph(const QString &id) const {
+    const auto *graph=wb::libraryGraph(m_world.creation,id);
+    if (!graph) return {{"error","找不到选中的图"}};
+    // Copy only the numerical field driving the output. The child compiler
+    // evaluates its last node, so explicitly visit the result last.
+    QSet<QString> outputs, used, exits;
+    for (const auto &node:graph->nodes)
+        if (node.type.startsWith("output_")) outputs.insert(node.id);
+    for (const auto &c:graph->connections) {
+        used.insert(c.fromNode);
+        if (outputs.contains(c.toNode)) exits.insert(c.fromNode);
+    }
+    if (outputs.empty())
+        for (const auto &node:graph->nodes)
+            if (!used.contains(node.id)) exits.insert(node.id);
+    if (exits.size()!=1) return {{"error",exits.empty()?"这张图没有已连接的数值输出":"图中有多个独立结果，请先将需要的分支创建为宏"}};
+    const QString result=*exits.begin();
+    QSet<QString> active=exits;
+    for (int size=-1;size!=active.size();) {
+        size=active.size();
+        for (const auto &c:graph->connections)
+            if (active.contains(c.toNode)) active.insert(c.fromNode);
+    }
+    auto child=*graph;
+    std::erase_if(child.nodes,[&](const auto &n){return !active.contains(n.id);});
+    std::erase_if(child.connections,[&](const auto &c){return !active.contains(c.toNode);});
+    std::stable_partition(child.nodes.begin(),child.nodes.end(),[&](const auto &n){return n.id!=result;});
+    return {{"graph",child.toJson().toVariantMap()}};
 }
 namespace {
 QString numberedName(QString base, const QSet<QString> &used, bool alwaysNumber) {
@@ -671,6 +722,8 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             ok = edit(next.assets);
         else if (kind == "presets")
             ok = edit(next.presets);
+        else if(kind=="waterNodes")ok=edit(next.waterNodes);
+        else if(kind=="waterEdges")ok=edit(next.waterEdges);
         else if (kind == "roadNodes")
             ok = edit(next.roadNodes);
         else if (kind == "roadStyles") {
@@ -706,6 +759,8 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             next.assetFolders.remove(id);
             if (kind == "graphs")
                 std::erase_if(next.volumes, [&](auto &v) { return v.graphId == id; });
+            if(kind=="waterNodes")
+                std::erase_if(next.waterEdges,[&](const auto &e){return e.from==id || e.to==id;});
             if (kind == "roadNodes")
                 std::erase_if(next.roadEdges, [&](auto &e) { return e.from == id || e.to == id; });
             if (kind == "assets") {
@@ -1363,6 +1418,42 @@ QVariantMap Editor::roadStyle(const QString &id) const {
         if(style.id==id)return style.toJson().toVariantMap();
     return {};
 }
+QVariantList Editor::waterNodes() const {
+    QVariantList result;
+    for(const auto &n:m_world.creation.waterNodes) {
+        auto item=n.toJson().toVariantMap();
+        item["level"]=wb::waterLevel(m_world,n);
+        result.append(item);
+    }
+    return result;
+}
+QVariantList Editor::waterEdges() const {
+    QVariantList result;
+    for(const auto &e:m_world.creation.waterEdges)result.append(e.toJson().toVariantMap());
+    return result;
+}
+bool Editor::placeWater(int x,int y,int z,bool lake) {
+    if(commandBusy() || !m_world.contains(x,y,z))return false;
+    auto next=m_world.creation;
+    wb::WaterNode n;
+    n.id=fresh("water-node");
+    n.name=QString(lake?"湖泊 · %1":"水源 · %1").arg(next.waterNodes.size()+1);
+    n.width=lake?40:9;
+    n.depth=lake?6:3;
+    n.position=QVector3D(x,std::clamp(y,wb::World::MinY+2,wb::World::MaxY-2),z);
+    next.waterNodes.push_back(n);
+    if(!commitCreation(std::move(next),lake?"放置湖泊":"放置水源"))return false;
+    setSelectedNode(n.id);
+    return true;
+}
+bool Editor::connectWater(const QString &from,const QString &to,const QString &mode) {
+    if(commandBusy() || from==to)return false;
+    auto next=m_world.creation;
+    next.waterEdges.push_back({fresh("water-edge"),from,to,mode});
+    if(!commitCreation(std::move(next),"开挖水道"))return false;
+    setSelectedNode(from);
+    return true;
+}
 bool Editor::addRoadNode(int x, int y, int z) {
     return placeRoadNode({},x,y,z);
 }
@@ -1432,6 +1523,8 @@ QVariantMap Editor::evaluatePcg(const QString &id, double x, double z) const {
     return {{"ok", false}, {"error", "图不存在"}};
 }
 bool Editor::placeAt(int x, int y, int z) {
+    if(m_placementAsset=="@water" || m_placementAsset=="@lake")
+        return placeWater(x,y,z,m_placementAsset=="@lake");
     if (m_roadPlacement)
         return m_placementAsset=="@road" ? addRoadNode(x,y,z) : placeAssetInstance(m_placementAsset,x,y+1,z);
     if (m_placementAsset.isEmpty())
@@ -1576,6 +1669,16 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
             p.rotation.setY(p.rotation.y() +
                             float(std::round(changes.value("rotationY", 0).toDouble() / 90) * 90));
         }
+    for(auto &n:next.waterNodes)
+        if(n.id==m_selectedNode) {
+            found=true;
+            if(n.followGround && qRound(changes.value("y").toDouble())) {
+                n.position.setY(wb::waterLevel(m_world,n));
+                n.followGround=false;
+            }
+            for(int axis=0;axis<3;++axis)
+                n.position[axis]+=float(std::round(changes.value(positions[axis],0).toDouble()));
+        }
     for (auto &n : next.roadNodes)
         if (n.id == m_selectedNode) {
             found = true;
@@ -1607,7 +1710,7 @@ void Editor::endCreationTransform(bool cancel) {
 // All mutating entry points see assetBusy; revision is checked again at publish.
 bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
-        candidate.creation.roadEdges.empty())
+        candidate.creation.roadEdges.empty() && candidate.creation.waterNodes.empty())
         return candidate.rebuildCreation(error);
     const auto revision = m_revision;
     auto control = std::make_shared<CreationControl>();
@@ -1951,4 +2054,95 @@ bool Editor::moveGraphNodes(const QString &id,bool terrain,const QVariantList &p
     storePositions(key,next);
     emit placementChanged();
     return true;
+}
+
+// Keep a local library for reuse. The scene graph itself carries a complete
+// snapshot, so editing or removing a library entry cannot change old worlds.
+QVariantMap Editor::createGraphMacro(const QVariantMap &request) {
+    const auto data=QJsonObject::fromVariantMap(request);
+    const bool terrain=data["terrain"].toBool();
+    QString error;
+    if (data.contains("expand")) {
+        auto graph=data["graph"].toObject();
+        if(!wb::expandMacros(graph,terrain,error,data["expand"].toString()))return {{"error",error}};
+        return {{"graph",graph.toVariantMap()}};
+    }
+    auto definition=data["definition"].toObject();
+    definition["id"]=fresh("macro");
+    definition["terrain"]=terrain;
+    definition["version"]=1;
+    if(!wb::checkMacro(definition,error))return {{"error",error}};
+    return {{"definition",definition.toVariantMap()}};
+}
+QVariantList Editor::graphMacros(bool terrain) const {
+    QVariantList list;
+    QSettings storage;
+    storage.beginGroup("nodeMacros");
+    for(const auto &key:storage.childKeys()) {
+        const auto d=QJsonDocument::fromJson(storage.value(key).toByteArray()).object();
+        QString error;
+        if(d["terrain"].toBool()==terrain && d["id"]==key && wb::checkMacro(d,error))
+            list.append(d.toVariantMap());
+    }
+    return list;
+}
+bool Editor::storeGraphMacro(const QVariantMap &definition,bool replace) {
+    const auto d=QJsonObject::fromVariantMap(definition);
+    QString error;
+    if(!wb::checkMacro(d,error)) {emit failure(error);return false;}
+    QSettings storage;
+    storage.beginGroup("nodeMacros");
+    const auto id=d["id"].toString();
+    if(!replace && storage.contains(id)) {
+        emit failure("宏库中已有该项，请另存或确认更新");return false;
+    }
+    storage.setValue(id,QJsonDocument(d).toJson(QJsonDocument::Compact));
+    storage.sync();
+    if(storage.status()!=QSettings::NoError) {emit failure("无法保存宏库");return false;}
+    emit macroLibraryChanged();
+    return true;
+}
+bool Editor::removeGraphMacro(const QString &id) {
+    QSettings storage;
+    storage.beginGroup("nodeMacros");
+    if(!storage.childKeys().contains(id))return false;
+    storage.remove(id);
+    storage.sync();
+    if (storage.status()!=QSettings::NoError) {emit failure("移除宏失败");return false;}
+    emit macroLibraryChanged();
+    return true;
+}
+bool Editor::exportGraphMacro(const QVariantMap &definition,const QUrl &file) {
+    const auto d=QJsonObject::fromVariantMap(definition);
+    QString error;
+    if (!file.isLocalFile() || !wb::checkMacro(d,error)) {
+        emit failure(error.isEmpty()?"请选择本地文件":error);
+        return false;
+    }
+    const auto bytes=QJsonDocument(d).toJson(QJsonDocument::Compact);
+    QSaveFile output(file.toLocalFile());
+    if (!output.open(QIODevice::WriteOnly) || output.write(bytes)!=bytes.size() || !output.commit()) {
+        emit failure("宏导出失败，"+output.errorString());return false;
+    }
+    return true;
+}
+QVariantMap Editor::importGraphMacro(const QUrl &file,bool terrain) {
+    QFile input(file.toLocalFile());
+    if (!file.isLocalFile() || !input.open(QIODevice::ReadOnly) || input.size()>1024*1024)
+        return {{"error","请选择不超过 1 MiB 的本地宏文件"}};
+    auto def=QJsonDocument::fromJson(input.read(1024*1024+1)).object();
+    QString error;
+    if (!wb::checkMacro(def,error)) return {{"error",error}};
+    if (def["terrain"].toBool()!=terrain)
+        return {{"error",terrain?"这是 PCG 宏，请在 PCG 图中导入":"这是地形宏，请在地形图中导入"}};
+    QSet<QString> names;
+    for(const auto &row:graphMacros(terrain)) names.insert(row.toMap()["name"].toString().toCaseFolded());
+    const auto base=def["name"].toString().trimmed();
+    QString name=base;
+    for(int suffix=2;names.contains(name.toCaseFolded());++suffix)
+        name=base.left(53)+" "+QString::number(suffix);
+    def["id"]=fresh("macro");
+    def["name"]=name;
+    if(!storeGraphMacro(def.toVariantMap(),false))return {{"error","无法写入本机宏库"}};
+    return {{"definition",def.toVariantMap()}};
 }

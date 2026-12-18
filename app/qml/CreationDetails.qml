@@ -28,22 +28,38 @@ ColumnLayout {
   if(preview){if(parameterGesture)editor.previewCreationParameter("patch",data)}
   else editor.creationEdit("patch",data)
  }
- Label {text:root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":"道路对象";font.bold:true;Layout.margins:12}
+ Label {text:root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?"水源与河道":"道路对象";font.bold:true;Layout.margins:12}
  WorkbenchTextField {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
+ Loader {
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+  active:root.objectKind==="waterNodes";visible:active
+  sourceComponent:Component{WaterDetails {source:root.detailsData}}
+ }
  ColumnLayout {
   visible:root.objectKind==="roadNodes"
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   property var other:visible?editor.roadNodes.filter(n=>n.id!==root.objectId && n.enabled &&
     !editor.roadEdges.some(e=>(e.from===root.objectId && e.to===n.id)||(e.to===root.objectId && e.from===n.id))):[]
+  Label {text:"新建连接使用的路网资产";color:Theme.secondary}
+  ReferencePicker {
+   objectName:"roadNodeStyle";Layout.fillWidth:true;kind:"road"
+   selected:root.detailsData.styleId||"";label:selected?"":"使用默认路面"
+   allowClear:true;onChosen:id=>root.patch("styleId",id)
+  }
   Label {text:"连接道路";font.bold:true}
   Label {
    Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary
    text:"拖动视口中节点旁的 ＋ 到另一节点，或在下方选择终点。"
   }
-  WorkbenchComboBox {id:roadTarget;Layout.fillWidth:true;textRole:"name";valueRole:"id";model:parent.other
-   displayText:count?currentText:"请再放置一个道路节点"
+  RowLayout {
+   Layout.fillWidth:true;visible:roadTarget.count>0
+   SceneNodePicker {id:roadTarget;objectName:"roadTarget";Layout.fillWidth:true;Layout.minimumWidth:0;nodes:parent.parent.other}
+   WorkbenchButton {
+    implicitWidth:32;enabled:!!roadTarget.currentValue;onClicked:editor.connectRoadNodes(root.objectId,roadTarget.currentValue,5)
+    ToolTip.visible:hovered;ToolTip.text:"连接到所选终点";Accessible.name:ToolTip.text
+    contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;kind:"link"}}
+   }
   }
-  WorkbenchButton {text:"连接到所选终点";visible:roadTarget.count>0;enabled:!!roadTarget.currentValue;onClicked:editor.connectRoadNodes(root.objectId,roadTarget.currentValue,5)}
   Repeater {
    model:root.objectKind==="roadNodes"?editor.roadEdges.filter(e=>e.from===root.objectId||e.to===root.objectId):[]
    delegate:RowLayout {
@@ -53,64 +69,30 @@ ColumnLayout {
      Layout.fillWidth:true;elide:Text.ElideRight
      text:(editor.roadNodes.find(n=>n.id===(modelData.from===root.objectId?modelData.to:modelData.from))?.name||"")+" · "+modelData.width+" 格"
     }
-    WorkbenchButton {text:"断开";onClicked:editor.creationEdit("remove",{kind:"roadEdges",id:modelData.id})}
+    WorkbenchButton {
+     implicitWidth:28;flat:true;ToolTip.visible:hovered;ToolTip.text:"断开道路";Accessible.name:ToolTip.text
+     contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;kind:"trash"}}
+     onClicked:editor.creationEdit("remove",{kind:"roadEdges",id:modelData.id})
+    }
    }
   }
  }
- component ReferenceImage: Rectangle {
-  id:preview
-  required property string assetId
-  required property string version
-  property string url:""
-  Layout.preferredWidth:88; Layout.preferredHeight:52
-  color:Theme.field; radius:Theme.radius; border.color:Theme.border; clip:true
-  function request() {
-   url = visible && assetId && version ? editor.requestStructureThumbnail(assetId, version) : ""
-  }
-  onAssetIdChanged:{url="";Qt.callLater(request)}
-  onVersionChanged:{url="";Qt.callLater(request)}
-  onVisibleChanged:Qt.callLater(request)
-  Component.onCompleted:Qt.callLater(request)
-  Connections {
-   target:editor
-   function onStructureThumbnailReady(id,key,data) {
-    if (id===preview.assetId && key===preview.version) preview.url=data
-   }
-  }
-  Image {
-   objectName:"referenceImage-"+preview.assetId
-   anchors.fill:parent; anchors.margins:2; fillMode:Image.PreserveAspectFit
-   asynchronous:true; smooth:true; mipmap:true; source:preview.url
-  }
-  Label {anchors.centerIn:parent;visible:!preview.url;text:preview.version?"…":"—";color:Theme.muted}
- }
- RowLayout {
+ ColumnLayout {
   id:reference
   objectName:"creationAssetReference"
   readonly property bool range:root.objectKind==="volumes"
   visible:range||root.objectKind==="presets"
-  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;spacing:9
-  ReferenceImage {
-   visible:!reference.range
-   assetId:reference.range?"":(root.detailsData.assetId||"")
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;spacing:5
+  Label {text:reference.range?(root.detailsData.surfaceMaterial?"地表材质":"散布图"):"结构资产";color:Theme.secondary}
+  ReferencePicker {
+   objectName:"instanceAsset"
+   Layout.fillWidth:true;Layout.minimumWidth:0
    version:root.detailsData.referenceKey||""
-  }
-  ColumnLayout {
-   Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
-   Label {text:reference.range?(root.detailsData.surfaceMaterial?"地表材质":"散布图"):"结构资产";color:Theme.secondary}
-   ReferencePicker {
-    visible:reference.range;Layout.fillWidth:true;Layout.minimumWidth:0
-    version:root.detailsData.referenceKey||""
-    kind:"graph";options:visible?editor.pcgGraphs:[]
-    selected:root.detailsData.graphId||""
-    onChosen:id=>root.patch("graphId",id)
-   }
-   Label {
-    visible:!reference.range;Layout.fillWidth:true;Layout.minimumWidth:0
-    text:root.detailsData.referenceName||root.detailsData.assetId||"";elide:Text.ElideRight
-    HoverHandler {id:assetHover}
-    ToolTip.text:text;ToolTip.visible:truncated&&assetHover.hovered
-   }
+   label:root.detailsData.referenceName||""
+   kind:reference.range?"graph":"structure"
+   filterKind:reference.range?(root.detailsData.surfaceMaterial?"material":"graph"):""
+   selected:reference.range?(root.detailsData.graphId||""):(root.detailsData.assetId||"")
+   onChosen:id=>root.patch(reference.range?"graphId":"assetId",id)
   }
  }
  Repeater {

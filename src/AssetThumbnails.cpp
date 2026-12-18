@@ -249,14 +249,16 @@ QString Editor::requestStructureThumbnail(const QString &id, const QString &key)
                 payload.creation.assets.back().parts.clear();
                 break;
             }
-        if (payload.creation.assets.empty()) {
+        for (const auto &style : m_world.creation.roadStyles)
+            if (style.id == id) {payload.creation.roadStyles.push_back(style); break;}
+        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty()) {
             if (const auto *graph = wb::libraryGraph(m_world.creation, id))
                 payload.creation.graphs.push_back(*graph);
             else
                 for (const auto &t : m_world.heights.instances)
                     if (t.id == id) { payload.heights.instances.push_back(t); break; }
         }
-        if (payload.creation.assets.empty() && payload.creation.graphs.empty() &&
+        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty() && payload.creation.graphs.empty() &&
             payload.heights.instances.empty()) return {};
     }
     m_pendingThumbnails.insert(cacheKey);

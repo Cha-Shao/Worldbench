@@ -157,6 +157,7 @@ void Viewport::setEditor(Editor *e) {
     stopInput();
     if (m_editor)
         disconnect(m_editor, nullptr, this, nullptr);
+    m_hit = {};
     m_editor = e;
     if (e) {
         e->setCameraController(this);
@@ -182,11 +183,15 @@ void Viewport::setEditor(Editor *e) {
             update();
         });
         connect(e, &Editor::worldReset, this, [this] {
+            m_hit = {};
             m_detailRevision = ~uint64_t(0);
             clearAssetPreview();
             m_ghostId.clear();
         });
         connect(e, &Editor::catalogChanged, this, [this] {
+            // Palette slots belong to the previous world. QML can request
+            // hitText between the catalog notification and the camera reset.
+            m_hit = {};
             clearAssetPreview();
             m_ghostId.clear();
         });
@@ -240,9 +245,11 @@ QString Viewport::cameraText() const {
         .arg(m_speed, 0, 'f', 0);
 }
 QString Viewport::hitText() const {
-    return m_hit.valid
+    if (!m_editor || !m_hit.valid) return "指向体素以雕刻";
+    const auto &world = m_editor->pickWorld();
+    return size_t(m_hit.block) < world.palette.size() && world.contains(m_hit.x, m_hit.y, m_hit.z)
                ? QString("%1 · (%2, %3, %4)%5")
-                     .arg(m_editor->world().palette[m_hit.block].label())
+                     .arg(world.palette[m_hit.block].label())
                      .arg(m_hit.x)
                      .arg(m_hit.y)
                      .arg(m_hit.z)
@@ -338,7 +345,8 @@ QString Viewport::pickCreation(QPointF position) const {
 }
 void Viewport::pick(QPointF pos) {
     if (m_sculpting && pos == m_pointer && m_editor &&
-        (m_editor->tool() == 0 || m_editor->tool() == 1 || m_editor->tool() == 5) && m_hit.valid) {
+        (m_editor->tool() == 0 || m_editor->tool() == 1 || m_editor->tool() == 5) && m_hit.valid &&
+        m_editor->world().contains(m_hit.x,m_hit.y,m_hit.z)) {
         if (m_hit.block != wb::Water) {
             const auto &w = m_editor->world();
             m_hit.y = w.heights[w.column(m_hit.x, m_hit.z)];
@@ -620,6 +628,10 @@ void Viewport::focusTarget() {
             center = (v.min + v.max) * .5f;
             span = v.max - v.min;
         }
+    for(const auto &n:w.creation.waterNodes)if(n.id==id) {
+        center={n.position.x()+.5f,float(wb::waterLevel(w,n)+1),n.position.z()+.5f};
+        span={float(n.width),float(n.depth),float(n.width)};
+    }
     for (const auto &n : w.creation.roadNodes)
         if (n.id == id) {
             center = n.position;
@@ -1498,6 +1510,8 @@ QVariantList Viewport::creationOverlay() const {
     for (const auto &p : creation.presets)
         if (p.enabled)
             add(p.id, p.name, p.position, "asset");
+    for(const auto &n:creation.waterNodes)if(n.enabled)
+        add(n.id,n.name,{n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f},"water");
     for (const auto &n : creation.roadNodes)
         if (n.enabled) {
             auto p=n.position;
@@ -1506,4 +1520,30 @@ QVariantList Viewport::creationOverlay() const {
             add(n.id,n.name,p+QVector3D(0,1,0),"road");
         }
     return objects;
+}
+QVariantList Viewport::waterfallHandles() const {
+    QVariantList handles;
+    if (!m_editor || m_editor->selectedNode().isEmpty()) return handles;
+    const auto &world=m_editor->world();
+    if (!world.generated || !world.generated->channels) return handles;
+    const auto &guides=world.generated->channels->guides;
+    if (guides.isEmpty()) return handles;
+    const auto transform=viewProjection();
+    for (const auto &e:m_editor->renderCreation().waterEdges) {
+        if (!e.enabled || (e.from!=m_editor->selectedNode() && e.to!=m_editor->selectedNode())) continue;
+        const auto it=guides.constFind(e.id);
+        if (it==guides.cend() || it->lip.size()!=91) continue;
+        bool visible=false;
+        const auto center=projectPoint(it->lip[it->percent-5],&visible);
+        if (!visible || !boundingRect().adjusted(-12,-12,12,12).contains(center)) continue;
+        QVariantList points;
+        points.reserve(91);
+        for (const auto &point : it->lip) {
+            const auto q=transform*QVector4D(point,1);
+            if (q.w()<=.15f || q.z()<=-q.w() || q.z()>=q.w()) points.append(QVariant());
+            else points.append(QPointF((q.x()/q.w()+1)*width()*.5,(1-q.y()/q.w())*height()*.5));
+        }
+        handles.append(QVariantMap{{"id",e.id},{"percent",it->percent},{"points",points}});
+    }
+    return handles;
 }

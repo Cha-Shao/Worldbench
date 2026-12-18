@@ -204,6 +204,28 @@ struct RoadEdge {
     static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
 };
 
+// Position is the top water block, as for sea level. In automatic mode
+// the terrain is sampled before any channel cuts or generated placements.
+struct WaterNode {
+    QString id, name;
+    QVector3D position;
+    int width=9, depth=3;
+    bool followGround=true, enabled=true;
+    QString bed="minecraft:gravel";
+    int bank=6;
+    bool operator==(const WaterNode &) const = default;
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &, WaterNode &, QString &error);
+};
+struct WaterEdge {
+    QString id, from, to;
+    QString mode="auto"; // auto, river, falls
+    int meander=55, fallAt=50;
+    bool enabled=true;
+    bool operator==(const WaterEdge &) const = default;
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &, WaterEdge &, QString &error);
+};
 struct CaveMarker {
     QString id, assetId, kind = "portal"; // portal, interior, seal, exit
     QVector3D position;
@@ -234,10 +256,29 @@ struct CreationState {
     std::vector<RoadStyle> roadStyles;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;
+    std::vector<WaterNode> waterNodes;
+    std::vector<WaterEdge> waterEdges;
     std::vector<CaveMarker> caveMarkers;
     bool operator==(const CreationState &) const = default;
 };
 
+class World;
+int waterLevel(const World &, const WaterNode &);
+bool validateWater(const CreationState &, QString &error);
+// Restrict work to the river reaches touched by a terrain edit, or changed
+// since a previous scene. A move/deletion needs both before and after areas.
+QRect waterFootprint(const CreationState &, const QRect &area = {}, const CreationState *other = nullptr);
+struct WaterColumn {
+    int bed, level, curtain;
+    QString material;
+};
+using WaterColumns=std::unordered_map<int,WaterColumn>;
+struct WaterfallGuide {
+    int percent=50;
+    std::vector<QVector3D> lip;
+};
+using WaterfallGuides=QHash<QString,WaterfallGuide>;
+WaterColumns carveWater(const World &, const std::function<void()> &checkpoint,WaterfallGuides *guides=nullptr);
 const PcgGraph *libraryGraph(const CreationState &state, const QString &id);
 QStringList scatterReferences(const PcgGraph &graph);
 // Imports a legacy embedded graph or an expanded exchange manifest into a staged project.
@@ -280,6 +321,10 @@ struct PcgPlan {
 };
 bool compileGraph(const PcgGraph &graph, PcgPlan &plan, QString &error);
 QJsonArray pcgNodeCatalog();
+// Macro definitions are embedded in graph nodes. Expansion is transient and
+// preserves the output node ID, so probes, field previews and exports agree.
+bool expandMacros(QJsonObject &graph,bool terrain,QString &error,const QString &only={});
+bool checkMacro(const QJsonObject &,QString &error);
 bool validateCreation(const CreationState &state, QString &error);
 bool validAssetTransform(const AssetPreset &preset);
 class World;
@@ -351,6 +396,14 @@ struct GeneratedCreation {
     VoxelPages<size_t> objectCells;
     VoxelPages<uint32_t> cells;
     std::unordered_map<int, int> heights;
+    // Share this immutable index with placement-only snapshots.
+    struct Channels {
+        QRect bounds;
+        std::unordered_map<int, short> top;
+        std::unordered_map<int, QRect> wetPages;
+        WaterfallGuides guides;
+    };
+    std::shared_ptr<const Channels> channels;
     std::vector<QVector3D> scatterPoints;
     QStringList diagnostics;
     std::set<int> geometryChunks;

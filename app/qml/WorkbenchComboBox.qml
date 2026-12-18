@@ -12,15 +12,15 @@ ComboBox {
  indicator:Text{text:"▾";color:Theme.secondary;font.pixelSize:18;anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter}
  delegate:ItemDelegate {
   id:row;required property int index;required property var modelData
-  width:control.width;implicitHeight:28
+  width:control.popup.availableWidth-12;implicitHeight:30;leftPadding:10;rightPadding:8;hoverEnabled:true
   highlighted:control.highlightedIndex===index
-  contentItem:Text{text:control.textRole?modelData[control.textRole]:modelData;font:control.font;verticalAlignment:Text.AlignVCenter;color:row.highlighted?Theme.text:Theme.text;elide:Text.ElideRight}
-  background:Rectangle{color:row.highlighted?Theme.selection:Theme.panel}
+  contentItem:Text{text:control.textRole?modelData[control.textRole]:modelData;font:control.font;verticalAlignment:Text.AlignVCenter;color:Theme.text;elide:Text.ElideRight}
+  background:MenuHighlight {active:row.hovered||row.highlighted;selected:row.index===control.currentIndex}
  }
  popup:Popup {
-  y:control.height-1;width:control.width;padding:3
-  implicitHeight:Math.min(contentItem.implicitHeight+6,320)
-  background:Rectangle{color:Theme.panel;border.color:Theme.border;radius:3}
+  y:control.height+2;width:Math.max(152,control.width);padding:4;margins:6
+  implicitHeight:Math.min(contentItem.implicitHeight+8,320)
+  background:MenuSurface {}
   contentItem:ListView {clip:true;implicitHeight:contentHeight;model:control.popup.visible?control.delegateModel:null;currentIndex:control.highlightedIndex;ScrollBar.vertical:WorkbenchScrollBar{}}
  }
 }

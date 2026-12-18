@@ -4,6 +4,10 @@
 QVariantMap Editor::surfaceTheme() const {
     return wb::saveTheme(m_world.theme).toVariantMap();
 }
+QString Editor::themeBlockName(int index) const {
+    if(index<0 || index>=int(m_world.palette.size()))return {};
+    return m_world.palette[index].name;
+}
 QString Editor::themeMaterialLabel(int id) const {
     if (id < 0 || id >= int(m_world.palette.size()))
         return "未选择";

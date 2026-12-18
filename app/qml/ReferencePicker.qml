@@ -6,33 +6,61 @@ import "Theme.js" as Theme
 Item {
     id: root
     property string kind:"block"
+    property string choicePrefix:root.objectName+"Choice_"
+    property string thumbnailName:"referenceImage-"+key
+    property var controller:editor
+    property bool compact:false
+    function open(){button.clicked()}
     property string selected:""
     property string excludeId:""
+    property string filterKind:""
+    property var excludedBlocks:[]
+    property var blockOptions:[]
+    property string blockName:""
+    property var states:({})
+    property bool configuring:false
+    function configure(value) {
+        const block=controller.materialReference(value)
+        if(!block.options?.length)return
+        blockName=block.name
+        blockOptions=block.options
+        const values={}
+        for(const option of blockOptions)values[option.key]=option.value
+        states=values
+        configuring=true
+    }
+    function stateString() {
+        return blockName+"["+Object.keys(states).map(k=>k+"="+states[k]).join(",")+"]"
+    }
     property bool allowClear:false
     property var options:null
     property string version:""
     property bool allowManual:true
+    property bool allowStates:allowManual
+    property bool fullBlocksOnly:false
     property string label:""
     readonly property bool material:kind==="block"
     readonly property string key:material?selected.split("[")[0]:selected
     property var swatch:({})
-    readonly property var entries:material?[]:options||editor.libraryAssets.filter(a=>
-        a.id!==excludeId && (kind==="graph"?a.collection==="graphs":a.collection==="assets"))
+    readonly property var entries:material||!visible?[]:options||controller.referenceAssets.filter(a=>
+        a.id!==excludeId && (!filterKind||a.kind===filterKind) &&
+        a.collection===(kind==="graph"?"graphs":kind==="road"?"roadStyles":"assets"))
     readonly property var active:material?swatch:(entries.find(a=>a.id===key)||{})
     readonly property string caption:label||active.title||active.name||selected||
         (material?"选择材质":kind==="graph"?"选择子图":"选择结构")
     signal chosen(string value)
-    implicitHeight:48
+    implicitHeight:compact?40:48
     implicitWidth:215
     function updateSwatch(){
-        swatch=material && key?(editor.blockCatalog(key).find(a=>a.name===key)||{}):({})
+        swatch=controller && material && key?controller.materialReference(selected):({})
     }
-    onKeyChanged:updateSwatch()
+    onSelectedChanged:updateSwatch()
+    onControllerChanged:updateSwatch()
     onMaterialChanged:updateSwatch()
     Component.onCompleted:updateSwatch()
-    Connections {target:editor;function onCatalogChanged(){root.updateSwatch();if(popup.visible)popup.load()}}
+    Connections {target:root.controller;function onCatalogChanged(){root.updateSwatch();if(popup.visible)popup.load()}}
     function pick(value) {
-        if(!material && !options && value && !editor.prepareLibraryAsset(value))return
+        if(!material && !options && value && !entries.find(a=>a.id===value)?.loaded && !controller.prepareLibraryAsset(value))return
         popup.close()
         chosen(value)
     }
@@ -43,11 +71,11 @@ Item {
         background:Rectangle {color:button.hovered?Theme.hover:Theme.field;radius:3;border.color:popup.visible?Theme.accent:Theme.border}
         contentItem:RowLayout {
             spacing:8
-            ReferenceThumb {objectName:root.objectName+"Thumb";version:root.version;entry:root.active;material:root.material;Layout.preferredWidth:36;Layout.preferredHeight:36}
+            ReferenceThumb {objectName:root.objectName+"Thumb";version:root.version;entry:root.active;material:root.material;imageName:root.thumbnailName;Layout.preferredWidth:root.compact?28:36;Layout.preferredHeight:root.compact?28:36}
             ColumnLayout {
                 spacing:1;Layout.fillWidth:true
                 Label {text:root.caption;Layout.fillWidth:true;color:Theme.text;elide:Text.ElideRight}
-                Label {text:root.active.folder||root.selected||"点击搜索";elide:Text.ElideMiddle;color:Theme.muted;font.pixelSize:10;Layout.fillWidth:true}
+                Label {visible:!root.compact;text:root.active.subtitle||root.active.folder||root.selected||"点击搜索";elide:Text.ElideMiddle;color:Theme.muted;font.pixelSize:10;Layout.fillWidth:true}
             }
             Label {text:"▾";color:Theme.secondary;Layout.rightMargin:3}
         }
@@ -55,6 +83,7 @@ Item {
             const p=button.mapToItem(popup.parent,0,0)
             popup.x=Math.max(6,Math.min(p.x,popup.parent.width-popup.width-6))
             popup.y=Math.max(6,Math.min(p.y+height+3,popup.parent.height-popup.height-6))
+            root.configuring=false
             query.text=""
             state.text=root.selected
             popup.open()
@@ -62,26 +91,28 @@ Item {
     }
     Popup {
         id:popup;objectName:root.objectName+"Popup"
-        parent:Overlay.overlay;focus:true;padding:8
+        parent:Overlay.overlay;focus:true;padding:6;modal:true;dim:false
         width:Math.min(364,parent?parent.width-12:364)
         height:Math.min(430,parent?parent.height-12:430)
-        background:Rectangle {radius:4;color:Theme.panel;border.color:Theme.border}
+        background:MenuSurface {}
         function load(){
             const term=query.text.trim().toLowerCase()
-            results.model=root.material ? editor.blockCatalog(term).filter(m=>m.name!=="minecraft:air")
-                :root.entries.filter(a=>(a.name+" "+a.id+" "+a.folder).toLowerCase().includes(term))
-            results.currentIndex=results.count?0:-1
-            results.positionViewAtBeginning()
+            results.model=root.material ? controller.blockCatalog(term).filter(m=>m.name!=="minecraft:air" && !root.excludedBlocks.includes(m.name) && (!root.fullBlocksOnly || m.full))
+                :root.entries.filter(a=>(a.name+" "+a.id+" "+(a.folder||"")+" "+(a.subtitle||"")).toLowerCase().includes(term))
+            const selected=term?-1:results.model.findIndex(a=>(root.material?a.name:a.id)===root.key)
+            results.currentIndex=selected>=0?selected:(results.count?0:-1)
+            if(results.currentIndex>=0)results.positionViewAtIndex(results.currentIndex,ListView.Contain)
         }
-        onOpened:{load();query.forceActiveFocus()}
+        onOpened:{load();query.forceActiveFocus();query.selectAll()}
         onClosed:{delay.stop();results.model=[]}
         Timer {id:delay;interval:105;onTriggered:if(popup.visible)popup.load()}
         contentItem:ColumnLayout {
             spacing:6
             WorkbenchTextField {
+                visible:!root.configuring
                 id:query;objectName:root.objectName+"Search";Layout.fillWidth:true
-                placeholderText:root.material?"搜索中文、拼音、首字母或方块 ID":"搜索名称、目录或 ID"
-                onTextChanged:delay.restart()
+                placeholderText:root.material?"搜索中文、拼音、首字母或方块 ID":root.kind==="scene"?"搜索节点名称或坐标":"搜索名称、目录或 ID"
+                onTextChanged:if(popup.visible)delay.restart()
                 Keys.onDownPressed:results.incrementCurrentIndex()
                 Keys.onUpPressed:results.decrementCurrentIndex()
                 onAccepted:{
@@ -93,34 +124,54 @@ Item {
                 }
             }
             ListView {
+                visible:!root.configuring
                 id:results;objectName:root.objectName+"Results";clip:true
                 Layout.fillWidth:true;Layout.fillHeight:true
                 boundsBehavior:Flickable.StopAtBounds
                 ScrollBar.vertical:WorkbenchScrollBar {}
-                delegate:ItemDelegate {
-                    id:choice;required property var modelData;required property int index
-                    readonly property string code:root.material?modelData.name:modelData.id
-                    objectName:root.objectName+"Choice_"+code
-                    width:results.width-13;height:51;hoverEnabled:true
+                delegate:ReferenceOption {
+                    objectName:root.choicePrefix+code
+                    material:root.material
+                    width:results.width-13
+                    selected:root.key===code
+                    highlighted:ListView.isCurrentItem
+                    showSettings:root.allowStates
                     onClicked:root.pick(code)
-                    background:Rectangle {
-                        color:choice.hovered||choice.ListView.isCurrentItem?Theme.selection:"transparent"
-                        border.width:choice.hovered?1:0;border.color:Theme.accent;radius:3
-                    }
-                    contentItem:RowLayout {
-                        ReferenceThumb {entry:choice.modelData;material:root.material;Layout.preferredWidth:38;Layout.preferredHeight:38}
-                        ColumnLayout {
-                            spacing:2;Layout.fillWidth:true
-                            Label {text:choice.modelData.title||choice.modelData.name;elide:Text.ElideRight;Layout.fillWidth:true;color:Theme.text}
-                            Label {text:choice.modelData.folder||choice.code;elide:Text.ElideMiddle;Layout.fillWidth:true;font.pixelSize:11;color:Theme.secondary}
-                        }
-                        Label {text:root.key===choice.code?"✓":"";color:Theme.accent}
-                    }
+                    onConfigure:root.configure(selected?root.selected:code)
                 }
                 Label {anchors.centerIn:parent;visible:!results.count;text:"没有匹配的结果";color:Theme.secondary}
             }
+            ColumnLayout {
+                visible:root.configuring;Layout.fillWidth:true;Layout.fillHeight:true
+                RowLayout {
+                    WorkbenchButton {text:"‹ 返回";flat:true;onClicked:{root.configuring=false;query.forceActiveFocus()}}
+                    Label {text:"方块状态";font.bold:true;Layout.fillWidth:true}
+                }
+                Label {text:root.blockName;elide:Text.ElideMiddle;color:Theme.secondary;Layout.fillWidth:true}
+                ListView {
+                    Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:4;model:root.blockOptions
+                    boundsBehavior:Flickable.StopAtBounds;ScrollBar.vertical:WorkbenchScrollBar {}
+                    delegate:RowLayout {
+                        required property var modelData
+                        width:ListView.view.width-14;height:34
+                        Label {text:modelData.key;Layout.fillWidth:true;elide:Text.ElideRight}
+                        WorkbenchComboBox {
+                            objectName:root.objectName+"State_"+modelData.key
+                            Layout.preferredWidth:146;model:modelData.values
+                            currentIndex:modelData.values.indexOf(root.states[modelData.key])
+                            onActivated:{
+                                const next=Object.assign({},root.states)
+                                next[modelData.key]=currentText
+                                root.states=next
+                            }
+                        }
+                    }
+                }
+                Label {text:root.stateString();Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;color:Theme.muted;font.pixelSize:11}
+                WorkbenchButton {objectName:root.objectName+"ApplyState";text:"应用方块状态";primary:true;Layout.fillWidth:true;onClicked:root.pick(root.stateString())}
+            }
             RowLayout {
-                visible:root.material&&root.allowManual
+                visible:root.material&&root.allowManual&&!root.configuring
                 Layout.fillWidth:true
                 WorkbenchTextField {
                     id:state;Layout.fillWidth:true;placeholderText:"方块 ID 或完整方块状态"
@@ -129,7 +180,7 @@ Item {
                 }
                 WorkbenchButton {text:"应用";enabled:!!state.text.trim();onClicked:root.pick(state.text.trim())}
             }
-            WorkbenchButton {text:"清除引用";visible:root.allowClear;onClicked:root.pick("")}
+            WorkbenchButton {text:"清除引用";visible:root.allowClear&&!root.configuring;onClicked:root.pick("")}
         }
     }
 }

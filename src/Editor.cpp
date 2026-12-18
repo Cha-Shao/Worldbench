@@ -73,16 +73,19 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
     return same;
 }
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
-    return a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges &&
+    return a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges &&
+           a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges &&
            sameOutput(a, b, "output_surface", affected);
 }
 // Only the old and new footprints need fresh ground paint. Road generation
 // still runs before scatter so vegetation cannot survive on a new road.
 QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
-    if ((a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
+    const bool changedWater=a.waterNodes!=b.waterNodes || a.waterEdges!=b.waterEdges;
+    if ((!changedWater && a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
         a.volumes!=b.volumes || a.graphs!=b.graphs || a.presets!=b.presets ||
         a.assets!=b.assets || a.caveMarkers!=b.caveMarkers) return {};
     QRect result;
+    if (changedWater) result = wb::waterFootprint(a, {}, &b).united(wb::waterFootprint(b, {}, &a));
     auto include=[&](const auto &state,const auto &other) {
         QHash<QString,QVector3D> positions;
         QHash<QString,wb::RoadNode> previous;
@@ -100,7 +103,7 @@ QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
                 const auto p=positions.value(key);
                 return QPoint(qRound(p.x()),qRound(p.z()));
             };
-            const int r=e.width/2+3;
+            const int r=e.width/2+3+e.bend;
             result=result.united(QRect(at(e.from),at(e.to)).normalized().adjusted(-r,-r,r,r));
         }
     };
@@ -110,12 +113,14 @@ QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
 }
 bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
     return a.presets == b.presets && a.assets == b.assets && a.caveMarkers == b.caveMarkers &&
-           a.roadEdges.empty() && b.roadEdges.empty() && sameOutput(a, b, "output_scatter");
+           a.waterNodes.empty() && b.waterNodes.empty() && a.roadEdges.empty() && b.roadEdges.empty() && sameOutput(a, b, "output_scatter");
 }
 bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationState &after) {
     auto metadata = before;
     metadata.pcgAssets = after.pcgAssets;
     metadata.roadStyles = after.roadStyles;
+    if(metadata.waterNodes.size()==after.waterNodes.size())
+        for(size_t i=0;i<after.waterNodes.size();++i)metadata.waterNodes[i].name=after.waterNodes[i].name;
     // Unconnected nodes never change the road surface.
     if (before.roadEdges == after.roadEdges) {
         auto connected = [](const wb::CreationState &state) {
@@ -798,7 +803,7 @@ void Editor::endStroke() {
     m_strokeChanged = false;
     if ((!c.cells.empty() || !c.heights.empty() || c.editsAfter) &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-         !m_world.creation.roadEdges.empty()) &&
+         !m_world.creation.roadEdges.empty() || !m_world.creation.waterNodes.empty()) &&
         !dirtyCommand(c))
         return;
     pushCommand(std::move(c));
@@ -1293,7 +1298,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.seaAfter && !command.themeAfter)
         return publish(m_world);
     if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-                                  !m_world.creation.roadEdges.empty()) &&
+                                  !m_world.creation.roadEdges.empty() || !m_world.creation.waterNodes.empty()) &&
                                      wb::creationAffectedByTerrain(m_world, command))) {
         QString error;
         auto candidate = m_world;

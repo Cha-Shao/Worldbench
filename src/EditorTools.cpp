@@ -75,6 +75,8 @@ QVariantList Editor::sceneNodes() const {
     for (auto it = m_world.creation.presets.rbegin(); it != m_world.creation.presets.rend(); ++it)
         nodes << QVariantMap{
             {"id", it->id}, {"name", it->name}, {"kind", "asset-instance"}, {"visible", it->enabled}};
+    for(auto it=m_world.creation.waterNodes.rbegin();it!=m_world.creation.waterNodes.rend();++it)
+        nodes << QVariantMap{{"id",it->id},{"name",it->name},{"kind","water-node"},{"visible",it->enabled}};
     for (auto it = m_world.creation.roadNodes.rbegin(); it != m_world.creation.roadNodes.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
                              {"name", it->name.isEmpty() ? "道路节点" : it->name},
@@ -139,6 +141,27 @@ QVariantList Editor::materialProperties() const {
         list << QVariantMap{{"key", p.key()}, {"values", p.value()}, {"value", s.properties.value(p.key())}};
     return list;
 }
+QVariantMap Editor::materialReference(const QString &state) const {
+    const auto name=state.section('[',0,0).trimmed();
+    if (name.isEmpty()) return {};
+    if (m_world.assets) {
+        auto it=m_world.assets->catalog.constFind(name);
+        if (it!=m_world.assets->catalog.cend()) {
+            wb::BlockState selected;
+            QString error;
+            if (!wb::parseCreationBlock(state,selected,error)) selected=it->defaults;
+            QVariantList options;
+            for (auto opt=it->options.cbegin(); opt!=it->options.cend(); ++opt)
+                options.append(QVariantMap{{"key",opt.key()},{"values",opt.value()},
+                    {"value",selected.properties.value(opt.key(),it->defaults.properties.value(opt.key()))}});
+            return {{"name",name},{"title",it->title},{"thumbnail",it->thumbnailData},
+                    {"options",options},{"fallback",it->preview && it->preview->fallback}};
+        }
+    }
+    for (const auto &row:blockCatalog(name))
+        if (row.toMap().value("name")==name) return row.toMap();
+    return {};
+}
 QVariantList Editor::blockCatalog(const QString &filter) const {
     std::vector<std::pair<int, QVariantMap>> ranked;
     auto add = [&](const QString &name, const QString &title, const QStringList &keys,
@@ -151,6 +174,9 @@ QVariantList Editor::blockCatalog(const QString &filter) const {
                                              {"title", title},
                                              {"thumbnail", thumbnail},
                                              {"color", QColor::fromRgbF(color.r, color.g, color.b)},
+                                             {"full",model->full && !model->translucent && !model->fallback && !model->faces.empty()},
+                                             {"hasProperties", m_world.assets && m_world.assets->catalog.contains(name) &&
+                                                 !m_world.assets->catalog.constFind(name)->options.empty()},
                                              {"fallback", model->fallback},
                                              {"diagnostic", model->diagnostic}}});
     };
@@ -284,6 +310,21 @@ void Editor::selectBlock(const QString &name) {
     if (assetBusy())
         return;
     endStroke();
+    if (name.contains('[')) {
+        wb::BlockState state;
+        QString error;
+        if (!wb::parseCreationBlock(name,state,error) || !m_world.assets ||
+            !m_world.assets->validate(state,error)) {
+            emit failure(error.isEmpty() ? "请先加载包含该方块的资源" : error);
+            return;
+        }
+        try {
+            setMaterial(int(m_world.intern(state)));
+        } catch (const std::exception &e) {
+            emit failure(e.what());
+        }
+        return;
+    }
     for (int i = 0; i < wb::BlockCount; ++i)
         if (m_world.palette[i].name == name) {
             setMaterial(i);
@@ -509,9 +550,9 @@ QJsonObject Editor::worldInfo() const {
          QJsonObject{{"exact_chunks", int(m_scene->chunks.size())},
                      {"renderer", "adaptive_terrain_with_local_voxels"},
                      {"surface_failure", m_surfaceFailure},
-                     {"surface_scope", "formal error-bounded heightfield and sea plane plus local voxels; "
+                     {"surface_scope", "error-bounded terrain, sea, river surfaces and local voxels; "
                                        "sparse interaction preview has no certified height bound; "
-                                       "distant cave/model and independent water geometry pending"},
+                                       "distant cave/model geometry may be simplified"},
                      {"provisional", m_scene->provisional},
                      {"surface_error_bound", m_scene->provisional ? QJsonValue(QJsonValue::Null)
                                                                   : QJsonValue(m_scene->surfaceError)},

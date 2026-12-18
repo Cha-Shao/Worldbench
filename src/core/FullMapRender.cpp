@@ -534,6 +534,7 @@ FullMapRenderResult renderFullMap(const World &world, const FullMapRenderOptions
         std::atomic_bool failed{false};
         std::mutex lock;
         std::vector<std::jthread> threads;
+        threads.reserve(workers);
         for (int worker = 0; worker < workers; ++worker)
             threads.emplace_back([&] {
                 try {

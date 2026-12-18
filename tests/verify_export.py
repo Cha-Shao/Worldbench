@@ -220,3 +220,4 @@ if __name__ == "__main__":
         verify(base)
         verify_rectangle(base / "rectangle")
         verify_rectangle(base / "selected")
+        verify_rectangle(base / "river")

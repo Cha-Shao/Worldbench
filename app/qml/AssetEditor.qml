@@ -1516,68 +1516,15 @@ Item {
                                 color: Theme.secondary
                                 text: root.selectedPart.id ? ((root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + root.selectedPart.blocks + " 方块") : "选择部件以查看详情"
                             }
-                            WorkbenchButton {
-                                id: partMaterial
+                            ReferencePicker {
                                 objectName: "builderPartMaterial"
                                 Layout.fillWidth: true
                                 visible: !!root.selectedPart.id && (root.viewState.selection || []).length === 1
                                 enabled: !!root.selectedPart.material
-                                text: "材质   " + (root.selectedPart.material || "空部件").replace("minecraft:", "")
-                                Layout.preferredHeight: 44
-                                property var swatch: ({})
-                                function refreshPreview() {
-                                    const key = (root.selectedPart.material || "").split("[")[0]
-                                    partMaterial.swatch = key ? (root.controller.blockCatalog(key).find(m => m.name === key) || {}) : {}
-                                }
-                                onTextChanged: refreshPreview()
-                                Component.onCompleted: refreshPreview()
-                                Connections {
-                                    target: root.controller
-                                    function onCatalogChanged() { partMaterial.refreshPreview() }
-                                }
-                                contentItem: RowLayout {
-                                    spacing: 8
-                                    Rectangle {
-                                        Layout.preferredWidth: 30
-                                        Layout.preferredHeight: 30
-                                        color: partMaterial.swatch.color || Theme.panel
-                                        radius: 2
-                                        Image {
-                                            objectName: "partMaterialPreview"
-                                            anchors.fill: parent
-                                            source: partMaterial.swatch.thumbnail || ""
-                                            fillMode: Image.PreserveAspectFit
-                                            smooth: false
-                                        }
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        color: Theme.text
-                                        text: partMaterial.text
-                                        elide: Text.ElideRight
-                                    }
-                                    Label { text: "▾"; color: Theme.muted }
-                                }
-                                onClicked: partPicker.open()
-                                Popup {
-                                    id: partPicker
-                                    modal: true
-                                    width: Math.max(236, partMaterial.width)
-                                    x: partMaterial.width - width
-                                    y: partMaterial.height + 3
-                                    margins: 6
-                                    padding: 10
-                                    background: Rectangle { color: Theme.raised; border.color: Theme.border; radius: Theme.radius }
-                                    contentItem: MaterialPicker {
-                                        objectName: "builderPartPicker"
-                                        controller: root.controller
-                                        selectedMaterial: root.selectedPart.material || ""
-                                        onMaterialChosen: state => {
-                                            if (builder.command("material", { id: root.selectedPart.id, state: state }))
-                                                partPicker.close()
-                                        }
-                                    }
-                                }
+                                controller: root.controller
+                                selected: root.selectedPart.material || ""
+                                thumbnailName:"partMaterialPreview"
+                                onChosen:state=>builder.command("material",{id:root.selectedPart.id,state:state})
                             }
                             RowLayout {
                                 visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"

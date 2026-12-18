@@ -262,6 +262,239 @@ int main(int argc, char **argv) {
         v->setRawInput(false);
         check(QTest::qWaitFor([&] { return !editor.meshBusy() && v->frameCounter()->load() > 0; }, 15000),
               "initial GPU render");
+        if (app.arguments().contains("--water-macros")) {
+            const auto folder=app.arguments().value(app.arguments().indexOf("--water-macros")+1);
+            check(QDir().mkpath(folder),"evidence folder");
+            auto named=[&](const QString &name){return visualItem(win->contentItem(),name);};
+            auto wait=[&]{
+                check(QTest::qWaitFor([&]{return !editor.assetBusy() && !editor.meshBusy();},45000),"water scene ready");
+                QTest::qWait(250);
+            };
+            auto click=[&](QString name) {
+                auto *item=named(name);
+                if(!item || !item->isVisible())std::cout<<"missing "<<name.toStdString()<<std::endl;
+                check(item && item->isVisible(),"control visible");
+                QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,item->mapToScene({item->width()/2,item->height()/2}).toPoint());
+                QTest::qWait(180);
+            };
+            const auto pack=qEnvironmentVariable("WB_REAL_PACK");
+            if(!pack.isEmpty())QSettings().setValue("resources/defaultSources",QStringList{pack});
+            check(editor.createWorld(128,42,10,4,-60,false),"water test project");
+            win->resize(1660,950);win->setProperty("projectHubOpen",false);
+            v->setShowInstanceIcons(true);
+            v->applyCamera({{"position",QJsonArray{0,78,68}},{"yaw",0.},{"pitch",-47.}});
+            wait();
+            click("tool_water");
+            check(editor.placementAsset()=="@water","water rail starts placement");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,v->mapToScene({v->width()*.32,v->height()*.45}).toPoint());
+            wait();
+            check(editor.world().creation.waterNodes.size()==1,"viewport click creates source");
+            const auto first=editor.selectedNode();
+            check(editor.creationEdit("patch",{{"kind","waterNodes"},{"id",first},
+                {"changes",QVariantMap{{"position",QVariantList{-31,18,0}},{"followGround",false},{"width",13},{"depth",4}}}}),"raise source");
+            click("tool_lake");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,v->mapToScene({v->width()*.67,v->height()*.51}).toPoint());
+            wait();
+            check(editor.world().creation.waterNodes.size()==2,"second source created");
+            const auto second=editor.selectedNode();
+            check(editor.creationEdit("patch",{{"kind","waterNodes"},{"id",second},
+                {"changes",QVariantMap{{"position",QVariantList{31,7,0}},{"followGround",false},{"width",23},{"depth",5}}}}),"lower sink");
+            wait();
+            QTest::keyClick(win,Qt::Key_Escape);
+            check(named("water_x") && named("water_x")->property("value").toInt()==31,
+                  "water inspector exposes actual scene position");
+            click("waterTargetButton");
+            named("waterTargetSearch")->setProperty("text","-31");
+            QTest::qWait(230);
+            check(named("waterTargetResults")->property("count").toInt()==1,"find water node by coordinate");
+            win->grabWindow().save(folder+"/water-picker.png");
+            QTest::keyClick(win,Qt::Key_Escape);
+            QTest::qWait(200);
+            auto *a=named("waterSocket_"+first),*b=named("waterSocket_"+second);
+            check(a && b,"both source sockets");
+            auto p=a->mapToScene({10,10}).toPoint(),q=b->mapToScene({10,10}).toPoint();
+            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,p);
+            QTest::mouseMove(win,q,60);
+            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,q);
+            wait();
+            win->grabWindow().save(folder+"/stream.png");
+            check(editor.world().creation.waterEdges.size()==1,"real drag opens river");
+            check(editor.connectWater(first,second)==false,"no duplicate water edge");
+            if(auto *dialog=win->findChild<QObject *>("errorDialog"))QMetaObject::invokeMethod(dialog,"close");
+            wait();
+            check(editor.creationEdit("patch",{{"kind","waterEdges"},{"id",editor.world().creation.waterEdges.front().id},
+                {"changes",QVariantMap{{"mode","falls"},{"fallAt",48}}}}),"make waterfall");
+            wait();
+            win->grabWindow().save(folder+"/waterfall.png");
+            check(editor.scene()->waterVertices>0,"visible inland water in published scene above sea level");
+            const auto shape=editor.world().generated->heights;
+            auto *lip=named("waterfallHandle_"+editor.world().creation.waterEdges.front().id);
+            check(lip && lip->isVisible(),"manual waterfall can be dragged on the water surface");
+            const auto begin=lip->mapToScene({13,13}).toPoint();
+            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,begin);
+            QTest::mouseMove(win,begin+QPoint(74,0),50);
+            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,begin+QPoint(74,0));
+            wait();
+            check(editor.world().creation.waterEdges.front().fallAt>52 && editor.world().generated->heights!=shape,
+                  "move lip downstream in scene");
+            editor.undo();wait();
+            check(editor.world().generated->heights==shape,"undo moving waterfall");
+            editor.undo();wait();
+            check(editor.world().creation.waterEdges.front().mode=="auto","undo waterfall");
+            editor.redo();wait();
+            check(editor.world().generated->heights==shape,"redo waterfall");
+            auto project=QUrl::fromLocalFile(settingsRoot.filePath("hydro.wbench"));
+            check(editor.save(project) && editor.open(project),"water save and reopen");
+            wait();
+            check(editor.world().generated->heights==shape,"same river after reopen");
+            check(editor.createPcgGraph("Macro UI",true),"new material graph");
+            auto id=editor.pcgGraphs().last().toMap()["id"].toString();
+            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(id))),"open material editor");
+            wait();
+            auto *canvas=named("pcgCanvas"),*card=named("pcgNode_constant");
+            check(canvas && card,"macro canvas");
+            QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,card->mapToScene({45,12}).toPoint());
+            QTest::qWait(200);click("packMacro");
+            win->grabWindow().save(folder+"/macro-create.png");
+            click("confirmMacro");
+            wait();
+            win->grabWindow().save(folder+"/macro-packed.png");
+            check(editor.graphMacros(false).size()==1,"stored macro");
+            auto def=editor.graphMacros(false).front().toMap();
+            const auto exchange=QUrl::fromLocalFile(settingsRoot.filePath("field.wbmacro"));
+            check(editor.exportGraphMacro(def,exchange),"export current macro");
+            check(editor.importGraphMacro(exchange,true).contains("error") && editor.graphMacros(true).isEmpty(),"type-safe import");
+            check(editor.removeGraphMacro(def["id"].toString()),"delete local copy");
+            const auto copy=editor.importGraphMacro(exchange,false).value("definition").toMap();
+            check(copy.value("id")!=def.value("id") && copy.value("nodes")==def.value("nodes") &&
+                  editor.graphMacros(false).size()==1,"file import round trip with new identity");
+            check(editor.removeGraphMacro(copy["id"].toString()),"remove imported macro");
+            check(editor.graphMacros(false).empty(),"library empty");
+            check(editor.save(project) && editor.open(project),"embedded macro round trip");
+            wait();
+            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(id))),"reopen material graph");
+            wait();
+            card=named("pcgNode_constant");
+            check(card,"macro preserved result id");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,card->mapToScene({40,14}).toPoint());
+            QTest::qWait(250);click("unpackMacro");wait();
+            check(editor.world().creation.graphs.back().nodes.size()==2,"unpacked original nodes");
+            auto combined=editor.world().creation.graphs.back();
+            combined.nodes={{"a","constant",{{"value",.22},{"uiX",0},{"uiY",0}}},
+                {"b","constant",{{"value",.37},{"uiX",0},{"uiY",155}}},
+                {"sum","add",{{"uiX",265},{"uiY",64}}},
+                {"cap","clamp",{{"min",0},{"max",.72},{"uiX",528},{"uiY",64}}},
+                {"out","output_surface",{{"uiX",790},{"uiY",64}}}};
+            combined.connections={{"a","value","sum","a"},{"b","value","sum","b"},
+                                  {"sum","value","cap","value"},{"cap","value","out","value"}};
+            check(editor.creationEdit("graph",combined.toJson().toVariantMap()),"multiple input macro source");
+            wait();
+            canvas=named("pcgCanvas");
+            check(QMetaObject::invokeMethod(canvas,"frame",Q_ARG(QVariant,QVariant(false))),"frame multi input graph");
+            QTest::qWait(250);
+            const auto nodePoint=[&](const QString &name) {
+                auto *item=named("pcgNode_"+name);
+                check(item && item->isVisible(),"macro source visible");
+                return item->mapToScene({48,13}).toPoint();
+            };
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,nodePoint("sum"));
+            QTest::mouseClick(win,Qt::LeftButton,Qt::ShiftModifier,nodePoint("cap"));
+            QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,nodePoint("cap"));
+            QTest::qWait(230);click("packMacro");
+            auto *alias=named("macroAlias_m0");
+            check(alias && alias->isVisible(),"exposed parameter can be named");
+            alias->forceActiveFocus();
+            for (auto key : QByteArray("blend")) QTest::keyClick(win,key);
+            win->grabWindow().save(folder+"/macro-ports.png");
+            click("confirmMacro");wait();
+            const auto packed=editor.world().creation.graphs.back();
+            const auto result=std::find_if(packed.nodes.begin(),packed.nodes.end(),[](const auto &n){return n.id=="cap";});
+            check(result!=packed.nodes.end() && result->type=="macro" &&
+                  result->parameters["definition"]["fields"].toArray().at(0)["label"]=="blend" &&
+                  result->parameters["definition"]["inputs"].toArray().size()==2 &&
+                  packed.connections.size()==3 && std::abs(packed.evaluate(0,0,0,0,0)-.59)<.00001,
+                  "named field and two external inputs survive real gesture");
+            win->grabWindow().save(folder+"/macro-wired.png");
+            const auto field=editor.fieldGraph(packed.id);
+            wb::PcgGraph child;
+            QString err;
+            check(wb::PcgGraph::fromJson(QJsonObject::fromVariantMap(field["graph"].toMap()),child,err)
+                  && child.nodes.size()==3 && std::abs(child.evaluate(0,0,0,0,0)-.59)<.00001,
+                  "subgraph captures only the driving scalar field");
+            click("unpackMacro");wait();
+            check(editor.world().creation.graphs.back().nodes.size()==5 &&
+                  std::abs(editor.world().creation.graphs.back().evaluate(0,0,0,0,0)-.59)<.00001,
+                  "unpack retains two external inputs");
+            auto addMacro=[&](const QString &key) {
+                click("nodeCategory_宏");
+                auto *choice=named("pcgAdd_macro_"+key);
+                auto *board=named("pcgCanvas");
+                check(choice && choice->isVisible() && board,"macro menu entry");
+                auto from=choice->mapToScene({45,15}).toPoint();
+                auto to=board->mapToScene({board->width()*.54,board->height()*.75}).toPoint();
+                QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,from);
+                QTest::mouseMove(win,to,40);
+                QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,to);
+                wait();
+            };
+            addMacro(result->parameters["definition"]["id"].toString());
+            const auto placedGraph=editor.world().creation.graphs.back();
+            check(placedGraph.nodes.size()==6 && placedGraph.nodes.back().type=="macro",
+                "drag saved macro into canvas");
+            canvas->forceActiveFocus();
+            QTest::keyClick(win,Qt::Key_G,Qt::ControlModifier);
+            QTest::qWait(260);
+            click("confirmMacro");wait();
+            check(editor.world().creation.graphs.back().nodes.back().parameters["definition"]["nodes"].toArray().at(0)["type"]=="macro",
+                  "keyboard groups a macro");
+            canvas->forceActiveFocus();
+            QTest::keyClick(win,Qt::Key_G,Qt::ControlModifier|Qt::ShiftModifier);
+            wait();
+            check(editor.world().creation.graphs.back().nodes.back().parameters["definition"]["nodes"].toArray().size()==2,
+                  "keyboard opens one level");
+            editor.generateTerrain("",{},4,512);
+            check(QTest::qWaitFor([&]{return !editor.generatingTerrain();},30000) &&
+                  !editor.world().heights.instances.empty(),"create terrain for macro drop");
+            auto dismissBuild=[&]{
+                for(auto *window:QGuiApplication::topLevelWindows())
+                    if(window!=win && window->title().contains("构建"))window->close();
+                win->requestActivate();
+                QTest::qWait(380);
+            };
+            dismissBuild();
+            const auto landId=editor.world().heights.instances.back().id;
+            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(landId))),"open terrain in graph view");
+            win->resize(1920,1000);
+            wait();
+            const auto before=editor.terrainGraph(landId);
+            addMacro("builtin-mask");
+            const auto after=editor.terrainGraph(landId);
+            check(after["nodes"].toList().size()==before["nodes"].toList().size()+1 &&
+                  after["connections"].toList().size()==before["connections"].toList().size()+1 &&
+                  editor.terrainPending(landId),"terrain macro inserted before the existing coverage output");
+            auto *maskPad=named("isolatePad");
+            check(maskPad && maskPad->isVisible(),"terrain macro supports direct positioning on its preview");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,
+                              maskPad->mapToScene({maskPad->width()*.26,maskPad->height()*.65}).toPoint());
+            QTest::qWait(350);
+            check(editor.terrainGraph(landId)!=after,"dragging the mask patches the macro instance");
+            editor.undo();
+            check(editor.terrainGraph(landId)==after,"one undo for both macro center coordinates");
+            QTest::qWait(350);
+            win->grabWindow().save(folder+"/terrain-macro.png");
+            editor.undo();
+            check(editor.terrainGraph(landId)==before,"undo restores previous terrain mask");
+            editor.redo();
+            check(editor.terrainGraph(landId)==after,"redo restores mask macro");
+            editor.generateTerrain(landId,after,0,512);
+            check(QTest::qWaitFor([&]{return !editor.generatingTerrain();},30000),"macro terrain build finished");
+            dismissBuild();
+            const auto &land=editor.world().heights.instances.back();
+            check(!editor.terrainPending(landId) && land.coverage && land.coverage->sample(.5,.5)>.98 &&
+                  land.coverage->sample(.1,.5)<.01,"soft isolation mask in final build");
+            std::cout<<"PASS water and macro UI "<<checks<<std::endl;
+            return 0;
+        }
         if (app.arguments().contains("--road-workflow")) {
             const auto folder=app.arguments().value(app.arguments().indexOf("--road-workflow")+1);
             check(!folder.isEmpty() && QDir().mkpath(folder), "road evidence folder");
@@ -287,6 +520,10 @@ int main(int argc, char **argv) {
 
             auto clickItem=[&](const QString &key) {
                 auto *item=named(key);
+                if (!item || !item->isVisible()) {
+                    win->grabWindow().save(folder+"/missing-control.png");
+                    std::cout<<"missing "<<key.toStdString()<<std::endl;
+                }
                 check(item && item->isVisible(),"browser control available");
                 QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,item->mapToScene({item->width()/2,item->height()/2}).toPoint());
                 QTest::qWait(150);
@@ -299,7 +536,31 @@ int main(int argc, char **argv) {
             named("roadMaterialSearch")->setProperty("text","stone");
             QTest::qWait(350);
             win->grabWindow().save(folder+"/road-picker.png");
-            QTest::keyClick(win,Qt::Key_Escape);
+            if (!resource.isEmpty()) {
+                named("roadMaterialSearch")->setProperty("text","minecraft:oak_log");
+                check(QTest::qWaitFor([&]{
+                    auto *row=named("state_minecraft:oak_log");
+                    return row && row->isVisible() && row->width()>0;
+                },2500),"wait for material results to refresh");
+                QTest::qWait(120);
+                win->grabWindow().save(folder+"/road-log-results.png");
+                clickItem("state_minecraft:oak_log");
+                auto *axis=named("roadMaterialState_axis");
+                check(axis && axis->isVisible(),"real material exposes orientation");
+                axis->forceActiveFocus();
+                QTest::keyClick(win,axis->property("currentIndex").toInt()==0?Qt::Key_Down:Qt::Key_Up);
+                QTest::qWait(120);
+                const auto direction=axis->property("currentText").toString();
+                check(direction=="x" || direction=="z","set horizontal log in state menu");
+                win->grabWindow().save(folder+"/material-state.png");
+                clickItem("roadMaterialApplyState");
+                wait();
+                check(editor.roadStyle(style)["surface"].toString()=="minecraft:oak_log[axis="+direction+"]",
+                      "road material stores the selected orientation");
+                const auto chosen=editor.roadStyle(style)["surface"].toString();
+                editor.selectBlock(chosen);
+                check(editor.structureMaterial()==chosen,"brush and structure editors preserve configured block orientation");
+            } else QTest::keyClick(win,Qt::Key_Escape);
             if(!named("assetShelfSearch")->isVisible())clickItem("assetShelfToggle");
             named("assetShelfSearch")->setProperty("text","no-matches-36");
             QTest::qWait(150);
@@ -357,6 +618,11 @@ int main(int argc, char **argv) {
                     "road follows each terrain column");
             }
             win->grabWindow().save(folder+"/road-linked.png");
+            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"inspect linked roads");
+            wait();
+            win->grabWindow().save(folder+"/road-ready.png");
+            check(QMetaObject::invokeMethod(win,"activate",Q_ARG(QVariant,QVariant(QString()))),"return to road scene");
+            wait();
             check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
                 {"changes",QVariantMap{{"width",3},{"surface","minecraft:gravel"}}}}),"edit linked style");
             check(world.creation.roadEdges.front().width==3 && world.creation.roadEdges.front().surface=="minecraft:gravel",
@@ -376,9 +642,20 @@ int main(int argc, char **argv) {
             editor.undo();
             check(editor.world().creation.roadEdges.size()==1,"undo restores road");
             wait();
+            // Keep the pointer on a project-specific palette slot until the
+            // next document is installed. This used to crash during switching.
+            const auto [cell,roadY]=*editor.world().generated->heights.begin();
+            const double roadX=editor.world().originX+cell%editor.world().width+.5;
+            const double roadZ=editor.world().originZ+cell/editor.world().width+.5;
+            v->applyCamera({{"position",QJsonArray{roadX,roadY+31.,roadZ+.52}},{"yaw",0.},{"pitch",-89.}});
+            QTest::mouseMove(win,v->mapToScene({v->width()*.5,v->height()*.5}).toPoint());
+            QTest::qWait(150);
+            check(v->hit().valid && v->hit().block>=wb::BlockCount && v->hitText().contains("stone_bricks"),
+                "hover uses the old project's custom road material");
             std::cout<<"road round trip restored"<<std::endl;
             check(editor.createProject(QUrl::fromLocalFile(settingsRoot.path()),"RoadCopy",128,128,42,12,0,-60,true),
                   "create independent road project");
+            check(!v->hitText().contains("stone_bricks"),"old hover discarded before rendering the new project");
             wait();
             editor.setLibraryScope("shared");
             std::cout<<"place shared road"<<std::endl;

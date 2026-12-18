@@ -903,12 +903,15 @@ void StructureEditor::endGesture(bool cancel) {
         }
         // apply() has already composed and validated edits from handles, drawing
         // and numeric scrubs. Publish once, preserving the pre-gesture undo entry.
+        bool committed;
         if (evaluated) {
             pushHistory();
             d->current = std::move(candidate);
-            publishEvaluated = true;
+            publishEvaluated = committed = true;
+        } else {
+            committed = apply(std::move(candidate), !pivotOnly);
         }
-        if (evaluated || apply(std::move(candidate), !pivotOnly)) {
+        if (committed) {
             m_cells.clear();
             m_selected = selectedAfter;
             m_selected.removeIf([&](const QString &id) {

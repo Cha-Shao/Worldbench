@@ -7,12 +7,13 @@ Rectangle {
     property bool material:false
     property string completed:""
     property string version:""
+    property string imageName:"referenceImage-"+assetId
     readonly property string key:version || entry.previewKey || ""
     readonly property string assetId:entry.id || ""
     readonly property string url: {
         if(!visible)return ""
         if(material)return entry.thumbnail||""
-        if(!assetId)return ""
+        if(!assetId||entry.sceneNode)return ""
         return completed||editor.requestStructureThumbnail(assetId,key)
     }
     onKeyChanged:completed=""
@@ -25,9 +26,17 @@ Rectangle {
         }
     }
     Image {
-        objectName:"referenceImage-"+thumb.assetId
+        objectName:thumb.imageName
         anchors.fill:parent;anchors.margins:2;source:thumb.url
         asynchronous:true;smooth:!thumb.material;fillMode:Image.PreserveAspectFit
     }
-    WorkbenchGlyph {visible:!thumb.url && !thumb.material;anchors.centerIn:parent;kind:thumb.entry.kind||"open";ink:Theme.muted}
+    Text {
+        visible:thumb.material && !!thumb.entry.fallback
+        anchors.right:parent.right;anchors.top:parent.top
+        text:"!";font.bold:true;color:Theme.warning
+    }
+    WorkbenchGlyph {
+        visible:!thumb.url && !thumb.material;anchors.centerIn:parent
+        kind:thumb.entry.kind||"open";ink:thumb.entry.sceneNode?Theme.secondary:Theme.muted
+    }
 }

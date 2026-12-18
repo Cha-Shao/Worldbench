@@ -40,12 +40,12 @@ Rectangle {
     }
     function askDelete(id,path){deleteDialog.assetId=id;deleteDialog.folderPath=path;deleteDialog.open()}
     WorkbenchMenu {id:folderMenu;objectName:"folderContext";property string path:""
-        ContextAction{text:"新建子文件夹…";onTriggered:{root.folder=folderMenu.path;nameDialog.mode="create";nameField.text="";nameDialog.open()}}
-        ContextAction{text:"重命名…";enabled:!!folderMenu.path;onTriggered:{nameDialog.mode="folder";nameField.text=folderMenu.path.split("/").pop();nameDialog.open()}}
-        ContextAction{text:"移动至…";enabled:!!folderMenu.path;onTriggered:folderMove.open()}
-        ContextAction{text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath(folderMenu.path)}
+        ContextAction{glyph:"folder";text:"新建子文件夹…";onTriggered:{root.folder=folderMenu.path;nameDialog.mode="create";nameField.text="";nameDialog.open()}}
+        ContextAction{glyph:"edit";text:"重命名…";enabled:!!folderMenu.path;onTriggered:{nameDialog.mode="folder";nameField.text=folderMenu.path.split("/").pop();nameDialog.open()}}
+        ContextAction{glyph:"folder";text:"移动至…";enabled:!!folderMenu.path;onTriggered:folderMove.open()}
+        ContextAction{glyph:"folder";text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath(folderMenu.path)}
         MenuSeparator {}
-        ContextAction{text:"删除…";enabled:!!folderMenu.path;onTriggered:root.askDelete("",folderMenu.path)}
+        ContextAction{glyph:"trash";text:"删除…";enabled:!!folderMenu.path;onTriggered:root.askDelete("",folderMenu.path)}
     }
     function created(id) {
         if(!id)return
@@ -68,21 +68,21 @@ Rectangle {
     }
     WorkbenchMenu {
         id:createMenu;objectName:"assetCreateMenu"
-        ContextAction {objectName:"createFolderAction";text:"新建文件夹…";onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
+        ContextAction {glyph:"folder";objectName:"createFolderAction";text:"新建文件夹…";onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
         MenuSeparator {}
-        ContextAction {text:"新建开放结构";onTriggered:root.created(editor.structureEditor.create("新建开放结构","open"))}
-        ContextAction {text:"新建封闭结构";onTriggered:root.created(editor.structureEditor.create("新建封闭结构","closed"))}
-        ContextAction {text:"新建 PCG 图";onTriggered:root.graphRequested(false)}
-        ContextAction {text:"新建地表材质";onTriggered:root.graphRequested(true)}
-        ContextAction {objectName:"createRoadAction";text:"新建路网资产";onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
+        ContextAction {glyph:"open";text:"新建开放结构";onTriggered:root.created(editor.structureEditor.create("新建开放结构","open"))}
+        ContextAction {glyph:"closed";text:"新建封闭结构";onTriggered:root.created(editor.structureEditor.create("新建封闭结构","closed"))}
+        ContextAction {glyph:"graph";text:"新建 PCG 图";onTriggered:root.graphRequested(false)}
+        ContextAction {glyph:"material";text:"新建地表材质";onTriggered:root.graphRequested(true)}
+        ContextAction {glyph:"road";objectName:"createRoadAction";text:"新建路网资产";onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
         WorkbenchMenu {
             title:"新建节点地形"
-            ContextAction {text:"起伏丘陵";onTriggered:root.newTerrain(4)}
-            ContextAction {text:"独立山体";onTriggered:root.newTerrain(5)}
-            ContextAction {text:"河谷下切";onTriggered:root.newTerrain(6)}
+            ContextAction {glyph:"terrain";text:"起伏丘陵";onTriggered:root.newTerrain(4)}
+            ContextAction {glyph:"terrain";text:"独立山体";onTriggered:root.newTerrain(5)}
+            ContextAction {glyph:"river";text:"河谷下切";onTriggered:root.newTerrain(6)}
         }
         MenuSeparator {}
-        ContextAction {objectName:"importAssetAction";text:"导入资产…";onTriggered:root.importRequested()}
+        ContextAction {glyph:"输入";objectName:"importAssetAction";text:"导入资产…";onTriggered:root.importRequested()}
     }
     Dialog {id:folderMove;width:360;title:"移动文件夹";parent:Overlay.overlay;anchors.centerIn:parent;modal:true;standardButtons:Dialog.Ok|Dialog.Cancel
         WorkbenchComboBox{id:folderDestination;model:["根目录"].concat(root.folders.filter(f=>f!==folderMenu.path&&!f.startsWith(folderMenu.path+"/")));width:320}
@@ -146,10 +146,10 @@ Rectangle {
         nameDialog.open()
     }
     WorkbenchMenu {id:assetMenu;objectName:"assetContext";property string assetId;property string collection
-        ContextAction{text:"重命名…";onTriggered:root.renameAsset(assetMenu.assetId)}
+        ContextAction{glyph:"edit";text:"重命名…";onTriggered:root.renameAsset(assetMenu.assetId)}
         WorkbenchMenu {
             id:moveMenu;title:"移至文件夹"
-            ContextAction{text:"根目录";onTriggered:editor.moveLibraryAsset(assetMenu.assetId,"")}
+            ContextAction{glyph:"folder";text:"根目录";onTriggered:editor.moveLibraryAsset(assetMenu.assetId,"")}
             Instantiator {
                 model:root.folders
                 delegate:ContextAction {required property string modelData;text:modelData;onTriggered:editor.moveLibraryAsset(assetMenu.assetId,modelData)}
@@ -158,12 +158,12 @@ Rectangle {
             }
         }
         MenuSeparator {}
-        ContextAction{text:"编辑资产";onTriggered:root.editorRequested(assetMenu.assetId)}
-        ContextAction{text:"导出资产…";onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
+        ContextAction{glyph:"edit";text:"编辑资产";onTriggered:root.editorRequested(assetMenu.assetId)}
+        ContextAction{glyph:"输出";text:"导出资产…";onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
         ContextAction{text:editor.libraryScope==="shared"?"复制到项目资产":"复制到共享素材库";enabled:editor.libraryScope!=="shared"||!!editor.projectContentPath;onTriggered:editor.copyLibraryAsset(assetMenu.assetId,editor.libraryScope==="shared"?"project":"shared")}
-        ContextAction{text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath("",assetMenu.assetId)}
+        ContextAction{glyph:"folder";text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath("",assetMenu.assetId)}
         MenuSeparator {}
-        ContextAction{text:"删除…";onTriggered:root.askDelete(assetMenu.assetId,"")}
+        ContextAction{glyph:"trash";text:"删除…";onTriggered:root.askDelete(assetMenu.assetId,"")}
     }
     Dialog {
         id:nameDialog;objectName:"assetNameDialog";property string mode:"asset"
@@ -243,7 +243,7 @@ Rectangle {
                     onClicked:filterMenu.popup(filterButton,0,filterButton.height)
                     WorkbenchMenu {
                         id:filterMenu;objectName:"assetFilterMenu";implicitWidth:222
-                        ContextAction {text:"显示全部";enabled:root.filters.length>0;onTriggered:root.filters=[]}
+                        ContextAction {glyph:"all";text:"显示全部";enabled:root.filters.length>0;onTriggered:root.filters=[]}
                         MenuSeparator {}
                         Repeater {
                             model:root.kinds
@@ -257,7 +257,7 @@ Rectangle {
                                     Label {text:root.kindName(modelData);Layout.fillWidth:true;color:Theme.text}
                                     Label {text:root.filters.includes(modelData)?"✓":"";color:Theme.accent;Layout.rightMargin:8}
                                 }
-                                background:Rectangle{color:parent.hovered?Theme.selection:"transparent";radius:3;border.width:parent.hovered?1:0;border.color:Theme.accent}
+                                background:MenuHighlight {active:parent.hovered}
                                 onClicked:root.toggleFilter(modelData)
                             }
                         }

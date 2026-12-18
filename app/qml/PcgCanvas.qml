@@ -33,7 +33,7 @@ Rectangle {
     readonly property var table: {
         const rows = Object.create(null)
         for (let i = 0; i < nodes.length; ++i) {
-            const n = nodes[i], p = n.parameters, inputs = host.spec(n.type).inputs
+            const n = nodes[i], p = n.parameters, inputs = host.nodeSpec(n).inputs
             rows[n.id] = {id:n.id, type:n.type, inputs:inputs, output:!n.type.startsWith("output_"),
                 x:p.uiX ?? (48 + 256 * (i % 4)), y:p.uiY ?? (64 + 160 * Math.floor(i / 4)),
                 height:72 + rowStep * Math.max(0, inputs.length - 1)}
@@ -53,7 +53,7 @@ Rectangle {
     function groupColor(kind) {
         return ({"生成":"#75b8d1","塑形":"#9caeeb","侵蚀":"#dca268","选区":"#bb99de",
             "合成":"#df92a1","输出":"#80c3a1","输入":"#82aee6","空间":"#78c4cd",
-            "地形":"#8bc19c","噪声":"#e6ac78","运算":"#df92a1"})[kind] || "#74bfca"
+            "地形":"#8bc19c","噪声":"#e6ac78","运算":"#df92a1","宏":"#efbd75"})[kind] || "#74bfca"
     }
     function tone(type) { return groupColor(host.categoryOf(type)) }
     function world(p) { return Qt.point((p.x-pan.x)/zoom, (p.y-pan.y)/zoom) }
@@ -218,14 +218,14 @@ Rectangle {
         menu.y = Math.max(0,Math.min(height-menu.height,p.y))
         menu.open()
     }
-    function insertIsolation(g,id,x,y) {
+    function insertIsolation(g,id,x,y,inputKey) {
         let output=g.nodes.find(n=>n.type==="output_coverage")
         if (!output) {
             output={id:newId(),type:"output_coverage",parameters:{uiX:x+256,uiY:y}}
             g.nodes.push(output)
         }
         const previous=g.connections.find(c=>c.toNode===output.id && c.toPort==="value")
-        if (previous) previous.toNode=id
+        if (previous) { previous.toNode=id;previous.toPort=inputKey }
         link(g,socket(id,true,"value"),socket(output.id,false,"value"),null)
     }
     function add(spec,drop) {
@@ -241,7 +241,9 @@ Rectangle {
             x=drop.x
             y=drop.y
         }
-        if (!origin && host.terrainMode && spec.type==="isolate") insertIsolation(g,id,x,y)
+        if (!origin && host.terrainMode && (spec.type==="isolate" ||
+            (spec.type==="macro" && spec.parameters.definition.id==="builtin-mask")))
+            insertIsolation(g,id,x,y,spec.inputs[0])
         g.nodes.push({id:id,type:spec.type,parameters:Object.assign({},spec.parameters,{uiX:Math.round(x),uiY:Math.round(y)})})
         menu.close()
         if (host.save(g)) {
@@ -334,7 +336,7 @@ Rectangle {
     }
     Keys.onShortcutOverride: function(event) {
         if ((event.modifiers & Qt.ControlModifier) &&
-            [Qt.Key_A,Qt.Key_C,Qt.Key_X,Qt.Key_V,Qt.Key_D].includes(event.key))
+            [Qt.Key_A,Qt.Key_C,Qt.Key_X,Qt.Key_V,Qt.Key_D,Qt.Key_G].includes(event.key))
             event.accepted = true
         else if ([Qt.Key_Delete,Qt.Key_F,Qt.Key_Home,Qt.Key_Tab,Qt.Key_Escape].includes(event.key))
             event.accepted = true
@@ -352,6 +354,12 @@ Rectangle {
         else if (ctrl && event.key === Qt.Key_X) { if (copy()) removeSelected() }
         else if (ctrl && event.key === Qt.Key_V) paste(false)
         else if (ctrl && event.key === Qt.Key_D) duplicate()
+        else if (ctrl && event.key === Qt.Key_G) {
+            if (event.modifiers & Qt.ShiftModifier) {
+                if (picked.length===1 && host.node(picked[0])?.type==="macro")host.macroTools.unpack(picked[0])
+                else host.message="请选择一个要展开的宏"
+            } else host.macroTools.open()
+        }
         else return
         event.accepted = true
     }
@@ -453,8 +461,8 @@ Rectangle {
                 readonly property var modelData: board.nodes[index] || {id:"",type:""}
                 objectName: "pcgNode_" + modelData.id
                 ToolTip.delay:450
-                ToolTip.visible:board.host.terrainMode && !board.mode && !menu.visible && board.hoverId===modelData.id && ToolTip.text.length>0
-                ToolTip.text:board.host.spec(modelData.type).description || ""
+                ToolTip.visible:!board.mode && !menu.visible && board.hoverId===modelData.id && ToolTip.text.length>0
+                ToolTip.text:board.host.nodeSpec(modelData).description || ""
                 readonly property var row: board.table[modelData.id] || {inputs:[],height:72}
                 readonly property point spot: board.position(modelData.id)
                 readonly property bool chosen: board.picked.includes(modelData.id)
@@ -476,7 +484,7 @@ Rectangle {
                     Rectangle { x: 10; y: 10; width: 4; height: 13; radius: 2; color:card.accent }
                     Text {
                         anchors { left:parent.left; leftMargin:22; right:parent.right; rightMargin:9; verticalCenter:parent.verticalCenter }
-                        text: board.host.spec(card.modelData.type).name
+                        text: board.host.nodeSpec(card.modelData).name
                         font.bold: true
                         color: Theme.text
                         elide: Text.ElideRight
@@ -515,7 +523,8 @@ Rectangle {
                         Text {
                             x:24; y:-height/2
                             color: Theme.text
-                            text: ({a:"A",b:"B",t:"权重",mask:"遮罩",guide:"位移引导",value:board.host.terrainMode?"高度":"数值"})[modelData] || modelData
+                            width:109;elide:Text.ElideRight
+                            text: card.modelData.type==="macro"?(card.modelData.parameters.definition.inputs[index]?.label||modelData):({a:"A",b:"B",t:"权重",mask:"遮罩",guide:"位移引导",value:board.host.terrainMode?"高度":"数值"})[modelData] || modelData
                         }
                     }
                 }
@@ -573,12 +582,16 @@ Rectangle {
         id:actions
         objectName:"pcgNodeContext"
         onClosed:board.forceActiveFocus()
-        ContextAction {text:"复制";shortcutText:"Ctrl+C";onTriggered:board.copy()}
-        ContextAction {text:"剪切";shortcutText:"Ctrl+X";onTriggered:if(board.copy())board.removeSelected()}
-        ContextAction {text:"创建副本";shortcutText:"Ctrl+D";onTriggered:board.duplicate()}
-        ContextAction {text:"删除";shortcutText:"Delete";onTriggered:board.removeSelected()}
+        ContextAction {glyph:"copy";text:"复制";shortcutText:"Ctrl+C";onTriggered:board.copy()}
+        ContextAction {glyph:"cut";text:"剪切";shortcutText:"Ctrl+X";onTriggered:if(board.copy())board.removeSelected()}
+        ContextAction {glyph:"copy";text:"创建副本";shortcutText:"Ctrl+D";onTriggered:board.duplicate()}
+        ContextAction {glyph:"trash";text:"删除";shortcutText:"Delete";onTriggered:board.removeSelected()}
         MenuSeparator {}
-        ContextAction {text:"聚焦所选";shortcutText:"F";onTriggered:board.frame(true)}
+        ContextAction {glyph:"macro";objectName:"packMacro";text:"创建宏…";shortcutText:"Ctrl+G";enabled:board.picked.length>0;onTriggered:board.host.macroTools.open()}
+        ContextAction {glyph:"输出";text:"导出宏…";enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.exportNode(board.picked[0])}
+        ContextAction {glyph:"expand";text:"展开宏";shortcutText:"Ctrl+Shift+G";enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.unpack(board.picked[0])}
+        MenuSeparator {}
+        ContextAction {glyph:"选区";text:"聚焦所选";shortcutText:"F";onTriggered:board.frame(true)}
     }
     Rectangle {
         visible:menu.dragSpec!==null && menu.inside
@@ -604,7 +617,7 @@ Rectangle {
         height: Math.min(402,board.height)
         padding: 4
         focus: true
-        background: Rectangle { color:Theme.panel; radius:4; border.color:Theme.border }
+        background: MenuSurface {}
         onOpened: {
             search.forceActiveFocus()
             results.currentIndex = 0
@@ -643,38 +656,53 @@ Rectangle {
                 Keys.onDownPressed: results.incrementCurrentIndex()
                 Keys.onUpPressed: results.decrementCurrentIndex()
             }
+            RowLayout {
+                Layout.fillWidth:true;visible:board.category==="宏"&&!search.text
+                Label {Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.muted;text:"预设和本机宏库";Layout.leftMargin:7}
+                WorkbenchButton {
+                    objectName:"importGraphMacro"
+                    flat:true;text:"导入宏…"
+                    onClicked:{menu.close();board.host.macroTools.importFile()}
+                }
+            }
             ListView {
                 id: results
                 Layout.fillHeight:true
                 Layout.fillWidth:true
                 clip:true
                 boundsBehavior:Flickable.StopAtBounds
-                model: board.host.types.filter(s =>
+                model: board.host.types.concat(board.host.macroTools.types).filter(s =>
                     (!board.host.terrainMode || !s.type.startsWith("output_") || !board.nodes.some(n=>n.type===s.type)) &&
                     (!board.category || search.text || board.host.categoryOf(s.type)===board.category) &&
                     s.type !== (board.graph.surfaceMaterial ? "output_scatter" : "output_surface") &&
                     (!menu.origin || (menu.origin.output ? s.inputs.length>0 : !s.type.startsWith("output_"))) &&
-                    (s.name+" "+s.type+" "+(s.category||"")).toLowerCase().includes(search.text.trim().toLowerCase()))
+                    (s.name+" "+s.type+" "+(s.category||"")+" "+(s.description||"")).toLowerCase().includes(search.text.trim().toLowerCase()))
                 ScrollBar.vertical: WorkbenchScrollBar {}
-                delegate: Rectangle {
+                delegate: MenuHighlight {
                     required property var modelData
                     required property int index
-                    objectName:"pcgAdd_"+modelData.type
+                    objectName:"pcgAdd_"+modelData.type+(modelData.type==="macro"?"_"+modelData.parameters.definition.id:"")
                     ToolTip.delay:350
                     ToolTip.visible:hover.containsMouse && !menu.dragSpec && menu.visible && !!modelData.description
                     ToolTip.text:modelData.description||""
                     width: results.width-13
                     height: 30
-                    radius: 3
-                    readonly property bool active:hover.containsMouse || ListView.isCurrentItem
-                    color:active ? Theme.selection : "transparent"
-                    border.width:active?1:0;border.color:Theme.accent
+                    active:hover.containsMouse || ListView.isCurrentItem
                     WorkbenchGlyph { x:9; y:6; kind:parent.modelData.category||"";ink:board.groupColor(kind) }
-                    Text { x:35; anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
+                    Text { x:35;width:parent.width-95;elide:Text.ElideRight;anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
                     Text {
                         anchors.right:parent.right;anchors.rightMargin:9;anchors.verticalCenter:parent.verticalCenter
                         color:Theme.muted;font.pixelSize:11
+                        visible:!erase.visible
                         text:modelData.category||""
+                    }
+                    WorkbenchButton {
+                        id:erase
+                        visible:parent.modelData.type==="macro" && !parent.modelData.parameters.definition.id.startsWith("builtin-")
+                        width:28;height:26;flat:true;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;z:1
+                        contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;kind:"trash";ink:Theme.muted}}
+                        ToolTip.visible:hovered;ToolTip.text:"从本机宏库移除";Accessible.name:ToolTip.text
+                        onClicked:{const def=parent.modelData.parameters.definition;menu.close();board.host.macroTools.forget(def)}
                     }
                     MouseArea {
                         id:hover

@@ -216,9 +216,7 @@ Item {
                     WorkbenchButton {objectName:"chooseLibraryLocation";text:"更改资产库位置…";Layout.leftMargin:20;enabled:!editor.commandBusy&&!editor.exportBusy;onClicked:libraryFolderDialog.open()}
                     Label { text: "Minecraft 资源与导入诊断"; font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }
                     Label { text: editor.assetStage; visible: editor.assetStage.length > 0; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; wrapMode: Text.WordWrap; color: Theme.accent }
-                    ProgressBar { id: resourceProgress; objectName: "resourceProgress"; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; visible: editor.assetStage.length > 0; from: 0; to: 100; value: editor.assetProgress
-                        background: Rectangle { implicitHeight: 8; color: "#131d28"; radius: 4 }
-                        contentItem: Item { implicitHeight: 8; Rectangle { width: parent.width * resourceProgress.visualPosition; height: parent.height; color: Theme.accent; radius: 4 } }
+                    BlueProgressBar { id: resourceProgress; objectName: "resourceProgress"; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; visible: editor.assetStage.length > 0; from: 0; to: 100; value: editor.assetProgress
                     }
                     Label { visible: editor.assetBusy; text: "解析进度 " + editor.assetProgress + "% · 可以移动或关闭此窗口，后台任务会继续"; color: Theme.secondary; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20 }
                     WorkbenchScrollView {

@@ -157,7 +157,17 @@ void main(){
         col=mix(col,vec3(1.0,0.68,0.2),coverage*(.12+.78*outline));
     }
 
-    float alpha=mix(.18,.92,fresnel);
+    // Inland water has no underlying sea-plane fog. Tint the visible bed
+    // according to local water depth even when viewed directly from above.
+    float inland = step(u.water.w + .1, worldPos.y);
+    float absorption = (1.0-exp(-depth*15.0))*clamp(u.skyEffects.x,0.0,1.0);
+    float alpha=mix(.18+inland*(.17+.48*absorption),.92,fresnel);
+    if (inland>.5 && abs(faceNormal.y)<.1) {
+        vec2 p=vec2(dot(worldPos.xz,vec2(1)),(worldPos.y+u.water.x*4.0)*.17);
+        float spray=clamp(.42+waterGradient(p).x*.15,0.0,.8);
+        col=mix(col,u.waterFoamColor.rgb,spray*clamp(u.skyEffects.y,0.0,1.0));
+        alpha=max(alpha,.72);
+    }
     alpha=clamp(alpha+foam*.18,0.0,1.0);
     fragColor=vec4(col,alpha);
 }

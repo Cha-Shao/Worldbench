@@ -144,6 +144,18 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
     if (!validId(g.id) || (g.version != 1 && g.version != 2) || g.nodes.size() > 256 ||
         g.connections.size() > 1024)
         return fail("PCG 图版本、ID或预算无效（最多256节点/1024连线）");
+    if(std::any_of(g.nodes.begin(),g.nodes.end(),[](const auto &n){return n.type=="macro";})) {
+        auto expanded=g.toJson();
+        if(!expandMacros(expanded,false,error))return false;
+        PcgGraph flat=g;
+        flat.nodes.clear();flat.connections.clear();
+        for(const QJsonValue v:expanded["nodes"].toArray())
+            flat.nodes.push_back({v["id"].toString(),v["type"].toString(),v["parameters"].toObject()});
+        for(const QJsonValue v:expanded["connections"].toArray())
+            flat.connections.push_back({v["fromNode"].toString(),v["fromPort"].toString(),
+                                        v["toNode"].toString(),v["toPort"].toString()});
+        return compileGraphDepth(flat,plan,error,depth);
+    }
     QHash<QString, int> ids;
     std::vector<std::vector<int>> incoming(g.nodes.size());
     for (int i = 0; i < int(g.nodes.size()); ++i) {
@@ -499,7 +511,7 @@ bool validateCreation(const CreationState &s, QString &error) {
         if (!s.folders.contains(path))
             return fail("资产引用了不存在的文件夹");
     if (!unique(s.graphs) || !unique(s.volumes) || !unique(s.assets) || !unique(s.presets) ||
-        !unique(s.roadStyles) || !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
+        !unique(s.waterNodes) || !unique(s.waterEdges) || !unique(s.roadStyles) || !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
         return fail("创作对象ID必须唯一，单类最多4096项");
     for (auto &g : s.graphs) {
         if (!g.validate(error))
@@ -603,6 +615,7 @@ bool validateCreation(const CreationState &s, QString &error) {
         if (!assets.contains(p.assetId) || !validAssetTransform(p))
             return fail("结构需90°步进的Y旋转，比例范围非零±8；引用或坐标无效");
     QSet<QString> styles;
+    if (!validateWater(s,error)) return false;
     for (const auto &style : s.roadStyles) {
         BlockState block;
         if (style.name.trimmed().isEmpty() || style.width<1 || style.width>64 ||

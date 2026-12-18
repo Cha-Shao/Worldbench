@@ -75,8 +75,8 @@ Pane {
     }
     WorkbenchCheckBox {id:lockResult;text:"锁定最终输出";onToggled:preview.restart()}
     WorkbenchCheckBox {id:compareInput;enabled:workspace.comparable;text:"对比输入";onToggled:preview.restart()}
-    Slider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:workspace.queuePreview()}
-    Label {text:editor.generatingTerrain?"正在构建…":graphView.node(workspace.target)?graphView.spec(graphView.node(workspace.target).type).name:"最终高度";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
+    WorkbenchSlider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:workspace.queuePreview()}
+    Label {text:editor.generatingTerrain?"正在构建…":graphView.node(workspace.target)?graphView.nodeSpec(graphView.node(workspace.target)).name:"最终高度";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
     Label {text:workspace.moving?"快速预览":graphView.unbuilt?"中精度 · 待构建":workspace.target?"节点预览":"已构建";color:graphView.unbuilt?Theme.accent:Theme.secondary}
     WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:["原尺寸","512","1024","2048","4096","8192","16384"];currentIndex:3}
     WorkbenchButton {objectName:"buildTerrain";text:"构建";enabled:!!graphView.graph.id&&!editor.commandBusy&&!editor.generatingTerrain
@@ -226,11 +226,11 @@ Pane {
     }
     RowLayout {Layout.fillWidth:true;Layout.margins:12
      visible:from.count>0 && editor.roadNodes.length>1
-     WorkbenchComboBox {id:from;model:editor.roadNodes.filter(n=>n.enabled&&(!network.styleId||n.styleId===network.styleId));textRole:"name";valueRole:"id";Layout.fillWidth:true}
+     SceneNodePicker {id:from;objectName:"roadFrom";nodes:editor.roadNodes.filter(n=>n.enabled&&(!network.styleId||n.styleId===network.styleId));Layout.fillWidth:true;Layout.minimumWidth:0}
      Label{text:"→"}
-     WorkbenchComboBox {id:to;model:editor.roadNodes.filter(n=>n.enabled && n.id!==from.currentValue &&
+     SceneNodePicker {id:to;objectName:"roadTo";nodes:editor.roadNodes.filter(n=>n.enabled && n.id!==from.currentValue &&
       !editor.roadEdges.some(e=>(e.from===from.currentValue&&e.to===n.id)||(e.to===from.currentValue&&e.from===n.id)))
-      textRole:"name";valueRole:"id";displayText:count?currentText:"没有可连接的终点";Layout.fillWidth:true}
+      Layout.fillWidth:true;Layout.minimumWidth:0}
      WorkbenchSpinBox{id:roadWidth;from:1;to:64;value:network.style.width||5;visible:!network.styleId}
      WorkbenchButton {text:"生成道路";enabled:from.currentValue!==to.currentValue&&!!to.currentValue;onClicked:editor.connectRoadNodes(from.currentValue,to.currentValue,roadWidth.value)}
     }
@@ -260,15 +260,20 @@ Pane {
        horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;Layout.fillWidth:true;color:Theme.secondary}
      }
      delegate:Frame {
-      required property var modelData;width:ListView.view.width;height:modelData.styleId?128:166
+      required property var modelData;width:Math.max(0,ListView.view.width-14);height:edgeContent.implicitHeight+topPadding+bottomPadding+10
+      background:Rectangle{color:Theme.panel;border.color:Theme.border;radius:3}
       function patch(k,v){let c={};c[k]=v;editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:c})}
-      ColumnLayout {anchors.fill:parent
+      ColumnLayout {id:edgeContent;anchors.fill:parent;spacing:8
        RowLayout {Layout.fillWidth:true
         Label{text:network.nodeName(modelData.from)+" → "+network.nodeName(modelData.to);Layout.fillWidth:true;elide:Text.ElideMiddle;color:Theme.secondary}
         WorkbenchComboBox {model:["随地表","切填整平","桥梁","隧道"];currentIndex:modelData.bridge?2:modelData.tunnel?3:modelData.followTerrain?0:1;onActivated:editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:{bridge:currentIndex===2,tunnel:currentIndex===3,followTerrain:currentIndex===0}})}
         Label{text:"宽度"}WorkbenchSpinBox{enabled:!modelData.styleId;from:1;to:64;value:modelData.width;onValueModified:patch("width",value)}
         Item{Layout.fillWidth:true}
-        WorkbenchButton {text:"删除";onClicked:editor.creationEdit("remove",{kind:"roadEdges",id:modelData.id})}
+        WorkbenchButton {
+         implicitWidth:32;flat:true;ToolTip.visible:hovered;ToolTip.text:"删除路段";Accessible.name:ToolTip.text
+         contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;kind:"trash"}}
+         onClicked:editor.creationEdit("remove",{kind:"roadEdges",id:modelData.id})
+        }
        }
        RowLayout {
         visible:!modelData.styleId;Layout.fillWidth:true
@@ -285,7 +290,8 @@ Pane {
          onScrubFinished:cancelled=>{if(!cancelled)patch("bendSeed",value)}
         }
        }
-       RowLayout {Layout.fillWidth:true;Label{visible:!modelData.followTerrain;text:"最大坡度°"}WorkbenchSpinBox{visible:!modelData.followTerrain;from:1;to:80;value:modelData.maxSlope;onValueModified:patch("maxSlope",value)}Label{visible:modelData.tunnel;text:"隧道净高"}WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}Label{text:"路面方块"}ReferencePicker {enabled:!modelData.styleId;Layout.fillWidth:true;selected:modelData.surface;onChosen:v=>patch("surface",v)}WorkbenchCheckBox {text:"启用";checked:modelData.enabled;onToggled:patch("enabled",checked)}}
+       RowLayout {Layout.fillWidth:true;visible:!modelData.followTerrain;Label{text:"最大坡度°"}WorkbenchSpinBox{visible:!modelData.followTerrain;from:1;to:80;value:modelData.maxSlope;onValueModified:patch("maxSlope",value)}Label{visible:modelData.tunnel;text:"隧道净高"}WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}}
+       RowLayout {Layout.fillWidth:true;Label{text:"路面方块"}ReferencePicker {enabled:!modelData.styleId;Layout.fillWidth:true;selected:modelData.surface;onChosen:v=>patch("surface",v)}WorkbenchCheckBox {text:"启用";checked:modelData.enabled;onToggled:patch("enabled",checked)}}
       }
      }
      ScrollBar.vertical: WorkbenchScrollBar {}

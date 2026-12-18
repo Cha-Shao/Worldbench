@@ -114,6 +114,7 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
         if (bounds.adjusted(-1, -1, 1, 1).intersects(area))
             return true;
     }
+    if (!waterFootprint(world.creation, area).isEmpty()) return true;
     for (const auto &edge : world.creation.roadEdges) {
         if (!edge.enabled || edge.bridge || edge.tunnel)
             continue;

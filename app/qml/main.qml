@@ -155,7 +155,7 @@ ApplicationWindow {
     Shortcut {
         sequence: win.shortcut("deleteTerrain")
         enabled: win.inScene && !win.editingText() && !editor.commandBusy && !editor.exportBusy &&
-                 editor.selectedNodes.length === 1 && (editor.terrainDetails.valid ||
+                 editor.selectedNodes.length === 1 && (editor.terrainDetails.valid || editor.creationDetails.valid ||
                  (editor.layerDetails.id === editor.selectedNode && editor.layerDetails.removable))
         onActivated: editor.deleteSceneNode()
     }
@@ -260,30 +260,30 @@ ApplicationWindow {
         WorkbenchMenu {
             objectName: "fileMenu"
             title: "文件"
-            Action {text:"项目启动界面";onTriggered:win.requestAction("hub")}
-            Action {text:"另存为目录项目…";enabled:!editor.commandBusy;onTriggered:win.requestAction("copyProject")}
-            Action { text: "新建工程     Ctrl+N"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("new") }
-            Action { text: "打开工程…    Ctrl+O"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("open") }
-            Action { text: "保存全部…    Ctrl+S"; enabled: !editor.commandBusy && !editor.exportBusy; onTriggered: saveSelection.showChanges() }
-            Action { text: "另存为…"; enabled: !editor.assetBusy; onTriggered: win.chooseSave() }
+            Action {icon.name:"folder";text:"项目启动界面";onTriggered:win.requestAction("hub")}
+            Action {icon.name:"save";text:"另存为目录项目…";enabled:!editor.commandBusy;onTriggered:win.requestAction("copyProject")}
+            Action {icon.name:"new"; text: "新建工程     Ctrl+N"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("new") }
+            Action {icon.name:"folder"; text: "打开工程…    Ctrl+O"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("open") }
+            Action {icon.name:"save"; text: "保存全部…    Ctrl+S"; enabled: !editor.commandBusy && !editor.exportBusy; onTriggered: saveSelection.showChanges() }
+            Action {icon.name:"save"; text: "另存为…"; enabled: !editor.assetBusy; onTriggered: win.chooseSave() }
             MenuSeparator {}
-            Action { text: "导出 Minecraft 1.20.1…"; enabled: !editor.exportBusy && !editor.assetBusy; onTriggered: exportDialog.open() }
+            Action {icon.name:"输出"; text: "导出 Minecraft 1.20.1…"; enabled: !editor.exportBusy && !editor.assetBusy; onTriggered: exportDialog.open() }
             MenuSeparator {}
             Action { text: "退出"; onTriggered: win.requestAction("close") }
         }
         WorkbenchMenu {
             title: "编辑"
-            Action { text: "撤销    Ctrl+Z"; enabled: (win.inBuilder?editor.structureEditor.state.canUndo:editor.canUndo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
-            Action { text: "重做    Ctrl+Y"; enabled: (win.inBuilder?editor.structureEditor.state.canRedo:editor.canRedo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.redo():editor.redo() }
+            Action {icon.name:"undo"; text: "撤销    Ctrl+Z"; enabled: (win.inBuilder?editor.structureEditor.state.canUndo:editor.canUndo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
+            Action {icon.name:"redo"; text: "重做    Ctrl+Y"; enabled: (win.inBuilder?editor.structureEditor.state.canRedo:editor.canRedo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.redo():editor.redo() }
             MenuSeparator {}
-            Action { text: "复制    " + win.shortcut("copyObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("copyObjects") }
-            Action { text: "剪切    " + win.shortcut("cutObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("cutObjects") }
-            Action { text: "粘贴    " + win.shortcut("pasteObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("pasteObjects") }
+            Action {icon.name:"copy"; text: "复制    " + win.shortcut("copyObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("copyObjects") }
+            Action {icon.name:"cut"; text: "剪切    " + win.shortcut("cutObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("cutObjects") }
+            Action {icon.name:"paste"; text: "粘贴    " + win.shortcut("pasteObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("pasteObjects") }
             MenuSeparator {}
-            Action {text:"清除选区    Ctrl+D";enabled:editor.selection.valid&&!editor.commandBusy;onTriggered:editor.clearSelection()}
-            Action {text:"删除地貌实例    Delete";enabled:win.inScene&&editor.terrainDetails.valid&&!editor.commandBusy&&!editor.exportBusy;onTriggered:editor.removeTerrain()}
+            Action {icon.name:"选区";text:"清除选区    Ctrl+D";enabled:editor.selection.valid&&!editor.commandBusy;onTriggered:editor.clearSelection()}
+            Action {icon.name:"trash";text:"删除地貌实例    Delete";enabled:win.inScene&&editor.terrainDetails.valid&&!editor.commandBusy&&!editor.exportBusy;onTriggered:editor.removeTerrain()}
             MenuSeparator {}
-            Action { text: "偏好设置…"; onTriggered: { settingsContent.page = "camera"; settingsDialog.open() } }
+            Action {icon.name:"settings"; text: "偏好设置…"; onTriggered: { settingsContent.page = "camera"; settingsDialog.open() } }
         }
         WorkbenchMenu {
             title: "工具"
@@ -291,15 +291,15 @@ ApplicationWindow {
             MenuSeparator {}
             Action { text: "抬升 / 降低"; onTriggered: editor.tool = 0 }
             Action { text: "整平地表"; onTriggered: editor.tool = 1 }
-            Action { text: "材质涂绘"; onTriggered: editor.tool = 4 }
+            Action {icon.name:"material"; text: "材质涂绘"; onTriggered: editor.tool = 4 }
             Action { text: "平滑地形"; onTriggered: editor.tool = 5 }
             MenuSeparator {}
             WorkbenchMenu {
                 title:"新建节点地形"
                 enabled:!editor.commandBusy&&!editor.generatingTerrain
-                Action {text:"起伏丘陵 · 叠加";onTriggered:editor.generateTerrain("",{},4)}
-                Action {text:"独立山体 · 平滑取高";onTriggered:editor.generateTerrain("",{},5)}
-                Action {text:"河谷下切 · 沿样条";onTriggered:editor.generateTerrain("",{},6)}
+                Action {icon.name:"terrain";text:"起伏丘陵 · 叠加";onTriggered:editor.generateTerrain("",{},4)}
+                Action {icon.name:"terrain";text:"独立山体 · 平滑取高";onTriggered:editor.generateTerrain("",{},5)}
+                Action {icon.name:"river";text:"河谷下切 · 沿样条";onTriggered:editor.generateTerrain("",{},6)}
                 WorkbenchMenu {
                     title:"完整示例"
                     Action {text:"雪岭河谷";onTriggered:editor.generateTerrain("",{},1)}
@@ -307,30 +307,33 @@ ApplicationWindow {
                     Action {text:"峡谷与雪岭 · 跨区示例";onTriggered:editor.generateTerrain("",{},3)}
                 }
             }
-            Action { text: "导入高度图地貌 PNG…";enabled:!editor.assetBusy&&!editor.exportBusy;onTriggered:{heightmapDialog.currentFolder=editor.dialogFolder("heightmap");heightmapDialog.open()} }
-            Action {text:"地表高度主题…";enabled:!editor.commandBusy&&!editor.exportBusy;onTriggered:surfaceThemeDialog.open()}
+            Action {icon.name:"输入"; text: "导入高度图地貌 PNG…";enabled:!editor.assetBusy&&!editor.exportBusy;onTriggered:{heightmapDialog.currentFolder=editor.dialogFolder("heightmap");heightmapDialog.open()} }
+            Action {icon.name:"material";text:"地表高度主题…";enabled:!editor.commandBusy&&!editor.exportBusy;onTriggered:surfaceThemeDialog.open()}
         }
         WorkbenchMenu {
             title: "创作"
-            Action { text:"新建 PCG 图"; enabled:!editor.commandBusy; onTriggered:win.newGraph(false) }
-            Action { text:"新建地表材质"; enabled:!editor.commandBusy; onTriggered:win.newGraph(true) }
-            Action { text:"导入资产…"; enabled:!editor.commandBusy; onTriggered:win.importAsset() }
-            Action { text:"新建路网资产";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
-            Action { text:"道路网络"; onTriggered:win.openAsset("@road") }
+            Action {icon.name:"graph"; text:"新建 PCG 图"; enabled:!editor.commandBusy; onTriggered:win.newGraph(false) }
+            Action {icon.name:"material"; text:"新建地表材质"; enabled:!editor.commandBusy; onTriggered:win.newGraph(true) }
+            Action {icon.name:"输入"; text:"导入资产…"; enabled:!editor.commandBusy; onTriggered:win.importAsset() }
+            Action {icon.name:"road"; text:"新建路网资产";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
+            Action {icon.name:"road"; text:"道路网络"; onTriggered:win.openAsset("@road") }
+            MenuSeparator {}
+            Action {icon.name:"water";text:"放置水源 / 河道";onTriggered:{win.activate("");editor.beginPlacement("@water")}}
+            Action {icon.name:"lake";text:"放置湖泊";onTriggered:{win.activate("");editor.beginPlacement("@lake")}}
         }
         WorkbenchMenu {
             title: "视图"
-            Action { text: "全图高精度渲染…"; enabled: win.inScene && !editor.commandBusy && !editor.fullRender.busy; onTriggered: fullRenderDialog.open() }
+            Action {icon.name:"expand"; text: "全图高精度渲染…"; enabled: win.inScene && !editor.commandBusy && !editor.fullRender.busy; onTriggered: fullRenderDialog.open() }
             Action { text: "场景大纲 / 详细信息"; onTriggered: { win.activate(""); worldDock.open(); win.restoreSceneDock=true } }
             Action { text: "跳转至坐标…"; onTriggered: jumpDialog.open() }
-            Action { text: "矩形选区"; onTriggered: editor.tool=6 }
-            Action { text: "重置视角"; onTriggered: if(editor.cameraController) editor.cameraController.resetCamera() }
+            Action {icon.name:"选区"; text: "矩形选区"; onTriggered: editor.tool=6 }
+            Action {icon.name:"选区"; text: "重置视角"; onTriggered: if(editor.cameraController) editor.cameraController.resetCamera() }
         }
         WorkbenchMenu {
             title: "资源"
             Action { text: "载入客户端 JAR / 基础 ZIP…"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.chooseResources(false) }
             Action { text: "叠加资源包 ZIP…"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.chooseResources(true) }
-            Action { text: "管理资源来源"; onTriggered: { win.autoCloseResources=false; settingsContent.page = "resources"; settingsDialog.open() } }
+            Action {icon.name:"settings"; text: "管理资源来源"; onTriggered: { win.autoCloseResources=false; settingsContent.page = "resources"; settingsDialog.open() } }
         }
         WorkbenchMenu {
             title: "自动化"
@@ -445,7 +448,7 @@ ApplicationWindow {
             anchors.fill:parent;anchors.margins:16;spacing:12
             Label {Layout.fillWidth:true;text:buildWindow.heading;color:Theme.text;wrapMode:Text.WordWrap}
             BlueProgressBar {Layout.fillWidth:true;from:0;to:100;value:buildWindow.percent}
-            ScrollView {
+            WorkbenchScrollView {
                 Layout.fillWidth:true;Layout.fillHeight:true;clip:true
                 TextArea {id:buildLog;readOnly:true;selectByMouse:true;textFormat:Text.PlainText;color:Theme.secondary
                     background:Rectangle{color:Theme.panel}
@@ -635,9 +638,9 @@ ApplicationWindow {
             WorkbenchButton { visible: editor.fullRender.busy; text: "取消渲染"; implicitHeight: 28; onClicked: editor.cancelFullRender() }
             Rectangle { width: 6; height: 6; radius: 3; color: editor.meshBusy ? "#e4b763" : Theme.accent }
             Label { text: editor.creationBusy ? "正在更新创作对象" : editor.regionBusy ? editor.regionStatus : editor.status; color: Theme.secondary; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
-            ProgressBar {objectName:"creationProgressBar";visible:editor.creationBusy;from:0;to:100;value:editor.creationProgress;Layout.preferredWidth:140}
+            BlueProgressBar {objectName:"creationProgressBar";visible:editor.creationBusy;from:0;to:100;value:editor.creationProgress;Layout.preferredWidth:140}
             WorkbenchButton {text:"取消生成";visible:editor.creationBusy && editor.creationCancellable;implicitHeight:28;onClicked:editor.cancelCreation()}
-            ProgressBar {objectName:"regionProgressBar";visible:editor.regionBusy;from:0;to:100;value:editor.regionProgress;Layout.preferredWidth:140}
+            BlueProgressBar {objectName:"regionProgressBar";visible:editor.regionBusy;from:0;to:100;value:editor.regionProgress;Layout.preferredWidth:140}
             WorkbenchButton {objectName:"cancelRegionButton";text:"取消区域操作";visible:editor.regionBusy;implicitHeight:28;onClicked:editor.cancelRegion()}
             Label { objectName:"backgroundBuildStatus";text: editor.exportBusy ? "烘焙 " + editor.exportProgress + "%" : editor.meshBusy ? "网格更新中" : "就绪"; color: Theme.accent; font.pixelSize: 11 }
             WorkbenchButton { text: "导出日志"; visible: editor.exportBusy; implicitHeight: 28; onClicked: exportProgress.present() }
@@ -668,7 +671,7 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 12
             Label { text: "从当前相机输出完整场景 PNG，不受实时精确范围限制。"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-            ComboBox { id: fullRenderSize; Layout.fillWidth: true; model: ["1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"] }
+            WorkbenchComboBox { id: fullRenderSize; Layout.fillWidth: true; model: ["1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"] }
             WorkbenchCheckBox { id: fullRenderAA; text: "4 次采样抗锯齿（耗时更长）"; checked: true }
             Label { text: "采用原生方块和资源模型，包含视野外阴影与反射。光照和水面为离线预览，与实时视口或游戏光影效果可能不同。\n独显不会隐藏渲染中的其他实例。运行中可继续编辑，图片使用开始时的工程快照。请使用新文件名，已有图片不会被覆盖。"; color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         }

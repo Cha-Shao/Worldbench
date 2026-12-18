@@ -35,7 +35,7 @@ QJsonArray toolList() {
         "Coordinates are Minecraft XYZ; Y is up.",
         {}, {}, true);
     add("creation",
-        "Inspect or edit the shared PCG/asset/road/cave creation state. "
+        "Inspect or edit the shared PCG/asset/road/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], width, depth, bed, bank, followGround) and waterEdges (from, to, mode auto/river/falls, fallAt, meander). "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/road_node/"
         "edit/file/"
         "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem "

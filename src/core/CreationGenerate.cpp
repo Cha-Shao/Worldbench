@@ -365,13 +365,16 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     if (std::any_of(w.creation.roadEdges.begin(), w.creation.roadEdges.end(),
                     [](const auto &e) { return e.enabled && !e.followTerrain; }))
         terrainDirty = {};
+    if (!terrainDirty.isEmpty() && !w.creation.waterNodes.empty()) {
+        terrainDirty |= waterFootprint(w.creation, terrainDirty);
+    }
     if (!terrainDirty.isEmpty()) terrainDirty.adjust(-1, -1, 1, 1); // Slope reads neighbours.
     const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
     const QRect scatterDirty = terrainDirty; // Painting may expand this to whole 64x64 pages below.
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
-    if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.roadEdges.empty())
+    if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.roadEdges.empty() && w.creation.waterNodes.empty())
         return out;
     try {
         size_t ticks = 0;
@@ -680,6 +683,27 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             out->geometryIdentity = std::make_shared<const char>(0);
             out->evaluatedSurfaceColumns = out->sampledScatterColumns = 0;
         } else {
+            if (!w.creation.waterNodes.empty()) {
+                auto channels = std::make_shared<GeneratedCreation::Channels>();
+                const auto columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides);
+                channels->top.reserve(columns.size());
+                for(const auto &[index,c]:columns) {
+                    const int x=w.originX+index%w.width,z=w.originZ+index/w.width;
+                    out->heights[index]=c.bed;
+                    // The bank uses the natural surface at its adjusted height.
+                    if (!c.material.isEmpty()) put(x,c.bed,z,block(c.material));
+                    if (c.curtain > c.bed) {
+                        channels->top.emplace(index, short(c.curtain));
+                        const QRect column(x,z,1,1);
+                        channels->bounds |= column;
+                        const int page = (x-w.originX)/64 + (z-w.originZ)/64 * ((w.width+63)/64);
+                        channels->wetPages[page] |= column;
+                        for (int y=c.bed+1; y<=c.curtain; ++y)
+                            put(x,y,z,Water,true,false);
+                    }
+                }
+                if (!channels->top.empty()) out->channels=std::move(channels);
+            }
             // Roads: explicit graph connections, surface-following or grade-controlled bridge/tunnel.
             for (auto &edge : w.creation.roadEdges)
                 if (edge.enabled) {
@@ -716,7 +740,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         auto paint=[&](int i,int j) {
                             const int x=alongX?i:j,z=alongX?j:i;
                             if (!w.contains(x,0,z)) return;
-                            const int y=baseHeight(x,z);
+                            // A painted path stops at the waterline. Only an explicit bridge spans a river.
+                            if (out->channels && out->channels->top.contains(w.column(x,z))) return;
+                            const int y=height(x,z);
                             out->heights[w.column(x,z)]=y;
                             if (out->heights.size()>1000000) throw std::runtime_error("道路影响超过100万地形列");
                             put(x,y,z,road);
@@ -811,6 +837,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     continue;
                                 target = std::clamp(target, World::MinY + 1, World::MaxY - 8);
                                 if (!edge.bridge && !edge.tunnel) {
+                                    if (out->channels && out->channels->top.contains(w.column(x,z))) continue;
                                     out->heights[w.column(x, z)] = target;
                                     if (out->heights.size() > 1000000)
                                         throw std::runtime_error("道路影响超过100万地形列");
@@ -861,7 +888,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
                                   w.generated->materialRuns && w.generated->materialRuns->empty() &&
-                                  w.creation.roadEdges.empty();
+                                  w.creation.roadEdges.empty() && w.creation.waterNodes.empty();
             bool probe = canShare && !repaintOnly && localMaterials && !reuseMaterials &&
                          int64_t(scatterDirty.width()) * scatterDirty.height() <= 16384 &&
                          w.generated->footprintsComplete && w.generated->surfaceHoles.empty();
@@ -1260,7 +1287,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                  int(random01(gx, gz, seed + 5) * spacing * .5),
                                             pz = gz * spacing + spacing / 4 +
                                                  int(random01(gx, gz, seed + 7) * spacing * .5);
-                                        if (x != px || z != pz || h <= w.seaLevel ||
+                                        if (x != px || z != pz || h <= w.seaLevel || out->heights.contains(w.column(x,z)) ||
                                             random01(gx, gz, seed + 11) >
                                                 value * mask * std::clamp(p["density"].toDouble(.5), 0., 1.))
                                             continue;

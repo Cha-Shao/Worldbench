@@ -6,6 +6,7 @@ Canvas {
     property string kind:""
     property color ink:Theme.text
     implicitWidth:18; implicitHeight:18
+    onAvailableChanged:if(available)requestPaint()
     onKindChanged:requestPaint()
     onInkChanged:requestPaint()
     onVisibleChanged:if(visible)requestPaint()
@@ -39,6 +40,37 @@ Canvas {
             c.moveTo(2,12);c.bezierCurveTo(6,-12,16,36,22,12);line([3,19,6,15,9,18]);break
         case "运算":
             line([3,6,10,6]);line([6.5,2.5,6.5,9.5]);line([14,6,21,6]);line([4,14,10,20]);line([10,14,4,20]);line([14,15,21,15]);line([14,19,21,19]);break
+        case "water":case "water-node":
+            c.moveTo(12,2);c.bezierCurveTo(9,7,5,11,5,15);c.arc(12,15,7,Math.PI,0,true);c.bezierCurveTo(19,11,15,7,12,2);line([8,15,9,17,11,18]);break
+        case "lake":
+            line([2,15,7,13,12,15,17,13,22,15]);line([3,20,7,18,12,20,17,18,21,20]);line([2,10,8,4,13,10,17,6,22,10]);break
+        case "falls":
+            line([2,5,10,5,10,17,16,17]);line([2,9,6,9,6,21,22,21]);line([14,4,14,13]);line([18,6,18,13]);line([21,11,18,14,15,11]);break
+        case "river":
+            c.moveTo(5,2);c.bezierCurveTo(20,10,-6,15,9,22)
+            c.moveTo(14,2);c.bezierCurveTo(29,10,3,15,18,22);break
+        case "宏":case "macro":
+            line([5,3,19,3,19,21,5,21,5,3]);line([2,8,5,8]);line([2,16,5,16]);line([19,12,22,12]);line([9,9,12,12,9,15]);line([13,15,16,15]);break
+        case "expand":
+            line([9,3,3,3,3,9]);line([3,3,10,10]);line([21,15,21,21,15,21]);line([21,21,14,14]);break
+        case "trash":
+            line([3,6,21,6]);line([6,7,7,21,17,21,18,7]);line([9,5,9,3,15,3,15,5]);line([10,10,10,17]);line([14,10,14,17]);break
+        case "link":
+            c.moveTo(11,8);c.bezierCurveTo(22,-6,27,8,15,13)
+            c.moveTo(13,16);c.bezierCurveTo(2,30,-3,16,9,11);line([8,16,16,8]);break
+        case "folder":line([2,6,9,6,11,8,22,8,22,20,2,20,2,6]);line([2,10,22,10]);break
+        case "new":line([5,3,15,3,19,7,19,21,5,21,5,3]);line([8,13,16,13]);line([12,9,12,17]);break
+        case "copy":c.rect(8,8,12,13);line([15,5,15,3,3,3,3,16,5,16]);break
+        case "paste":line([7,5,4,5,4,21,20,21,20,5,17,5]);c.rect(8,3,8,4);line([8,12,16,12]);line([8,16,13,16]);break
+        case "cut":ring(6,17,3);ring(18,17,3);line([8,15,19,3]);line([16,15,5,3]);break
+        case "edit":line([4,16,17,3,21,7,8,20,3,21,4,16]);line([14,6,18,10]);break
+        case "undo":case "redo":
+            if(kind==="redo"){c.translate(24,0);c.scale(-1,1)}
+            line([9,4,3,10,9,16]);line([3,10,14,10]);c.bezierCurveTo(20,10,21,13,21,19);break
+        case "settings":
+            line([3,6,8,6]);ring(10,6,2);line([12,6,21,6]);line([3,12,14,12]);ring(16,12,2);line([18,12,21,12]);line([3,18,5,18]);ring(7,18,2);line([9,18,21,18]);break
+        case "save":
+            line([4,3,16,3,21,8,21,21,4,21,4,3]);c.rect(8,13,9,8);c.rect(8,3,7,5);break
         case "filter":line([2,4,22,4,14,13,14,19,10,21,10,13,2,4]);break
         case "search":ring(10,10,6.7);line([15,15,21,21]);break
         case "road":line([3,21,8,3]);line([21,21,16,3]);line([12,4,12,8]);line([12,13,12,19]);break

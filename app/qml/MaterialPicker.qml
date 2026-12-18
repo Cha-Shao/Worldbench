@@ -20,6 +20,15 @@ ColumnLayout {
             root.refresh();
         }
     }
+    ReferencePicker {
+        objectName:root.objectName+"Current";Layout.fillWidth:true
+        controller:root.controller;selected:root.selectedMaterial
+        onChosen:state=>{
+            root.controller.selectBlock(state)
+            root.materialChosen(root.controller.structureMaterial)
+        }
+        allowManual:false;allowStates:true
+    }
     WorkbenchTextField {
         id: search
         objectName: "materialSearch"
@@ -47,60 +56,16 @@ ColumnLayout {
         clip: true
         model: root.catalog
         ScrollBar.vertical: WorkbenchScrollBar {}
-        delegate: ItemDelegate {
-            required property var modelData
-            objectName: "materialChoice_" + modelData.name
-            width: materials.width
-            height: 48
-            highlighted: root.selectedMaterial.split("[")[0] === modelData.name
-            background: Rectangle {
-                color: parent.highlighted ? Theme.selection : parent.hovered ? Theme.hover : "transparent"
-            }
-            onClicked: {
-                controller.selectBlock(modelData.name);
-                root.materialChosen(controller.structureMaterial);
-            }
-            ToolTip.visible: hovered
-            ToolTip.delay: 700
-            ToolTip.text: modelData.name + (modelData.diagnostic ? "\n" + modelData.diagnostic : "")
-            contentItem: RowLayout {
-                spacing: 10
-                Rectangle {
-                    Layout.preferredWidth: 30
-                    Layout.preferredHeight: 30
-                    color: modelData.color
-                    radius: 2
-                    Image {
-                        anchors.fill: parent
-                        objectName: "materialPreview_" + modelData.name
-                        source: modelData.thumbnail
-                        smooth: false
-                        fillMode: Image.PreserveAspectFit
-                    }
-                    Label {
-                        visible: modelData.fallback
-                        text: "!"
-                        color: "#ff95ce"
-                        anchors.centerIn: parent
-                    }
-                }
-                ColumnLayout {
-                    spacing: 1
-                    Layout.fillWidth: true
-                    Label {
-                        text: modelData.title
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                        font.pixelSize: 12
-                    }
-                    Label {
-                        text: modelData.name
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                        color: Theme.muted
-                        font.pixelSize: 10
-                    }
-                }
+        boundsBehavior:Flickable.StopAtBounds
+        delegate:ReferenceOption {
+            material:true
+            objectName:"materialChoice_"+code
+            imageName:"materialPreview_"+code
+            width:materials.width-13
+            selected:root.selectedMaterial.split("[")[0]===code
+            onClicked:{
+                root.controller.selectBlock(code)
+                root.materialChosen(root.controller.structureMaterial)
             }
         }
     }

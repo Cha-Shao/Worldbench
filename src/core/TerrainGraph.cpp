@@ -223,7 +223,8 @@ struct Raster {
         order.append(id);
         return true;
     }
-    bool prepare(const QJsonObject &g) {
+    bool prepare(QJsonObject g) {
+        if(!expandMacros(g,true,error))return false;
         auto ns=g["nodes"].toArray(), cs=g["connections"].toArray();
         if (ns.isEmpty() || ns.size()>64 || cs.size()>192) return fail("地形图支持 1–64 个节点");
         for (auto v:terrainCatalog()) specs.insert(v.toObject()["type"].toString(),v.toObject());
@@ -818,8 +819,23 @@ Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString 
 }
 QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop) {
     Raster r{i.original?i.original:i.image,192,192,stop};
-    if (!r.prepare(i.draft.isEmpty()?terrainRecipe(i):i.draft)) return {};
-    const bool locate=r.nodes.value(id)["type"]=="isolate" && !r.height.isEmpty();
+    const auto graph=i.draft.isEmpty()?terrainRecipe(i):i.draft;
+    if (!r.prepare(graph)) return {};
+    bool locate=r.nodes.value(id)["type"]=="isolate";
+    for (const QJsonValue n:graph["nodes"].toArray()) {
+        if (n["id"]!=id || n["type"]!="macro") continue;
+        const auto def=n["parameters"]["definition"].toObject();
+        for (const QJsonValue member:def["nodes"].toArray()) {
+            if (member["type"]!="isolate") continue;
+            bool x=false,z=false;
+            for (const QJsonValue field:def["fields"].toArray()) if (field["node"]==member["id"]) {
+                x |= field["param"]=="centerX";
+                z |= field["param"]=="centerZ";
+            }
+            locate |= x && z;
+        }
+    }
+    locate &= !r.height.isEmpty();
     if (!r.run(id,locate?r.height:QString{})) return {};
     const auto relief=locate?r.fields.value(r.height):nullptr;
     QImage preview(r.w,r.h,QImage::Format_Grayscale8);

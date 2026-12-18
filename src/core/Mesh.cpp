@@ -99,7 +99,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
         for (auto [k, v] : cells) {
             if (creationOnly && w.generated && !w.generated->geometryCells.contains(k))
                 continue;
-            if (distantPatch && w.generated->geometryCells.contains(k))
+            if (distantPatch && v != Water && w.generated->geometryCells.contains(k))
                 continue; // Far assets and their foundations are represented by LOD/surface tiles.
             int x, y, z;
             w.decode(k, x, y, z);
@@ -220,7 +220,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                             // absorption and shoreline foam; opaque materials
                             // keep their original face alpha unchanged.
                             const int columnHeight = heights[lz + 1][lx + 1];
-                            c.setW(std::clamp(float(w.seaLevel - columnHeight) / 64.f, 0.f, 1.f));
+                            c.setW(std::clamp(float(std::max(y, w.seaLevel) - columnHeight) / 64.f, 0.f, 1.f));
                         }
                         vertices.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(),
                                             c.y(), c.z(), c.w(), distantPatch ? -1.f : face.uv[t].x(),

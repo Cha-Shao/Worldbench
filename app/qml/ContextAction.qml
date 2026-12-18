@@ -5,26 +5,29 @@ import "Theme.js" as Theme
 MenuItem {
     id: row
     property string shortcutText:""
+    property string glyph:icon.name
+    readonly property var columns:text.split(/\s{2,}(?=Ctrl|Alt|Shift|Delete|F\d+)/)
+    readonly property string shortcutHint:shortcutText||columns[1]||""
     implicitHeight:30
     hoverEnabled:true
     contentItem: Item {
         implicitWidth:220
         implicitHeight:22
+        WorkbenchGlyph {
+            visible:!!row.glyph;kind:row.glyph
+            anchors.left:parent.left;anchors.leftMargin:6;anchors.verticalCenter:parent.verticalCenter
+            width:16;height:16;ink:row.enabled?Theme.secondary:Theme.disabled
+        }
         Text {
             anchors.left:parent.left;anchors.right:key.left;anchors.verticalCenter:parent.verticalCenter
-            leftPadding:10;rightPadding:10;text:row.text;font:row.font
+            leftPadding:31;rightPadding:10;text:row.columns[0];font:row.font
             elide:Text.ElideRight;color:row.enabled?Theme.text:Theme.muted
         }
         Text {
             id:key
             anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
-            rightPadding:10;text:row.shortcutText;font:row.font;color:Theme.secondary
+            rightPadding:10;text:row.shortcutHint;font:row.font;color:Theme.secondary
         }
     }
-    background:Rectangle {
-        radius:3
-        readonly property bool active:row.enabled && (row.highlighted||row.hovered)
-        color:active?Theme.selection:"transparent"
-        border.width:active?1:0;border.color:Theme.accent
-    }
+    background:MenuHighlight {active:row.enabled && (row.highlighted||row.hovered)}
 }

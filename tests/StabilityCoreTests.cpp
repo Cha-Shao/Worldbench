@@ -1,5 +1,6 @@
 #include "core/World.h"
 #include "core/Perlin.h"
+#include "core/TerrainSurface.h"
 #include "core/WorldCreation.h"
 #include "core/MinecraftExport.h"
 #include "core/NbtPayload.h"
@@ -134,6 +135,155 @@ int main(int argc, char **argv) {
             check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && field==hill.image->values,"reproducible Perlin bake");
             g.nodes.front().parameters["seed"]=20;
             check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && field!=hill.image->values,"seed changes Perlin field");
+        }
+        {
+            wb::WorldOptions options;
+            options.width=options.depth=128;options.flat=true;options.baseHeight=26;options.seaLevel=-60;
+            auto w=wb::World::create(options);
+            auto &s=w.creation;
+            s.waterNodes={{"a","Source",{-36,34,0},11,4,false,true,"minecraft:stone"},
+                          {"b","Lake",{36,16,0},18,5,false,true,"minecraft:sand"}};
+            s.waterEdges={{"flow","a","b","falls",0,40}};
+            auto pair=s;
+            pair.waterEdges.clear();
+            pair.waterNodes.back().position.setX(6000);
+            check(wb::waterFootprint(pair,QRect(2200,0,20,20)).isEmpty(),
+                  "dry land between unrelated lakes requires no channel rebuild");
+            auto changed=pair;
+            changed.waterNodes.front().depth+=1;
+            const auto impact=wb::waterFootprint(changed,{},&pair);
+            check(impact.contains(-36,0) && !impact.contains(6000,0) &&
+                  wb::waterFootprint(s,QRect(-1,0,2,1)).contains(36,0),
+                  "refresh the edited lake and both ends of affected rivers only");
+            check(w.rebuildCreation(error),"waterfall builds");
+            check(w.height(-36,0)==30 && w.block(-36,30,0)==wb::Stone && w.block(-36,34,0)==wb::Water &&
+                  w.block(-36,35,0)==wb::Air && w.height(36,0)==11 && w.block(36,11,0)==wb::Sand,
+                  "depth, material and water level at both endpoints");
+            int fall=0;
+            for(int x=-36;x<=36;++x) {
+                const int bottom=w.height(x,0);
+                check(w.block(x,bottom+1,0)==wb::Water,"continuous riverbed");
+                if(bottom<16 && w.block(x,34,0)==wb::Water)fall=x;
+            }
+            check(fall>=-9 && fall<=-5,"vertical curtain at forty percent");
+            const auto exact=wb::buildChunkMesh(w,-3,0,1,false,false,true);
+            check(std::any_of(exact->water.begin(),exact->water.end(),[](auto v){
+                return v.ny>.5 && v.y==35 && std::abs(v.a*64-4)<.001;
+            }),"high river encodes its actual depth above the global sea");
+            const auto tile=wb::planSurfaceTiles(w).front();
+            const auto surfaces=wb::surfaceMaterials(w);
+            auto distant=wb::buildSurfaceMesh(w,tile,surfaces,2);
+            check(std::any_of(distant->water.begin(),distant->water.end(),[](auto v){
+                return v.ny>.5 && v.y==35 && v.x<0;
+            }) && std::any_of(distant->water.begin(),distant->water.end(),[](auto v){
+                return v.nx>.5 && v.x>-10 && v.x<0 && v.y==35;
+            }),"distant river and waterfall face");
+            distant=wb::buildSurfaceMesh(w,tile,surfaces,3,.5f,nullptr,QRect(-64,-64,128,128));
+            check(distant->water.empty(),"far river excluded under near voxels");
+            const auto original=w.generated->heights;
+            wb::CreationState restored;
+            check(wb::loadCreation(wb::saveCreation(s),restored,error) && restored==s,"water channel round trip");
+            s.waterEdges.front().fallAt=75;
+            check(w.rebuildCreation(error) && w.height(0,0)>20,"moving waterfall changes cliff");
+            std::swap(s.waterEdges.front().from,s.waterEdges.front().to);
+            s.waterEdges.front().fallAt=40;
+            check(w.rebuildCreation(error) && w.generated->heights==original,"water flows downhill in both drag directions");
+            check(w.height(-36,6)>=34 && w.height(-36,9)>26 && w.height(-36,14)==26,
+                  "raised headwater transitions back to untouched hillside");
+            s.waterEdges.push_back({"duplicate","a","b"});
+            check(!w.rebuildCreation(error) && w.generated->heights==original,"reject repeated connection atomically");
+            s.waterEdges.clear();
+            check(w.rebuildCreation(error) && w.height(0,0)==26 && w.block(0,27,0)==wb::Air,"disconnect restores natural ground");
+            s.waterNodes.front().followGround=true;
+            check(w.rebuildCreation(error) && w.height(-36,0)==22,"source follows unmodified terrain");
+            s.waterNodes.front().enabled=false;
+            check(w.rebuildCreation(error) && w.height(-36,0)==26,"hidden source removes excavated basin");
+            s.waterNodes.front().enabled=true;
+            s.waterNodes.back().followGround=true;
+            s.waterEdges={{"natural","a","b","auto",0,50}};
+            for(int z=-64;z<64;++z) for(int x=-64;x<0;++x)w.heights.set(w.column(x,z),48);
+            check(w.rebuildCreation(error) && w.block(-6,48,0)==wb::Water && w.block(6,48,0)==wb::Air &&
+                  w.block(6,26,0)==wb::Water,"auto cliff places fall at terrain step");
+            s.waterEdges.front().mode="falls";
+            w.heights.fill(26);
+            check(w.rebuildCreation(error) && w.block(0,26,0)==wb::Water,"flattening a cliff leaves a usable channel");
+            s.roadNodes={{"north","North",{0,34,-24}},{"south","South",{0,34,24}}};
+            wb::RoadEdge road{"cross","north","south"};
+            road.surface="minecraft:stone";road.followTerrain=true;
+            s.roadEdges={road};
+            check(w.rebuildCreation(error) && w.block(0,26,0)==wb::Water && w.block(0,26,19)==wb::Stone,
+                  "surface road cannot fill the river");
+            s.roadEdges.front().bridge=true;
+            check(w.rebuildCreation(error) && w.block(0,26,0)==wb::Water && w.block(0,34,0)==wb::Stone,
+                  "bridge deck preserves underlying channel");
+            s.roadNodes.clear();s.roadEdges.clear();
+            s.waterEdges.front().mode="river";
+            for (int width : {2,3,4,12}) {
+                for (auto &node : s.waterNodes) node.width=width;
+                check(w.rebuildCreation(error),"narrow channel builds");
+                int span=0;
+                for (int z=-12;z<=12;++z) span+=w.block(0,26,z)==wb::Water;
+                check(span==width,"straight channel keeps odd and even widths");
+            }
+            s.waterEdges.front().meander=100;
+            check(w.rebuildCreation(error),"meandering level channel");
+            const auto meanders=w.generated->heights;
+            std::swap(s.waterEdges.front().from,s.waterEdges.front().to);
+            check(w.rebuildCreation(error) && w.generated->heights==meanders,
+                  "level channel follows the same course regardless of drag direction");
+        }
+        {
+            wb::PcgGraph body;
+            body.id="shape";body.nodes={{"offset","add",{{"b",.2}}},{"limit","clamp",{{"min",0},{"max",1}}}};
+            body.connections={{"offset","value","limit","value"}};
+            auto def=body.toJson();
+            def["terrain"]=false;def["result"]="limit";
+            def["inputs"]=QJsonArray{QJsonObject{{"node","offset"},{"port","a"},{"key","in0"}}};
+            def["fields"]=QJsonArray{QJsonObject{{"node","offset"},{"param","b"},{"key","m0"}}};
+            check(wb::checkMacro(def,error),"portable macro definition");
+            wb::PcgGraph g;g.id="g";g.nodes={{"source","constant",{{"value",.3}}},
+                {"nested","macro",{{"definition",def},{"m0",.4}}},{"out","output_surface",{}}};
+            g.connections={{"source","value","nested","in0"},{"nested","value","out","value"}};
+            wb::PcgPlan plan;
+            check(wb::compileGraph(g,plan,error) && std::abs(plan.evaluate({})-.7)<1e-6,
+                  "external wire and exposed field evaluate inside macro");
+            auto expanded=g.toJson();
+            check(wb::expandMacros(expanded,false,error,"nested") && expanded["nodes"].toArray().size()==4,"expand graph");
+            wb::PcgGraph unpacked;
+            check(wb::PcgGraph::fromJson(expanded,unpacked,error) && std::abs(unpacked.evaluate(1,1,1,1,1)-.7)<1e-6,
+                  "unpack preserves value and external wires");
+            auto bad=def;
+            bad["result"]="missing";
+            check(!wb::checkMacro(bad,error),"reject missing exit");
+            auto outer=def;
+            outer["nodes"]=QJsonArray{
+                QJsonObject{{"id","inner"},{"type","macro"},{"parameters",QJsonObject{{"definition",def},{"m0",.12}}}},
+                QJsonObject{{"id","limit"},{"type","multiply"},{"parameters",QJsonObject{{"b",.5}}}}};
+            outer["inputs"]=QJsonArray{QJsonObject{{"key","in0"},{"node","inner"},{"port","in0"}}};
+            outer["connections"]=QJsonArray{QJsonObject{{"fromNode","inner"},{"fromPort","value"},{"toNode","limit"},{"toPort","a"}}};
+            outer["fields"]=QJsonArray{QJsonObject{{"node","inner"},{"param","m0"},{"key","m0"}}};
+            check(wb::checkMacro(outer,error),"a macro can itself expose another macro");
+            g.nodes[1].parameters["definition"]=outer;
+            g.nodes[1].parameters["m0"]=.4;
+            wb::PcgGraph nested;
+            check(wb::PcgGraph::fromJson(g.toJson(),nested,error) &&
+                  std::abs(nested.evaluate(0,0,0,0,0)-.35)<.00001,"nested binding and connection reach the inner field");
+            auto opened=nested.toJson();
+            check(wb::expandMacros(opened,false,error,"nested") && opened["nodes"].toArray().at(1)["type"]=="macro" &&
+                  wb::expandMacros(opened,false,error) && opened["nodes"].toArray().size()==5,
+                  "open one level for editing, flatten all levels for evaluation");
+            def["terrain"]=true;
+            def["nodes"]=QJsonArray{QJsonObject{{"id","offset"},{"type","levels"},{"parameters",QJsonObject{
+                {"inMin",0},{"inMax",1},{"outMin",0},{"outMax",.75}}}}};
+            def["connections"]=QJsonArray{};def["inputs"]=QJsonArray{QJsonObject{{"node","offset"},{"port","value"},{"key","in0"}}};
+            def["fields"]=QJsonArray{QJsonObject{{"node","offset"},{"param","outMax"},{"key","m0"}}};
+            def["result"]="offset";
+            g.nodes[1].parameters={{"definition",def},{"m0",.5}};
+            g.nodes[2].type="output_height";
+            wb::TerrainInstance t;
+            std::atomic_bool stop{false};
+            check(wb::checkMacro(def,error) && wb::bakeTerrain(t,g.toJson(),error,stop,64) &&
+                  std::abs(t.image->sample(.5,.5)-.15)<.001,"terrain macro in final bake");
         }
         wb::StructureAsset decoded;
         check(wb::StructureAsset::fromJson(valid, decoded, error), "valid coordinates accepted");

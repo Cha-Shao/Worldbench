@@ -64,7 +64,11 @@ ColumnLayout {
    WorkbenchSpinBox{returnFocusToViewport:true;Layout.fillWidth:true;from:0;to:90;value:panel.options.maxSlope;editable:true;onValueModified:editor.setBrushOption("maxSlope",value)}
   }
   WorkbenchComboBox{Layout.fillWidth:true;model:["不限材质","仅以下材质","排除以下材质"];currentIndex:panel.options.materialFilter;onActivated:editor.setBrushOption("materialFilter",currentIndex)}
-  Label{visible:panel.options.materialFilter!==0;text:panel.options.filterBlock;Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;color:Theme.secondary;font.pixelSize:11}
+  ReferencePicker {
+   objectName:"brushFilter";visible:panel.options.materialFilter!==0;Layout.fillWidth:true
+   selected:panel.options.filterBlock||"";allowManual:false
+   onChosen:v=>editor.setBrushOption("filterBlock",v)
+  }
   WorkbenchButton {visible:panel.options.materialFilter!==0;text:"使用当前涂绘材质作为条件";Layout.fillWidth:true;onClicked:editor.setBrushOption("filterBlock",editor.materialLabel.split("[")[0])}
   Label{text:"所有条件同时满足才会修改。坡度依据地形层高度；形状工具检测地表材质，材质涂绘逐格检测。";Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
  }

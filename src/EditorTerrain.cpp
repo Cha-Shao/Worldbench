@@ -418,7 +418,7 @@ void Editor::endTerrainEdit(bool cancel) {
         return;
     }
     if (moved && !cancel && (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-                              !m_world.creation.roadEdges.empty())) {
+                              !m_world.creation.roadEdges.empty() || !m_world.creation.waterNodes.empty())) {
         // During the gesture workers kept the last committed roads, PCG and structures.
         // Validate their new ground contact once, with the final elevation field.
         auto candidate = m_world;
@@ -508,6 +508,12 @@ void Editor::setNodeVisible(const QString &id, bool visible) {
         if (p.id == id) {
             p.enabled = visible;
             commitCreation(std::move(creation), "切换资产实例可见性");
+            return;
+        }
+    for (auto &n:creation.waterNodes)
+        if (n.id==id) {
+            n.enabled=visible;
+            commitCreation(std::move(creation),"切换水源可见性");
             return;
         }
     for (auto &n : creation.roadNodes)

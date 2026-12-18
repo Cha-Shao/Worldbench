@@ -640,7 +640,7 @@ std::optional<bool> composeSimple(StructureAsset &a, QString &error, const QStri
     const auto extent = high - low;
     const int nx = int(extent.x()), ny = int(extent.y()), nz = int(extent.z());
     if (nx <= 0 || ny <= 0 || nz <= 0 || nx > 512 || ny > 384 || nz > 512 ||
-        nx * ny * nz > 16000000 || size_t(nx * ny * nz) > visits * 16)
+        nx * ny * nz > 16000000 || size_t(nx) * ny * nz > visits * 16)
         return {};
     std::vector<uint16_t> owners(size_t(nx) * ny * nz);
     size_t occupied = 0;

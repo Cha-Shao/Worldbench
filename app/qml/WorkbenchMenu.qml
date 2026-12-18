@@ -5,6 +5,6 @@ Menu {
  id:control
  implicitWidth:300
  padding:4
- background:Rectangle{color:Theme.panel;border.color:Theme.border;radius:4}
+ background:MenuSurface {}
  delegate:ContextAction {}
 }

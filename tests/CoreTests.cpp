@@ -470,6 +470,15 @@ int main(int argc, char **argv) {
                                             source.originZ + source.depth - 1}}})
                     .toJson());
         };
+        auto river=World::create(WorldOptions{48,42,-60,24,0,true});
+        river.creation.waterNodes={{"a","Source",{-12,36,0},9,4,false,true,"minecraft:stone"},
+                                   {"b","Pool",{18,21,0},12,5,false,true,"minecraft:sand"}};
+        river.creation.waterEdges={{"fall","a","b","falls",35,47}};
+        QString riverError;
+        check(river.rebuildCreation(riverError) && river.block(-12,36,0)==Water &&
+              river.height(18,0)==16,"build inland waterfall export fixture");
+        check(exportMinecraft(river,base+"/river").ok,"write inland waterfall save");
+        comparison(river,"river",QRect(river.originX,river.originZ,river.width,river.depth));
         comparison(large, "selected", QRect(farX - 31, farZ - 31, 32, 32));
         comparison(rectangle, "rectangle",
                    QRect(rectangle.originX, rectangle.originZ, rectangle.width, rectangle.depth));

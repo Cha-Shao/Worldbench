@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.36" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.37" CACHE STRING "Displayed application version")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -36,6 +36,7 @@ FetchContent_Declare(meshoptimizer
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(meshoptimizer)
 add_library(worldbench_core STATIC
+  src/core/Watercourse.cpp src/core/GraphMacro.cpp
   src/core/SharedLibrary.cpp src/core/MemoryBudget.cpp
   src/core/AssetCache.cpp
   src/core/AssetIndex.cpp src/core/CreationMesh.cpp
@@ -96,6 +97,7 @@ add_test(NAME worldbench_ui COMMAND worldbench_ui_tests)
 add_test(NAME worldbench_preferences COMMAND worldbench_ui_tests --preferences-only)
 add_test(NAME worldbench_update_ui COMMAND worldbench_ui_tests --updates-only)
 add_test(NAME worldbench_stability_ui COMMAND worldbench_ui_tests --stability-only)
+add_test(NAME worldbench_water_macros COMMAND worldbench_ui_tests --water-macros "${CMAKE_CURRENT_BINARY_DIR}/water-macro-evidence")
 add_test(NAME worldbench_road_ui COMMAND worldbench_ui_tests --road-workflow "${CMAKE_CURRENT_BINARY_DIR}/road-evidence")
 add_test(NAME worldbench_builder_ui COMMAND worldbench_ui_tests --builder-only)
 set_tests_properties(worldbench_builder_ui PROPERTIES TIMEOUT 240 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
@@ -176,7 +178,7 @@ set_tests_properties(worldbench_creation_ui PROPERTIES TIMEOUT 300 LABELS "deskt
 set_tests_properties(worldbench_ui worldbench_preferences worldbench_update_ui worldbench_stability_ui
   worldbench_render worldbench_display_options worldbench_water worldbench_surface_preview worldbench_creation_ui
   PROPERTIES LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
-set_tests_properties(worldbench_road_ui worldbench_stability_ui worldbench_instance_gestures worldbench_pcg_preview PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
+set_tests_properties(worldbench_water_macros worldbench_road_ui worldbench_stability_ui worldbench_instance_gestures worldbench_pcg_preview PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 add_test(NAME worldbench_release_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/ReleaseGateTests.py)
 add_test(NAME worldbench_executable_mcp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/McpExecutableTests.py $<TARGET_FILE:Worldbench>)
 set_tests_properties(worldbench_executable_mcp PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)

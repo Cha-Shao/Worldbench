@@ -10,12 +10,12 @@ Rectangle {
    model:[{name:"选择 / 导航",tool:-1},{name:"抬升 / 降低",tool:0},{name:"整平地表",tool:1},{name:"材质涂绘",tool:4},{name:"平滑地形",tool:5},{name:"矩形选区",tool:6}]
    delegate:WorkbenchButton {
     required property var modelData
-    width:36; height:36;leftPadding:4;rightPadding:4;topPadding:4;bottomPadding:4;checkable:true; checked:editor.tool===modelData.tool
+    width:36; height:36;leftPadding:4;rightPadding:4;topPadding:4;bottomPadding:4;checkable:true; checked:!editor.placementAsset && editor.tool===modelData.tool
     readonly property string toolKey: ["toolNavigate","toolCycle","toolFlatten","toolCarve","toolFill","toolPaint","toolSmooth","toolSelect"][modelData.tool+1]
     property int shortcutRevision: 0
     Connections {target:editor;function onShortcutsChanged(){shortcutRevision++}}
     ToolTip.visible:hovered; ToolTip.delay:500; ToolTip.text:modelData.name+" · "+(shortcutRevision>=0?editor.shortcut(toolKey):"")+(modelData.tool===0?"（连续按循环工具）":""); Accessible.name:modelData.name
-    onClicked:editor.tool=modelData.tool
+    onClicked:{if(editor.placementAsset)editor.beginPlacement("");editor.tool=modelData.tool}
     background:Rectangle {color:parent.checked?Theme.selection:parent.hovered?Theme.hover:"transparent"; radius:3; border.width:parent.checked?1:0; border.color:Theme.muted}
     contentItem:Canvas {
      onPaint:{
@@ -32,6 +32,17 @@ Rectangle {
    }
   }
   Rectangle{width:28;height:1;color:Theme.border;anchors.horizontalCenter:parent.horizontalCenter}
+  Repeater {
+   model:[{kind:"water",name:"放置水源 · 从加号拖线开挖河道"},{kind:"lake",name:"放置湖泊 · 在详情调节宽度和水深"}]
+   delegate:WorkbenchButton {
+    required property var modelData
+    objectName:"tool_"+modelData.kind
+    width:36;height:36;flat:true;checked:editor.placementAsset==="@"+modelData.kind
+    ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:modelData.name;Accessible.name:modelData.name
+    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:modelData.kind;ink:"#8acde5"}}
+    onClicked:editor.beginPlacement(checked?"":"@"+modelData.kind)
+   }
+  }
   WorkbenchButton{width:36;height:30;text:"F";ToolTip.visible:hovered;ToolTip.text:"聚焦选中实例或地形落点";onClicked:if(editor.cameraController)editor.cameraController.focusTarget()}
  }
 }

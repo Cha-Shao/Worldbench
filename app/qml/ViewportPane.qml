@@ -22,7 +22,7 @@ Rectangle {
                 Label{text:editor.layerDetails.width+" × "+editor.layerDetails.depth;color:Theme.muted;font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
                 Repeater {
                     model:[{glyph:"move",hint:"位移 · W"},{glyph:"rotate",hint:"旋转 · E"},{glyph:"scale",hint:"局部轴缩放 · R"}]
-                    ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.terrainDetails.valid||editor.creationDetails.valid;checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
+                    ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.terrainDetails.valid||(editor.creationDetails.valid && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind)));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
                 }
                 ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:"变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）";checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
                 Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
@@ -38,9 +38,15 @@ Rectangle {
         Item {
             Layout.fillWidth:true;Layout.fillHeight:true
             VoxelViewport {id:viewport;objectName:"voxelViewport";anchors.fill:parent;editor:root.controller;focus:true}
+            Connections {
+                target:editor
+                function onChanged(){
+                    if(viewport.gizmoMode!==0 && ["waterNodes","roadNodes"].includes(editor.creationDetails.kind))viewport.gizmoMode=0
+                }
+            }
             CreationBoundsOverlay {anchors.fill:parent;viewport:viewport}
             GizmoOverlay {anchors.fill:parent;viewport:viewport}
-            Button {
+            WorkbenchButton {
                 objectName:"retryTerrainUpload";visible:viewport.uploadFailed
                 anchors.top:parent.top;anchors.horizontalCenter:parent.horizontalCenter;anchors.topMargin:10
                 text:"画面更新失败，已保留上一画面 · 重试上传"

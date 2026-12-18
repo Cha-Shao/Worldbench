@@ -60,10 +60,10 @@ ColumnLayout {
         }
     }
 
-    component ModifierChoice: MenuItem {
+    component ModifierChoice: ContextAction {
         id: choice
         required property string kind
-        implicitHeight: 34
+        implicitHeight: 30
         leftPadding: 10
         rightPadding: 10
         contentItem: RowLayout {
@@ -74,10 +74,6 @@ ColumnLayout {
                 color: choice.enabled ? Theme.text : Theme.disabled
                 Layout.fillWidth: true
             }
-        }
-        background: Rectangle {
-            radius: Theme.radius
-            color: choice.highlighted ? Theme.selection : "transparent"
         }
         onTriggered: stack.editor.command("modifier", {
             id: stack.part.id, operation: "add", type: kind
@@ -100,7 +96,7 @@ ColumnLayout {
             enabled: stack.items.length < 8
             checked: choices.visible
             onClicked: choices.open()
-            Menu {
+            WorkbenchMenu {
                 id: choices
                 width: 154
                 x: addButton.width - width
@@ -108,11 +104,6 @@ ColumnLayout {
                 margins: 6
                 padding: 4
                 popupType: Popup.Item
-                background: Rectangle {
-                    color: Theme.raised
-                    border.color: Theme.border
-                    radius: Theme.radius
-                }
                 ModifierChoice {
                     objectName: "builderAddArrayModifier"
                     kind: "array"

@@ -319,6 +319,41 @@ bool AssetPreset::fromJson(const QJsonObject &o, AssetPreset &out, QString &erro
     out.enabled = o["enabled"].toBool(true);
     return true;
 }
+QJsonObject WaterNode::toJson() const {
+    return {{"id",id},{"name",name},{"position",vec3(position)},{"width",width},{"depth",depth},
+            {"followGround",followGround},{"enabled",enabled},{"bed",bed},{"bank",bank}};
+}
+bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
+    if (!text(o,"id",n.id) || !text(o,"name",n.name) || !readVec3(o["position"],n.position) ||
+        (o.contains("width") && !readInteger(o["width"],n.width,2,256)) ||
+        (o.contains("bank") && !readInteger(o["bank"],n.bank,0,24)) ||
+        (o.contains("bed") && !o["bed"].isString()) ||
+        (o.contains("depth") && !readInteger(o["depth"],n.depth,1,64)) ||
+        (o.contains("enabled") && !o["enabled"].isBool()) ||
+        (o.contains("followGround") && !o["followGround"].isBool())) {
+        error="水源需要有效位置、2–256 格宽度和 1–64 格水深";
+        return false;
+    }
+    n.bed=o["bed"].toString("minecraft:gravel");
+    n.followGround=o["followGround"].toBool(true);
+    n.enabled=o["enabled"].toBool(true);
+    return true;
+}
+QJsonObject WaterEdge::toJson() const {
+    return {{"id",id},{"from",from},{"to",to},{"mode",mode},{"meander",meander},{"fallAt",fallAt},{"enabled",enabled}};
+}
+bool WaterEdge::fromJson(const QJsonObject &o, WaterEdge &e, QString &error) {
+    if (!text(o,"id",e.id) || !text(o,"from",e.from) || !text(o,"to",e.to) ||
+        (o.contains("mode") && !o["mode"].isString()) ||
+        (o.contains("meander") && !readInteger(o["meander"],e.meander,0,100)) ||
+        (o.contains("fallAt") && !readInteger(o["fallAt"],e.fallAt,5,95)) ||
+        (o.contains("enabled") && !o["enabled"].isBool())) {
+        error="水道连接或参数无效";return false;
+    }
+    e.mode=o["mode"].toString("auto");
+    e.enabled=o["enabled"].toBool(true);
+    return true;
+}
 QJsonObject RoadStyle::toJson() const {
     return {{"id",id},{"name",name},{"width",width},{"surface",surface},{"bend",bend},{"bendSeed",bendSeed}};
 }
@@ -416,6 +451,9 @@ QJsonObject saveCreation(const CreationState &s) {
         n.append(x.toJson());
     for (auto &x : s.roadEdges)
         e.append(x.toJson());
+    QJsonArray waterNodes,waterEdges;
+    for (const auto &x:s.waterNodes) waterNodes.append(x.toJson());
+    for (const auto &x:s.waterEdges) waterEdges.append(x.toJson());
     for (auto &x : s.caveMarkers)
         c.append(x.toJson());
     QJsonArray library;
@@ -435,6 +473,7 @@ QJsonObject saveCreation(const CreationState &s) {
             {"roadStyles", styles},
             {"roadNodes", n},
             {"roadEdges", e},
+            {"waterNodes",waterNodes},{"waterEdges",waterEdges},
             {"caveMarkers", c}};
 }
 bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
@@ -495,6 +534,18 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
         if (!RoadEdge::fromJson(v.toObject(), x, error))
             return false;
         s.roadEdges.push_back(std::move(x));
+    }
+    for (auto key:{"waterNodes","waterEdges"})
+        if (o.contains(key) && !arr(key)) {error="水系数据列表无效";return false;}
+    for (const auto &v:o["waterNodes"].toArray()) {
+        WaterNode n;
+        if (!WaterNode::fromJson(v.toObject(),n,error)) return false;
+        s.waterNodes.push_back(std::move(n));
+    }
+    for (const auto &v:o["waterEdges"].toArray()) {
+        WaterEdge e;
+        if (!WaterEdge::fromJson(v.toObject(),e,error)) return false;
+        s.waterEdges.push_back(std::move(e));
     }
     for (const auto &v : o["caveMarkers"].toArray()) {
         CaveMarker x;

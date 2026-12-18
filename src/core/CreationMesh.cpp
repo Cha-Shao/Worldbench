@@ -529,7 +529,7 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
         return x >= 0 && x < nx && y >= 0 && y < ny && z >= 0 && z < nz;
     };
     const bool dense = nx > 0 && nx <= 512 && ny > 0 && ny <= 384 && nz > 0 && nz <= 512 &&
-                       size_t(nx * ny * nz) <= asset.blocks.size() * 8 &&
+                       size_t(nx) * ny * nz <= asset.blocks.size() * 8 &&
                        std::all_of(asset.blocks.begin(), asset.blocks.end(),
                                    [&](const auto &b) { return inside(b.x, b.y, b.z); });
     const auto index = [=](int x, int y, int z) { return (x * ny + y) * nz + z; };
@@ -623,6 +623,7 @@ struct SculptMeshCache {
             return *found;
         BlockState state;
         QString error;
+        if (!world) throw std::logic_error("雕刻预览缺少材质库");
         auto id = parseCreationBlock(s, state, error) ? world->intern(state) : Air;
         palette.insert(s, id);
         return id;
