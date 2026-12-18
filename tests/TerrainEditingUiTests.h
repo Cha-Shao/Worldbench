@@ -74,12 +74,23 @@ static void runTerrainEditingChecks(Editor &editor, QQuickWindow *window) {
                        (128 - editor.world().originX) / 16;
         check(std::find(editor.scene()->chunkIds.begin(), editor.scene()->chunkIds.end(), -id - 1) !=
                   editor.scene()->chunkIds.end(),
-              "distant voxel brush publishes replacement chunk");
+              "distant voxel edit publishes its geometry");
         bool clipped = false;
         for (const auto &tile : editor.scene()->farTiles)
             for (const auto &cut : tile.mesh->editCutouts)
                 clipped |= cut.contains(128, 0);
-        check(clipped, "same snapshot cuts far surface around edited geometry");
+        if (tool == 2) {
+            check(clipped && editor.scene()->editedChunkIds.contains(id),
+                  "excavation cuts the far surface and shows its interior");
+        } else {
+            const auto &scene = *editor.scene();
+            const auto slot = std::find(scene.chunkIds.begin(),scene.chunkIds.end(),-id-1);
+            const auto &mesh = scene.chunks.at(size_t(slot-scene.chunkIds.begin()));
+            check(!clipped && scene.overlayChunkIds.contains(id) && !mesh->opaque.empty() &&
+                  std::all_of(mesh->opaque.begin(),mesh->opaque.end(),[](const auto &vertex) {
+                      return vertex.y >= 28 && vertex.y <= 29;
+                  }), "floating stone keeps continuous ground and draws only the added voxel");
+        }
         const auto capture =
             bridge.request("tools/call", {{"name", "screenshot"}, {"arguments", QJsonObject{}}});
         const auto content = capture["result"].toObject()["content"].toArray();
