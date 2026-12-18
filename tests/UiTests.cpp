@@ -284,7 +284,40 @@ int main(int argc, char **argv) {
             check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"road asset tab");
             check(QTest::qWaitFor([&]{return named("roadAssetWidth") && named("roadAssetWidth")->isVisible();}),"road asset inspector");
             wait();
+
+            auto clickItem=[&](const QString &key) {
+                auto *item=named(key);
+                check(item && item->isVisible(),"browser control available");
+                QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,item->mapToScene({item->width()/2,item->height()/2}).toPoint());
+                QTest::qWait(150);
+            };
+            clickItem("roadNaturalBends");
+            check(editor.roadStyle(style)["bend"].toInt()==8,"enable automatic bends");
             win->grabWindow().save(folder+"/road-style.png");
+            clickItem("roadMaterialButton");
+            check(named("roadMaterialSearch") && named("roadMaterialSearch")->hasActiveFocus(),"road material search focused");
+            named("roadMaterialSearch")->setProperty("text","stone");
+            QTest::qWait(350);
+            win->grabWindow().save(folder+"/road-picker.png");
+            QTest::keyClick(win,Qt::Key_Escape);
+            if(!named("assetShelfSearch")->isVisible())clickItem("assetShelfToggle");
+            named("assetShelfSearch")->setProperty("text","no-matches-36");
+            QTest::qWait(150);
+            auto *grid=named("assetShelfGrid");
+            QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,grid->mapToScene({45,50}).toPoint());
+            QTest::qWait(250);
+            win->grabWindow().save(folder+"/blank-menu.png");
+            check(named("createRoadAction") && named("createRoadAction")->isVisible(),"empty space opens create menu");
+            QTest::keyClick(win,Qt::Key_Escape);
+            named("assetShelfSearch")->setProperty("text","");
+            clickItem("assetFilter");
+            clickItem("assetFilter_road");
+            clickItem("assetFilter_terrain");
+            check(named("assetShelf")->property("filters").value<QJSValue>().toVariant().toList().size()==2,
+                  "two filters active without reopening");
+            win->grabWindow().save(folder+"/filters.png");
+            QTest::keyClick(win,Qt::Key_Escape);
+            clickItem("assetShelfToggle");
             check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
                 {"changes",QVariantMap{{"width",4},{"surface","minecraft:stone_bricks"}}}}),"configure road asset");
             check(QMetaObject::invokeMethod(win,"activate",Q_ARG(QVariant,QVariant(QString()))),"scene tab");
@@ -313,7 +346,7 @@ int main(int argc, char **argv) {
             wait();
             const auto &world=editor.world();
             check(world.creation.roadEdges.size()==1,"drag connects road");
-            check(world.creation.roadEdges[0].width==4 && world.creation.roadEdges[0].followTerrain &&
+            check(world.creation.roadEdges[0].bend==8 && world.creation.roadEdges[0].width==4 && world.creation.roadEdges[0].followTerrain &&
                 world.creation.roadEdges[0].surface=="minecraft:stone_bricks","uses source style");
             check(!editor.connectRoadNodes(second,first,5),"no duplicate reverse road");
             if(auto *dialog=win->findChild<QObject *>("errorDialog"))QMetaObject::invokeMethod(dialog,"close");
@@ -330,11 +363,14 @@ int main(int argc, char **argv) {
                 "style updates placed edge");
             editor.undo();
             check(world.creation.roadEdges.front().width==4,"undo style");
+            const auto curved=world.generated->heights;
             const auto project=QUrl::fromLocalFile(settingsRoot.filePath("roads.wbench"));
             check(editor.save(project) && editor.open(project),"save and reopen roads");
             wait();
             check(editor.world().creation.roadStyles.size()==1 && editor.world().creation.roadEdges.size()==1 &&
-                  editor.world().creation.roadEdges.front().styleId==style,"roads round trip");
+                  editor.world().creation.roadEdges.front().styleId==style &&
+                  editor.world().creation.roadEdges.front().bend==8 && editor.world().generated->heights==curved,
+                  "curved roads round trip");
             check(editor.creationEdit("remove",{{"kind","roadNodes"},{"id",first}}) &&
                   editor.world().creation.roadEdges.empty(),"deleting node removes road");
             editor.undo();
@@ -495,6 +531,43 @@ int main(int argc, char **argv) {
                 check(editor.terrainGraph(id)==initial, "real menu undo");
                 editor.redo();
                 check(editor.terrainPending(id) && editor.modified(),"redo edit is unsaved");
+                const auto prior=editor.terrainGraph(id);
+                QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,named("pcgNode_slope")->mapToScene({70,12}).toPoint());
+                QTest::qWait(250);
+                win->grabWindow().save(folder+"/node-menu.png");
+                QTest::keyClick(win,Qt::Key_Escape);
+                auto *category=named("nodeCategory_选区");
+                check(category && category->isVisible(),"terrain categories");
+                QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,category->mapToScene({12,12}).toPoint());
+                QTest::qWait(250);
+                auto *isolate=named("pcgAdd_isolate");
+                check(isolate && isolate->isVisible(),"isolate option");
+                const auto from=isolate->mapToScene({50,15}).toPoint();
+                const auto to=canvas->mapToScene({canvas->width()*.62,canvas->height()*.8}).toPoint();
+                QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,from);
+                QTest::mouseMove(win,to,40);
+                QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,to);
+                QTest::qWait(700);
+                win->grabWindow().save(folder+"/isolate.png");
+                auto *pad=named("isolatePad");
+                check(pad && pad->isVisible(),"drop selects isolation pad");
+                const auto after=editor.terrainGraph(id);
+                QString isolateId,outId;
+                for(auto item:after["nodes"].toList()) {
+                    auto n=item.toMap();
+                    if(n["type"]=="isolate")isolateId=n["id"].toString();
+                    if(n["type"]=="output_coverage")outId=n["id"].toString();
+                }
+                bool connected=false;
+                for(auto item:after["connections"].toList()) {
+                    auto c=item.toMap();
+                    if(c["fromNode"]==isolateId && c["toNode"]==outId)connected=true;
+                }
+                check(connected,"drop feeds instance coverage");
+                auto *placed=named("pcgNode_"+isolateId);
+                check(placed && (placed->mapToScene({101,16}).toPoint()-to).manhattanLength()<20,"zoomed drop position");
+                editor.undo();
+                check(editor.terrainGraph(id)==prior,"undo isolation and automatic wiring in one step");
                 const auto expected=editor.terrainGraph(id);
                 check(editor.save(QUrl()),"save pending library draft");
                 check(editor.open(QUrl::fromLocalFile(path)),"reopen project after draft save");

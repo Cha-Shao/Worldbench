@@ -92,15 +92,20 @@ ApplicationWindow {
     Connections { target:editor; function onWorldReset(){win.activate("");openTabs.clear()} }
     Connections { target:editor.structureEditor; function onAssetOpened(id){if(win.inBuilder&&win.activeId!==id)win.openAsset(id)} }
     Connections {target:editor;function onTerrainCreated(id){win.openAsset(id)}}
-    function newGraph(material) {
-        if (editor.createPcgGraph("",material)) openAsset(editor.pcgGraphs[editor.pcgGraphs.length-1].id)
+    function newGraph(material,folder) {
+        if (!editor.createPcgGraph("",material)) return
+        const id=editor.pcgGraphs[editor.pcgGraphs.length-1].id
+        if(folder)editor.moveLibraryAsset(id,folder)
+        openAsset(id)
     }
-    function importAsset() {
+    function importAsset(folder) {
+        structureFile.destination=folder||""
         structureFile.currentFolder=editor.dialogFolder("structureImport")
         structureFile.open()
     }
     FileDialog {
         id:structureFile; title:"导入资产"
+        property string destination:""
         nameFilters:["地形、结构或 PCG (*.png *.wblib *.schem *.schematic *.nbt *.json *.wbasset *.wbpcg)"]
         onRejected:editor.rememberDialogFolder("structureImport",currentFolder,true)
         onAccepted:{
@@ -109,7 +114,10 @@ ApplicationWindow {
             const graph=String(selectedFile).toLowerCase().endsWith(".wbpcg")
             if (graph ? editor.creationFile("load_graph","",selectedFile) : editor.importStructureAsset(selectedFile)) {
                 const imported=editor.libraryAssets.find(a=>!before.includes(a.id) && (!graph || a.collection==="graphs"))
-                if(imported) win.openAsset(imported.id)
+                if(imported) {
+                    if(destination) editor.moveLibraryAsset(imported.id,destination)
+                    win.openAsset(imported.id)
+                }
             }
         }
     }
@@ -286,13 +294,13 @@ ApplicationWindow {
             Action { text: "材质涂绘"; onTriggered: editor.tool = 4 }
             Action { text: "平滑地形"; onTriggered: editor.tool = 5 }
             MenuSeparator {}
-            Menu {
+            WorkbenchMenu {
                 title:"新建节点地形"
                 enabled:!editor.commandBusy&&!editor.generatingTerrain
                 Action {text:"起伏丘陵 · 叠加";onTriggered:editor.generateTerrain("",{},4)}
                 Action {text:"独立山体 · 平滑取高";onTriggered:editor.generateTerrain("",{},5)}
                 Action {text:"河谷下切 · 沿样条";onTriggered:editor.generateTerrain("",{},6)}
-                Menu {
+                WorkbenchMenu {
                     title:"完整示例"
                     Action {text:"雪岭河谷";onTriggered:editor.generateTerrain("",{},1)}
                     Action {text:"赤岩峡谷";onTriggered:editor.generateTerrain("",{},2)}
@@ -488,8 +496,8 @@ ApplicationWindow {
                     height:expanded ? Math.min(260, Math.round(parent.height * 0.36)) : 30
                     viewport:win.inScene ? sceneViewport.sceneView : null
                     onEditorRequested:id=>win.openAsset(id)
-                    onImportRequested:win.importAsset()
-                    onGraphRequested:material=>win.newGraph(material)
+                    onImportRequested:win.importAsset(assetShelf.folder)
+                    onGraphRequested:material=>win.newGraph(material,assetShelf.folder)
                 }
                 Shortcut {
                     sequence:win.shortcut("assetLibrary")

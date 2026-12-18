@@ -175,6 +175,7 @@ struct RoadStyle {
     QString id, name;
     QString surface = "minecraft:gravel";
     int width = 5;
+    int bend = 0, bendSeed = 42;
     bool operator==(const RoadStyle &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadStyle &, QString &error);
@@ -197,6 +198,7 @@ struct RoadEdge {
     int clearance = 5;
     QString styleId;
     bool followTerrain = false;
+    int bend = 0, bendSeed = 42;
     bool operator==(const RoadEdge &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
@@ -260,7 +262,7 @@ struct PcgInstruction {
     // Decode once when compiling the graph, outside the per-column loop.
     enum class Op { Parameter, Input, Subgraph, Constant, WorldX, WorldZ, LocalX, LocalZ,
         WorldHeight, BaseHeight, Community, Wetness, Erosion, Sediment, Rockiness, Riverbank,
-        Region, Invert, Subtract, Snowline, Cliff, Meadow, Slope, NormalY, Mask, Seed, Noise,
+        Region, Invert, Subtract, Snowline, Cliff, Meadow, Slope, NormalY, Mask, Seed, Noise, Perlin,
         PaintMask, Add, Multiply, Min, Max, Mix, Compare, Range, Remap, Curve, Clamp, Output };
     Op op = Op::Output;
     double aDefault = 0, bDefault = 0, valueDefault = 1;

@@ -50,17 +50,12 @@ Rectangle {
     }
     clip: true
     color: "#1b1c1e"
-    function tone(type) {
-        if (host.terrainMode) return ({"生成":"#75b8d1","塑形":"#9caeeb","侵蚀":"#dca268",
-            "选区":"#bb99de","合成":"#df92a1","输出":"#80c3a1"})[host.categoryOf(type)] || "#74bfca"
-        if (["weather","erode"].includes(type)) return "#d29562"
-        if (["gradient","range","divide"].includes(type)) return "#bd99e1"
-        if (type.startsWith("output_")) return "#80c3a1"
-        if (["constant","parameter","input","subgraph"].includes(type)) return "#82aee6"
-        if (["noise","mask","paint_mask"].includes(type)) return "#ce9b6d"
-        if (["add","multiply","min","max","mix","compare","range","remap","curve","clamp"].includes(type)) return "#b39adf"
-        return "#74bfca"
+    function groupColor(kind) {
+        return ({"生成":"#75b8d1","塑形":"#9caeeb","侵蚀":"#dca268","选区":"#bb99de",
+            "合成":"#df92a1","输出":"#80c3a1","输入":"#82aee6","空间":"#78c4cd",
+            "地形":"#8bc19c","噪声":"#e6ac78","运算":"#df92a1"})[kind] || "#74bfca"
     }
+    function tone(type) { return groupColor(host.categoryOf(type)) }
     function world(p) { return Qt.point((p.x-pan.x)/zoom, (p.y-pan.y)/zoom) }
     function position(id) {
         const row = table[id]
@@ -113,6 +108,7 @@ Rectangle {
     function resetView() {
         cancel()
         menu.close()
+        actions.close()
         choose([])
         clipboard = null
         Qt.callLater(function() { board.frame(false) })
@@ -212,14 +208,27 @@ Rectangle {
         menu.where = world(p)
         menu.origin = s || null
         menu.previous = old || null
-        menu.context = !!context
+        if (context) {
+            actions.popup(board,p.x,p.y)
+            return
+        }
         hoverId = ""
         search.text = ""
         menu.x = Math.max(0,Math.min(width-menu.width,p.x))
         menu.y = Math.max(0,Math.min(height-menu.height,p.y))
         menu.open()
     }
-    function add(spec) {
+    function insertIsolation(g,id,x,y) {
+        let output=g.nodes.find(n=>n.type==="output_coverage")
+        if (!output) {
+            output={id:newId(),type:"output_coverage",parameters:{uiX:x+256,uiY:y}}
+            g.nodes.push(output)
+        }
+        const previous=g.connections.find(c=>c.toNode===output.id && c.toPort==="value")
+        if (previous) previous.toNode=id
+        link(g,socket(id,true,"value"),socket(output.id,false,"value"),null)
+    }
+    function add(spec,drop) {
         if (!spec) return
         const g = host.clone(), id = newId(), origin = menu.origin
         let x = menu.where.x, y = menu.where.y
@@ -228,6 +237,11 @@ Rectangle {
             y -= pinY
             link(g,origin,socket(id,!origin.output,origin.output ? spec.inputs[0] : "value"),menu.previous)
         }
+        if (drop) {
+            x=drop.x
+            y=drop.y
+        }
+        if (!origin && host.terrainMode && spec.type==="isolate") insertIsolation(g,id,x,y)
         g.nodes.push({id:id,type:spec.type,parameters:Object.assign({},spec.parameters,{uiX:Math.round(x),uiY:Math.round(y)})})
         menu.close()
         if (host.save(g)) {
@@ -555,55 +569,75 @@ Rectangle {
             w.accepted = true
         }
     }
+    WorkbenchMenu {
+        id:actions
+        objectName:"pcgNodeContext"
+        onClosed:board.forceActiveFocus()
+        ContextAction {text:"复制";shortcutText:"Ctrl+C";onTriggered:board.copy()}
+        ContextAction {text:"剪切";shortcutText:"Ctrl+X";onTriggered:if(board.copy())board.removeSelected()}
+        ContextAction {text:"创建副本";shortcutText:"Ctrl+D";onTriggered:board.duplicate()}
+        ContextAction {text:"删除";shortcutText:"Delete";onTriggered:board.removeSelected()}
+        MenuSeparator {}
+        ContextAction {text:"聚焦所选";shortcutText:"F";onTriggered:board.frame(true)}
+    }
+    Rectangle {
+        visible:menu.dragSpec!==null && menu.inside
+        x:board.pan.x+menu.drop.x*board.zoom
+        y:board.pan.y+menu.drop.y*board.zoom
+        width:board.cardWidth
+        height:72+board.rowStep*Math.max(0,(menu.dragSpec?.inputs.length||0)-1)
+        scale:board.zoom;transformOrigin:Item.TopLeft
+        radius:5;opacity:.88;color:Theme.panel;border.color:Theme.accent
+        Label {x:12;y:8;text:menu.dragSpec?.name||"";color:Theme.text}
+    }
     Popup {
         id: menu
         objectName: "pcgAddMenu"
         property point where
         property var origin: null
         property var previous: null
-        property bool context: false
-        width: Math.min(290,board.width)
-        height: Math.min(context ? 178 : 390,board.height)
-        padding: 9
+        property var dragSpec:null
+        property point drop
+        property bool inside:false
+        opacity:dragSpec ? 0.12 : 1
+        width: Math.min(308,board.width)
+        height: Math.min(402,board.height)
+        padding: 4
         focus: true
-        background: Rectangle { color:Theme.panel; radius:5; border.color:"#55585e" }
+        background: Rectangle { color:Theme.panel; radius:4; border.color:Theme.border }
         onOpened: {
-            if (!context) search.forceActiveFocus()
+            search.forceActiveFocus()
             results.currentIndex = 0
+            results.positionViewAtBeginning()
         }
+        onAboutToHide:dragSpec=null
         onClosed: board.forceActiveFocus()
         ColumnLayout {
-            anchors.fill:parent
-            visible: menu.context
-            spacing: 3
-            Repeater {
-                model: ["复制    Ctrl+C","剪切    Ctrl+X","创建副本    Ctrl+D","删除    Delete","聚焦所选    F"]
-                delegate: WorkbenchButton {
-                    required property string modelData
-                    required property int index
-                    text:modelData
-                    flat:true
-                    Layout.fillWidth:true
-                    onClicked: {
-                        menu.close()
-                        if (index===0) board.copy()
-                        if (index===1 && board.copy()) board.removeSelected()
-                        if (index===2) board.duplicate()
-                        if (index===3) board.removeSelected()
-                        if (index===4) board.frame(true)
+            anchors.fill: parent
+            spacing:4
+            RowLayout {
+                Layout.fillWidth:true;spacing:0
+                Repeater {
+                    model:[""].concat(board.host.groups)
+                    delegate:WorkbenchButton {
+                        id:tab
+                        required property string modelData
+                        Layout.fillWidth:true;implicitWidth:24;implicitHeight:28;padding:4;flat:true
+                        checked:board.category===modelData && !search.text
+                        Accessible.name:modelData||"全部"
+                        ToolTip.visible:hovered;ToolTip.text:modelData||"全部";ToolTip.delay:250
+                        contentItem:Item {
+                            WorkbenchGlyph {anchors.centerIn:parent;kind:tab.modelData||"all";ink:board.groupColor(kind)}
+                        }
+                        onClicked:{board.category=modelData;search.clear();search.forceActiveFocus();results.currentIndex=0;results.positionViewAtBeginning()}
                     }
                 }
             }
-        }
-        ColumnLayout {
-            anchors.fill: parent
-            visible: !menu.context
-            Label { text:menu.origin ? "添加并连接兼容节点" : "添加节点"; color:Theme.text; font.bold:true }
             WorkbenchTextField {
                 id: search
                 objectName: "pcgSearch"
                 Layout.fillWidth:true
-                placeholderText:"搜索名称或类型…"
+                placeholderText:menu.origin?"搜索兼容节点…":(board.category||"全部")+" · 搜索或拖动添加…"
                 onTextChanged: results.currentIndex=0
                 onAccepted: board.add(results.model[results.currentIndex])
                 Keys.onDownPressed: results.incrementCurrentIndex()
@@ -627,20 +661,45 @@ Rectangle {
                     required property int index
                     objectName:"pcgAdd_"+modelData.type
                     ToolTip.delay:350
-                    ToolTip.visible:hover.containsMouse && menu.visible && !!modelData.description
+                    ToolTip.visible:hover.containsMouse && !menu.dragSpec && menu.visible && !!modelData.description
                     ToolTip.text:modelData.description||""
                     width: results.width-13
                     height: 30
                     radius: 3
-                    color: hover.containsMouse ? Theme.hover : ListView.isCurrentItem ? Theme.selection : "transparent"
-                    Rectangle { x:8; y:10; width:4; height:11; color:board.tone(modelData.type); radius:2 }
-                    Text { x:22; anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
+                    readonly property bool active:hover.containsMouse || ListView.isCurrentItem
+                    color:active ? Theme.selection : "transparent"
+                    border.width:active?1:0;border.color:Theme.accent
+                    WorkbenchGlyph { x:9; y:6; kind:parent.modelData.category||"";ink:board.groupColor(kind) }
+                    Text { x:35; anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
                     Text {
                         anchors.right:parent.right;anchors.rightMargin:9;anchors.verticalCenter:parent.verticalCenter
                         color:Theme.muted;font.pixelSize:11
                         text:modelData.category||""
                     }
-                    MouseArea { id:hover; anchors.fill:parent; hoverEnabled:true; onClicked:board.add(parent.modelData) }
+                    MouseArea {
+                        id:hover
+                        anchors.fill:parent;hoverEnabled:true;preventStealing:true
+                        property point down
+                        onPositionChanged:m=>{if(pressed)update(m);else if(!menu.dragSpec)results.currentIndex=parent.index}
+                        onPressed:m=>{down=Qt.point(m.x,m.y)}
+                        function update(m) {
+                            if (!menu.visible) return
+                            if (!menu.dragSpec && Math.hypot(m.x-down.x,m.y-down.y)<6) return
+                            menu.dragSpec=parent.modelData
+                            const p=mapToItem(board,m.x,m.y), q=board.world(p)
+                            const grid=board.snapping && !(m.modifiers & Qt.AltModifier) ? 8 : 1
+                            menu.inside=p.x>=0 && p.y>=0 && p.x<board.width && p.y<board.height
+                            menu.drop=Qt.point(Math.round((q.x-board.cardWidth/2)/grid)*grid,Math.round((q.y-16)/grid)*grid)
+                        }
+                        onCanceled:menu.dragSpec=null
+                        onReleased:m=>{
+                            if(!menu.visible)return
+                            update(m)
+                            if(!menu.dragSpec)board.add(parent.modelData)
+                            else if(menu.inside)board.add(menu.dragSpec,menu.drop)
+                            else menu.close()
+                        }
+                    }
                 }
                 Label { anchors.centerIn:parent; visible:!results.count; text:"没有匹配的节点"; color:Theme.secondary }
             }

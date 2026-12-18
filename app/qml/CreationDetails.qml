@@ -91,18 +91,19 @@ ColumnLayout {
   visible:range||root.objectKind==="presets"
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;spacing:9
   ReferenceImage {
-   assetId:(reference.range?root.detailsData.graphId:root.detailsData.assetId)||""
+   visible:!reference.range
+   assetId:reference.range?"":(root.detailsData.assetId||"")
    version:root.detailsData.referenceKey||""
   }
   ColumnLayout {
    Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
    Label {text:reference.range?(root.detailsData.surfaceMaterial?"地表材质":"散布图"):"结构资产";color:Theme.secondary}
-   WorkbenchComboBox {
+   ReferencePicker {
     visible:reference.range;Layout.fillWidth:true;Layout.minimumWidth:0
-    model:visible?editor.pcgGraphs:[];textRole:"name";valueRole:"id"
-    currentIndex:model.findIndex(g=>g.id===root.detailsData.graphId)
-    onActivated:root.patch("graphId",currentValue)
-    ToolTip.text:displayText;ToolTip.visible:hovered&&contentItem.truncated
+    version:root.detailsData.referenceKey||""
+    kind:"graph";options:visible?editor.pcgGraphs:[]
+    selected:root.detailsData.graphId||""
+    onChosen:id=>root.patch("graphId",id)
    }
    Label {
     visible:!reference.range;Layout.fillWidth:true;Layout.minimumWidth:0
@@ -155,16 +156,13 @@ ColumnLayout {
   Label{text:"绑定地貌实例（空为独立范围）";color:Theme.secondary}
   RowLayout {
    Layout.fillWidth:true;spacing:9
-   ReferenceImage {
-    visible:assetId!==""
-    assetId:root.detailsData.sourceId||""
-    version:root.detailsData.terrainKey||""
-   }
-   WorkbenchComboBox {
+   ReferencePicker {
     Layout.fillWidth:true;Layout.minimumWidth:0
-    model:[{id:"",name:"独立范围"}].concat(editor.sceneNodes.filter(n=>n.kind==="heightmap"))
-    textRole:"name";valueRole:"id";currentIndex:model.findIndex(n=>n.id===(root.detailsData.sourceId||""))
-    onActivated:root.patch("sourceId",currentValue)
+    version:root.detailsData.terrainKey||""
+    kind:"terrain";options:visible?editor.sceneNodes.filter(n=>n.kind==="heightmap"):[]
+    selected:root.detailsData.sourceId||""
+    label:selected?"":"独立范围";allowClear:true
+    onChosen:id=>root.patch("sourceId",id)
    }
   }
   WorkbenchCheckBox {text:"仅实际贡献区域";checked:root.detailsData.contributionOnly!==false;onToggled:root.patch("contributionOnly",checked)}

@@ -2,6 +2,7 @@
 #include "NbtPayload.h"
 #include "World.h"
 #include "WorldCreation.h"
+#include "Perlin.h"
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
@@ -42,6 +43,7 @@ const std::vector<NodeSpec> specs{
     {"normal_y", "法线 Y", "", {}},
     {"mask", "范围 / 贡献蒙版", "", {}},
     {"seed", "实例种子", "", {}},
+    {"perlin", "柏林噪波", "", {{"scale", 64.0}, {"octaves", 4}, {"seed", 42}, {"amplitude", 1.0}, {"offset", 0.0}}},
     {"noise", "分形噪声", "", {{"scale", 32.0}, {"octaves", 3}, {"amplitude", 1.0}, {"offset", 0.0}}},
     {"paint_mask", "手绘圆盘蒙版", "", {{"radius", 8.0}, {"points", QJsonArray{}}}},
     {"add", "相加", "a,b", {{"a", 0}, {"b", 0}}},
@@ -110,7 +112,18 @@ QJsonArray pcgNodeCatalog() {
         QJsonArray ports;
         for (auto &p : QString(s.ports).split(',', Qt::SkipEmptyParts))
             ports.append(p);
-        a.append(QJsonObject{{"type", s.type},
+        const QString type=s.type;
+        const auto category=[&]() -> QString {
+            if(type.startsWith("output_")) return "输出";
+            if(QStringList{"constant","parameter","input","subgraph","seed"}.contains(type)) return "输入";
+            if(QStringList{"world_x","world_z","local_x","local_z","world_height","base_height","slope","normal_y"}.contains(type)) return "空间";
+            if(QStringList{"wetness","erosion","sediment","rockiness","riverbank","region"}.contains(type)) return "地形";
+            if(QStringList{"community","noise","perlin"}.contains(type)) return "噪声";
+            if(QStringList{"mask","paint_mask","snowline","cliff","meadow","range","compare"}.contains(type)) return "选区";
+            return "运算";
+        }();
+        a.append(QJsonObject{{"type", s.type},{"category",category},
+                             {"description",type=="perlin"?"使用世界坐标生成连续的梯度噪波，适合打散材质边界或控制植被密度。":""},
                              {"name", s.name},
                              {"inputs", ports},
                              {"output", "value"},
@@ -281,6 +294,7 @@ void PcgInstruction::decode() {
         {"mask", Op::Mask},
         {"seed", Op::Seed},
         {"noise", Op::Noise},
+        {"perlin", Op::Perlin},
         {"paint_mask", Op::PaintMask},
         {"add", Op::Add},
         {"multiply", Op::Multiply},
@@ -313,9 +327,10 @@ void PcgInstruction::decode() {
         args = {p("maxSlope"), std::max(.01,p("feather")), p("min"), p("max"), p("altitude")};
         if (op == Op::Snowline) args[2] = p("warp");
         break;
+    case Op::Perlin:
     case Op::Noise:
         args = {std::max(.01,p("scale",32)), double(std::clamp(int(p("octaves",3)),1,8)),
-                p("amplitude",1), p("offset")};
+                p("amplitude",1), p("offset"), p("seed",42)};
         break;
     case Op::PaintMask:
         args[0] = std::max(.01,p("radius",8));
@@ -388,10 +403,13 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values) co
         case Op::NormalY: r = std::cos(s.slope * 3.141592653589793 / 180); break;
         case Op::Mask: r = s.mask; break;
         case Op::Seed: r = s.seed; break;
+        case Op::Perlin:
         case Op::Noise: {
             double weight = 1, total = 0, scale = p[0];
             for (int i = 0; i < int(p[1]); ++i) {
-                r += noise(s.x / scale, s.z / scale, s.seed + uint32_t(i) * 7919) * weight;
+                const auto seed = s.seed + uint32_t(i) * 7919;
+                r += (n.op==Op::Perlin ? perlin2D(s.x/scale,s.z/scale,seed+uint32_t(int64_t(p[4])))
+                                      : noise(s.x/scale,s.z/scale,seed)) * weight;
                 total += weight;
                 weight *= .5;
                 scale *= .5;

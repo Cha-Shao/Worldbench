@@ -1,0 +1,33 @@
+import QtQuick
+import "Theme.js" as Theme
+
+Rectangle {
+    id: thumb
+    property var entry:({})
+    property bool material:false
+    property string completed:""
+    property string version:""
+    readonly property string key:version || entry.previewKey || ""
+    readonly property string assetId:entry.id || ""
+    readonly property string url: {
+        if(!visible)return ""
+        if(material)return entry.thumbnail||""
+        if(!assetId)return ""
+        return completed||editor.requestStructureThumbnail(assetId,key)
+    }
+    onKeyChanged:completed=""
+    onAssetIdChanged:completed=""
+    radius:3;color:material?(entry.color||Theme.field):Theme.field
+    Connections {
+        target:editor
+        function onStructureThumbnailReady(id,version,data) {
+            if(id===thumb.assetId && version===thumb.key)thumb.completed=data
+        }
+    }
+    Image {
+        objectName:"referenceImage-"+thumb.assetId
+        anchors.fill:parent;anchors.margins:2;source:thumb.url
+        asynchronous:true;smooth:!thumb.material;fillMode:Image.PreserveAspectFit
+    }
+    WorkbenchGlyph {visible:!thumb.url && !thumb.material;anchors.centerIn:parent;kind:thumb.entry.kind||"open";ink:Theme.muted}
+}

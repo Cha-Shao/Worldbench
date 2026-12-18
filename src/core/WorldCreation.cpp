@@ -320,7 +320,7 @@ bool AssetPreset::fromJson(const QJsonObject &o, AssetPreset &out, QString &erro
     return true;
 }
 QJsonObject RoadStyle::toJson() const {
-    return {{"id",id},{"name",name},{"width",width},{"surface",surface}};
+    return {{"id",id},{"name",name},{"width",width},{"surface",surface},{"bend",bend},{"bendSeed",bendSeed}};
 }
 bool RoadStyle::fromJson(const QJsonObject &o, RoadStyle &out, QString &error) {
     if (!text(o, "id", out.id) || !text(o, "name", out.name) ||
@@ -329,6 +329,8 @@ bool RoadStyle::fromJson(const QJsonObject &o, RoadStyle &out, QString &error) {
         return false;
     }
     out.width = o["width"].toInt();
+    out.bend = std::clamp(o["bend"].toInt(),0,128);
+    out.bendSeed = std::clamp(o["bendSeed"].toInt(42),0,999999);
     return true;
 }
 QJsonObject RoadNode::toJson() const {
@@ -349,7 +351,7 @@ QJsonObject RoadEdge::toJson() const {
             {"from", from},
             {"to", to},
             {"styleId",styleId},
-            {"followTerrain",followTerrain},
+            {"followTerrain",followTerrain},{"bend",bend},{"bendSeed",bendSeed},
             {"width", width},
             {"surface", surface},
             {"bridge", bridge},
@@ -367,6 +369,8 @@ bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
     out.width = std::clamp(o["width"].toInt(5), 1, 64);
     out.styleId = o["styleId"].toString();
     out.followTerrain = o["followTerrain"].toBool(false);
+    out.bend = std::clamp(o["bend"].toInt(),0,128);
+    out.bendSeed = std::clamp(o["bendSeed"].toInt(42),0,999999);
     out.bridge = o["bridge"].toBool(false);
     out.tunnel = o["tunnel"].toBool(false);
     out.maxSlope = float(o["maxSlope"].toDouble(30));
@@ -592,6 +596,10 @@ std::vector<QVector3D> buildRoadPolyline(const std::vector<RoadNode> &nodes, con
     auto b = std::find_if(nodes.begin(), nodes.end(), [&](const auto &n) { return n.id == edge.to; });
     if (a == nodes.end() || b == nodes.end())
         return {};
+    // Sample in a canonical direction so reconnecting the same two nodes
+    // from the other end gives the same path, including at grid boundaries.
+    const bool reverse = edge.bend>0 && a->id>b->id;
+    if (reverse) std::swap(a,b);
     const QVector3D delta = b->position - a->position;
     const float length = delta.length();
     const int count = std::max(2, int(std::ceil(length / std::max(.25f, spacing))) + 1);
@@ -599,6 +607,38 @@ std::vector<QVector3D> buildRoadPolyline(const std::vector<RoadNode> &nodes, con
     out.reserve(count);
     for (int i = 0; i < count; ++i)
         out.push_back(a->position + delta * (float(i) / (count - 1)));
+    const float horizontal=std::hypot(delta.x(),delta.z());
+    if (edge.bend>0 && horizontal>=4) {
+        const QVector3D normal(-delta.z()/horizontal,0,delta.x()/horizontal);
+        // Fade to zero offset and zero lateral velocity at junctions. Cap
+        // displacement on short spans and keep bends broader than the road.
+        const float amplitude=std::min(float(edge.bend),horizontal*.15f);
+        const float span=std::max({16.f,amplitude*4.f,edge.width*2.f});
+        const int spans=std::max(2,int(std::round(horizontal/span)));
+        uint32_t hash=uint32_t(edge.bendSeed);
+        for(const auto &id:{a->id,b->id})
+            for(const auto ch:id) hash=(hash^ch.unicode())*16777619u;
+        auto random=[&] {
+            hash+=0x9e3779b9u;
+            auto h=hash;
+            h=(h^(h>>16))*0x7feb352du;
+            h=(h^(h>>15))*0x846ca68bu;
+            return float((h^(h>>16))>>8)/16777216.f;
+        };
+        std::vector<float> offsets(spans+1);
+        float side=random()<.5f?-1.f:1.f;
+        for(int k=1;k<spans;++k) {
+            offsets[k]=side*amplitude*(.38f+.62f*random());
+            if(random()<.8f)side=-side;
+        }
+        for(int i=1;i<count-1;++i) {
+            const float u=float(i)*spans/(count-1);
+            const int k=std::min(spans-1,int(u));
+            const float t=u-k;
+            out[i]+=normal*std::lerp(offsets[k],offsets[k+1],t*t*(3-2*t));
+        }
+    }
+    if(reverse)std::reverse(out.begin(),out.end());
     return out;
 }
 } // namespace wb

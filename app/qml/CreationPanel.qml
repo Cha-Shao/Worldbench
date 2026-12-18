@@ -181,16 +181,38 @@ Pane {
       }
      }
      Label {text:"路面材质";font.bold:true}
-     Label {Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.secondary;text:network.style.surface||""}
-     Loader {
-      active:!!network.styleId;Layout.fillWidth:true;Layout.fillHeight:true
-      sourceComponent:Component {
-       MaterialPicker {
-        selectedMaterial:network.style.surface||""
-        onMaterialChosen:state=>network.patch("surface",state)
-       }
+     ReferencePicker {
+      objectName:"roadMaterial";Layout.fillWidth:true;selected:network.style.surface||""
+      onChosen:value=>network.patch("surface",value)
+     }
+     WorkbenchCheckBox {
+      objectName:"roadNaturalBends";text:"自动弯曲";checked:network.style.bend>0
+      onToggled:network.patch("bend",checked?8:0)
+     }
+     RowLayout {
+      visible:network.style.bend>0;Layout.fillWidth:true
+      Label {text:"最大偏移（格）";Layout.fillWidth:true;color:Theme.secondary}
+      WorkbenchSpinBox {
+       objectName:"roadBend";from:1;to:128;value:network.style.bend||8
+       onValueModified:if(!scrubbing)network.patch("bend",value)
+       onScrubFinished:cancelled=>{if(!cancelled)network.patch("bend",value)}
       }
      }
+     RowLayout {
+      visible:network.style.bend>0;Layout.fillWidth:true
+      Label {text:"种子";Layout.fillWidth:true;color:Theme.secondary}
+      WorkbenchSpinBox {
+       objectName:"roadBendSeed";from:0;to:999999;value:network.style.bendSeed??42
+       onValueModified:if(!scrubbing)network.patch("bendSeed",value)
+       onScrubFinished:cancelled=>{if(!cancelled)network.patch("bendSeed",value)}
+      }
+      WorkbenchButton {text:"换一组";onClicked:network.patch("bendSeed",(network.style.bendSeed+1+Math.floor(Math.random()*999999))%1000000)}
+     }
+     Label {
+      Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary
+      text:"修改会同步到使用此资产的全部路段。"+(network.style.bend>0?"路口位置固定，短路段自动减小弯幅。":"")
+     }
+     Item {Layout.fillHeight:true}
     }
    }
    ColumnLayout {
@@ -238,7 +260,7 @@ Pane {
        horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;Layout.fillWidth:true;color:Theme.secondary}
      }
      delegate:Frame {
-      required property var modelData;width:ListView.view.width;height:110
+      required property var modelData;width:ListView.view.width;height:modelData.styleId?128:166
       function patch(k,v){let c={};c[k]=v;editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:c})}
       ColumnLayout {anchors.fill:parent
        RowLayout {Layout.fillWidth:true
@@ -248,7 +270,22 @@ Pane {
         Item{Layout.fillWidth:true}
         WorkbenchButton {text:"删除";onClicked:editor.creationEdit("remove",{kind:"roadEdges",id:modelData.id})}
        }
-       RowLayout {Layout.fillWidth:true;Label{visible:!modelData.followTerrain;text:"最大坡度°"}WorkbenchSpinBox{visible:!modelData.followTerrain;from:1;to:80;value:modelData.maxSlope;onValueModified:patch("maxSlope",value)}Label{visible:modelData.tunnel;text:"隧道净高"}WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}Label{text:"路面方块"}WorkbenchTextField {enabled:!modelData.styleId;Layout.fillWidth:true;text:modelData.surface;onEditingFinished:patch("surface",text)}WorkbenchCheckBox {text:"启用";checked:modelData.enabled;onToggled:patch("enabled",checked)}}
+       RowLayout {
+        visible:!modelData.styleId;Layout.fillWidth:true
+        Label {text:"弯曲偏移（格）"}
+        WorkbenchSpinBox {
+         from:0;to:128;value:modelData.bend
+         onValueModified:if(!scrubbing)patch("bend",value)
+         onScrubFinished:cancelled=>{if(!cancelled)patch("bend",value)}
+        }
+        Label {text:"种子"}
+        WorkbenchSpinBox {
+         from:0;to:999999;value:modelData.bendSeed;enabled:modelData.bend>0
+         onValueModified:if(!scrubbing)patch("bendSeed",value)
+         onScrubFinished:cancelled=>{if(!cancelled)patch("bendSeed",value)}
+        }
+       }
+       RowLayout {Layout.fillWidth:true;Label{visible:!modelData.followTerrain;text:"最大坡度°"}WorkbenchSpinBox{visible:!modelData.followTerrain;from:1;to:80;value:modelData.maxSlope;onValueModified:patch("maxSlope",value)}Label{visible:modelData.tunnel;text:"隧道净高"}WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}Label{text:"路面方块"}ReferencePicker {enabled:!modelData.styleId;Layout.fillWidth:true;selected:modelData.surface;onChosen:v=>patch("surface",v)}WorkbenchCheckBox {text:"启用";checked:modelData.enabled;onToggled:patch("enabled",checked)}}
       }
      }
      ScrollBar.vertical: WorkbenchScrollBar {}

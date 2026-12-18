@@ -12,6 +12,10 @@
 <file alias="main.qml">qml/main.qml</file>
 <file alias="ToolRail.qml">qml/ToolRail.qml</file>
 <file alias="SettingsPanel.qml">qml/SettingsPanel.qml</file>
+<file alias="WorkbenchGlyph.qml">qml/WorkbenchGlyph.qml</file>
+<file alias="ContextAction.qml">qml/ContextAction.qml</file>
+<file alias="ReferencePicker.qml">qml/ReferencePicker.qml</file>
+<file alias="ReferenceThumb.qml">qml/ReferenceThumb.qml</file>
 <file alias="MaterialPicker.qml">qml/MaterialPicker.qml</file>
 <file alias="ToolPanel.qml">qml/ToolPanel.qml</file>
 <file alias="Arithmetic.js">qml/Arithmetic.js</file>

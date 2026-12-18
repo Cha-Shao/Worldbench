@@ -1,4 +1,5 @@
 #include "core/World.h"
+#include "core/Perlin.h"
 #include "core/WorldCreation.h"
 #include "core/MinecraftExport.h"
 #include "core/NbtPayload.h"
@@ -63,6 +64,22 @@ int main(int argc, char **argv) {
             }
             std::swap(path.from,path.to);
             check(roads.rebuildCreation(error) && roads.generated->heights==before,"path independent of endpoint order");
+            path.bend=7;
+            check(roads.rebuildCreation(error) && roads.generated->heights!=before,"bend changes diagonal route");
+            const auto curved=roads.generated->heights;
+            std::swap(path.from,path.to);
+            check(roads.rebuildCreation(error) && roads.generated->heights==curved,"curved road direction independent");
+            auto remaining=curved;
+            std::vector<int> visit{roads.column(-12,-12)};
+            while(!visit.empty()) {
+                int p=visit.back();visit.pop_back();
+                if(!remaining.erase(p))continue;
+                for(int step:{-1,1,-roads.width,roads.width})visit.push_back(p+step);
+            }
+            check(remaining.empty() && curved.contains(roads.column(12,12)),"one-wide curve connected between both nodes");
+            path.bendSeed=309;
+            check(roads.rebuildCreation(error) && roads.generated->heights!=curved,"different seed changes bend");
+            path.bend=0;
             state.roadNodes[1].position.setZ(-12);
             for(int width:{1,2,3,4,7,8}) {
                 path.width=width;
@@ -95,6 +112,28 @@ int main(int argc, char **argv) {
             check(wb::bakeTerrain(example,upgraded,error,stop,64) && example.image &&
                   std::abs(int(example.image->values[0])-45875)<=1,
                   "old add, extended remap and clamp preserve height");
+        }
+        {
+            check(std::abs(wb::perlin2D(-1.000001,.33,7)-wb::perlin2D(-.999999,.33,7))<.00001,
+                  "gradient field is continuous across negative cell boundaries");
+            wb::TerrainInstance hill;
+            hill.id="hill"; hill.name="Hill";
+            wb::PcgGraph g;
+            g.id=hill.id;g.name=hill.name;
+            g.nodes={{"p","perlin",{{"seed",19},{"scale",84},{"octaves",4}}},
+                     {"height","output_height",{}},{"prior","constant",{{"value",.6}}},
+                     {"keep","isolate",{{"centerX",.5},{"centerZ",.5},{"radiusX",.35},{"radiusZ",.3},{"feather",.3}}},
+                     {"out","output_coverage",{}}};
+            g.connections={{"p","value","height","value"},{"prior","value","keep","value"},{"keep","value","out","value"}};
+            std::atomic_bool stop{false};
+            check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && hill.coverage && hill.image,"bake isolated hill");
+            auto field=hill.image->values;
+            check(hill.coverage->sample(.5,.5)>.59 && hill.coverage->sample(.5,.5)<.61 &&
+                  hill.coverage->sample(.8,.5)>.1 && hill.coverage->sample(.8,.5)<.5 &&
+                  hill.apply(12,hill.x+2,hill.z+2)==12,"combine upstream mask, feather and preserve surrounding terrain");
+            check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && field==hill.image->values,"reproducible Perlin bake");
+            g.nodes.front().parameters["seed"]=20;
+            check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && field!=hill.image->values,"seed changes Perlin field");
         }
         wb::StructureAsset decoded;
         check(wb::StructureAsset::fromJson(valid, decoded, error), "valid coordinates accepted");

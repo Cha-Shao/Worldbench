@@ -1,4 +1,5 @@
 #include "Heightmap.h"
+#include "Perlin.h"
 #include "WorldCreation.h"
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -58,6 +59,9 @@ QJsonArray catalog() {
     add("ridge","山脊噪声","生成",
         "生成连续山脊。增大尺度可拉宽山体，增加噪声层数可补充细节。",
         {},{{"seed",42},{"scale",140},{"octaves",6},{"warp",32}});
+    add("perlin","柏林噪波","生成",
+        "用连续的方向梯度生成起伏。尺度越大，山丘越宽。层数增加会叠加细节，种子改变分布。",
+        {},{{"seed",42},{"scale",112},{"octaves",4},{"warp",0}});
     add("fractal","分形噪声","生成",
         "叠加不同尺度的噪声，适合生成丘陵，也可接入位移的引导端口。",
         {},{{"seed",17},{"scale",90},{"octaves",5},{"warp",16}});
@@ -103,6 +107,9 @@ QJsonArray catalog() {
     add("slope","坡度选区","选区",
         "按局部坡度选择陡坡或平地。以归一化地形计算，水平为 0，45° 为 0.5，垂直为 1。",
         {"value"},{{"min",.32},{"max",1.},{"feather",.1},{"amplitude",1}});
+    add("isolate","局部保留","选区",
+        "只让椭圆内的地形影响场景。拖动预览定位中心，调节半径和羽化。可叠加已有蒙版，接到实例蒙版输出。",
+        {"value"},{{"centerX",.5},{"centerZ",.5},{"radiusX",.34},{"radiusZ",.34},{"feather",.2}});
     add("footprint","边缘过渡","选区",
         "生成边缘黑、中心白的矩形蒙版。接到实例蒙版输出，让相邻地形平滑衔接。",
         {},{{"inset",.03},{"feather",.18}});
@@ -468,6 +475,9 @@ struct Raster {
             auto sample=[&](int x,int z){return v?double((*v)[std::clamp(z,0,h-1)*w+std::clamp(x,0,w-1)]):def;};
             const double amp=num("amplitude");
             const bool isSource=op=="grayscale",isFractal=op=="fractal",isRidge=op=="ridge";
+            const bool isPerlin=op=="perlin", isIsolate=op=="isolate";
+            const double rx=std::max(.0001,num("radiusX")),rz=std::max(.0001,num("radiusZ"));
+            const double fadeWidth=std::clamp(num("feather"),0.,1.);
             const bool isRadial=op=="radial",isDivide=op=="divide",isDisplace=op=="displace";
             const bool isInvert=op=="invert",isTerrace=op=="terrace",isBlur=op=="blur";
             const bool isSubtract=op=="subtract",isMultiply=op=="multiply",isMix=op=="mix",isCurve=op=="curve";
@@ -491,6 +501,11 @@ struct Raster {
                     double u=double(x)/std::max(1,w-1), q=double(z)/std::max(1,h-1);
                     double X=u*512, Z=q*512, r=v?(*v)[k]:def, A=a?(*a)[k]:av,B=b?(*b)[k]:bv;
                     if(isSource) r=exactSource?source->values[k]/65535.:(source?source->sample(u,q):0);
+                    else if(isIsolate) {
+                        const double du=(u-cx)/rx, dv=(q-cz)/rz;
+                        const double dist=std::sqrt(du*du+dv*dv);
+                        r=(v ? r : 1.) * (fadeWidth>0 ? smooth((1.-dist)/fadeWidth) : double(dist<=1.));
+                    }
                     else if(isFootprint) r=smooth((std::min({u,1-u,q,1-q})-inset)/feather);
                     else if(isSlope && rawGradient) {
                         r=std::hypot(sample(x+1,z)-sample(x-1,z),sample(x,z+1)-sample(x,z-1))*.5*amp;
@@ -523,13 +538,13 @@ struct Raster {
                         }
                         r=std::lerp(A,blended,mixAmount*(mask?std::clamp(double((*mask)[k]),0.,1.):1.));
                     }
-                    else if (isFractal || isRidge) {
+                    else if (isFractal || isRidge || isPerlin) {
                         double dx=X+warp*(noise(X/94,Z/94,seed+9)-.5)*2;
                         double dz=Z+warp*(noise(X/94,Z/94,seed+11)-.5)*2;
                         double gain=1,total=0,f=1/scale,prev=1;
                         r=0;
                         for (int i=0;i<layers;++i) {
-                            double y=noise(dx*f,dz*f,seed+i*7919u);
+                            double y=isPerlin?perlin2D(dx*f,dz*f,seed+i*7919u):noise(dx*f,dz*f,seed+i*7919u);
                             if (isRidge) {
                                 y=1-std::abs(2*y-1);
                                 y=y*y*prev;
@@ -803,11 +818,19 @@ Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString 
 }
 QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop) {
     Raster r{i.original?i.original:i.image,192,192,stop};
-    if (!r.prepare(i.draft.isEmpty()?terrainRecipe(i):i.draft) || !r.run(id)) return {};
+    if (!r.prepare(i.draft.isEmpty()?terrainRecipe(i):i.draft)) return {};
+    const bool locate=r.nodes.value(id)["type"]=="isolate" && !r.height.isEmpty();
+    if (!r.run(id,locate?r.height:QString{})) return {};
+    const auto relief=locate?r.fields.value(r.height):nullptr;
     QImage preview(r.w,r.h,QImage::Format_Grayscale8);
     auto field=r.fields.value(id);
     for (int z=0;z<r.h;++z) for (int x=0;x<r.w;++x)
-        preview.scanLine(z)[x]=uchar(255*std::clamp((*field)[z*r.w+x],0.f,1.f));
+    {
+        const int k=z*r.w+x;
+        const float mask=std::clamp((*field)[k],0.f,1.f);
+        const float ink=relief ? (.18f+.82f*std::clamp((*relief)[k],0.f,1.f))*(.36f+.64f*mask) : mask;
+        preview.scanLine(z)[x]=uchar(255*ink);
+    }
     QBuffer buffer;
     buffer.open(QIODevice::WriteOnly);
     preview.save(&buffer,"PNG");

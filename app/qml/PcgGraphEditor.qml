@@ -82,7 +82,7 @@ Rectangle {
      for (const s of types) entries[s.type] = s
      return entries
  }
- readonly property var terrainGroups:["生成","塑形","侵蚀","选区","合成","输出"]
+ readonly property var groups:terrainMode?["生成","塑形","侵蚀","选区","合成","输出"]:["输入","空间","地形","噪声","选区","运算","输出"]
  readonly property var combineModes:["平滑取高","平滑取低","相加","相减","相乘","滤色","叠加细节","替换"]
  function categoryOf(t) {return spec(t).category||""}
  function stepFor(key,type) {
@@ -114,7 +114,7 @@ Rectangle {
      return ok
  }
  function patchParam(key,value,preview){if(detailId!==selected)return;let g=clone();for(let n of g.nodes)if(n.id===selected)n.parameters[key]=value;if(preview&&terrainMode)pendingTerrain=g;else if(preview)editor.previewCreationParameter("graph",g);else save(g)}
- function paramName(k){return ({extend:"区间外延伸",linear:"线性过渡",rawGradient:"原始高度差",inset:"边界内缩比例",mode:"合成方式",strength:"强度",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材料 [{block,weight}]",assets:"加权资产 [{id,weight}]",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
+ function paramName(k){return ({radiusX:"横向半径 · 0–1",radiusZ:"纵向半径 · 0–1",extend:"区间外延伸",linear:"线性过渡",rawGradient:"原始高度差",inset:"边界内缩比例",mode:"合成方式",strength:"强度",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材质",assets:"加权结构",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
  function node(id){for(let n of graph.nodes||[])if(n.id===id)return n;return null}
  ColumnLayout {
   anchors.fill:parent;spacing:0
@@ -122,12 +122,26 @@ Rectangle {
    Layout.fillWidth:true;Layout.margins:8
    WorkbenchButton {text:"＋ 添加节点"; enabled:!!root.graph.id; onClicked:canvasView.showMenu(Qt.point(24,12))}
    Repeater {
-       model:root.terrainMode && root.width>875?root.terrainGroups:[]
-       delegate:WorkbenchButton {required property string modelData;text:modelData;onClicked:canvasView.showMenu(Qt.point(x,12),null,null,false,modelData)}
+       model:root.width>(root.terrainMode?655:820)?root.groups:[]
+       delegate:WorkbenchButton {
+           id:categoryButton
+           required property string modelData
+           objectName:"nodeCategory_"+modelData
+           readonly property bool full:root.width>(root.terrainMode?945:1110)
+           implicitWidth:full?62:28
+           flat:true;padding:3
+           ToolTip.visible:hovered;ToolTip.text:modelData;ToolTip.delay:350;Accessible.name:modelData
+           contentItem:RowLayout {
+               spacing:3
+               WorkbenchGlyph {kind:categoryButton.modelData;ink:canvasView.groupColor(kind);Layout.alignment:Qt.AlignHCenter}
+               Label {visible:categoryButton.full;text:categoryButton.modelData;color:Theme.text}
+           }
+           onClicked:canvasView.showMenu(Qt.point(x,12),null,null,false,modelData)
+       }
    }
    WorkbenchButton {text:"聚焦所选";visible:!root.terrainMode; enabled:canvasView.picked.length>0; onClicked:canvasView.frame(true)}
    WorkbenchButton {text:"显示全部"; onClicked:canvasView.frame(false)}
-   WorkbenchCheckBox {visible:root.width>610;text:"网格吸附"; checked:true; onToggled:canvasView.snapping=checked}
+   WorkbenchCheckBox {visible:root.width>(root.terrainMode?850:1020);text:"网格吸附"; checked:true; onToggled:canvasView.snapping=checked}
    WorkbenchButton {text:"拆分旧混合图";visible:root.graph.version===1 && (root.graph.nodes||[]).some(n=>n.type==="output_surface") && (root.graph.nodes||[]).some(n=>n.type==="output_scatter");onClicked:editor.splitMixedGraph(root.graphId)}
    Item {Layout.fillWidth:true}
    WorkbenchButton {visible:root.terrainMode&&editor.generatingTerrain;text:"生成中 · 取消";onClicked:editor.cancelTerrainGeneration()}
@@ -154,7 +168,7 @@ Rectangle {
      Label {text:parent.current?root.spec(parent.current.type).name:"节点详情";font.bold:true;Layout.margins:12;font.pixelSize:14}
      Label {
       Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-      visible:root.terrainMode && !!parent.current
+      visible:!!parent.current && !!text
       text:parent.current?(root.spec(parent.current.type).description||""):""
       wrapMode:Text.Wrap;color:Theme.secondary
      }
@@ -221,13 +235,66 @@ Rectangle {
         onCanceled:{curve.activeKnots=curve.knots;root.finishParameter(true);handle=-1}
        }
       }
+      MouseArea {
+       id:isolatePad;objectName:"isolatePad"
+       anchors.centerIn:parent;width:Math.min(parent.width,parent.height);height:width
+       enabled:root.terrainMode && root.node(root.detailId)?.type==="isolate"
+       visible:enabled;preventStealing:true;cursorShape:Qt.CrossCursor
+       function shiftCenter(m){
+        const g=root.clone(),p=g.nodes.find(n=>n.id===root.detailId).parameters
+        p.centerX=Math.max(0,Math.min(1,m.x/width))
+        p.centerZ=Math.max(0,Math.min(1,m.y/height))
+        root.pendingTerrain=g
+       }
+       onPressed:function(m){root.beginParameter();shiftCenter(m)}
+       onPositionChanged:function(m){if(pressed)shiftCenter(m)}
+       onReleased:root.finishParameter(false)
+       onCanceled:root.finishParameter(true)
+       readonly property var params:enabled?((root.pendingTerrain||root.graph).nodes.find(n=>n.id===root.detailId)?.parameters||{}):({})
+       clip:true
+       Canvas {
+        anchors.fill:parent
+        property var dataSet:isolatePad.params
+        onDataSetChanged:requestPaint()
+        onVisibleChanged:if(visible)requestPaint()
+        onPaint:{
+         const c=getContext("2d"),p=dataSet
+         c.reset()
+         c.strokeStyle="#8ed5ff"
+         c.lineWidth=1.5
+         const x=(p.centerX??.5)*width,y=(p.centerZ??.5)*height
+         for(let ratio of [1,1-Math.max(0,Math.min(1,p.feather??.2))]){
+          if(ratio<=0)continue
+          const rx=Math.max(.0001,p.radiusX??.34)*width*ratio,rz=Math.max(.0001,p.radiusZ??.34)*height*ratio
+          c.globalAlpha=ratio===1?1:.55
+          c.beginPath();c.ellipse(x-rx,y-rz,2*rx,2*rz);c.stroke()
+         }
+        }
+       }
+       Rectangle {
+        readonly property var params:isolatePad.params
+        x:(params.centerX??.5)*parent.width-5;y:(params.centerZ??.5)*parent.height-5
+        width:10;height:10;radius:5;border.color:"white";color:Theme.accent
+       }
+      }
       MouseArea {anchors.fill:parent;enabled:!!root.node(root.detailId)&&root.node(root.detailId).type==="paint_mask"
        function paint(m){let vols=editor.pcgVolumes.filter(v=>v.graphId===root.graph.id),v=vols.length?vols[0]:{footprint:[-32,-32,64,64]};let size=Math.min(width,height),left=(width-size)/2,top=(height-size)/2;if(m.x<left||m.x>left+size||m.y<top||m.y>top+size)return;let pts=(root.node(root.detailId).parameters.points||[]).slice();pts.push([v.footprint[0]+(m.x-left)/size*v.footprint[2],v.footprint[1]+(m.y-top)/size*v.footprint[3]]);root.patchParam("points",pts)}
        onClicked:function(m){paint(m)}
       }
      }
-     Label{Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary;visible:!!root.detailId;text:curve.visible?"在上图拖动控制点，左键追加，右键移除。半径使用 0 至 1 的相对值。":root.terrainMode?"黑色为 0，白色为 1。将字段接到对应输出，构建后可在材质和散点图直接读取。":"字段预览：黑0 / 白1。手绘蒙版节点可点击图像绘制圆盘；范围取当前图的第一个实例。"}
-     WorkbenchComboBox {visible:!!root.node(root.detailId)&&root.node(root.detailId).type==="subgraph";Layout.fillWidth:true;Layout.margins:12;model:visible?editor.pcgGraphs.filter(g=>g.id!==root.graphId):[];textRole:"name";valueRole:"id";onActivated:root.patchParam("graph",editor.graphData(currentValue))}
+     Label{Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary;visible:!!root.detailId;text:isolatePad.enabled?"点击或拖动上图定位中心。横纵半径控制保留范围，羽化控制交界。":curve.visible?"在上图拖动控制点，左键追加，右键移除。半径使用 0 至 1 的相对值。":root.terrainMode?"黑色为 0，白色为 1。将字段接到对应输出，构建后可在材质和散点图直接读取。":"字段预览：黑0 / 白1。手绘蒙版节点可点击图像绘制圆盘；范围取当前图的第一个实例。"}
+     Loader {
+      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      active:root.node(root.detailId)?.type==="subgraph";visible:active
+      sourceComponent:Component {
+       ReferencePicker {
+        objectName:"pcgSubgraph";kind:"graph";excludeId:root.graphId
+        selected:root.node(root.detailId)?.parameters.graph?.id||""
+        label:root.node(root.detailId)?.parameters.graph?.name||""
+        onChosen:id=>root.patchParam("graph",editor.graphData(id))
+       }
+      }
+     }
      Label {
       Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.Wrap
       visible:!!parent.current && numericFields.count>0
@@ -254,12 +321,13 @@ Rectangle {
        readonly property bool blendMode:kind==="combine" && modelData==="mode"
        readonly property bool option:["extend","linear","rawGradient"].includes(modelData)
        readonly property bool material:modelData==="block"||modelData==="under"
+       readonly property bool weighted:modelData==="assets"||modelData==="alternatives"
        readonly property var sensitivity:root.stepFor(modelData,kind)
        visible:fieldValue!==undefined && !(kind==="combine" && modelData==="softness" && (current?.parameters.mode||0)>1)
        Label {text:root.paramName(row.modelData);color:Theme.secondary}
        Loader {
         Layout.fillWidth:true
-        sourceComponent:row.blendMode?modeField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
+        sourceComponent:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
                         typeof row.fieldValue==="boolean"?toggleField:textField
        }
        Component {
@@ -302,18 +370,58 @@ Rectangle {
         id:toggleField
         WorkbenchCheckBox {checked:!!row.fieldValue;text:"启用";onToggled:root.patchParam(row.modelData,row.option?Number(checked):checked)}
        }
-       Loader {
-        Layout.fillWidth:true
-        active:row.material || row.modelData==="assetId"
-        visible:active
-        sourceComponent:Component {
-         WorkbenchComboBox {
-          displayText:row.material?String(row.fieldValue??""):(currentText||"选择结构")
-          property bool loaded:false
-          onPressedChanged:if(pressed)loaded=true
-          model:loaded?(row.material?editor.blockCatalog(""):editor.structureAssets):[]
-          textRole:row.material?"title":"name";valueRole:row.material?"name":"id"
-          onActivated:root.patchParam(row.modelData,currentValue)
+       Component {
+        id:referenceField
+        ReferencePicker {
+         objectName:"pcgRef_"+row.modelData
+         selected:row.fieldValue||"";kind:row.material?"block":"structure"
+         allowClear:!row.material
+         onChosen:value=>root.patchParam(row.modelData,value)
+        }
+       }
+       Component {
+        id:weightsField
+        ColumnLayout {
+         id:weights
+         readonly property bool blocks:row.modelData==="alternatives"
+         readonly property string key:blocks?"block":"id"
+         function change(i,field,value){
+          const entries=JSON.parse(JSON.stringify(row.fieldValue||[]))
+          if(i===entries.length)entries.push({weight:1})
+          if(field)entries[i][field]=value
+          else entries.splice(i,1)
+          root.patchParam(row.modelData,entries)
+         }
+         Repeater {
+          model:row.fieldValue||[]
+          delegate:ColumnLayout {
+           id:entry
+           required property int index
+           required property var modelData
+           Layout.fillWidth:true
+           ReferencePicker {
+            Layout.fillWidth:true;kind:weights.blocks?"block":"structure";selected:entry.modelData[weights.key]||""
+            onChosen:value=>weights.change(entry.index,weights.key,value)
+           }
+           RowLayout {
+            Label {text:"权重";color:Theme.secondary}
+            WorkbenchTextField {
+             Layout.fillWidth:true;text:String(entry.modelData.weight??1)
+             validator:DoubleValidator{bottom:0;locale:"C"}
+             onEditingFinished:{
+              if(isFinite(Number(text)) && Number(text)>0 && Number(text)!==entry.modelData.weight)
+               weights.change(entry.index,"weight",Number(text))
+              else text=String(entry.modelData.weight??1)
+             }
+            }
+            WorkbenchButton {text:"移除";onClicked:weights.change(entry.index,"",0)}
+           }
+          }
+         }
+         ReferencePicker {
+          objectName:"pcgAddWeighted_"+row.modelData
+          Layout.fillWidth:true;kind:weights.blocks?"block":"structure";label:weights.blocks?"添加材质":"添加结构"
+          onChosen:value=>weights.change(row.fieldValue.length,weights.key,value)
          }
         }
        }

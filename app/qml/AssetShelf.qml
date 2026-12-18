@@ -16,7 +16,7 @@ Rectangle {
     property var folder:"" // null shows all assets; the empty string is the root.
     property var collapsed:[]
     property string scope:editor.libraryScope
-    onScopeChanged:{folder="";collapsed=[]}
+    onScopeChanged:{folder="";collapsed=[];filters=[]}
     onFoldersChanged:if(folder && !folders.includes(folder)) folder=""
     function visibleFolders(){return folders.filter(f=>!collapsed.some(c=>f.startsWith(c+"/")))}
     function folderUnderPoint(point) {
@@ -24,19 +24,65 @@ Rectangle {
         for(let i=0;i<grid.count;i++){let item=grid.itemAtIndex(i);if(item&&item.modelData.isFolder){let p=mapToItem(item,point.x,point.y);if(p.x>=0&&p.x<item.width&&p.y>=0&&p.y<item.height)return item.modelData.path}}
         return undefined
     }
+    readonly property var kinds:["open","closed","terrain","road","graph","material","range","materialRange"]
+    property var filters:[]
+    function toggleFilter(kind){
+        filters=filters.includes(kind)?filters.filter(k=>k!==kind):filters.concat([kind])
+    }
     function items(){
-        const term=search.text.toLowerCase()
-        let assets=entries.filter(a=>(folder===null||a.folder===folder||!!term&&(!folder||a.folder.startsWith(folder+"/")))&&(!term||a.name.toLowerCase().includes(term)))
-        let dirs=folders.filter(f=>(term?f.toLowerCase().includes(term):f.split("/").slice(0,-1).join("/")===(folder||""))).map(f=>({isFolder:true,id:"folder:"+f,path:f,name:f.split("/").pop()}))
+        const term=search.text.trim().toLowerCase()
+        let assets=entries.filter(a=>(!filters.length||filters.includes(a.kind)) &&
+            (folder===null||a.folder===folder||(!!term||filters.length>0)&&(!folder||(a.folder||"").startsWith(folder+"/"))) &&
+            (!term||(a.name+" "+a.id+" "+kindName(a.kind)).toLowerCase().includes(term)))
+        if(filters.length)return assets
+        let dirs=folders.filter(f=>(term?(!folder||f.startsWith(folder+"/")) && f.toLowerCase().includes(term):f.split("/").slice(0,-1).join("/")===(folder||""))).map(f=>({isFolder:true,id:"folder:"+f,path:f,name:f.split("/").pop()}))
         return folder===null&&!term?assets:dirs.concat(assets)
     }
     function askDelete(id,path){deleteDialog.assetId=id;deleteDialog.folderPath=path;deleteDialog.open()}
-    Menu {id:folderMenu;property string path:""
-        MenuItem{text:"新建子文件夹…";onTriggered:{root.folder=folderMenu.path;nameDialog.mode="create";nameField.text="";nameDialog.open()}}
-        MenuItem{text:"重命名…";enabled:!!folderMenu.path;onTriggered:{nameDialog.mode="folder";nameField.text=folderMenu.path.split("/").pop();nameDialog.open()}}
-        MenuItem{text:"移动至…";enabled:!!folderMenu.path;onTriggered:folderMove.open()}
-        MenuItem{text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath(folderMenu.path)}
-        MenuItem{text:"删除…";enabled:!!folderMenu.path;onTriggered:root.askDelete("",folderMenu.path)}
+    WorkbenchMenu {id:folderMenu;objectName:"folderContext";property string path:""
+        ContextAction{text:"新建子文件夹…";onTriggered:{root.folder=folderMenu.path;nameDialog.mode="create";nameField.text="";nameDialog.open()}}
+        ContextAction{text:"重命名…";enabled:!!folderMenu.path;onTriggered:{nameDialog.mode="folder";nameField.text=folderMenu.path.split("/").pop();nameDialog.open()}}
+        ContextAction{text:"移动至…";enabled:!!folderMenu.path;onTriggered:folderMove.open()}
+        ContextAction{text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath(folderMenu.path)}
+        MenuSeparator {}
+        ContextAction{text:"删除…";enabled:!!folderMenu.path;onTriggered:root.askDelete("",folderMenu.path)}
+    }
+    function created(id) {
+        if(!id)return
+        if(root.folder)editor.moveLibraryAsset(id,root.folder)
+        root.editorRequested(id)
+    }
+    property string terrainFolder:""
+    function newTerrain(style) {
+        if(editor.generatingTerrain || editor.commandBusy)return
+        terrainFolder=folder||""
+        editor.generateTerrain("",{},style,512)
+    }
+    Connections {
+        target:editor
+        function onTerrainBuildFinished(success,message){if(!success)root.terrainFolder=""}
+        function onTerrainCreated(id){
+            if(root.terrainFolder)editor.moveLibraryAsset(id,root.terrainFolder)
+            root.terrainFolder=""
+        }
+    }
+    WorkbenchMenu {
+        id:createMenu;objectName:"assetCreateMenu"
+        ContextAction {objectName:"createFolderAction";text:"新建文件夹…";onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
+        MenuSeparator {}
+        ContextAction {text:"新建开放结构";onTriggered:root.created(editor.structureEditor.create("新建开放结构","open"))}
+        ContextAction {text:"新建封闭结构";onTriggered:root.created(editor.structureEditor.create("新建封闭结构","closed"))}
+        ContextAction {text:"新建 PCG 图";onTriggered:root.graphRequested(false)}
+        ContextAction {text:"新建地表材质";onTriggered:root.graphRequested(true)}
+        ContextAction {objectName:"createRoadAction";text:"新建路网资产";onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
+        WorkbenchMenu {
+            title:"新建节点地形"
+            ContextAction {text:"起伏丘陵";onTriggered:root.newTerrain(4)}
+            ContextAction {text:"独立山体";onTriggered:root.newTerrain(5)}
+            ContextAction {text:"河谷下切";onTriggered:root.newTerrain(6)}
+        }
+        MenuSeparator {}
+        ContextAction {objectName:"importAssetAction";text:"导入资产…";onTriggered:root.importRequested()}
     }
     Dialog {id:folderMove;width:360;title:"移动文件夹";parent:Overlay.overlay;anchors.centerIn:parent;modal:true;standardButtons:Dialog.Ok|Dialog.Cancel
         WorkbenchComboBox{id:folderDestination;model:["根目录"].concat(root.folders.filter(f=>f!==folderMenu.path&&!f.startsWith(folderMenu.path+"/")));width:320}
@@ -99,23 +145,25 @@ Rectangle {
         nameField.text=asset.name
         nameDialog.open()
     }
-    Menu {id:assetMenu;property string assetId;property string collection
-        MenuItem{text:"重命名…";onTriggered:root.renameAsset(assetMenu.assetId)}
-        Menu {
+    WorkbenchMenu {id:assetMenu;objectName:"assetContext";property string assetId;property string collection
+        ContextAction{text:"重命名…";onTriggered:root.renameAsset(assetMenu.assetId)}
+        WorkbenchMenu {
             id:moveMenu;title:"移至文件夹"
-            MenuItem{text:"根目录";onTriggered:editor.moveLibraryAsset(assetMenu.assetId,"")}
+            ContextAction{text:"根目录";onTriggered:editor.moveLibraryAsset(assetMenu.assetId,"")}
             Instantiator {
                 model:root.folders
-                delegate:MenuItem {required property string modelData;text:modelData;onTriggered:editor.moveLibraryAsset(assetMenu.assetId,modelData)}
+                delegate:ContextAction {required property string modelData;text:modelData;onTriggered:editor.moveLibraryAsset(assetMenu.assetId,modelData)}
                 onObjectAdded:(index,object)=>moveMenu.insertItem(index+1,object)
                 onObjectRemoved:(index,object)=>moveMenu.removeItem(object)
             }
         }
-        MenuItem{text:"编辑资产";onTriggered:root.editorRequested(assetMenu.assetId)}
-        MenuItem{text:"导出资产…";onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
-        MenuItem{text:editor.libraryScope==="shared"?"复制到项目资产":"复制到共享素材库";enabled:editor.libraryScope!=="shared"||!!editor.projectContentPath;onTriggered:editor.copyLibraryAsset(assetMenu.assetId,editor.libraryScope==="shared"?"project":"shared")}
-        MenuItem{text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath("",assetMenu.assetId)}
-        MenuItem{text:"删除…";onTriggered:root.askDelete(assetMenu.assetId,"")}
+        MenuSeparator {}
+        ContextAction{text:"编辑资产";onTriggered:root.editorRequested(assetMenu.assetId)}
+        ContextAction{text:"导出资产…";onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
+        ContextAction{text:editor.libraryScope==="shared"?"复制到项目资产":"复制到共享素材库";enabled:editor.libraryScope!=="shared"||!!editor.projectContentPath;onTriggered:editor.copyLibraryAsset(assetMenu.assetId,editor.libraryScope==="shared"?"project":"shared")}
+        ContextAction{text:"在资源管理器中打开";onTriggered:editor.revealLibraryPath("",assetMenu.assetId)}
+        MenuSeparator {}
+        ContextAction{text:"删除…";onTriggered:root.askDelete(assetMenu.assetId,"")}
     }
     Dialog {
         id:nameDialog;objectName:"assetNameDialog";property string mode:"asset"
@@ -183,21 +231,45 @@ Rectangle {
                 }
                 Label{visible:!root.expanded || root.width>=700;text:root.entries.length+" 项";color:Theme.muted;font.pixelSize:11}
                 Item{Layout.fillWidth:true}
-                WorkbenchTextField {
-                    id:search;objectName:"assetShelfSearch";visible:root.expanded
-                    Layout.preferredWidth:180;Layout.minimumWidth:0;implicitHeight:24;clip:true;placeholderText:"搜索资产…"
-                }
-                WorkbenchButton {visible:root.expanded;text:"+ 新建";flat:true;implicitHeight:26;onClicked:createMenu.popup()
-                    Menu{id:createMenu
-                        MenuItem{text:"文件夹";onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
-                        MenuItem{text:"开放结构";onTriggered:{let id=editor.structureEditor.create("新建开放结构","open");if(id)root.editorRequested(id)}}
-                        MenuItem{text:"封闭结构";onTriggered:{let id=editor.structureEditor.create("新建封闭结构","closed");if(id)root.editorRequested(id)}}
-                        MenuItem{text:"PCG 图";onTriggered:root.graphRequested(false)}
-                        MenuItem{text:"地表材质";onTriggered:root.graphRequested(true)}
-                        MenuItem{text:"路网资产";onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
+                WorkbenchButton {
+                    id:filterButton;objectName:"assetFilter";visible:root.expanded
+                    flat:true;implicitHeight:26;implicitWidth:root.width<580?32:84
+                    Accessible.name:"按资产类型筛选"
+                    contentItem:RowLayout {
+                        spacing:5
+                        WorkbenchGlyph {kind:"filter";ink:root.filters.length?Theme.accent:Theme.text}
+                        Label {visible:root.width>=580;text:root.filters.length?"筛选 "+root.filters.length:"筛选";color:Theme.text}
+                    }
+                    onClicked:filterMenu.popup(filterButton,0,filterButton.height)
+                    WorkbenchMenu {
+                        id:filterMenu;objectName:"assetFilterMenu";implicitWidth:222
+                        ContextAction {text:"显示全部";enabled:root.filters.length>0;onTriggered:root.filters=[]}
+                        MenuSeparator {}
+                        Repeater {
+                            model:root.kinds
+                            delegate:ItemDelegate {
+                                required property string modelData
+                                objectName:"assetFilter_"+modelData
+                                width:filterMenu.availableWidth;height:30;hoverEnabled:true
+                                contentItem:RowLayout {
+                                    spacing:9
+                                    WorkbenchGlyph {kind:modelData;Layout.leftMargin:8}
+                                    Label {text:root.kindName(modelData);Layout.fillWidth:true;color:Theme.text}
+                                    Label {text:root.filters.includes(modelData)?"✓":"";color:Theme.accent;Layout.rightMargin:8}
+                                }
+                                background:Rectangle{color:parent.hovered?Theme.selection:"transparent";radius:3;border.width:parent.hovered?1:0;border.color:Theme.accent}
+                                onClicked:root.toggleFilter(modelData)
+                            }
+                        }
                     }
                 }
-                WorkbenchButton {visible:root.expanded;text:"导入…";flat:true;implicitHeight:26;onClicked:root.importRequested()}
+                WorkbenchTextField {
+                    id:search;objectName:"assetShelfSearch";visible:root.expanded
+                    Layout.preferredWidth:Math.min(325,root.width*.28);Layout.minimumWidth:0;implicitHeight:25
+                    clip:true;placeholderText:"搜索资产…";leftPadding:28;rightPadding:24
+                    WorkbenchGlyph {x:6;anchors.verticalCenter:parent.verticalCenter;kind:"search";ink:Theme.muted;width:16;height:16}
+                    WorkbenchButton {anchors.right:parent.right;width:23;height:parent.height;flat:true;text:"×";visible:search.text.length>0;onClicked:search.clear()}
+                }
             }
         }
         RowLayout {
@@ -242,6 +314,11 @@ Rectangle {
                 Label{text:root.folder===null?"全部资产":root.folder||"Content";elide:Text.ElideMiddle;Layout.fillWidth:true;color:Theme.secondary}
                 WorkbenchButton{text:"打开目录";flat:true;onClicked:editor.revealLibraryPath(root.folder||"")}
                 WorkbenchButton{text:"回收目录";flat:true;onClicked:editor.revealLibraryPath("@trash")}
+            }
+            MouseArea {
+                anchors.fill:parent;anchors.topMargin:crumbs.height;acceptedButtons:Qt.RightButton
+                id:emptySpace
+                onClicked:mouse=>createMenu.popup(emptySpace,mouse.x,mouse.y)
             }
             GridView {
                 boundsBehavior:Flickable.StopAtBounds
@@ -323,8 +400,8 @@ Rectangle {
             }
             Column {
                 anchors.centerIn:parent;spacing:10;visible:grid.count===0
-                Label {anchors.horizontalCenter:parent.horizontalCenter;text:search.text?"没有匹配的资产":root.folder!==null?"文件夹为空":"从资源管理器拖入资产";color:Theme.secondary}
-                WorkbenchButton {anchors.horizontalCenter:parent.horizontalCenter;visible:!search.text && root.folder===null;text:"导入第一个资产";onClicked:root.importRequested()}
+                Label {anchors.horizontalCenter:parent.horizontalCenter;text:search.text||root.filters.length?"没有匹配的资产":"右键新建或导入资产";color:Theme.secondary}
+                WorkbenchButton {anchors.horizontalCenter:parent.horizontalCenter;visible:root.filters.length>0;text:"清除筛选";onClicked:root.filters=[]}
             }
         }
     }

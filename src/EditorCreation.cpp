@@ -680,6 +680,8 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                     if (style.id==id)
                         for (auto &edge : next.roadEdges)
                             if (edge.styleId==id) {
+                                edge.bend=style.bend;
+                                edge.bendSeed=style.bendSeed;
                                 edge.width=style.width;
                                 edge.surface=style.surface;
                             }
@@ -1403,6 +1405,8 @@ bool Editor::connectRoadNodes(const QString &from, const QString &to, int width)
     for(const auto &style:next.roadStyles)
         if(style.id==edge.styleId) {
             edge.surface=style.surface;
+            edge.bend=style.bend;
+            edge.bendSeed=style.bendSeed;
             edge.width=style.width;
         }
     next.roadEdges.push_back(edge);

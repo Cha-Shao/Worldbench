@@ -2,6 +2,7 @@
 #include "NbtPayload.h"
 #include "World.h"
 #include "WorldCreation.h"
+#include <map>
 #include <QHash>
 #include <QSet>
 #include <algorithm>
@@ -720,6 +721,43 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             if (out->heights.size()>1000000) throw std::runtime_error("道路影响超过100万地形列");
                             put(x,y,z,road);
                         };
+                        if(edge.bend>0) {
+                            // Track grid rows along the curved centerline. Accumulate
+                            // covered spans before touching terrain so overlapping
+                            // samples only look up each ground column once.
+                            if (start>end) std::reverse(line.begin(),line.end());
+                            int prevI=0,prevJ=0;
+                            bool havePrevious=false;
+                            std::map<int,std::pair<int,int>> spans;
+                            for(const auto &p:line) {
+                                const float centerI=alongX?p.x():p.z(), centerJ=alongX?p.z():p.x();
+                                if(edge.width==1) {
+                                    const int i=int(std::round(centerI)), j=int(std::round(centerJ));
+                                    if(havePrevious && prevI==i && prevJ==j)continue;
+                                    if(havePrevious && prevI!=i && prevJ!=j)paint(i,prevJ);
+                                    paint(i,j);
+                                    prevI=i;prevJ=j;havePrevious=true;
+                                    continue;
+                                }
+                                const int i0=std::max(low,int(std::ceil(centerI-radius)));
+                                const int i1=std::min(high,int(std::floor(centerI+radius)));
+                                for(int i=i0;i<=i1;++i) {
+                                    const float d=i-centerI;
+                                    const float reach=std::sqrt(std::max(0.f,radius*radius-d*d));
+                                    const int left=int(std::ceil(centerJ+shift-reach));
+                                    const int right=int(std::floor(centerJ+shift+reach));
+                                    if(left>right)continue;
+                                    auto [it,fresh]=spans.try_emplace(i,left,right);
+                                    if(!fresh) {
+                                        it->second.first=std::min(it->second.first,left);
+                                        it->second.second=std::max(it->second.second,right);
+                                    }
+                                }
+                            }
+                            for(const auto &[i,span]:spans)
+                                for(int j=span.first;j<=span.second;++j)paint(i,j);
+                            continue;
+                        }
                         if(edge.width==1) {
                             // Stair-step the centerline so even a 45 degree trail
                             // shares a face at every turn. Traverse in grid order
