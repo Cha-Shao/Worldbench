@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.36",
+      "tag_name": "v1.1.0-pre.37",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.36",
-      "body": "路网资产支持自动弯曲，可调偏移和随机种子。右键菜单与顶部菜单统一。地形与 PCG 新增柏林噪波，地形选区可快速保留一座山。节点分类增加图标，支持从菜单拖到画布。材质和结构引用可看图搜索。资产浏览器支持类型多选筛选，右键空白处新建或导入。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.37",
+      "body": "- 水体工具支持水源、湖泊、贴地河道与瀑布。拖动水源旁的加号连线，按住 Shift 连出瀑布。可调水深、宽度、岸坡和河床材质。\n- 地形与 PCG 支持节点宏。Ctrl+G 创建、Ctrl+Shift+G 逐层展开，可命名参数和交换 .wbmacro 文件。试试宏分类里的山体软选区。\n- 统一菜单、下拉框、材质与资产选择，支持预览、搜索和键盘操作。修复更换工程时悬停在自定义材质上可能崩溃的问题。\n- 水系为静态地貌建模。每段有一个主要落差，多级瀑布可分段连线。旧工程可读，建议使用副本体验预发布版。\n\n[本版操作与测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.37/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.36-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.36/Worldbench-1.1.0-pre.36-setup.exe",
-          "size": 48750272,
-          "digest": "sha256:8229563384d723c161500982ac2dd32ab5fe9e439573ad420852bfc446dcb27e"
+          "name": "Worldbench-1.1.0-pre.37-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.37/Worldbench-1.1.0-pre.37-setup.exe",
+          "size": 48802440,
+          "digest": "sha256:006e027b427d06db9237e848d2a1934637d130a88e5e323d908d2a6a6e933a94"
         },
         {
-          "name": "Worldbench-1.1.0-pre.36-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.36/Worldbench-1.1.0-pre.36-win-x64.zip",
-          "size": 62908891,
-          "digest": "sha256:26a003290164c6c945e1b98da9dd9bf2ac29256bf6555ec6b461aae51fa62b2c"
+          "name": "Worldbench-1.1.0-pre.37-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.37/Worldbench-1.1.0-pre.37-win-x64.zip",
+          "size": 62986358,
+          "digest": "sha256:c87d687abeaf3f5bd0f10a3da2a5c366cf6e31d9642ea925faf37ed71c45fe60"
         }
       ]
     }
