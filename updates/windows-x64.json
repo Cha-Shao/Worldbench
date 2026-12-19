@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.37",
+      "tag_name": "v1.1.0-pre.38",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.37",
-      "body": "- 水体工具支持水源、湖泊、贴地河道与瀑布。拖动水源旁的加号连线，按住 Shift 连出瀑布。可调水深、宽度、岸坡和河床材质。\n- 地形与 PCG 支持节点宏。Ctrl+G 创建、Ctrl+Shift+G 逐层展开，可命名参数和交换 .wbmacro 文件。试试宏分类里的山体软选区。\n- 统一菜单、下拉框、材质与资产选择，支持预览、搜索和键盘操作。修复更换工程时悬停在自定义材质上可能崩溃的问题。\n- 水系为静态地貌建模。每段有一个主要落差，多级瀑布可分段连线。旧工程可读，建议使用副本体验预发布版。\n\n[本版操作与测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.37/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.38",
+      "body": "- 修复道路和水源连线控件挡住地形笔刷的悬停预览。鼠标移动即可更新范围圈。\n- 在场景里关闭独显，选择抬升／降低笔刷，按 Shift 从水底向岸边拖动，就能加深河床、拓宽河道。连通的低洼会补水。支持整平、平滑、材质涂绘、撤销和保存重开。\n- 修复从其他软件切回 Worldbench 时窗口短暂无响应的问题。资产库自动检查改在后台进行，连续切屏合并处理，目录未变时无需刷新界面。\n- 在资源管理器修改素材后切回，等待目录自动更新即可。也可点击资产浏览器的刷新图标立即检查。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.38/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.37-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.37/Worldbench-1.1.0-pre.37-setup.exe",
-          "size": 48802440,
-          "digest": "sha256:006e027b427d06db9237e848d2a1934637d130a88e5e323d908d2a6a6e933a94"
+          "name": "Worldbench-1.1.0-pre.38-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.38/Worldbench-1.1.0-pre.38-setup.exe",
+          "size": 48812176,
+          "digest": "sha256:3c9714ac9a717bbc731e7ebed305d863f8d136dfa0fa843f0a4bf86024ef6ade"
         },
         {
-          "name": "Worldbench-1.1.0-pre.37-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.37/Worldbench-1.1.0-pre.37-win-x64.zip",
-          "size": 62986358,
-          "digest": "sha256:c87d687abeaf3f5bd0f10a3da2a5c366cf6e31d9642ea925faf37ed71c45fe60"
+          "name": "Worldbench-1.1.0-pre.38-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.38/Worldbench-1.1.0-pre.38-win-x64.zip",
+          "size": 63003166,
+          "digest": "sha256:c698bc190b6012068248068f2236d07e906406aaa51e95dc9a1b6a44360a7f7d"
         }
       ]
     }
