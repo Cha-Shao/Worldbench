@@ -195,6 +195,47 @@ int main(int argc, char **argv) {
                 check(lake.rebuildCreation(error) && lake.height(0,0)==26 && lake.block(0,26,0)!=wb::Water,
                       "no remnant water after deleting source");
             }
+            {
+                auto basin=w;
+                for(int z=-6;z<=6;++z) for(int x=-10;x<=10;++x)
+                    if(x!=3 || z!=2) basin.heights.restoreDelta("terrain-base-1",basin.column(x,z),-7);
+                basin.heights.restoreDelta("terrain-base-1",basin.column(15,0),-7);
+                check(wb::basinLevel(basin,0,0)==26,"auto water level at spill crest");
+                auto &state=basin.creation;
+                wb::WaterNode lake{"lake","Basin",{0,24,0},5,2,false,true,"minecraft:stone"};
+                lake.basin=true;
+                lake.shore="minecraft:sand";
+                state.waterNodes.push_back(lake);
+                check(basin.rebuildCreation(error),"enclosed lake");
+                check(basin.height(0,0)==19 && basin.height(11,0)==26 && basin.block(11,26,0)==wb::Sand &&
+                      basin.block(10,24,0)==wb::Water && basin.block(10,25,0)==wb::Air &&
+                      basin.height(3,2)==26 && basin.block(15,24,0)==wb::Air,"no excavation, preserve island and disconnected pit");
+                state.waterNodes.front().position.setY(27);
+                check(basin.rebuildCreation(error) && basin.block(0,24,0)==wb::Air,"do not flood open map");
+                state.waterNodes.front().position.setY(24);
+                wb::PcgGraph g;
+                g.id="shore";g.version=2;g.surfaceMaterial=true;
+                g.nodes={{"one","constant",{{"value",1}}},{"top","output_surface",{{"block","minecraft:dirt"},{"depth",1}}}};
+                g.connections={{"one","value","top","value"}};
+                state.graphs={g};
+                state.waterNodes.front().shoreGraph=g.id;
+                check(basin.rebuildCreation(error) && basin.block(11,26,0)==wb::Dirt && basin.block(0,19,0)==wb::Stone,
+                      "shore graph replaces only shore");
+                state.waterNodes.front().bedGraph=g.id;
+                state.waterNodes.push_back({"in","Stream",{-41,33,0},5,2,false,true,"minecraft:stone"});
+                state.waterEdges.push_back({"feed","in","lake","river",0});
+                check(basin.rebuildCreation(error) && basin.block(0,19,0)==wb::Dirt,"bed graph");
+                for(int x=-11;x<=10;++x)
+                    check(basin.block(x,24,0)==wb::Water && basin.block(x,25,0)==wb::Air,
+                          "river meets a level lake");
+                wb::CreationState copy;
+                check(wb::loadCreation(wb::saveCreation(state),copy,error) && copy==state,"lake style and level round trip");
+                check(wb::splitWater(basin,state,"feed","bend","more",error) && wb::waterSystems(state).size()==1,
+                      "insert bend in water system");
+                state.waterNodes.back().position.setZ(12);
+                check(basin.rebuildCreation(error) && basin.block(qRound(state.waterNodes.back().position.x()),
+                      qRound(state.waterNodes.back().position.y()),12)==wb::Water,"river goes through moved bend");
+            }
             auto &s=w.creation;
             s.waterNodes={{"a","Source",{-36,34,0},11,4,false,true,"minecraft:stone"},
                           {"b","Lake",{36,16,0},18,5,false,true,"minecraft:sand"}};

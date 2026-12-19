@@ -75,8 +75,22 @@ QVariantList Editor::sceneNodes() const {
     for (auto it = m_world.creation.presets.rbegin(); it != m_world.creation.presets.rend(); ++it)
         nodes << QVariantMap{
             {"id", it->id}, {"name", it->name}, {"kind", "asset-instance"}, {"visible", it->enabled}};
-    for(auto it=m_world.creation.waterNodes.rbegin();it!=m_world.creation.waterNodes.rend();++it)
-        nodes << QVariantMap{{"id",it->id},{"name",it->name},{"kind","water-node"},{"visible",it->enabled}};
+    QHash<QString,const wb::WaterNode *> water;
+    for (const auto &n:m_world.creation.waterNodes) water.insert(n.id,&n);
+    const auto groups=wb::waterSystems(m_world.creation);
+    for (const auto &n:m_world.creation.waterNodes) {
+        auto group=groups.constFind(n.id);
+        if (group==groups.cend()) continue;
+        const QString parent="water-system:"+n.id;
+        const bool visible=std::any_of(group->begin(),group->end(),[&](const auto &id){return water.value(id)->enabled;});
+        nodes << QVariantMap{{"id",parent},{"kind","water-system"},{"visible",visible},
+            {"name",QString("水系 · %1  (%2)").arg(n.name).arg(group->size())}};
+        for (const auto &id:*group) {
+            const auto *child=water.value(id);
+            nodes << QVariantMap{{"id",id},{"parent",parent},{"name",child->name},{"kind","water-node"},
+                                 {"basin",child->basin},{"visible",child->enabled}};
+        }
+    }
     for (auto it = m_world.creation.roadNodes.rbegin(); it != m_world.creation.roadNodes.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
                              {"name", it->name.isEmpty() ? "道路节点" : it->name},

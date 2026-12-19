@@ -326,8 +326,7 @@ ApplicationWindow {
             Action {icon.name:"road"; text:"新建路网资产";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
             Action {icon.name:"road"; text:"道路网络"; onTriggered:win.openAsset("@road") }
             MenuSeparator {}
-            Action {icon.name:"water";text:"放置水源 / 河道";onTriggered:{win.activate("");editor.beginPlacement("@water")}}
-            Action {icon.name:"lake";text:"放置湖泊";onTriggered:{win.activate("");editor.beginPlacement("@lake")}}
+            Action {icon.name:"water";text:"水体 · 河道与湖泊";onTriggered:{win.activate("");editor.beginPlacement("@water")}}
         }
         WorkbenchMenu {
             title: "视图"
@@ -477,12 +476,48 @@ ApplicationWindow {
         ToolRail { visible:win.inScene; Layout.preferredWidth: 46; Layout.fillHeight: true }
         Pane {
             objectName: "leftBrushSettings"
-            visible: win.inScene && editor.tool >= 0
+            id:toolSettings
+            readonly property bool water:["@water","@lake"].includes(editor.placementAsset)
+            visible: win.inScene && (editor.tool >= 0 || water)
             Layout.preferredWidth: 256; Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
             WorkbenchScrollView {
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth
-                Column{width:brushScroll.availableWidth;ToolPanel{width:parent.width;visible:editor.tool<=5} SelectionPanel{width:parent.width;visible:editor.tool===6}}
+                Column {
+                    width:brushScroll.availableWidth
+                    ToolPanel{width:parent.width;visible:!toolSettings.water && editor.tool<=5}
+                    SelectionPanel{width:parent.width;visible:!toolSettings.water && editor.tool===6}
+                    ColumnLayout {
+                        visible:toolSettings.water
+                        width:parent.width;spacing:10
+                        Label {text:"水体设置";font.bold:true;Layout.leftMargin:12;Layout.topMargin:14}
+                        RowLayout {
+                            Layout.fillWidth:true;Layout.leftMargin:10;Layout.rightMargin:10
+                            Repeater {
+                                model:[["water","河道","river"],["lake","湖泊","lake"]]
+                                delegate:WorkbenchButton {
+                                    required property var modelData
+                                    id:waterMode
+                                    objectName:"waterPlacement_"+modelData[0]
+                                    Layout.fillWidth:true;Layout.preferredWidth:1
+                                    checked:editor.placementAsset==="@"+modelData[0]
+                                    Accessible.name:modelData[1]
+                                    contentItem:RowLayout {
+                                        WorkbenchGlyph{kind:waterMode.modelData[2];ink:"#8acde5"}
+                                        Label{text:waterMode.modelData[1];color:Theme.text;Layout.fillWidth:true}
+                                    }
+                                    onClicked:editor.beginPlacement("@"+modelData[0])
+                                }
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+                            wrapMode:Text.Wrap;color:Theme.secondary
+                            text:editor.placementAsset==="@lake"?"点击洼地内部，自动填水到最低溢出口。选中湖泊后可调整水位 Y。":"点击地面放置水源，拖动 ＋ 连接水源或湖泊。按住 Shift 连线可指定瀑布。"
+                        }
+                        Label {Layout.leftMargin:12;color:Theme.muted;text:"Esc 结束放置"}
+                    }
+                }
             }
         }
         KDDW.DockingArea {

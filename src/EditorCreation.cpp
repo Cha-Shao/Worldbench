@@ -184,6 +184,10 @@ QVariantMap Editor::creationDetails() const {
         auto row=n.toJson().toVariantMap();
         row["kind"]="waterNodes";row["valid"]=true;
         row["level"]=wb::waterLevel(m_world,n);
+        if (n.basin && n.enabled) {
+            const auto *c=m_world.channel(m_world.column(qRound(n.position.x()),qRound(n.position.z())));
+            row["dry"]=!c || c->owner!=n.id || c->curtain<=c->bed;
+        }
         row["minX"]=m_world.originX;row["maxX"]=m_world.originX+m_world.width-1;
         row["minZ"]=m_world.originZ;row["maxZ"]=m_world.originZ+m_world.depth-1;
         return row;
@@ -653,6 +657,17 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
+    if (action=="splitWater") {
+        const auto id=fresh("water-node");
+        if (!wb::splitWater(m_world,next,d["id"].toString(),id,fresh("water-edge"),error)) {
+            emit failure(error);
+            return false;
+        }
+        if (!commitCreation(std::move(next),"插入河道控制点")) return false;
+        beginPlacement("");
+        setSelectedNode(id);
+        return true;
+    }
     if (action == "replace") {
         if (!wb::loadCreation(d, next, error)) {
             emit failure(error);
@@ -1444,8 +1459,9 @@ bool Editor::placeWater(int x,int y,int z,bool lake) {
     wb::WaterNode n;
     n.id=fresh("water-node");
     n.name=QString(lake?"湖泊 · %1":"水源 · %1").arg(next.waterNodes.size()+1);
-    n.width=lake?40:9;
-    n.depth=lake?6:3;
+    n.basin=lake;
+    n.followGround=!lake;
+    if (lake) y=wb::basinLevel(m_world,x,z);
     n.position=QVector3D(x,std::clamp(y,wb::World::MinY+2,wb::World::MaxY-2),z);
     next.waterNodes.push_back(n);
     if(!commitCreation(std::move(next),lake?"放置湖泊":"放置水源"))return false;

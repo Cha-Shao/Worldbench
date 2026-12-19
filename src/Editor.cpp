@@ -42,6 +42,17 @@ QJsonObject graphEvaluation(QJsonObject graph) {
 // An unreferenced graph, label or graph canvas position does not change voxels.
 bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QString &output,
                 QRect *affected = nullptr) {
+    if (output=="output_surface" && a.graphs!=b.graphs) {
+        QSet<QString> checked;
+        for (const auto &n:a.waterNodes) if (n.enabled)
+            for (const auto &id:{n.bedGraph,n.shoreGraph}) {
+                if (id.isEmpty() || checked.contains(id)) continue;
+                checked.insert(id);
+                const auto *old=wb::libraryGraph(a,id),*next=wb::libraryGraph(b,id);
+                if (!old || !next || graphEvaluation(old->toJson())!=graphEvaluation(next->toJson()))
+                    return false;
+            }
+    }
     auto inputs = [&](const wb::CreationState &state) {
         std::vector<std::pair<wb::PcgVolume, const wb::PcgGraph *>> active;
         for (const auto &v : state.volumes) {
@@ -80,6 +91,9 @@ bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect
 // Only the old and new footprints need fresh ground paint. Road generation
 // still runs before scatter so vegetation cannot survive on a new road.
 QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
+    // A basin may extend far beyond the placement handle.
+    for (const auto *state:{&a,&b}) for (const auto &n:state->waterNodes)
+        if (n.enabled && n.basin) return {};
     const bool changedWater=a.waterNodes!=b.waterNodes || a.waterEdges!=b.waterEdges;
     if ((!changedWater && a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
         a.volumes!=b.volumes || a.graphs!=b.graphs || a.presets!=b.presets ||

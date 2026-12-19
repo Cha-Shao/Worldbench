@@ -27,15 +27,22 @@ Pane {
     // editor notification (including mesh completion), which resets scrolling.
     model:ListModel{id:sceneModel}
     property var sourceNodes:editor.sceneNodes
+    property var collapsed:({})
+    function toggle(id){
+     const next=Object.assign({},collapsed)
+     next[id]=!next[id]
+     collapsed=next
+     syncNodes()
+    }
     onSourceNodesChanged:syncNodes()
     Component.onCompleted:syncNodes()
     function syncNodes(){
-     const nodes=sourceNodes||[]
+     const nodes=(sourceNodes||[]).filter(n=>!n.parent || !collapsed[n.parent])
      for(let i=0;i<nodes.length;++i){
       const n=nodes[i]
       let found=-1
       for(let j=i;j<sceneModel.count;++j)if(sceneModel.get(j).nodeId===n.id){found=j;break}
-      const row={nodeId:String(n.id),nodeName:String(n.name),nodeKind:String(n.kind),nodeVisible:!!n.visible,nodeActive:!!n.active}
+      const row={nodeId:String(n.id),nodeName:String(n.name),nodeKind:String(n.kind),nodeVisible:!!n.visible,nodeActive:!!n.active,nodeBasin:!!n.basin}
       if(found<0)sceneModel.insert(i,row)
       else{
        if(found!==i)sceneModel.move(found,i,1)
@@ -50,18 +57,22 @@ Pane {
      required property string nodeKind
      required property bool nodeVisible
      required property bool nodeActive
+     required property bool nodeBasin
+     readonly property bool group:nodeKind==="water-system"
+     leftPadding:nodeKind==="water-node"?28:8
      id:node
      enabled:!editor.regionBusy
      width:sceneList.rowWidth;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNodes.includes(nodeId)
      background:Rectangle { color:parent.highlighted?Theme.selection:parent.hovered?Theme.hover:"transparent" }
      contentItem:RowLayout {
       spacing:8
+      Text {visible:node.group;text:sceneList.collapsed[node.nodeId]?"▸":"▾";color:Theme.secondary}
       WorkbenchGlyph {
-       visible:node.nodeKind==="water-node"||node.nodeKind==="road-node";kind:node.nodeKind==="water-node"?"water":"road"
+       visible:node.group||node.nodeKind==="water-node"||node.nodeKind==="road-node";kind:node.group?"river":node.nodeKind==="water-node"?(node.nodeBasin?"lake":"water"):"road"
        ink:node.nodeVisible?"#89cde5":Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16
       }
       Canvas {
-       visible:node.nodeKind!=="water-node"&&node.nodeKind!=="road-node"
+       visible:!node.group && node.nodeKind!=="water-node"&&node.nodeKind!=="road-node"
        Layout.preferredWidth:16;Layout.preferredHeight:16
        onPaint:{let c=getContext("2d");c.reset();c.strokeStyle=node.nodeKind==="environment"?Theme.warning:node.nodeActive?Theme.accent:Theme.secondary;c.lineWidth=1.2;c.beginPath();if(node.nodeKind==="environment"){c.arc(8,8,4,0,Math.PI*2);c.moveTo(8,0);c.lineTo(8,2);c.moveTo(8,14);c.lineTo(8,16)}else if(node.nodeKind==="heightmap"||node.nodeKind==="layer"){c.moveTo(1,13);c.lineTo(6,3);c.lineTo(10,10);c.lineTo(13,7);c.lineTo(16,13);c.closePath()}else{c.rect(2,2,12,12);c.moveTo(2,6);c.lineTo(14,6)}c.stroke()}
       }
@@ -71,9 +82,9 @@ Pane {
       anchors.fill: parent
       anchors.rightMargin: 32
       onPressed: sceneList.cancelFlick()
-      onClicked: mouse => editor.selectSceneNode(node.nodeId, !!(mouse.modifiers & Qt.ShiftModifier))
+      onClicked: mouse => node.group?sceneList.toggle(node.nodeId):editor.selectSceneNode(node.nodeId, !!(mouse.modifiers & Qt.ShiftModifier))
      }
-     onClicked: editor.selectedNode = nodeId
+     onClicked: if(group)sceneList.toggle(nodeId);else editor.selectedNode = nodeId
      WorkbenchButton {
       id:eyeButton
       objectName:"eye_"+node.nodeId

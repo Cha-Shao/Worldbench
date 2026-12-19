@@ -568,6 +568,9 @@ QString Editor::libraryDeleteReason(const QString &id, const QString &folder) co
     for (const auto &t : m_world.heights.instances)
         if (!t.libraryOnly && ids.contains(t.librarySourceId))
             return "当前场景正在使用这个目录内的地形资产，请先移除相应实例";
+    for (const auto &n:m_world.creation.waterNodes)
+        if (ids.contains(n.bedGraph) || ids.contains(n.shoreGraph))
+            return "请先解除水系中河床或岸边的地表材质引用";
     for (const auto &node : m_world.creation.roadNodes)
         if (ids.contains(node.styleId)) return "请先移除或更换使用这项路网资产的节点";
     for (const auto &edge : m_world.creation.roadEdges)

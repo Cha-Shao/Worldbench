@@ -321,13 +321,18 @@ bool AssetPreset::fromJson(const QJsonObject &o, AssetPreset &out, QString &erro
 }
 QJsonObject WaterNode::toJson() const {
     return {{"id",id},{"name",name},{"position",vec3(position)},{"width",width},{"depth",depth},
-            {"followGround",followGround},{"enabled",enabled},{"bed",bed},{"bank",bank}};
+            {"followGround",followGround},{"enabled",enabled},{"bed",bed},{"bank",bank},{"basin",basin},{"shore",shore},
+            {"bedGraph",bedGraph},{"shoreGraph",shoreGraph}};
 }
 bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
     if (!text(o,"id",n.id) || !text(o,"name",n.name) || !readVec3(o["position"],n.position) ||
         (o.contains("width") && !readInteger(o["width"],n.width,2,256)) ||
         (o.contains("bank") && !readInteger(o["bank"],n.bank,0,24)) ||
         (o.contains("bed") && !o["bed"].isString()) ||
+        (o.contains("basin") && !o["basin"].isBool()) ||
+        (o.contains("shore") && !o["shore"].isString()) ||
+        (o.contains("bedGraph") && !o["bedGraph"].isString()) ||
+        (o.contains("shoreGraph") && !o["shoreGraph"].isString()) ||
         (o.contains("depth") && !readInteger(o["depth"],n.depth,1,64)) ||
         (o.contains("enabled") && !o["enabled"].isBool()) ||
         (o.contains("followGround") && !o["followGround"].isBool())) {
@@ -335,7 +340,11 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
         return false;
     }
     n.bed=o["bed"].toString("minecraft:gravel");
-    n.followGround=o["followGround"].toBool(true);
+    n.basin=o["basin"].toBool();
+    n.shore=o["shore"].toString();
+    n.bedGraph=o["bedGraph"].toString();
+    n.shoreGraph=o["shoreGraph"].toString();
+    n.followGround=!n.basin && o["followGround"].toBool(true);
     n.enabled=o["enabled"].toBool(true);
     return true;
 }

@@ -119,7 +119,11 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check([water["palette"][i] for i in water["blocks"]] ==
                   ["minecraft:stone"]+["minecraft:water[level=0]"]*4+["minecraft:air"],
                   "connected high spring has a stone bed and four source layers")
-            for _ in range(3): mutate("undo")
+            mutate("creation", {"action":"edit","operation":"splitWater","data":{"id":"falls"}})
+            network=bridge.call("creation",{"action":"inspect"})["creation"]
+            check(len(network["waterNodes"])==3 and len(network["waterEdges"])==2 and
+                  sum(e["mode"]=="falls" for e in network["waterEdges"])==1,"MCP split keeps one waterfall")
+            for _ in range(4): mutate("undo")
             budget_info = initial_info["preview"]
             check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
                   abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,

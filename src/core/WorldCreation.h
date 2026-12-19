@@ -213,6 +213,8 @@ struct WaterNode {
     bool followGround=true, enabled=true;
     QString bed="minecraft:gravel";
     int bank=6;
+    bool basin=false;
+    QString shore, bedGraph, shoreGraph;
     bool operator==(const WaterNode &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, WaterNode &, QString &error);
@@ -271,6 +273,10 @@ struct CreationState {
 
 class World;
 int waterLevel(const World &, const WaterNode &);
+int basinLevel(const World &,int x,int z);
+bool splitWater(const World &, CreationState &, const QString &edgeId, const QString &nodeId,
+                const QString &secondId, QString &error);
+QMap<QString,QStringList> waterSystems(const CreationState &);
 bool validateWater(const CreationState &, QString &error);
 // Restrict work to the river reaches touched by a terrain edit, or changed
 // since a previous scene. A move/deletion needs both before and after areas.
@@ -279,6 +285,7 @@ struct WaterColumn {
     int bed, level, curtain;
     QString material, owner;
     uint32_t block = 0;
+    QString style;
 };
 using WaterColumns=std::unordered_map<int,WaterColumn>;
 struct WaterfallGuide {

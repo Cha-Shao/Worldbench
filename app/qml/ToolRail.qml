@@ -32,16 +32,12 @@ Rectangle {
    }
   }
   Rectangle{width:28;height:1;color:Theme.border;anchors.horizontalCenter:parent.horizontalCenter}
-  Repeater {
-   model:[{kind:"water",name:"放置水源 · 从加号拖线开挖河道"},{kind:"lake",name:"放置湖泊 · 在详情调节宽度和水深"}]
-   delegate:WorkbenchButton {
-    required property var modelData
-    objectName:"tool_"+modelData.kind
-    width:36;height:36;flat:true;checked:editor.placementAsset==="@"+modelData.kind
-    ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:modelData.name;Accessible.name:modelData.name
-    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:modelData.kind;ink:"#8acde5"}}
-    onClicked:editor.beginPlacement(checked?"":"@"+modelData.kind)
-   }
+  WorkbenchButton {
+   objectName:"tool_water"
+   width:36;height:36;flat:true;checked:["@water","@lake"].includes(editor.placementAsset)
+   ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:"水体 · 河道与湖泊";Accessible.name:ToolTip.text
+   contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:"water";ink:"#8acde5"}}
+   onClicked:editor.beginPlacement(checked?"":"@water")
   }
   WorkbenchButton{width:36;height:30;text:"F";ToolTip.visible:hovered;ToolTip.text:"聚焦选中实例或地形落点";onClicked:if(editor.cameraController)editor.cameraController.focusTarget()}
  }

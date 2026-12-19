@@ -6,11 +6,12 @@
 #include <cmath>
 #include <stdexcept>
 #include <unordered_set>
+#include <queue>
 
 namespace wb {
 int waterLevel(const World &w,const WaterNode &n) {
     const int x=qRound(n.position.x()),z=qRound(n.position.z());
-    const int y=n.followGround && w.contains(x,0,z) ? int(w.heights[w.column(x,z)]) : qRound(n.position.y());
+    const int y=!n.basin && n.followGround && w.contains(x,0,z) ? int(w.heights[w.column(x,z)]) : qRound(n.position.y());
     return std::clamp(y,World::MinY+2,World::MaxY-2);
 }
 
@@ -29,6 +30,14 @@ bool validateWater(const CreationState &state,QString &error) {
             !parseCreationBlock(n.bed,block,error) || block.name=="minecraft:water" ||
             block.name=="minecraft:lava" || block.name=="minecraft:air" || block.name=="minecraft:cave_air" || block.name=="minecraft:void_air")
             return fail("请检查水源位置、宽度、水深和河床方块");
+        if (!n.shore.isEmpty() && (!parseCreationBlock(n.shore,block,error) ||
+            block.name=="minecraft:water" || block.name=="minecraft:lava" ||
+            block.name=="minecraft:air" || block.name.endsWith("_air")))
+            return fail("岸边需要实体方块");
+        for (const auto &id:{n.bedGraph,n.shoreGraph}) if (!id.isEmpty()) {
+            const auto *g=libraryGraph(state,id);
+            if (!g || !g->surfaceMaterial) return fail("水体引用的地表着色资产不存在或类型不符");
+        }
         points.insert(n.id,n.position);
     }
     QSet<QPair<QString,QString>> links;
@@ -89,7 +98,7 @@ struct Sample {
 struct ChannelHit {
     double distance=2;
     int bed=0,level=0,bank=0;
-    QString material, owner;
+    QString material, owner, style;
 };
 // Route along a corridor perpendicular to the chord. A bounded dynamic program
 // scores elevation, excavation and changes of direction; a final smoothing
@@ -175,12 +184,108 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
 }
 } // namespace
 
+QMap<QString,QStringList> waterSystems(const CreationState &state) {
+    QHash<QString,QStringList> links;
+    for (const auto &e:state.waterEdges) {
+        links[e.from].append(e.to);
+        links[e.to].append(e.from);
+    }
+    QSet<QString> seen;
+    QMap<QString,QStringList> groups;
+    for (const auto &n:state.waterNodes) {
+        if (seen.contains(n.id)) continue;
+        auto &members=groups[n.id];
+        members.append(n.id);
+        seen.insert(n.id);
+        for (int i=0;i<members.size();++i) {
+            const auto adjacent=links.value(members[i]);
+            for (const auto &id:adjacent) if (!seen.contains(id)) {
+                members.append(id);
+                seen.insert(id);
+            }
+        }
+    }
+    return groups;
+}
+
+// A minimax path to the map edge finds the lowest spill saddle. Count
+// only columns strictly below it when the actual lake is filled.
+int basinLevel(const World &w,int x,int z) {
+    using Entry=std::pair<int,int>;
+    std::priority_queue<Entry,std::vector<Entry>,std::greater<Entry>> pending;
+    const int seed=w.column(x,z), bottom=w.heights[seed];
+    std::unordered_set<int> seen{seed};
+    pending.emplace(bottom,seed);
+    while (!pending.empty() && seen.size()<=500000) {
+        const auto [level,i]=pending.top();
+        pending.pop();
+        if (i%w.width==0 || i%w.width==w.width-1 || i<w.width || i>=(w.depth-1)*w.width)
+            return std::clamp(level,World::MinY+2,World::MaxY-2);
+        for (int j:{i-1,i+1,i-w.width,i+w.width})
+            if (seen.insert(j).second) pending.emplace(std::max(level,int(w.heights[j])),j);
+    }
+    return std::clamp(bottom+1,World::MinY+2,World::MaxY-2);
+}
+
+bool splitWater(const World &w,CreationState &s,const QString &id,const QString &nodeId,
+                const QString &secondId,QString &error) {
+    auto edge=std::find_if(s.waterEdges.begin(),s.waterEdges.end(),[&](const auto &e){return e.id==id;});
+    if (edge==s.waterEdges.end()) {error="找不到水道";return false;}
+    const WaterNode *a=nullptr,*b=nullptr;
+    for (const auto &n:s.waterNodes) {
+        if (n.id==edge->from) a=&n;
+        if (n.id==edge->to) b=&n;
+    }
+    if (!a || !b) {error="找不到水道两端";return false;}
+    if (waterLevel(w,*a)<waterLevel(w,*b) ||
+        (waterLevel(w,*a)==waterLevel(w,*b) && a->id>b->id)) std::swap(a,b);
+    const auto line=path(w,*a,*b,*edge,[]{});
+    const auto &mid=line[line.size()/2];
+    WaterNode n=*a;
+    n.id=nodeId;
+    n.name=QString("河道控制点 · %1").arg(s.waterNodes.size()+1);
+    n.basin=n.followGround=false;
+    n.enabled=true;
+    n.width=qRound(mid.radius*2);
+    n.depth=mid.depth;
+    n.bank=mid.bank;
+    const double offset=n.width%2?0.:.5;
+    n.position={float(qRound(mid.x-offset)),float(mid.level),float(qRound(mid.z-offset))};
+    if (!w.contains(int(n.position.x()),0,int(n.position.z())) ||
+        std::min(std::hypot(n.position.x()-a->position.x(),n.position.z()-a->position.z()),
+                 std::hypot(n.position.x()-b->position.x(),n.position.z()-b->position.z()))<2) {
+        error="水道太短或中点越界，请先拉开两端";return false;
+    }
+    auto second=*edge;
+    second.id=secondId;
+    edge->from=a->id; edge->to=nodeId;
+    second.from=nodeId; second.to=b->id;
+    if (edge->mode=="falls") {
+        if (mid.level==waterLevel(w,*b)) {
+            edge->fallAt=std::clamp(qRound(edge->fallAt/mid.t),5,95);
+            second.mode="river";
+        } else {
+            second.fallAt=std::clamp(qRound((edge->fallAt-100*mid.t)/(1-mid.t)),5,95);
+            edge->mode="river";
+        }
+    }
+    for (auto it=s.bedEdits.begin();it!=s.bedEdits.end();++it) if (it->owner==id) {
+        const QVector3D p(float(it.key().first),mid.level,float(it.key().second));
+        auto d=b->position-a->position;
+        d.setY(0);
+        if (QVector3D::dotProduct(p-n.position,d)>0) it->owner=secondId;
+    }
+    s.waterNodes.push_back(n);
+    s.waterEdges.push_back(second);
+    return true;
+}
+
 WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,WaterfallGuides *guides) {
     const auto &s=w.creation;
     std::unordered_map<int,ChannelHit> hits;
     QHash<QString,const WaterNode *> nodes;
     size_t visits=0;
-    auto stamp=[&](const Sample &p,const QString &bed,const QString &owner,bool lake) {
+    auto stamp=[&](const Sample &p,const WaterNode &style,const QString &owner,bool lake) {
         const double extent=lake?p.radius*1.14+1:p.radius+1;
         for(int z=std::max(w.originZ,int(std::ceil(p.z-extent)));z<=std::min(w.originZ+w.depth-1,int(std::floor(p.z+extent)));++z)
             for(int x=std::max(w.originX,int(std::ceil(p.x-extent)));x<=std::min(w.originX+w.width-1,int(std::floor(p.x+extent)));++x) {
@@ -194,7 +299,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 auto &current=hits[col];
                 if(d>=current.distance)continue;
                 const auto depth=std::max(1,qRound(p.depth*(1.-d*d*d)));
-                current={d,std::max(World::MinY+1,p.level-depth),p.level,p.bank,bed,owner};
+                current={d,std::max(World::MinY+1,p.level-depth),p.level,p.bank,style.bed,owner,style.id};
                 if(hits.size()>500000)throw std::runtime_error("河湖覆盖超过 50 万列，请缩小范围");
             }
     };
@@ -203,15 +308,78 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         if(!w.contains(qRound(p.x()),0,qRound(p.z())))throw std::runtime_error("水源中心须在工程范围内");
         nodes.insert(node.id,&node);
         const int y=waterLevel(w,node);
+        if (node.basin) {
+            const int seed=w.column(qRound(p.x()),qRound(p.z()));
+            std::vector<int> queue;
+            std::unordered_set<int> seen;
+            auto ground=[&](int i) {
+                const auto it=s.bedEdits.constFind({w.originX+i%w.width,w.originZ+i/w.width});
+                return it!=s.bedEdits.cend() && it->owner==node.id ? it->height : int(w.heights[i]);
+            };
+            if (ground(seed)>=y) continue;
+            queue.push_back(seed);
+            seen.insert(seed);
+            bool open=false;
+            for (size_t j=0;j<queue.size();++j) {
+                const int i=queue[j];
+                if (!(++visits%4096)) checkpoint();
+                if (queue.size()>500000 || visits>80000000)
+                    throw std::runtime_error("湖泊覆盖过大，请降低水位或缩小范围");
+                if (i%w.width==0 || i%w.width==w.width-1 || i<w.width || i>=(w.depth-1)*w.width) {
+                    open=true;
+                    break;
+                }
+                for (int k:{i-1,i+1,i-w.width,i+w.width})
+                    if (seen.insert(k).second && ground(k)<y) queue.push_back(k);
+            }
+            if (open) continue;
+            for (int i:queue) {
+                auto &h=hits[i];
+                if (h.distance<0 && h.level>=y) continue;
+                h={-1.,ground(i),y,node.bank,node.bed,node.id,node.id};
+                if(hits.size()>500000)throw std::runtime_error("河湖覆盖超过 50 万列，请缩小范围");
+            }
+            continue;
+        }
         const double shift=node.width%2?0.:.5;
-        stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node.bed,node.id,true);
+        stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node,node.id,true);
     }
     for(const auto &edge:s.waterEdges)if(edge.enabled) {
         auto a=nodes.value(edge.from),b=nodes.value(edge.to);
         if(!a || !b)continue;
         const int fromLevel=waterLevel(w,*a),toLevel=waterLevel(w,*b);
         if(fromLevel<toLevel || (fromLevel==toLevel && a->id>b->id))std::swap(a,b);
-        const auto line=path(w,*a,*b,edge,checkpoint);
+        // Inside a lake the lake owns both the water plane and the bed.
+        // Blend the approach up to the actual shore rather than the node.
+        auto line=path(w,*a,*b,edge,checkpoint);
+        bool hasFall=edge.mode=="falls";
+        if (edge.mode=="auto") for (size_t j=1;j<line.size();++j)
+            if (line[j-1].level-line[j].level>=4) hasFall=true;
+        auto align=[&](const WaterNode &node,bool start) {
+            const int level=waterLevel(w,node);
+            int end=0;
+            auto sample=[&](int i)->Sample& {return line[start?i:line.size()-1-i];};
+            for (int i=0;i<int(line.size());++i) {
+                const auto &p=sample(i);
+                const int x=qRound(p.x),z=qRound(p.z);
+                if (!w.contains(x,0,z))break;
+                auto it=hits.find(w.column(x,z));
+                if (it==hits.end() || it->second.owner!=node.id) break;
+                end=i;
+            }
+            if (!node.basin && (hasFall || node.width<16)) return;
+            const int limit=std::min(int(line.size()-1)/2,end+int(sample(end).radius*1.5)+2);
+            for (int i=0;i<int(line.size())-1;++i) {
+                auto &p=sample(i);
+                if (i<=std::max(end,limit)) p.level=level;
+                else if (!hasFall) {
+                    const int prev=sample(i-1).level;
+                    p.level=std::clamp(p.level,prev-1,prev+1);
+                }
+            }
+        };
+        align(*a,true);
+        align(*b,false);
         if (guides && edge.mode!="river" && line.front().level>line.back().level) {
             int percent=edge.mode=="falls"?edge.fallAt:0;
             for(size_t i=1;!percent && i<line.size();++i)
@@ -230,7 +398,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             const auto &p=line[i];
             // Avoid re-stamping enormous disks for sub-block advances.
             // Keep every change of level and both ends of a cliff.
-            stamp(p,p.t<.5?a->bed:b->bed,edge.id,false);
+            stamp(p,p.t<.5?*a:*b,edge.id,false);
             const auto stride=std::min(10,int(p.radius*.15));
             for(int j=1;j<stride && i+2<line.size() && line[i+1].level==p.level;++j)++i;
         }
@@ -239,7 +407,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     // Build the bank outwards in distance rings. The first dry column
     // contains raised water. Further rings ease back into the original
     // ground, including where the river had to cut into a hillside.
-    struct Shore { int level, width; QString owner; };
+    struct Shore { int level, width; QString owner, style; };
     using Ring=std::unordered_map<int,Shore>;
     Ring ring;
     auto neighbours=[&](int col,auto fn) {
@@ -293,16 +461,16 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     for(const auto &[col,h]:hits) {
         if(!(++inspected%4096))checkpoint();
         if(h.bed>=h.level) {
-            out[col]={h.bed,h.level,h.level,h.material,h.owner};
+            out[col]={h.bed,h.level,h.level,h.material,h.owner,0,h.style};
             continue;
         }
         int curtain=h.level;
         neighbours(col,[&](int c){
             auto it=hits.find(c);
-            if(it==hits.end()) offer(ring,c,{h.level,h.bank,h.owner});
+            if(it==hits.end()) offer(ring,c,{h.level,h.bank,h.owner,h.style});
             else if(it->second.bed<it->second.level && it->second.level>h.level+1)curtain=std::max(curtain,it->second.level);
         });
-        out[col]={h.bed,h.level,curtain,h.material,h.owner};
+        out[col]={h.bed,h.level,curtain,h.material,h.owner,0,h.style};
     }
     std::unordered_set<int> seen;
     for(int distance=1;!ring.empty();++distance) {
@@ -316,11 +484,13 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             const double smooth=u*u*(3.-2.*u);
             int h=shore.width?qRound(std::lerp(double(shore.level),double(ground),smooth)):std::max(shore.level,ground);
             if(ground>shore.level && shore.width) h=std::min(ground,h+1);
+            const auto *style=nodes.value(shore.style);
+            if (style && style->basin && shore.owner==style->id) h=ground;
             const auto *edit=editAt(col,shore.owner);
             if(edit)h=edit->height;
             // Index unchanged shores for the next stroke too. Dry columns
             // carry the neighbouring level but no water curtain.
-            out[col]={h,shore.level,h,edit?edit->material:QString{},shore.owner};
+            out[col]={h,shore.level,h,edit?edit->material:style->shore,shore.owner,0,shore.style};
             if(distance<shore.width)
                 neighbours(col,[&](int c){
                     if(!hits.contains(c) && !ring.contains(c) && !seen.contains(c))offer(next,c,shore);

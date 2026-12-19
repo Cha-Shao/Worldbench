@@ -510,6 +510,14 @@ void Editor::setNodeVisible(const QString &id, bool visible) {
             commitCreation(std::move(creation), "切换资产实例可见性");
             return;
         }
+    if (id.startsWith("water-system:")) {
+        const auto members=wb::waterSystems(creation).value(id.sliced(13));
+        const QSet<QString> ids(members.cbegin(),members.cend());
+        if (ids.isEmpty()) return;
+        for (auto &n:creation.waterNodes) if (ids.contains(n.id)) n.enabled=visible;
+        commitCreation(std::move(creation),"切换水系可见性");
+        return;
+    }
     for (auto &n:creation.waterNodes)
         if (n.id==id) {
             n.enabled=visible;

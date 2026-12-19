@@ -292,13 +292,14 @@ int main(int argc, char **argv) {
             const auto first=editor.selectedNode();
             check(editor.creationEdit("patch",{{"kind","waterNodes"},{"id",first},
                 {"changes",QVariantMap{{"position",QVariantList{-31,18,0}},{"followGround",false},{"width",13},{"depth",4}}}}),"raise source");
-            click("tool_lake");
+            click("waterPlacement_lake");
             QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,v->mapToScene({v->width()*.67,v->height()*.51}).toPoint());
             wait();
             check(editor.world().creation.waterNodes.size()==2,"second source created");
             const auto second=editor.selectedNode();
+            check(editor.world().creation.waterNodes.back().basin,"lake placement uses the existing basin");
             check(editor.creationEdit("patch",{{"kind","waterNodes"},{"id",second},
-                {"changes",QVariantMap{{"position",QVariantList{31,7,0}},{"followGround",false},{"width",23},{"depth",5}}}}),"lower sink");
+                {"changes",QVariantMap{{"basin",false},{"position",QVariantList{31,7,0}},{"followGround",false},{"width",23},{"depth",5}}}}),"lower sink");
             wait();
             QTest::keyClick(win,Qt::Key_Escape);
             check(named("water_x") && named("water_x")->property("value").toInt()==31,
@@ -319,6 +320,24 @@ int main(int argc, char **argv) {
             wait();
             win->grabWindow().save(folder+"/stream.png");
             check(editor.world().creation.waterEdges.size()==1,"real drag opens river");
+            check(wb::waterSystems(editor.world().creation).size()==1,"linked waters grouped");
+            editor.setNodeVisible("water-system:"+first,false);wait();
+            check(!editor.world().creation.waterNodes.front().enabled &&
+                  !editor.world().creation.waterNodes.back().enabled,"hide whole water system");
+            editor.undo();wait();
+            check(editor.world().creation.waterNodes.front().enabled &&
+                  editor.world().creation.waterNodes.back().enabled,"undo group visibility");
+            editor.setSelectedNode(first);
+            QTest::qWait(180);
+            const auto reach=editor.world().creation.waterEdges.front().id;
+            check(named("splitWater_"+reach),"bend action available");
+            check(editor.creationEdit("splitWater",{{"id",reach}}),"split river");
+            wait();
+            check(editor.world().creation.waterNodes.size()==3 && editor.world().creation.waterEdges.size()==2 &&
+                  editor.selectedNode()==editor.world().creation.waterNodes.back().id,"new bend selected");
+            editor.undo();wait();
+            editor.setSelectedNode(first);
+            check(editor.world().creation.waterNodes.size()==2 && editor.world().creation.waterEdges.size()==1,"undo split");
             check(editor.connectWater(first,second)==false,"no duplicate water edge");
             if(auto *dialog=win->findChild<QObject *>("errorDialog"))QMetaObject::invokeMethod(dialog,"close");
             wait();

@@ -367,6 +367,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         terrainDirty = {};
     if (!terrainDirty.isEmpty() && !w.creation.waterNodes.empty()) {
         terrainDirty |= waterFootprint(w.creation, terrainDirty);
+        for (const auto &n:w.creation.waterNodes) if (n.enabled && n.basin) terrainDirty={};
     }
     if (!terrainDirty.isEmpty()) terrainDirty.adjust(-1, -1, 1, 1); // Slope reads neighbours.
     const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
@@ -688,8 +689,63 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 auto &columns=channels->surface;
                 columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides);
                 channels->top.reserve(columns.size());
+                QHash<QString,const WaterNode *> styles;
+                QHash<QString,PcgPlan> plans;
+                for (const auto &n:w.creation.waterNodes) if (n.enabled) {
+                    styles.insert(n.id,&n);
+                    for (const auto &id:{n.bedGraph,n.shoreGraph}) if (!id.isEmpty() && !plans.contains(id)) {
+                        const auto *g=libraryGraph(w.creation,id);
+                        if (g && g->enabled && !compileGraph(*g,plans[id],error)) return {};
+                    }
+                }
+                std::vector<double> values;
+                auto ground=[&](int x,int z) {
+                    x=std::clamp(x,w.originX,w.originX+w.width-1);
+                    z=std::clamp(z,w.originZ,w.originZ+w.depth-1);
+                    auto it=columns.find(w.column(x,z));
+                    return it==columns.end()?baseHeight(x,z):it->second.bed;
+                };
+                size_t shaded=0;
                 for(auto &[index,c]:columns) {
                     const int x=w.originX+index%w.width,z=w.originZ+index/w.width;
+                    const auto *source=styles.value(c.style);
+                    const bool wet=c.curtain>c.bed;
+                    auto plan=plans.constFind(wet?source->bedGraph:source->shoreGraph);
+                    const auto edit=w.creation.bedEdits.constFind({x,z});
+                    if (plan!=plans.cend() && (edit==w.creation.bedEdits.cend() ||
+                        edit->owner!=c.owner || edit->material.isEmpty())) {
+                        if (!(++shaded%2048)) checkpoint(15,"计算河床和岸边材质");
+                        const double slope=std::atan(.5*std::hypot(ground(x+1,z)-ground(x-1,z),
+                                                                ground(x,z+1)-ground(x,z-1)))*180/3.141592653589793;
+                        PcgSample sample{double(x),double(z),double(c.bed),double(w.heights.base(index)),
+                            slope,x-double(source->position.x()),z-double(source->position.z()),1.,uint32_t(w.seed)};
+                        sample.channels=terrainChannelsAt(w.heights.instances,x,z,{});
+                        sample.channels[4]=wet?0.:1.;
+                        sample.region=regionAt(w.heights.instances,x,z,{});
+                        plan->evaluateValues(sample,values);
+                        for (size_t j=0;j<plan->instructions.size();++j) {
+                            const auto &output=plan->instructions[j];
+                            if (output.type!="output_surface") continue;
+                            const auto &p=output.parameters;
+                            const auto seed=uint32_t(w.seed)+uint32_t(j)*2654435761u;
+                            const double mask=std::clamp(values[j],0.,1.);
+                            if (p["probability"].toBool()?random01(x,z,seed+13)>=mask:mask<p["threshold"].toDouble(.5)) continue;
+                            c.material=p["block"].toString("minecraft:stone");
+                            const auto choices=p["alternatives"].toArray();
+                            double total=0;
+                            for (const auto &alt:choices) total+=std::max(0.,alt.toObject()["weight"].toDouble(1));
+                            double r=total*random01(x,z,seed+3);
+                            for (const auto &alt:choices) {
+                                r-=std::max(0.,alt.toObject()["weight"].toDouble(1));
+                                if (r<0) {c.material=alt.toObject()["block"].toString();break;}
+                            }
+                            const int depth=std::clamp(p["depth"].toInt(3),1,64);
+                            if (depth>1) {
+                                const Block under=block(p["under"].toString("minecraft:dirt"));
+                                for (int y=c.bed-1;y>c.bed-depth;--y) put(x,y,z,under);
+                            }
+                        }
+                    }
                     if (c.curtain<=c.bed && c.material.isEmpty() && c.bed==w.heights[index]) continue;
                     out->heights[index]=c.bed;
                     // The bank uses the natural surface at its adjusted height.
