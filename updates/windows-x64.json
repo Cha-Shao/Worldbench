@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.40",
+      "tag_name": "v1.1.0-pre.41",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.40",
-      "body": "- 打开水滴工具，从左侧拖入河道或湖泊。普通单击只选择，视口和大纲使用不同图标。\n- 河道按宽度和深度开挖，湖泊按水位填充连通洼地。移除旧模式切换，河道到岸线停止开挖。\n- Alt 环绕期间保持地形精度，暂停或松手后更新。河湖复用海面透明度、波纹、水雾和场景倒影。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.40/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.41",
+      "body": "- 修复平滑、整平、抬升河床时瀑布水幕被截断的问题。同步笔刷预览与重新生成的水体。\n- 统一场景笔刷、矩形选区和水体面板，增加图标按钮和悬浮说明。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.41/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.40-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.40/Worldbench-1.1.0-pre.40-setup.exe",
-          "size": 48826520,
-          "digest": "sha256:6d7733d274de880ab7838b9ebd613df64244aac57ca4fc412184ec82a22847fa"
+          "name": "Worldbench-1.1.0-pre.41-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.41/Worldbench-1.1.0-pre.41-setup.exe",
+          "size": 48827336,
+          "digest": "sha256:03baffda38d558a2564535910b873261e6c632b7a835d9d844052e1e903a8feb"
         },
         {
-          "name": "Worldbench-1.1.0-pre.40-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.40/Worldbench-1.1.0-pre.40-win-x64.zip",
-          "size": 63024898,
-          "digest": "sha256:4c5b2b7459f46c5219958af45ddd210b924d8152e5142c2cc3dd078ced1b1fc5"
+          "name": "Worldbench-1.1.0-pre.41-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.41/Worldbench-1.1.0-pre.41-win-x64.zip",
+          "size": 63026332,
+          "digest": "sha256:22a439f1588a8959a33d54057e798fa10a634f19f0f3934dd3a5cc2763e4ff19"
         }
       ]
     }
