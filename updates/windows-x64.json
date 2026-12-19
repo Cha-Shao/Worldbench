@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.39",
+      "tag_name": "v1.1.0-pre.40",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.39",
-      "body": "- 水滴工具统一河道和湖泊。湖泊按洼地填水，支持调整水位，改善入湖水面衔接。旧工程保留已有挖掘模式。\n- 大纲按水系分组，支持折叠及整组显隐。选中端点后在相连水道点 ＋ 插入控制点，拖动调整弯曲。\n- 底部和岸边可分别指定方块或地表着色资产。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.39/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.40",
+      "body": "- 打开水滴工具，从左侧拖入河道或湖泊。普通单击只选择，视口和大纲使用不同图标。\n- 河道按宽度和深度开挖，湖泊按水位填充连通洼地。移除旧模式切换，河道到岸线停止开挖。\n- Alt 环绕期间保持地形精度，暂停或松手后更新。河湖复用海面透明度、波纹、水雾和场景倒影。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.40/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.39-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.39/Worldbench-1.1.0-pre.39-setup.exe",
-          "size": 48822912,
-          "digest": "sha256:f5a9ff9c4ed95bc7f5404ea366ec41f7fbca73627556480709e2c5542e2fa3e8"
+          "name": "Worldbench-1.1.0-pre.40-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.40/Worldbench-1.1.0-pre.40-setup.exe",
+          "size": 48826520,
+          "digest": "sha256:6d7733d274de880ab7838b9ebd613df64244aac57ca4fc412184ec82a22847fa"
         },
         {
-          "name": "Worldbench-1.1.0-pre.39-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.39/Worldbench-1.1.0-pre.39-win-x64.zip",
-          "size": 63020589,
-          "digest": "sha256:e239022828694b419caf297ffec427c0fab3bcef5efc867d3c22a1d48a4e76cb"
+          "name": "Worldbench-1.1.0-pre.40-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.40/Worldbench-1.1.0-pre.40-win-x64.zip",
+          "size": 63024898,
+          "digest": "sha256:4c5b2b7459f46c5219958af45ddd210b924d8152e5142c2cc3dd078ced1b1fc5"
         }
       ]
     }
