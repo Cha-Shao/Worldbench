@@ -245,6 +245,12 @@ struct PcgAsset {
     static bool fromJson(const QJsonObject &, PcgAsset &, QString &error);
     bool operator==(const PcgAsset &) const = default;
 };
+struct BedEdit {
+    QString owner;
+    int height = 0;
+    QString material;
+    bool operator==(const BedEdit &) const = default;
+};
 struct CreationState {
     QStringList folders;
     QMap<QString, QString> assetFolders;
@@ -258,6 +264,7 @@ struct CreationState {
     std::vector<RoadEdge> roadEdges;
     std::vector<WaterNode> waterNodes;
     std::vector<WaterEdge> waterEdges;
+    QMap<QPair<int,int>, BedEdit> bedEdits;
     std::vector<CaveMarker> caveMarkers;
     bool operator==(const CreationState &) const = default;
 };
@@ -270,7 +277,8 @@ bool validateWater(const CreationState &, QString &error);
 QRect waterFootprint(const CreationState &, const QRect &area = {}, const CreationState *other = nullptr);
 struct WaterColumn {
     int bed, level, curtain;
-    QString material;
+    QString material, owner;
+    uint32_t block = 0;
 };
 using WaterColumns=std::unordered_map<int,WaterColumn>;
 struct WaterfallGuide {
@@ -402,6 +410,7 @@ struct GeneratedCreation {
         std::unordered_map<int, short> top;
         std::unordered_map<int, QRect> wetPages;
         WaterfallGuides guides;
+        WaterColumns surface;
     };
     std::shared_ptr<const Channels> channels;
     std::vector<QVector3D> scatterPoints;

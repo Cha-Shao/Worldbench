@@ -347,6 +347,33 @@ int main(int argc, char **argv) {
             check(editor.save(project) && editor.open(project),"water save and reopen");
             wait();
             check(editor.world().generated->heights==shape,"same river after reopen");
+            editor.setTool(0);
+            editor.setRadius(2);
+            editor.setStrength(1);
+            v->applyCamera({{"position",QJsonArray{-30.5,44.,1.}},{"yaw",0.},{"pitch",-89.}});
+            wait();
+            const auto center=v->mapToScene({v->width()*.5,v->height()*.5}).toPoint();
+            QTest::mouseMove(win,center+QPoint(95,0),50);
+            QTest::qWait(90);
+            const auto side=v->hit();
+            QTest::mouseMove(win,center,50);
+            QTest::qWait(90);
+            const auto bed=v->hit();
+            check(side.valid && bed.valid && side.x!=bed.x && bed.y==14 && bed.block!=wb::Water,
+                  "unpressed mouse updates the submerged brush in a water scene");
+            win->grabWindow().save(folder+"/bed-hover.png");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::ShiftModifier,center);
+            wait();
+            const int dug=editor.world().height(bed.x,bed.z);
+            check(editor.tool()==0 && dug<bed.y && editor.world().block(bed.x,18,bed.z)==wb::Water,
+                  "Shift click at the water node deepens bed without stealing the brush");
+            editor.undo();wait();
+            check(editor.world().height(bed.x,bed.z)==bed.y,"undo submerged brush");
+            editor.redo();wait();
+            check(editor.save(project) && editor.open(project),"save and reopen brushed river");
+            wait();
+            check(editor.world().height(bed.x,bed.z)==dug,"edited bed survives reopening");
+            editor.setTool(-1);
             check(editor.createPcgGraph("Macro UI",true),"new material graph");
             auto id=editor.pcgGraphs().last().toMap()["id"].toString();
             check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(id))),"open material editor");

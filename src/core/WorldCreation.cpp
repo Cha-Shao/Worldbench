@@ -454,6 +454,9 @@ QJsonObject saveCreation(const CreationState &s) {
     QJsonArray waterNodes,waterEdges;
     for (const auto &x:s.waterNodes) waterNodes.append(x.toJson());
     for (const auto &x:s.waterEdges) waterEdges.append(x.toJson());
+    QJsonArray beds;
+    for (auto it=s.bedEdits.cbegin(); it!=s.bedEdits.cend(); ++it)
+        beds.append(QJsonArray{it.key().first,it.key().second,it->owner,it->height,it->material});
     for (auto &x : s.caveMarkers)
         c.append(x.toJson());
     QJsonArray library;
@@ -473,7 +476,7 @@ QJsonObject saveCreation(const CreationState &s) {
             {"roadStyles", styles},
             {"roadNodes", n},
             {"roadEdges", e},
-            {"waterNodes",waterNodes},{"waterEdges",waterEdges},
+            {"waterNodes",waterNodes},{"waterEdges",waterEdges},{"bedEdits",beds},
             {"caveMarkers", c}};
 }
 bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
@@ -534,6 +537,25 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
         if (!RoadEdge::fromJson(v.toObject(), x, error))
             return false;
         s.roadEdges.push_back(std::move(x));
+    }
+    if (o.contains("bedEdits")) {
+        const auto beds=o.value("bedEdits").toArray();
+        if (!o.value("bedEdits").isArray() || beds.size()>1000000) {
+            error="河床编辑数据无效或超过 100 万列";
+            return false;
+        }
+        for (const auto &item:beds) {
+            const auto row=item.toArray();
+            const int x=row.at(0).toInt(INT_MAX), z=row.at(1).toInt(INT_MAX);
+            const int h=row.at(3).toInt(INT_MAX);
+            if (row.size()!=5 || x < -10000000 || x>10000000 || z < -10000000 || z>10000000 ||
+                h < -63 || h>319 || row.at(2).toString().isEmpty() || !row.at(4).isString() ||
+                s.bedEdits.contains({x,z})) {
+                error="河床编辑坐标或材质无效";
+                return false;
+            }
+            s.bedEdits.insert({x,z},BedEdit{row.at(2).toString(),h,row.at(4).toString()});
+        }
     }
     for (auto key:{"waterNodes","waterEdges"})
         if (o.contains(key) && !arr(key)) {error="水系数据列表无效";return false;}

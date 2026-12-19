@@ -348,10 +348,10 @@ void Viewport::pick(QPointF pos) {
         (m_editor->tool() == 0 || m_editor->tool() == 1 || m_editor->tool() == 5) && m_hit.valid &&
         m_editor->world().contains(m_hit.x,m_hit.y,m_hit.z)) {
         if (m_hit.block != wb::Water) {
-            const auto &w = m_editor->world();
-            m_hit.y = w.heights[w.column(m_hit.x, m_hit.z)];
+            const auto &w = m_editor->pickWorld();
+            m_hit.y = w.brushHeight(m_hit.x, m_hit.z);
             m_hit.position = {m_hit.x + .5f, float(m_hit.y + 1), m_hit.z + .5f};
-            m_hit.block = w.terrainBlock(m_hit.x, m_hit.y, m_hit.z, m_hit.y);
+            m_hit.block = w.brushBlock(m_hit.x, m_hit.y, m_hit.z, m_hit.y);
             m_hit.normal = {0, 1, 0};
         }
         update();
@@ -437,7 +437,7 @@ void Viewport::drainPaint(bool all) {
         m_paintQueue.pop_front();
         if (m_editor->tool() <= 1 || m_editor->tool() == 5) {
             const auto &world = m_editor->pickWorld();
-            hit.y = world.heights[world.column(hit.x, hit.z)];
+            hit.y = world.brushHeight(hit.x, hit.z);
             hit.position.setY(hit.y + .5f);
         }
         m_editor->stamp(hit, reverse);

@@ -153,6 +153,8 @@ QVariantMap Viewport::gizmoOverlay() const {
     QVariantList markers, axes;
     if (!m_editor || width() < 1 || height() < 1)
         return {};
+    if (!m_builder && m_editor->tool() >= 0 && m_editor->tool() <= 5)
+        return {};
     const auto &world = m_editor->world();
     const wb::TerrainInstance *selected = nullptr;
     QVector3D center;

@@ -10,9 +10,10 @@ Item {
  Label {anchors.top:parent.top;anchors.topMargin:16;anchors.left:parent.left;anchors.leftMargin:12;visible:!!editor.placementAsset;text:root.placingWater?"点击放置"+(editor.placementAsset==="@lake"?"湖泊":"水源")+"   ·   拖动 ＋ 连接   ·   Esc 结束":editor.roadPlacement?"点击地表放置道路节点 · Esc 结束":"点击地表放置资产 · Esc 取消";color:"#ddf2e9";padding:8;background:Rectangle{color:"#d0344b4b";radius:4}}
  // Ports sit clear of the transform origin. A single grab owner survives
  // projection changes and fresh model lists while dragging.
- readonly property var nodes:viewport.showInstanceIcons && (editor.roadNodes.length || editor.waterNodes.length) ?
+ readonly property bool showPorts:viewport.showInstanceIcons && (editor.tool===-1 || !!editor.placementAsset)
+ readonly property var nodes:showPorts && (editor.roadNodes.length || editor.waterNodes.length) ?
      viewport.creationOverlay.filter(n=>n.kind==="road"||n.kind==="water") : []
- readonly property var falls:viewport.showInstanceIcons && !editor.placementAsset && !viewport.gizmoOverlay.dragging?viewport.waterfallHandles:[]
+ readonly property var falls:showPorts && !editor.placementAsset && !viewport.gizmoOverlay.dragging?viewport.waterfallHandles:[]
  property var draggingFall:null
  property int fallAt:50
  function findFall(point){
@@ -50,7 +51,7 @@ Item {
     text:handle.moving?"落差位置 "+handle.at+"%":"沿河拖动瀑布 · "+handle.at+"%"
     color:Theme.text;padding:5;background:Rectangle{radius:3;color:Theme.field}
    }
-   HoverHandler{id:hover}
+   HoverHandler{id:hover;cursorShape:Qt.OpenHandCursor}
   }
  }
  property string origin:""
@@ -73,6 +74,7 @@ Item {
    x:modelData.x+14;y:modelData.y-34;width:20;height:20;radius:10
    border.width:1;border.color:"#96d7df"
    color:root.origin===modelData.id||root.first && root.target(root.tip)?.id===modelData.id?Theme.accent:modelData.kind==="water"?"#146885":"#213b46"
+   HoverHandler {cursorShape:Qt.PointingHandCursor}
    Text {anchors.centerIn:parent;text:"+";font.pixelSize:15;color:"white"}
   }
  }
@@ -87,7 +89,7 @@ Item {
  }
  MouseArea {
   anchors.fill:parent;acceptedButtons:Qt.LeftButton;enabled:root.nodes.length>0
-  hoverEnabled:true;preventStealing:true
+  preventStealing:true
   cursorShape:root.draggingFall?Qt.ClosedHandCursor:root.findFall(Qt.point(mouseX,mouseY))?Qt.OpenHandCursor:root.origin?Qt.CrossCursor:root.socket(Qt.point(mouseX,mouseY))?Qt.PointingHandCursor:Qt.ArrowCursor
   onPressed:function(mouse){
    const handle=root.findFall(mouse)

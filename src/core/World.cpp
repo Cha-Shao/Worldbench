@@ -151,10 +151,37 @@ bool World::contains(int x, int y, int z) const {
 int World::column(int x, int z) const {
     return (z - originZ) * width + x - originX;
 }
+const WaterColumn *World::channel(int index) const {
+    if (!bedPreview.isEmpty()) {
+        auto it=bedPreview.constFind(index);
+        if (it!=bedPreview.cend()) return &it.value();
+    }
+    if (!generated || !generated->channels) return nullptr;
+    const auto &surface=generated->channels->surface;
+    auto it=surface.find(index);
+    return it==surface.end()?nullptr:&it->second;
+}
+int World::brushHeight(int x,int z) const {
+    if (!contains(x,0,z)) return MinY-1;
+    const auto i=column(x,z);
+    if (const auto *c=channel(i)) return c->bed;
+    return heights[i];
+}
+Block World::brushBlock(int x,int y,int z,int h) const {
+    if (y==h && contains(x,y,z)) {
+        const auto *c=channel(column(x,z));
+        if (c && c->block) return c->block;
+    }
+    return terrainBlock(x,y,z,h);
+}
 int World::height(int x, int z) const {
     if (!contains(x, 0, z))
         return MinY - 1;
     const int c = column(x, z);
+    if (!bedPreview.isEmpty()) {
+        auto it=bedPreview.constFind(c);
+        if (it!=bedPreview.cend()) return it->bed;
+    }
     if (generated) {
         auto it = generated->heights.find(c);
         if (it != generated->heights.end())
@@ -198,6 +225,7 @@ Block World::block(int x, int y, int z) const {
         return Air;
     if (y == MinY)
         return Bedrock;
+    if (!bedPreview.isEmpty()) return blockAtHeight(x,y,z,height(x,z));
     const auto k = key(x, y, z);
     auto edit = overrides.find(k);
     if (edit != overrides.end() && generated && generated->caveAir.contains(k))
@@ -221,6 +249,14 @@ Block World::blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *
         return Air;
     if (y == MinY)
         return Bedrock;
+    if (!bedPreview.isEmpty() && layer==generated.get()) {
+        const auto it=bedPreview.constFind(column(x,z));
+        if (it!=bedPreview.cend()) {
+            if (y==it->bed && it->block) return it->block;
+            if (y>it->bed && y<=it->curtain) return Water;
+            return terrainBlock(x,y,z,it->bed);
+        }
+    }
     auto k = key(x, y, z);
     auto edit = overrides.find(k);
     if (edit != overrides.end() && layer && layer->caveAir.contains(k))
@@ -329,12 +365,12 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
         if (c[0] != lastX || c[2] != lastZ) {
             lastX = c[0];
             lastZ = c[2];
-            columnHeight = generatedOnly ? MinY : terrainOnly ? int(heights[column(c[0], c[2])]) : height(c[0], c[2]);
+            columnHeight = generatedOnly ? MinY : terrainOnly ? brushHeight(c[0], c[2]) : height(c[0], c[2]);
         }
         const auto *generatedCell = generatedOnly && generated ? generated->cells.get(key(c[0],c[1],c[2])) : nullptr;
         if (generatedOnly && generated && !generatedCell)
             generatedCell=generated->paintAt(c[0]-originX,c[1],c[2]-originZ);
-        const Block b = generatedOnly ? (generatedCell ? *generatedCell : Air) : terrainOnly ? terrainBlock(c[0], c[1], c[2], columnHeight)
+        const Block b = generatedOnly ? (generatedCell ? *generatedCell : Air) : terrainOnly ? brushBlock(c[0], c[1], c[2], columnHeight)
                                     : blockAtHeight(c[0], c[1], c[2], columnHeight);
         float closest = modelMaxDistance + 1;
         QVector3D normal;
@@ -522,7 +558,7 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
 bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat, bool reverse,
                    const BrushOptions &o) {
     if (!hit.valid || tool < 0 || tool > 5 ||
-        (tool == 0 || tool == 1 || tool == 5) &&
+        !bed && (tool == 0 || tool == 1 || tool == 5) &&
             !world.heights.layers.at(world.heights.layerIndex(layer)).enabled)
         return false;
     const auto serial = changes;
@@ -534,7 +570,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
     const auto heights = world.heights; // Stable slopes and smooth kernel, independent of iteration order.
     const int cacheX = hit.x - radius - 2, cacheZ = hit.z - radius - 2, cacheSide = radius * 2 + 5;
     m_columnUpper.clear();
-    if (tool == 1 || tool == 5)
+    if (!bed && (tool == 1 || tool == 5))
         for (int cz = std::max(0, floorDiv(cacheZ - world.originZ, 16));
              cz <= std::min(world.chunksZ() - 1, floorDiv(cacheZ + cacheSide - 1 - world.originZ, 16)); ++cz)
             for (int cx = std::max(0, floorDiv(cacheX - world.originX, 16));
@@ -550,9 +586,11 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
     std::vector<int> cachedHeights(size_t(cacheSide) * cacheSide);
     for (int z = 0; z < cacheSide; ++z)
         for (int x = 0; x < cacheSide; ++x)
-            cachedHeights[size_t(z) * cacheSide + x] = heights[world.column(
-                std::clamp(cacheX + x, world.originX, world.originX + world.width - 1),
-                std::clamp(cacheZ + z, world.originZ, world.originZ + world.depth - 1))];
+        {
+            const int i=std::clamp(cacheX+x,world.originX,world.originX+world.width-1);
+            const int j=std::clamp(cacheZ+z,world.originZ,world.originZ+world.depth-1);
+            cachedHeights[size_t(z)*cacheSide+x]=bed ? world.brushHeight(i,j) : int(heights[world.column(i,j)]);
+        }
     auto height = [&](int x, int z) {
         if (x >= cacheX && z >= cacheZ && x < cacheX + cacheSide && z < cacheZ + cacheSide)
             return cachedHeights[size_t(z - cacheZ) * cacheSide + x - cacheX];
@@ -576,8 +614,40 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
         const float slope = std::atan(std::hypot(dx, dz)) * 180.f / 3.14159265f;
         if (slope < o.minSlope || slope > o.maxSlope)
             return false;
-        const bool match = world.palette[world.terrainBlock(x, y, z, height(x, z))].name == o.filterBlock;
+        const bool match = world.palette[bed ? world.brushBlock(x,y,z,height(x,z)) :
+                                             world.terrainBlock(x, y, z, height(x, z))].name == o.filterBlock;
         return o.materialFilter == 0 || (o.materialFilter == 1 ? match : !match);
+    };
+    auto updateBed=[&](int index,int y,bool paint=false) {
+        const auto *current=world.channel(index);
+        if (!current) return;
+        auto next=*current;
+        next.bed=std::clamp(y,World::MinY+1,World::MaxY-1);
+        if (paint) {
+            if (mat>=world.palette.size() || world.isAir(mat) || mat==Water || current->block==mat ||
+                world.palette[mat].name=="minecraft:water" || world.palette[mat].name=="minecraft:lava") return;
+            next.block=mat;
+            next.material=world.palette[mat].label();
+        } else if (next.bed==current->bed) return;
+        // Keep dry depressions dry until an open path reaches them.
+        next.curtain=next.bed;
+        if (current->curtain>current->bed && next.bed<current->level)
+            next.curtain=current->curtain;
+        else if (next.bed<next.level) {
+            const int x=world.originX+index%world.width, z=world.originZ+index/world.width;
+            for (const QPoint offset : {QPoint(1,0),QPoint(-1,0),QPoint(0,1),QPoint(0,-1)}) {
+                const int i=x+offset.x(),j=z+offset.y();
+                if (!world.contains(i,0,j)) continue;
+                const auto *adjacent=world.channel(world.column(i,j));
+                if (adjacent && adjacent->owner==next.owner && adjacent->bed<adjacent->curtain &&
+                    next.bed<adjacent->level) {
+                    next.curtain=adjacent->level;
+                    break;
+                }
+            }
+        }
+        world.bedPreview.insert(index,next);
+        ++changes;
     };
     if (tool <= 1 || tool == 5) {
         for (int z = hit.z - radius; z <= hit.z + radius; ++z)
@@ -607,8 +677,11 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                 accumulated += strength * weight;
                 const int amount = int(std::floor(accumulated + 1e-9));
                 accumulated -= amount;
-                if (tool == 0)
-                    changeHeight(i, h + (reverse ? -amount : amount));
+                if (tool == 0) {
+                    const int next=h+(reverse?-amount:amount);
+                    if (bed) updateBed(i,next);
+                    else changeHeight(i,next);
+                }
                 else {
                     int target = flattenHeight;
                     if (tool == 5) {
@@ -624,7 +697,9 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                     auto options = o;
                     if (tool == 5)
                         options.fillHoles = false;
-                    reshapeSurface(x, z, h + std::clamp(target - h, -amount, amount), options);
+                    const int next=h+std::clamp(target-h,-amount,amount);
+                    if (bed) updateBed(i,next);
+                    else reshapeSurface(x,z,next,options);
                 }
             }
     } else {
@@ -653,7 +728,9 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                         if (int(hash & 3) >= strength)
                             continue;
                     }
-                    if (tool == 4) {
+                    if (bed) {
+                        if (tool==4 && y==height(x,z)) updateBed(world.column(x,z),y,true);
+                    } else if (tool == 4) {
                         if (!world.isAir(world.terrainBlock(x, y, z, height(x, z))))
                             changeCell(x, y, z, mat, height(x, z));
                     } else

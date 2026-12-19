@@ -169,5 +169,14 @@ void main(){
         alpha=max(alpha,.72);
     }
     alpha=clamp(alpha+foam*.18,0.0,1.0);
+    // Reveal the single outline on the bed, even through a deep river.
+    if(u.params.x>.5 && u.brush.y<worldPos.y) {
+        vec3 ray=worldPos-u.camera.xyz;
+        if(ray.y<-.001) {
+            vec2 delta=abs(u.camera.xz+ray.xz*((u.brush.y-u.camera.y)/ray.y)-u.brush.xz);
+            float d=u.params.z>.5?max(delta.x,delta.y):length(delta);
+            alpha*=mix(.22,1.,smoothstep(u.brush.w+.35,u.brush.w+1.65,d));
+        }
+    }
     fragColor=vec4(col,alpha);
 }

@@ -140,6 +140,61 @@ int main(int argc, char **argv) {
             wb::WorldOptions options;
             options.width=options.depth=128;options.flat=true;options.baseHeight=26;options.seaLevel=-60;
             auto w=wb::World::create(options);
+            {
+                auto lake=w;
+                lake.creation.waterNodes={{"source","Lake",{0,26,0},9,4,true,true,"minecraft:stone"}};
+                check(lake.rebuildCreation(error),"build brush lake");
+                auto pick=[&](int x) {
+                    return lake.raycast({float(x)+.5f,48,.5f},{0,-1,0},64,true);
+                };
+                const auto hit=pick(0);
+                const auto slant=lake.raycast({-2.f,48,.5f},{.1f,-1,0},64,true);
+                check(hit.valid && hit.y==22 && hit.block==wb::Stone && slant.valid && slant.y==22 &&
+                      lake.raycast({.5f,48,.5f},{0,-1,0},64).block==wb::Water,"only brushes pierce water");
+                auto brush=[&](int x,int strength,bool down,int tool=0) {
+                    wb::TerrainStroke stroke(lake,"terrain-foundation");
+                    wb::BrushOptions opt;
+                    opt.selectionEnabled=true;
+                    opt.selectionMinX=opt.selectionMaxX=x;
+                    opt.selectionMinZ=opt.selectionMaxZ=0;
+                    check(stroke.stamp(pick(x),tool,1,strength,wb::Sand,down,opt),"bed stamp");
+                    const auto preview=lake.height(x,0);
+                    auto cmd=stroke.finish("river brush");
+                    check(lake.rebuildCreation(error) && lake.height(x,0)==preview,"preview matches committed bed");
+                    return cmd;
+                };
+                wb::TerrainStroke mixed(lake,"terrain-foundation");
+                check(mixed.stamp(pick(10),0,2,1,wb::Stone,true),"brush spans bank and unmodified land");
+                const auto both=mixed.finish("mixed");
+                check(both.creationAfter && both.editsAfter && lake.rebuildCreation(error) &&
+                      lake.height(9,0)==25 && lake.height(11,0)==25,"both sides committed");
+                lake.apply(both,false);
+                check(lake.rebuildCreation(error) && lake.height(9,0)==26 && lake.height(11,0)==26,
+                      "one undo restores both sides");
+                auto dig=brush(0,2,true);
+                check(lake.height(0,0)==20 && lake.heights[lake.column(0,0)]==26 &&
+                      lake.block(0,26,0)==wb::Water && lake.height(1,0)==22,"deepen with fixed surface and selection");
+                lake.apply(dig,false);
+                check(lake.rebuildCreation(error) && lake.height(0,0)==22,"undo lake sculpt");
+                lake.apply(dig,true);
+                check(lake.rebuildCreation(error) && pick(0).y==20,"redo lake sculpt");
+                brush(0,4,false,4);
+                check(pick(0).block==wb::Sand,"paint on submerged bed");
+                brush(7,2,true);
+                check(lake.block(7,26,0)==wb::Air,"dry depression behind intact bank");
+                brush(5,2,true);
+                check(lake.block(5,26,0)==wb::Water && lake.block(7,26,0)==wb::Air,"expand by one column");
+                brush(6,2,true);
+                check(lake.block(7,26,0)==wb::Water,"connected depression fills");
+                brush(5,3,false);
+                check(lake.block(5,27,0)!=wb::Air && lake.block(7,26,0)==wb::Air,"raised barrier stops water");
+                wb::CreationState copy;
+                check(wb::loadCreation(wb::saveCreation(lake.creation),copy,error) && copy==lake.creation,
+                      "round-trip river edits");
+                lake.creation.waterNodes.clear();
+                check(lake.rebuildCreation(error) && lake.height(0,0)==26 && lake.block(0,26,0)!=wb::Water,
+                      "no remnant water after deleting source");
+            }
             auto &s=w.creation;
             s.waterNodes={{"a","Source",{-36,34,0},11,4,false,true,"minecraft:stone"},
                           {"b","Lake",{36,16,0},18,5,false,true,"minecraft:sand"}};
@@ -166,6 +221,18 @@ int main(int argc, char **argv) {
                 if(bottom<16 && w.block(x,34,0)==wb::Water)fall=x;
             }
             check(fall>=-9 && fall<=-5,"vertical curtain at forty percent");
+            {
+                auto lower=w;
+                const auto *lip=lower.channel(lower.column(fall,0));
+                check(lip && lip->level==16 && lip->curtain==34,"fall lip separates water level and spray");
+                wb::TerrainStroke stroke(lower,"terrain-foundation");
+                auto point=lower.raycast({float(fall)+.5f,50,.5f},{0,-1,0},64,true);
+                check(stroke.stamp(point,0,1,1,wb::Sand,true),"dig under waterfall");
+                stroke.finish("lower");
+                check(lower.rebuildCreation(error) && lower.height(fall,0)==point.y-1 &&
+                      lower.channel(lower.column(fall,0))->level==16 && lower.block(fall,34,0)==wb::Water,
+                      "digging below falls keeps downstream level and curtain");
+            }
             const auto exact=wb::buildChunkMesh(w,-3,0,1,false,false,true);
             check(std::any_of(exact->water.begin(),exact->water.end(),[](auto v){
                 return v.ny>.5 && v.y==35 && std::abs(v.a*64-4)<.001;

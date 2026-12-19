@@ -761,6 +761,12 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                 std::erase_if(next.volumes, [&](auto &v) { return v.graphId == id; });
             if(kind=="waterNodes")
                 std::erase_if(next.waterEdges,[&](const auto &e){return e.from==id || e.to==id;});
+            if (kind=="waterNodes" || kind=="waterEdges") {
+                QSet<QString> owners;
+                for (const auto &n:next.waterNodes) owners.insert(n.id);
+                for (const auto &e:next.waterEdges) owners.insert(e.id);
+                next.bedEdits.removeIf([&](auto it){return !owners.contains(it.value().owner);});
+            }
             if (kind == "roadNodes")
                 std::erase_if(next.roadEdges, [&](auto &e) { return e.from == id || e.to == id; });
             if (kind == "assets") {

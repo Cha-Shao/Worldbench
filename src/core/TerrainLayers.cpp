@@ -265,6 +265,29 @@ TerrainStroke::TerrainStroke(World &w, const QString &id) : world(w), target(id)
 }
 bool TerrainStroke::stamp(const Hit &hit, int tool, int radius, int strength, Block material, bool reverse,
                           const BrushOptions &options) {
+    if (options.isolatedTarget || !world.generated || !world.generated->channels ||
+        (tool!=0 && tool!=1 && tool!=4 && tool!=5))
+        return stampGround(hit,tool,radius,strength,material,reverse,options);
+
+    // One input stroke can cross the river and ordinary land. The bed is
+    // edited in scene coordinates, with the same falloff, filters and undo.
+    auto dry=options, wet=options;
+    dry.targetFilter=[&](int x,int y,int z) {
+        return !world.channel(world.column(x,z)) && (!options.targetFilter || options.targetFilter(x,y,z));
+    };
+    wet.targetFilter=[&](int x,int y,int z) {
+        double surface,u,v,alpha;
+        return world.channel(world.column(x,z)) &&
+               (foundation || legacy || instance.surface(x,z,surface,u,v,alpha)) &&
+               (!options.targetFilter || options.targetFilter(x,y,z));
+    };
+    if (!bedStroke) bedStroke=std::make_unique<Stroke>(world,true);
+    const bool waterChanged=bedStroke->stamp(hit,tool,radius,strength,material,reverse,wet);
+    if (waterChanged) area |= QRect(hit.x-radius-2,hit.z-radius-2,2*radius+5,2*radius+5);
+    return stampGround(hit,tool,radius,strength,material,reverse,dry) || waterChanged;
+}
+bool TerrainStroke::stampGround(const Hit &hit, int tool, int radius, int strength, Block material, bool reverse,
+                                const BrushOptions &options) {
     if (legacy)
         return stroke->stamp(hit, tool, radius, strength, material, reverse, options);
     Hit point = hit;
@@ -294,6 +317,8 @@ bool TerrainStroke::stamp(const Hit &hit, int tool, int radius, int strength, Bl
             const auto p = matrix.map({float(x), float(y), float(z)});
             if (!world.contains(int(std::floor(p.x())), int(std::floor(p.y())), int(std::floor(p.z()))))
                 return false;
+            if (options.targetFilter && !options.targetFilter(int(std::floor(p.x())),int(std::floor(p.y())),
+                                                             int(std::floor(p.z())))) return false;
             return !options.selectionEnabled ||
                    (p.x() >= options.selectionMinX && p.x() <= options.selectionMaxX &&
                     p.z() >= options.selectionMinZ && p.z() <= options.selectionMaxZ);
@@ -330,9 +355,7 @@ bool TerrainStroke::stamp(const Hit &hit, int tool, int radius, int strength, Bl
     return true;
 }
 Command TerrainStroke::finish(const QString &label) {
-    if (legacy)
-        return stroke->finish(label);
-    Command c;
+    Command c=legacy ? stroke->finish(label) : Command{};
     c.label = label;
     if (changed) {
         c.terrainEditTarget = target;
@@ -342,8 +365,19 @@ Command TerrainStroke::finish(const QString &label) {
         if ((before && *before == *c.editsAfter) ||
             (!before && c.editsAfter->heights.empty() && c.editsAfter->cells.empty())) {
             world.setTerrainEdits(target, before);
-            return Command{};
+            c=Command{};
         }
+    }
+    if (bedStroke && !world.bedPreview.isEmpty()) {
+        c.label=label;
+        c.heightArea=area;
+        c.creationBefore=std::make_shared<CreationState>(world.creation);
+        for (auto it=world.bedPreview.cbegin();it!=world.bedPreview.cend();++it) {
+            const int x=world.originX+it.key()%world.width, z=world.originZ+it.key()/world.width;
+            world.creation.bedEdits.insert({x,z},BedEdit{it->owner,it->bed,it->material});
+        }
+        world.bedPreview.clear();
+        c.creationAfter=std::make_shared<CreationState>(world.creation);
     }
     return c;
 }

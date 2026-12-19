@@ -183,6 +183,11 @@ class World {
     bool contains(int x, int y, int z) const;
     int column(int x, int z) const;
     int height(int x, int z) const;
+    // Transient stroke overlay. Render snapshots share it until the next stamp.
+    QHash<int, WaterColumn> bedPreview;
+    const WaterColumn *channel(int index) const;
+    int brushHeight(int x, int z) const;
+    Block brushBlock(int x, int y, int z, int h) const;
     uint64_t key(int x, int y, int z) const;
     void decode(uint64_t key, int &x, int &y, int &z) const;
     int chunksX() const { return (width + 15) / 16; }
@@ -201,7 +206,7 @@ class World {
 
 class Stroke {
   public:
-    explicit Stroke(World &world) : world(world), layer(world.heights.activeLayer) {}
+    explicit Stroke(World &world, bool water = false) : world(world), layer(world.heights.activeLayer), bed(water) {}
     bool stamp(const Hit &hit, int tool, int radius, int strength, Block material, bool reverse,
                const BrushOptions &options = {});
     Command finish(const QString &label);
@@ -214,6 +219,7 @@ class Stroke {
     QString layer;
     std::map<uint64_t, std::pair<int, bool>> beforeCells;
     std::map<int, int> beforeHeights;
+    bool bed = false;
     std::map<int, double> m_accumulated;
     std::unordered_map<int, int> m_columnUpper;
     int flattenHeight = -9999;
@@ -233,7 +239,8 @@ class TerrainStroke {
     World &world;
     QString target;
     World local;
-    std::unique_ptr<Stroke> stroke;
+    std::unique_ptr<Stroke> stroke, bedStroke;
+    bool stampGround(const Hit &, int, int, int, Block, bool, const BrushOptions &);
     std::shared_ptr<const TerrainEdits> before;
     TerrainInstance instance;
     QMatrix4x4 matrix, inverse;

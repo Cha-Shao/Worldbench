@@ -990,7 +990,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
             options.flattenMode = integer(args["flatten_mode"], 0, 2);
         stroke.stamp(hit, tool, radius, strength, wb::Block(material), args["reverse"].toBool(), options);
         auto command = stroke.finish("MCP 雕刻");
-        if (!command.cells.empty() || !command.heights.empty() || command.editsAfter) {
+        if (!command.cells.empty() || !command.heights.empty() || command.editsAfter || command.creationAfter) {
             ++m_revision;
             if (!dirtyCommand(command))
                 throw std::runtime_error("创作生成失败，修改已回滚");

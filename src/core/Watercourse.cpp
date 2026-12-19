@@ -18,6 +18,7 @@ bool validateWater(const CreationState &state,QString &error) {
     const auto fail=[&](const QString &msg){error=msg;return false;};
     if (state.waterNodes.size()>4096 || state.waterEdges.size()>4096)
         return fail("水源或水道超过 4096 个，请分区编辑");
+    if (state.bedEdits.size()>1000000) return fail("河床编辑超过 100 万列");
     QHash<QString,QVector3D> points;
     for(const auto &n:state.waterNodes) {
         BlockState block;
@@ -88,7 +89,7 @@ struct Sample {
 struct ChannelHit {
     double distance=2;
     int bed=0,level=0,bank=0;
-    QString material;
+    QString material, owner;
 };
 // Route along a corridor perpendicular to the chord. A bounded dynamic program
 // scores elevation, excavation and changes of direction; a final smoothing
@@ -179,7 +180,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     std::unordered_map<int,ChannelHit> hits;
     QHash<QString,const WaterNode *> nodes;
     size_t visits=0;
-    auto stamp=[&](const Sample &p,const QString &bed,bool lake) {
+    auto stamp=[&](const Sample &p,const QString &bed,const QString &owner,bool lake) {
         const double extent=lake?p.radius*1.14+1:p.radius+1;
         for(int z=std::max(w.originZ,int(std::ceil(p.z-extent)));z<=std::min(w.originZ+w.depth-1,int(std::floor(p.z+extent)));++z)
             for(int x=std::max(w.originX,int(std::ceil(p.x-extent)));x<=std::min(w.originX+w.width-1,int(std::floor(p.x+extent)));++x) {
@@ -193,7 +194,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 auto &current=hits[col];
                 if(d>=current.distance)continue;
                 const auto depth=std::max(1,qRound(p.depth*(1.-d*d*d)));
-                current={d,std::max(World::MinY+1,p.level-depth),p.level,p.bank,bed};
+                current={d,std::max(World::MinY+1,p.level-depth),p.level,p.bank,bed,owner};
                 if(hits.size()>500000)throw std::runtime_error("河湖覆盖超过 50 万列，请缩小范围");
             }
     };
@@ -203,7 +204,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         nodes.insert(node.id,&node);
         const int y=waterLevel(w,node);
         const double shift=node.width%2?0.:.5;
-        stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node.bed,true);
+        stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node.bed,node.id,true);
     }
     for(const auto &edge:s.waterEdges)if(edge.enabled) {
         auto a=nodes.value(edge.from),b=nodes.value(edge.to);
@@ -229,7 +230,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             const auto &p=line[i];
             // Avoid re-stamping enormous disks for sub-block advances.
             // Keep every change of level and both ends of a cliff.
-            stamp(p,p.t<.5?a->bed:b->bed,false);
+            stamp(p,p.t<.5?a->bed:b->bed,edge.id,false);
             const auto stride=std::min(10,int(p.radius*.15));
             for(int j=1;j<stride && i+2<line.size() && line[i+1].level==p.level;++j)++i;
         }
@@ -238,7 +239,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     // Build the bank outwards in distance rings. The first dry column
     // contains raised water. Further rings ease back into the original
     // ground, including where the river had to cut into a hillside.
-    struct Shore { int level, width; };
+    struct Shore { int level, width; QString owner; };
     using Ring=std::unordered_map<int,Shore>;
     Ring ring;
     auto neighbours=[&](int col,auto fn) {
@@ -248,22 +249,60 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             if(w.contains(i,0,j))fn(w.column(i,j));
         }
     };
+    // Only enter edited columns connected to a live reach. A waterfall's
+    // vertical curtain must never act as the level for lateral expansion.
+    const auto editAt=[&](int col,const QString &owner)->const BedEdit * {
+        if(s.bedEdits.isEmpty())return nullptr;
+        auto it=s.bedEdits.constFind({w.originX+col%w.width,w.originZ+col/w.width});
+        return it!=s.bedEdits.cend() && it->owner==owner ? &it.value() : nullptr;
+    };
+    if(!s.bedEdits.isEmpty()) {
+        std::vector<int> frontier;
+        for(auto &[col,h]:hits) {
+            if(const auto *edit=editAt(col,h.owner)) {
+                h.bed=edit->height;
+                if(!edit->material.isEmpty())h.material=edit->material;
+            }
+            if(h.bed<h.level)frontier.push_back(col);
+        }
+        // Stable ordering resolves competing levels along sloping water.
+        std::sort(frontier.begin(),frontier.end());
+        for(size_t i=0;i<frontier.size();++i) {
+            if(!(i%4096))checkpoint();
+            const auto &src=hits.at(frontier[i]);
+            neighbours(frontier[i],[&](int c){
+                if(hits.contains(c))return;
+                const auto *edit=editAt(c,src.owner);
+                if(!edit || edit->height>=src.level)return;
+                auto next=src;
+                next.bed=edit->height;
+                next.material=edit->material;
+                hits.emplace(c,std::move(next));
+                if(hits.size()>500000)throw std::runtime_error("河湖覆盖超过 50 万列，请缩小范围");
+                frontier.push_back(c);
+            });
+        }
+    }
     auto offer=[](Ring &r,int index,Shore candidate){
         auto [it,created]=r.emplace(index,candidate);
         const auto &old=it->second;
-        if(!created && (candidate.level>old.level || (candidate.level==old.level && candidate.width>old.width)))
+        if(!created && (candidate.level>old.level || (candidate.level==old.level && (candidate.width>old.width || (candidate.width==old.width && candidate.owner<old.owner)))))
             it->second=candidate;
     };
     size_t inspected=0;
     for(const auto &[col,h]:hits) {
         if(!(++inspected%4096))checkpoint();
+        if(h.bed>=h.level) {
+            out[col]={h.bed,h.level,h.level,h.material,h.owner};
+            continue;
+        }
         int curtain=h.level;
         neighbours(col,[&](int c){
             auto it=hits.find(c);
-            if(it==hits.end()) offer(ring,c,{h.level,h.bank});
-            else if(it->second.level>h.level+1)curtain=std::max(curtain,it->second.level);
+            if(it==hits.end()) offer(ring,c,{h.level,h.bank,h.owner});
+            else if(it->second.bed<it->second.level && it->second.level>h.level+1)curtain=std::max(curtain,it->second.level);
         });
-        out[col]={h.bed,h.level,curtain,h.material};
+        out[col]={h.bed,h.level,curtain,h.material,h.owner};
     }
     std::unordered_set<int> seen;
     for(int distance=1;!ring.empty();++distance) {
@@ -277,7 +316,11 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             const double smooth=u*u*(3.-2.*u);
             int h=shore.width?qRound(std::lerp(double(shore.level),double(ground),smooth)):std::max(shore.level,ground);
             if(ground>shore.level && shore.width) h=std::min(ground,h+1);
-            if(h!=ground)out[col]={h,h,h,{}};
+            const auto *edit=editAt(col,shore.owner);
+            if(edit)h=edit->height;
+            // Index unchanged shores for the next stroke too. Dry columns
+            // carry the neighbouring level but no water curtain.
+            out[col]={h,shore.level,h,edit?edit->material:QString{},shore.owner};
             if(distance<shore.width)
                 neighbours(col,[&](int c){
                     if(!hits.contains(c) && !ring.contains(c) && !seen.contains(c))offer(next,c,shore);

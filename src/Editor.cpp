@@ -73,7 +73,7 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
     return same;
 }
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
-    return a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges &&
+    return a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
            a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges &&
            sameOutput(a, b, "output_surface", affected);
 }
@@ -801,7 +801,7 @@ void Editor::endStroke() {
     m_stroke.reset();
     m_finishingStroke = false;
     m_strokeChanged = false;
-    if ((!c.cells.empty() || !c.heights.empty() || c.editsAfter) &&
+    if ((!c.cells.empty() || !c.heights.empty() || c.editsAfter || c.creationAfter) &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
          !m_world.creation.roadEdges.empty() || !m_world.creation.waterNodes.empty()) &&
         !dirtyCommand(c))
@@ -836,6 +836,8 @@ void Editor::pushCommand(wb::Command c, bool notify) {
                     if (state) {
                         b += state->graphs.size() * 1024 + state->volumes.size() * 256 +
                              state->presets.size() * 256;
+                        if (!state->bedEdits.isEmpty() && layerMaps.insert(&state->bedEdits.cbegin().value()).second)
+                            b += state->bedEdits.size() * (sizeof(wb::BedEdit) + 64);
                         for (const auto &a : state->assets)
                             if (structureData.insert(a.blocks.identity()).second)
                                 b += a.blocks.size() * 80;
@@ -1241,6 +1243,7 @@ void Editor::rememberGeneration(uint64_t state, const std::shared_ptr<const wb::
     const uint64_t budget = std::min<uint64_t>(terrainMemoryBytes()/8, 2ull << 30);
     uint64_t cost = g->cells.size()*256ull + g->objects.size()*1024ull + g->heights.size()*96ull +
                     g->scatterFootprints.size()*64ull + g->reservationWitnesses.size()*32ull;
+    if (g->channels) cost += g->channels->surface.size() * (sizeof(wb::WaterColumn)+48ull);
     for (const auto &[id, page] : g->paint)
         cost += sizeof(*page) + page->layers.capacity()*sizeof(wb::GeneratedCreation::PaintTile::Layer);
     for (const auto &s : g->scatterSamples) cost += s->size()*192ull;
@@ -1317,7 +1320,9 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         QRect paintChange;
         const bool reuseMaterials = sameGround && sameMaterials(before.creation, candidate.creation, &paintChange);
         QRect area;
-        if (!command.creationAfter && !command.themeAfter && !command.terrainAfter && !command.seaAfter)
+        if (command.creationAfter && command.heightArea.isValid())
+            area = wb::terrainChangeArea(m_world,command);
+        else if (!command.creationAfter && !command.themeAfter && !command.terrainAfter && !command.seaAfter)
             area = wb::terrainChangeArea(m_world, command);
         else if (reuseScatter && !reuseMaterials && previousGenerated && !previousGenerated->paint.empty())
             area = paintChange;
@@ -1330,7 +1335,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
                 if (entry.state != m_state || entry.resources != m_resourceRevision) continue;
                 candidate.generated = entry.generated;
                 reused = true;
-                if (command.creationAfter && terrainMetadataOnly && entry.scene && !meshBusy() &&
+                if (command.creationAfter && !command.heightArea.isValid() && terrainMetadataOnly && entry.scene && !meshBusy() &&
                     entry.scene->epoch == m_epoch && entry.scene->assets == candidate.assets &&
                     entry.scene->editedCells == candidate.overrides && entry.scene->instanceCells == candidate.layerCells) {
                     std::set<int> exact;
@@ -1354,7 +1359,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         if (!publish(candidate)) return false;
         if (!isolated)
             rememberGeneration(previousState ? previousState : m_state, previousGenerated,
-                               command.creationAfter && terrainMetadataOnly);
+                               command.creationAfter && !command.heightArea.isValid() && terrainMetadataOnly);
         m_world = std::move(candidate);
         m_revision = committedRevision;
         if (restored) {
@@ -1372,7 +1377,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
             dirtyAll();
         else
             dirtyCreation(previousGenerated);
-        if (command.creationAfter || command.themeAfter) return true;
+        if ((command.creationAfter && !command.heightArea.isValid()) || command.themeAfter) return true;
     }
     if (!publish(m_world)) return false;
     if (command.seaAfter) {

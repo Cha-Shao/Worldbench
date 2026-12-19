@@ -685,13 +685,19 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         } else {
             if (!w.creation.waterNodes.empty()) {
                 auto channels = std::make_shared<GeneratedCreation::Channels>();
-                const auto columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides);
+                auto &columns=channels->surface;
+                columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides);
                 channels->top.reserve(columns.size());
-                for(const auto &[index,c]:columns) {
+                for(auto &[index,c]:columns) {
                     const int x=w.originX+index%w.width,z=w.originZ+index/w.width;
+                    if (c.curtain<=c.bed && c.material.isEmpty() && c.bed==w.heights[index]) continue;
                     out->heights[index]=c.bed;
                     // The bank uses the natural surface at its adjusted height.
-                    if (!c.material.isEmpty()) put(x,c.bed,z,block(c.material));
+                    if (!c.material.isEmpty()) {
+                        c.block=block(c.material);
+                        if (w.isAir(c.block) || c.block==Water) throw std::runtime_error("河床需要实体方块");
+                        put(x,c.bed,z,c.block);
+                    }
                     if (c.curtain > c.bed) {
                         channels->top.emplace(index, short(c.curtain));
                         const QRect column(x,z,1,1);
@@ -702,7 +708,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             put(x,y,z,Water,true,false);
                     }
                 }
-                if (!channels->top.empty()) out->channels=std::move(channels);
+                if (!columns.empty()) out->channels=std::move(channels);
             }
             // Roads: explicit graph connections, surface-following or grade-controlled bridge/tunnel.
             for (auto &edge : w.creation.roadEdges)
