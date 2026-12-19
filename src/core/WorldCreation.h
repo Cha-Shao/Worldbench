@@ -9,6 +9,7 @@
 #include <QString>
 #include <QVector3D>
 #include <cstdint>
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <map>
@@ -286,6 +287,9 @@ struct WaterColumn {
     QString material, owner;
     uint32_t block = 0;
     QString style;
+    // Keep an open channel across a waterfall, including both landings.
+    bool fallChannel = false;
+    int brushedHeight(int y) const { return fallChannel ? std::min(y,level-1) : y; }
 };
 using WaterColumns=std::unordered_map<int,WaterColumn>;
 struct WaterfallGuide {

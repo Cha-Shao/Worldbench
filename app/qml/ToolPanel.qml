@@ -7,48 +7,94 @@ ColumnLayout {
  property bool usesMaterial:editor.tool===4
  property bool surfaceTool:editor.tool===0||editor.tool===1||editor.tool===5
  property var options:editor.brushOptions
- Label{text:"绘制目标："+editor.layerDetails.activeName;Layout.fillWidth:true;Layout.margins:12;color:Theme.accent}
- WorkbenchCheckBox {objectName:"terrainSoloBrush";text:"独显绘制目标（不改变保存/导出）";checked:editor.terrainSolo;Layout.leftMargin:12;onToggled:editor.terrainSolo=checked}
- Label{text:"笔刷设置";font.pixelSize:14;font.bold:true;Layout.leftMargin:12;Layout.topMargin:2}
- Label{text:editor.tool<0?"选择模式 · 左键不修改地形":["抬升 / 降低","整平地表","","","材质涂绘","平滑地形","矩形选区"][editor.tool];color:Theme.muted;Layout.leftMargin:12}
+ component ChoiceRow: RowLayout {
+  id:choices
+  required property string title
+  required property string option
+  required property var items
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+  Label {text:choices.title;color:Theme.secondary;Layout.preferredWidth:42}
+  Repeater {
+   model:choices.items
+   delegate:WorkbenchButton {
+    required property var modelData
+    required property int index
+    objectName:"brush_"+choices.option+"_"+index
+    Layout.fillWidth:true;Layout.preferredWidth:1
+    checked:panel.options[choices.option]===index
+    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;kind:modelData[0];ink:parent.parent.checked?Theme.accent:Theme.text}}
+    Accessible.name:modelData[1]
+    ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:modelData[1]
+    onClicked:editor.setBrushOption(choices.option,index)
+   }
+  }
+ }
+ RowLayout {
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+  WorkbenchGlyph {kind:"material";ink:Theme.secondary}
+  Label {
+   text:editor.layerDetails.activeName||"绘制目标";Layout.fillWidth:true;elide:Text.ElideMiddle;color:Theme.accent
+   HoverHandler {id:targetHover}
+   ToolTip.visible:targetHover.hovered;ToolTip.delay:350;ToolTip.text:"绘制目标 · "+text
+  }
+  WorkbenchButton {
+   objectName:"terrainSoloBrush";checked:editor.terrainSolo
+   contentItem:WorkbenchGlyph {kind:"solo";ink:editor.terrainSolo?Theme.accent:Theme.text}
+   ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:"独显绘制目标，仅影响预览"
+   Accessible.name:ToolTip.text
+   onClicked:editor.terrainSolo=!editor.terrainSolo
+  }
+ }
  RowLayout{
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  Label{text:"局部半径";color:Theme.secondary}
+  Label{Layout.preferredWidth:42;text:"半径";color:Theme.secondary}
   WorkbenchSlider {Layout.fillWidth:true;from:1;to:16;stepSize:1;value:editor.radius;onMoved:editor.radius=value}
-  Label{text:editor.radius;Layout.preferredWidth:22}
+  Label{text:editor.radius;Layout.preferredWidth:40;horizontalAlignment:Text.AlignRight}
  }
  RowLayout{
   visible:editor.tool>=0&&editor.tool<=5
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  Label{text:"强度";color:Theme.secondary}
+  Label{Layout.preferredWidth:42;text:"强度";color:Theme.secondary}
   WorkbenchSlider {objectName:"brushStrength";Layout.fillWidth:true;from:1;to:4;stepSize:1;value:editor.strength;onMoved:editor.strength=Math.round(value)}
-  Label{text:editor.strength+" / 4";Layout.preferredWidth:36}
+  Label{text:editor.strength+" / 4";Layout.preferredWidth:40;horizontalAlignment:Text.AlignRight}
  }
  RowLayout{
   visible:panel.surfaceTool
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  Label{text:"衰减";color:Theme.secondary}
-  WorkbenchSlider {Layout.fillWidth:true;objectName:"brushDecay";from:0;to:1;stepSize:.05;value:panel.options.decay;onMoved:editor.setBrushOption("decay",value)}
-  Label{text:Math.round(panel.options.decay*100)+"%";Layout.preferredWidth:36}
+  Label{Layout.preferredWidth:42;text:"衰减";color:Theme.secondary}
+  WorkbenchSlider {Layout.fillWidth:true;objectName:"brushDecay";hoverEnabled:true;enabled:panel.options.falloff!==1;ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:"内圈为完整力度，向外圈逐渐减弱";from:0;to:1;stepSize:.05;value:panel.options.decay;onMoved:editor.setBrushOption("decay",value)}
+  Label{text:Math.round(panel.options.decay*100)+"%";Layout.preferredWidth:40;horizontalAlignment:Text.AlignRight}
  }
- Label{visible:panel.surfaceTool;text:"亮圈内为完整力度；浅圈是外边界，中间区域逐渐衰减。";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
- GridLayout {
-  columns:2;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;columnSpacing:8
-  Label{text:"形状";color:Theme.secondary}
-  WorkbenchComboBox{Layout.fillWidth:true;model:panel.surfaceTool?["圆形","方形"]:["球形","立方体"];currentIndex:panel.options.shape;onActivated:editor.setBrushOption("shape",currentIndex)}
-  Label{visible:panel.surfaceTool;text:"力度分布";color:Theme.secondary}
-  WorkbenchComboBox{visible:panel.surfaceTool;Layout.fillWidth:true;model:["线性衰减","恒定（无衰减）","柔和衰减"];currentIndex:panel.options.falloff;onActivated:editor.setBrushOption("falloff",currentIndex)}
-  Label{visible:editor.tool===1;text:"平整方向";color:Theme.secondary}
-  WorkbenchComboBox{objectName:"flattenModeSelector";visible:editor.tool===1;Layout.fillWidth:true;model:["抬高和降低","仅抬高","仅降低"];currentIndex:panel.options.flattenMode;onActivated:editor.setBrushOption("flattenMode",currentIndex)}
+ ChoiceRow {
+  title:"笔头";option:"shape"
+  items:panel.surfaceTool?[["circle","圆形"],["square","方形"]]:[["sphere","球形"],["open","立方体"]]
  }
- WorkbenchCheckBox {objectName:"fillHolesOption";visible:editor.tool===1;Layout.leftMargin:8;text:"填充空洞";checked:panel.options.fillHoles;onToggled:editor.setBrushOption("fillHoles",checked)}
+ ChoiceRow {
+  visible:panel.surfaceTool;title:"曲线";option:"falloff"
+  items:[["linear","线性衰减"],["constant","恒定力度，无边缘衰减"],["soft","柔和衰减"]]
+ }
+ ChoiceRow {
+  visible:editor.tool===1;title:"方向";option:"flattenMode"
+  items:[["both","抬高和降低"],["up","仅抬高"],["down","仅降低"]]
+ }
+ WorkbenchCheckBox {objectName:"fillHolesOption";visible:editor.tool===1;Layout.leftMargin:8;text:"填充空洞";hoverEnabled:true;ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:"仅填充整平面下指定深度内的空腔";checked:panel.options.fillHoles;onToggled:editor.setBrushOption("fillHoles",checked)}
  RowLayout{
   objectName:"fillDepthControls";visible:editor.tool===1&&panel.options.fillHoles;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  Label{text:"平面下方深度（格）";color:Theme.secondary}
+  Label{text:"填充深度";color:Theme.secondary}
   WorkbenchSpinBox{returnFocusToViewport:true;Layout.fillWidth:true;from:1;to:383;value:panel.options.fillDepth;editable:true;onValueModified:editor.setBrushOption("fillDepth",value)}
  }
- Label{visible:editor.tool===1;text:panel.options.fillHoles?"调整地表高度；下方指定深度内的已有空腔填为石头，更深空腔保留。":"调整地表高度，已有空腔保留。";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
- WorkbenchCheckBox {Layout.leftMargin:8;text:"启用笔刷过滤";checked:panel.options.filterEnabled;onToggled:editor.setBrushOption("filterEnabled",checked)}
+ WorkbenchButton {
+  Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
+  checked:panel.options.filterEnabled;Accessible.name:"笔刷过滤"
+  ToolTip.visible:hovered;ToolTip.delay:350
+  ToolTip.text:"仅在高度、坡度和材质条件同时满足时绘制"
+  contentItem:RowLayout {
+   WorkbenchGlyph {kind:"filter";ink:Theme.secondary}
+   Label {text:"笔刷过滤";Layout.fillWidth:true}
+   Label {text:panel.options.filterEnabled?"−":"+";color:Theme.secondary}
+  }
+  onClicked:editor.setBrushOption("filterEnabled",!panel.options.filterEnabled)
+ }
  ColumnLayout {
   visible:panel.options.filterEnabled;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;spacing:8
   Label{text:"高度范围 Y";color:Theme.secondary}
@@ -69,11 +115,9 @@ ColumnLayout {
    selected:panel.options.filterBlock||"";allowManual:false
    onChosen:v=>editor.setBrushOption("filterBlock",v)
   }
-  WorkbenchButton {visible:panel.options.materialFilter!==0;text:"使用当前涂绘材质作为条件";Layout.fillWidth:true;onClicked:editor.setBrushOption("filterBlock",editor.materialLabel.split("[")[0])}
-  Label{text:"所有条件同时满足才会修改。坡度依据地形层高度；形状工具检测地表材质，材质涂绘逐格检测。";Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
+  WorkbenchButton {visible:panel.options.materialFilter!==0;text:"使用当前材质";Layout.fillWidth:true;onClicked:editor.setBrushOption("filterBlock",editor.materialLabel.split("[")[0])}
  }
  Label{visible:panel.usesMaterial;text:"涂绘材质";font.bold:true;Layout.leftMargin:12;Layout.topMargin:8}
  MaterialPicker {visible:panel.usesMaterial;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12}
- Label{text:editor.tool<0?"": ["左键抬升地表，Shift + 左键降低。", "左键将笔刷范围整平至命中高度。", "", "", "左键涂绘表面材质。", "左键柔化局部高度差，保留体素阶梯外观与地下空腔。", "左键拖动选择矩形区域。"][editor.tool];Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.muted}
 
 }

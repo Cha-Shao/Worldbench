@@ -283,6 +283,34 @@ int main(int argc, char **argv) {
                       lower.channel(lower.column(fall,0))->level==16 && lower.block(fall,34,0)==wb::Water,
                       "digging below falls keeps downstream level and curtain");
             }
+            for (int tool : {0,1,5}) {
+                auto copy=w;
+                wb::TerrainStroke brush(copy,"terrain-foundation");
+                const auto hit=copy.raycast({float(fall)-.5f,50,.5f},{0,-1,0},64,true);
+                for(int pass=0;pass<6;++pass) brush.stamp(hit,tool,16,4,wb::Stone,false);
+                auto intact=[&] {
+                    for(int dx=-16;dx<=15;++dx)
+                        if(copy.block(fall+dx,dx<0?34:16,0)!=wb::Water) return false;
+                    for(int z=-2;z<=2;++z) {
+                        if(copy.height(fall-1,z)>=34 || copy.height(fall,z)>=16) return false;
+                        for(int y=16;y<=34;++y)
+                            if(copy.block(fall,y,z)!=wb::Water) return false;
+                    }
+                    return true;
+                };
+                check(intact(),"waterfall remains continuous in the brush preview");
+                if(tool==5) check(copy.height(fall,0)==w.height(fall,0),"smoothing ignores opposite cliff");
+                brush.finish("edit across falls");
+                check(copy.rebuildCreation(error) && intact(),"waterfall survives committed brush");
+            }
+            {
+                auto damaged=w;
+                damaged.creation.bedEdits.insert({fall,0},{"flow",28,{}});
+                damaged.creation.bedEdits.insert({fall-1,0},{"flow",36,{}});
+                check(damaged.rebuildCreation(error) && damaged.block(fall,34,0)==wb::Water &&
+                      damaged.block(fall,16,0)==wb::Water && damaged.block(fall-1,34,0)==wb::Water,
+                      "rebuild repairs old submerged waterfall edits");
+            }
             const auto exact=wb::buildChunkMesh(w,-3,0,1,false,false,true);
             check(std::any_of(exact->water.begin(),exact->water.end(),[](auto v){
                 return v.ny>.5 && v.y==35 && std::abs(v.a*64-4)<.001;

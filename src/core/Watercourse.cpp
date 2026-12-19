@@ -436,11 +436,35 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         auto it=s.bedEdits.constFind({w.originX+col%w.width,w.originZ+col/w.width});
         return it!=s.bedEdits.cend() && it->owner==owner ? &it.value() : nullptr;
     };
+    // Derive the protected strip from the unedited footprint. Old bed edits
+    // can otherwise erase the very drop needed to identify the waterfall.
+    std::unordered_set<int> fallChannel;
+    std::vector<int> strip;
+    for (const auto &[col,h]:hits) {
+        if (h.distance<0) continue;
+        neighbours(col,[&](int c) {
+            auto it=hits.find(c);
+            if (it!=hits.end() && std::abs(it->second.level-h.level)>1 &&
+                fallChannel.insert(col).second) strip.push_back(col);
+        });
+    }
+    // Cover the largest brush radius on either side, excluding dry banks.
+    for (size_t first=0,pass=0;pass<16 && first<strip.size();++pass) {
+        const auto end=strip.size();
+        for (;first<end;++first) {
+            const int col=strip[first];
+            neighbours(col,[&](int c) {
+                auto it=hits.find(c);
+                if (it!=hits.end() && it->second.distance>=0 && fallChannel.insert(c).second)
+                    strip.push_back(c);
+            });
+        }
+    }
     if(!s.bedEdits.isEmpty()) {
         std::vector<int> frontier;
         for(auto &[col,h]:hits) {
             if(const auto *edit=editAt(col,h.owner)) {
-                h.bed=edit->height;
+                h.bed=fallChannel.contains(col) ? std::min(edit->height,h.level-1) : edit->height;
                 if(!edit->material.isEmpty())h.material=edit->material;
             }
             if(h.bed<h.level)frontier.push_back(col);
@@ -454,6 +478,15 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 if(hits.contains(c))return;
                 const auto *edit=editAt(c,src.owner);
                 if(!edit || edit->height>=src.level)return;
+                // An edited bank touching the lower reach must not inherit
+                // the upper pool via a lateral shortcut around the lip.
+                bool downstream=false;
+                neighbours(c,[&](int k) {
+                    auto adjacent=hits.find(k);
+                    if (adjacent!=hits.end() && adjacent->second.level+1<src.level &&
+                        adjacent->second.bed<adjacent->second.level) downstream=true;
+                });
+                if (downstream) return;
                 auto next=src;
                 next.bed=edit->height;
                 next.material=edit->material;
@@ -482,7 +515,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             if(it==hits.end()) offer(ring,c,{h.level,h.bank,h.owner,h.style});
             else if(it->second.bed<it->second.level && it->second.level>h.level+1)curtain=std::max(curtain,it->second.level);
         });
-        out[col]={h.bed,h.level,curtain,h.material,h.owner,0,h.style};
+        out[col]={h.bed,h.level,curtain,h.material,h.owner,0,h.style,fallChannel.contains(col)};
     }
     std::unordered_set<int> seen;
     for(int distance=1;!ring.empty();++distance) {

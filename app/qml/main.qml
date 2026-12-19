@@ -483,34 +483,62 @@ ApplicationWindow {
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
             WorkbenchScrollView {
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth
+                readonly property int activeMode:toolSettings.water?7:editor.tool
+                onActiveModeChanged:if(contentItem)contentItem.contentY=0
                 Column {
                     width:brushScroll.availableWidth
+                    spacing:10
+                    RowLayout {
+                        width:parent.width
+                        height:42
+                        spacing:8
+                        WorkbenchGlyph {
+                            Layout.leftMargin:12
+                            kind:toolSettings.water?"water":"tool"+editor.tool
+                            ink:Theme.accent
+                        }
+                        Label {
+                            Layout.fillWidth:true
+                            font.pixelSize:14
+                            font.bold:true
+                            text:toolSettings.water?"水体设置":(["抬升 / 降低","整平地表","挖掘","填充","材质涂绘","平滑地形","矩形选区"][editor.tool]||"")
+                        }
+                        WorkbenchButton {
+                            flat:true
+                            Layout.rightMargin:8
+                            contentItem:WorkbenchGlyph {kind:"info";ink:Theme.secondary}
+                            ToolTip.visible:hovered
+                            ToolTip.delay:350
+                            ToolTip.text:toolSettings.water?"拖入节点，用 ＋ 连线。Shift 连线指定瀑布，Esc 收起设置。":
+                                (["左键抬升地表，Shift + 左键降低。","左键整平至落笔高度，可选择仅抬高或降低。","","","左键涂绘表面材质。","柔化局部高度差，保留地下空腔和瀑布落差。","按住左键拖出矩形。选区只在本次会话有效，可用于限制笔刷和导出。"][editor.tool]||"")
+                            Accessible.name:ToolTip.text
+                        }
+                    }
+                    Rectangle {width:parent.width-24;x:12;height:1;color:Theme.border}
                     ToolPanel{width:parent.width;visible:!toolSettings.water && editor.tool<=5}
                     SelectionPanel{width:parent.width;visible:!toolSettings.water && editor.tool===6}
                     ColumnLayout {
                         visible:toolSettings.water
                         width:parent.width;spacing:10
-                        Label {text:"水体设置";font.bold:true;Layout.leftMargin:12;Layout.topMargin:14}
                         Repeater {
                             model:[["water","河道","river","拖到地面，连接节点开挖河道"],["lake","湖泊","lake","拖到洼地，按水位填水"]]
                             delegate:Rectangle {
                                 id:waterCard
                                 required property var modelData
                                 objectName:"waterPlacement_"+modelData[0]
-                                Layout.fillWidth:true;Layout.leftMargin:10;Layout.rightMargin:10
-                                implicitHeight:68;radius:4
+                                Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+                                implicitHeight:42;radius:Theme.radius
+                                ToolTip.visible:grab.containsMouse && !grab.pressed
+                                ToolTip.delay:350
+                                ToolTip.text:modelData[3]
                                 color:grab.containsMouse?Theme.hover:Theme.field
                                 border.color:grab.dragging?Theme.accent:Theme.border
                                 Accessible.name:modelData[1]
                                 RowLayout {
                                     anchors.fill:parent;anchors.margins:9;spacing:10
-                                    WorkbenchGlyph {kind:waterCard.modelData[2];ink:"#8acde5";Layout.preferredWidth:27;Layout.preferredHeight:27}
-                                    ColumnLayout {
-                                        Layout.fillWidth:true;spacing:3
-                                        Label {text:waterCard.modelData[1];font.bold:true;color:Theme.text}
-                                        Label {text:waterCard.modelData[3];font.pixelSize:11;color:Theme.secondary;wrapMode:Text.Wrap;Layout.fillWidth:true}
-                                    }
-                                    Label {text:"⠿";color:Theme.muted}
+                                    WorkbenchGlyph {kind:waterCard.modelData[2];ink:"#8acde5";Layout.preferredWidth:22;Layout.preferredHeight:22}
+                                    Label {text:waterCard.modelData[1];Layout.fillWidth:true;Layout.leftMargin:4}
+                                    WorkbenchGlyph {kind:"grip";ink:Theme.muted}
                                 }
                                 MouseArea {
                                     id:grab
@@ -545,12 +573,6 @@ ApplicationWindow {
                                 }
                             }
                         }
-                        Label {
-                            Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-                            wrapMode:Text.Wrap;color:Theme.secondary
-                            text:"拖动节点旁的 ＋ 连接河道或湖泊。按住 Shift 连线指定瀑布。"
-                        }
-                        Label {Layout.leftMargin:12;color:Theme.muted;text:"Esc 收起水体设置"}
                     }
                 }
             }

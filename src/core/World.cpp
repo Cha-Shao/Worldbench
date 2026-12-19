@@ -622,7 +622,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
         const auto *current=world.channel(index);
         if (!current) return;
         auto next=*current;
-        next.bed=std::clamp(y,World::MinY+1,World::MaxY-1);
+        next.bed=current->brushedHeight(std::clamp(y,World::MinY+1,World::MaxY-1));
         if (paint) {
             if (mat>=world.palette.size() || world.isAir(mat) || mat==Water || current->block==mat ||
                 world.palette[mat].name=="minecraft:water" || world.palette[mat].name=="minecraft:lava") return;
@@ -640,11 +640,11 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                 if (!world.contains(i,0,j)) continue;
                 const auto *adjacent=world.channel(world.column(i,j));
                 if (adjacent && adjacent->owner==next.owner && adjacent->bed<adjacent->curtain &&
-                    next.bed<adjacent->level) {
+                    (next.curtain==next.bed || adjacent->level<next.curtain))
                     next.curtain=adjacent->level;
-                    break;
-                }
             }
+            next.curtain=std::max(next.bed,next.curtain);
+            if (next.curtain>next.bed) next.level=next.curtain;
         }
         world.bedPreview.insert(index,next);
         ++changes;
@@ -685,11 +685,18 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                 else {
                     int target = flattenHeight;
                     if (tool == 5) {
-                        int sum = 0;
+                        int sum = 0, samples = 0;
+                        const auto *center=bed ? world.channel(i) : nullptr;
                         for (int dz = -1; dz <= 1; ++dz)
-                            for (int dx = -1; dx <= 1; ++dx)
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                if (center && world.contains(x+dx,0,z+dz)) {
+                                    const auto *other=world.channel(world.column(x+dx,z+dz));
+                                    if (other && std::abs(center->level-other->level)>1) continue;
+                                }
                                 sum += height(x + dx, z + dz);
-                        target = int(std::lround(sum / 9.));
+                                ++samples;
+                            }
+                        target = int(std::lround(double(sum) / samples));
                     }
                     if (tool == 1 &&
                         ((o.flattenMode == 1 && target < h) || (o.flattenMode == 2 && target > h)))

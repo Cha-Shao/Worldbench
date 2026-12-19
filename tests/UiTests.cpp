@@ -284,6 +284,12 @@ int main(int argc, char **argv) {
             v->setShowInstanceIcons(true);
             v->applyCamera({{"position",QJsonArray{0,78,68}},{"yaw",0.},{"pitch",-47.}});
             wait();
+            QTest::mouseMove(win,v->mapToScene({200,200}).toPoint());
+            for(int t:{5,1,6}) {
+                editor.setTool(t);
+                QTest::qWait(150);
+                win->grabWindow().save(folder+QString("/panel-%1.png").arg(t));
+            }
             click("tool_water");
             check(editor.placementAsset()=="@water","water panel open");
             auto dropNode=[&](QString type,QPoint destination){
@@ -3068,13 +3074,13 @@ int main(int argc, char **argv) {
         editor.setTool(1);
         editor.setBrushOption("fillHoles", true);
         editor.setBrushOption("filterEnabled", true);
-        auto *selector = win->findChild<QObject *>("flattenModeSelector");
-        auto *popup = selector ? selector->property("popup").value<QObject *>() : nullptr;
-        check(popup && QMetaObject::invokeMethod(popup, "open"), "flatten options dropdown opens");
-        selector->setProperty("highlightedIndex", 1);
-        QTest::qWait(100);
-        check(win->grabWindow().save("test-output/flatten-controls-0.13.0.png"), "capture flatten controls");
-        QMetaObject::invokeMethod(popup, "close");
+        QTest::qWait(120);
+        auto *raiseOnly=visualItem(win->contentItem(),"brush_flattenMode_1");
+        check(raiseOnly && raiseOnly->isVisible(),"flatten direction icons visible");
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,raiseOnly->mapToScene({12,12}).toPoint());
+        check(editor.brushOptions()["flattenMode"].toInt()==1,"raise-only icon applies flatten direction");
+        editor.setBrushOption("flattenMode",0);
+        check(win->grabWindow().save("test-output/flatten-controls.png"), "capture flatten controls");
         // A long real outliner, scrolled to an actual eye button. Visibility,
         // undo/redo and asynchronous scene notifications must retain that row.
         check(editor.createWorld(32, 42, 24, 0, -60, true), "outliner fixture");

@@ -22,6 +22,27 @@ Canvas {
         function ring(x,y,r){c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}
         c.beginPath()
         switch(kind){
+        case "cursor":line([5,2,20,13,13,14,10,22,5,2]);break
+        case "tool0":line([1,20,9,6,15,16,19,11,23,20]);line([18,2,18,9]);line([15,5,18,2,21,5]);break
+        case "tool1":line([2,17,7,10,17,10,22,17]);line([2,21,22,21]);break
+        case "tool4":line([7,16,18,3,22,7,11,20,7,16]);line([8,17,3,21,9,22]);break
+        case "tool5":c.moveTo(1,17);c.bezierCurveTo(7,2,16,2,23,17);line([1,21,23,21]);break
+        case "tool6":c.setLineDash([3,2]);c.rect(2,3,20,18);break
+        case "circle":ring(12,12,8);break
+        case "square":c.rect(4,4,16,16);break
+        case "sphere":ring(12,12,9);c.moveTo(3,12);c.bezierCurveTo(6,16,18,16,21,12);break
+        case "linear":line([3,5,7,5,20,19]);break
+        case "constant":line([3,5,18,5,18,19,21,19]);break
+        case "soft":c.moveTo(3,5);c.bezierCurveTo(15,5,9,19,21,19);break
+        case "up":case "down":case "both":
+            line([12,3,12,21])
+            if(kind!=="down")line([6,9,12,3,18,9])
+            if(kind!=="up")line([6,15,12,21,18,15])
+            break
+        case "solo":c.moveTo(2,12);c.bezierCurveTo(8,2,16,2,22,12);c.bezierCurveTo(16,22,8,22,2,12);ring(12,12,3);break
+        case "check":line([4,12,10,18,21,6]);break
+        case "info":ring(12,12,9);line([12,11,12,17]);ring(12,7,0.6);break
+        case "grip":for(let i of [9,15])for(let j of [6,12,18])ring(i,j,.7);break
         case "生成":case "地形":case "terrain":
             line([2,19,9,6,13,13,17,8,22,19,2,19]);line([7,10,9,12,11,10]);break
         case "塑形":
