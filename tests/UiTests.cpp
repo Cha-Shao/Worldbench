@@ -285,22 +285,41 @@ int main(int argc, char **argv) {
             v->applyCamera({{"position",QJsonArray{0,78,68}},{"yaw",0.},{"pitch",-47.}});
             wait();
             click("tool_water");
-            check(editor.placementAsset()=="@water","water rail starts placement");
-            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,v->mapToScene({v->width()*.32,v->height()*.45}).toPoint());
-            wait();
-            check(editor.world().creation.waterNodes.size()==1,"viewport click creates source");
+            check(editor.placementAsset()=="@water","water panel open");
+            auto dropNode=[&](QString type,QPoint destination){
+                auto *card=named("waterPlacement_"+type);
+                check(card && card->isVisible(),"water card visible");
+                const auto start=card->mapToScene({card->width()/2,card->height()/2}).toPoint();
+                QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,start);
+                QTest::mouseMove(win,start+QPoint(15,0),35);
+                QTest::mouseMove(win,destination,55);
+                QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,destination);
+                wait();
+            };
+            const auto sourcePoint=v->mapToScene({v->width()*.32,v->height()*.45}).toPoint();
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,sourcePoint);
+            dropNode("lake",QPoint(30,350));
+            check(editor.world().creation.waterNodes.empty(),"click and off-view drop do not place water");
+            dropNode("water",sourcePoint);
+            check(editor.world().creation.waterNodes.size()==1,"river card creates source");
             const auto first=editor.selectedNode();
             check(editor.creationEdit("patch",{{"kind","waterNodes"},{"id",first},
-                {"changes",QVariantMap{{"position",QVariantList{-31,18,0}},{"followGround",false},{"width",13},{"depth",4}}}}),"raise source");
-            click("waterPlacement_lake");
-            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,v->mapToScene({v->width()*.67,v->height()*.51}).toPoint());
-            wait();
+                {"changes",QVariantMap{{"position",QVariantList{-31,18,0}},{"bed","minecraft:stone"},{"followGround",false},{"width",13},{"depth",4}}}}),"raise source");
+            const auto targetPoint=v->mapToScene({v->width()*.67,v->height()*.51}).toPoint();
+            dropNode("lake",targetPoint);
             check(editor.world().creation.waterNodes.size()==2,"second source created");
             const auto second=editor.selectedNode();
             check(editor.world().creation.waterNodes.back().basin,"lake placement uses the existing basin");
+            auto &terrain=const_cast<wb::World &>(editor.world());
+            for(int z=-8;z<=8;++z) for(int x=23;x<=39;++x)
+                terrain.heights.set(terrain.column(x,z),2);
             check(editor.creationEdit("patch",{{"kind","waterNodes"},{"id",second},
-                {"changes",QVariantMap{{"basin",false},{"position",QVariantList{31,7,0}},{"followGround",false},{"width",23},{"depth",5}}}}),"lower sink");
+                {"changes",QVariantMap{{"position",QVariantList{31,7,0}},{"bed","minecraft:sand"}}}}),"lower sink");
             wait();
+            QSet<QString> badges;
+            for(const auto &m:v->gizmoOverlay()["markers"].toList())badges.insert(m.toMap()["kind"].toString());
+            check(badges.contains("water") && badges.contains("lake"),"river and lake have distinct viewport symbols");
+            win->grabWindow().save(folder+"/water-cards.png");
             QTest::keyClick(win,Qt::Key_Escape);
             check(named("water_x") && named("water_x")->property("value").toInt()==31,
                   "water inspector exposes actual scene position");
@@ -393,6 +412,36 @@ int main(int argc, char **argv) {
             wait();
             check(editor.world().height(bed.x,bed.z)==dug,"edited bed survives reopening");
             editor.setTool(-1);
+            // Orbit from near terrain to overhead with the same pivot. An
+            // active drag must not repeatedly publish new terrain cutouts.
+            v->setRawInput(false);
+            v->forceActiveFocus();
+            editor.setExactRadiusChunks(1);
+            v->applyCamera({{"position",QJsonArray{0.,40.,62.}},{"yaw",0.},{"pitch",-6.}});
+            wait();
+            const QPointF orbitStart(v->width()*.43,v->height()*.30);
+            const auto wasExact=editor.exactPreviewEnabled();
+            check(wasExact,"near camera starts in precise view");
+            // Send a single burst to the viewport. Desktop focus changes
+            // between queued test events would cancel an active gesture.
+            auto orbitEvent=[&](QEvent::Type type,int dy) {
+                const auto local=orbitStart+QPointF(0,dy);
+                QMouseEvent e(type,local,v->mapToScene(local),v->mapToGlobal(local),
+                              type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton,
+                              type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::AltModifier);
+                QCoreApplication::sendEvent(v,&e);
+            };
+            orbitEvent(QEvent::MouseButtonPress,0);
+            for(int dy=12;dy<=360;dy+=12) {
+                orbitEvent(QEvent::MouseMove,dy);
+                check(editor.exactPreviewEnabled()==wasExact,"orbit holds exact view while crossing LOD threshold");
+            }
+            std::cout<<"Orbit height "<<v->camera().y()<<std::endl;
+            check(v->camera().y()>60,"orbit reaches high camera");
+            orbitEvent(QEvent::MouseButtonRelease,360);
+            wait();
+            check(!editor.exactPreviewEnabled(),"orbit releases high precision on settle");
+            editor.setExactRadiusChunks(4);
             check(editor.createPcgGraph("Macro UI",true),"new material graph");
             auto id=editor.pcgGraphs().last().toMap()["id"].toString();
             check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(id))),"open material editor");

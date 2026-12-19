@@ -69,6 +69,9 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
         update();
     });
     m_timer.setInterval(16);
+    m_orbitSettle.setSingleShot(true);
+    m_orbitSettle.setInterval(140);
+    connect(&m_orbitSettle,&QTimer::timeout,this,&Viewport::updatePreviewDetail);
     connect(&m_timer, &QTimer::timeout, this, &Viewport::tick);
     m_elapsed.start();
     m_stampClock.start();
@@ -378,6 +381,15 @@ void Viewport::pick(QPointF pos) {
 }
 void Viewport::changedCamera() {
     m_pitch = std::clamp(m_pitch, -89.f, 89.f);
+    // Raw mouse packets can arrive faster than frames. Keep the pivot and
+    // displayed terrain stable while the camera travels around it.
+    if (m_altNav && !m_builder && m_buttons==Qt::LeftButton) {
+        m_orbitFramePending=true;
+        m_orbitSettle.start();
+        update();
+        return;
+    }
+    m_orbitSettle.stop();
     updatePreviewDetail();
     if (m_builderPointerInside)
         updateBuilderHover(m_pointer);
@@ -453,6 +465,7 @@ void Viewport::drainPaint(bool all) {
     }
 }
 void Viewport::updatePreviewDetail() {
+    if (m_orbitSettle.isActive()) return;
     if (m_editor && !m_editor->inspectionOnly()) {
         const auto &w = m_editor->world();
         const float px = std::clamp(m_camera.x(), float(w.originX), float(w.originX + w.width - 1));
@@ -700,7 +713,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_anchorGlobal = e->globalPosition();
         setCursor(QCursor(Qt::BlankCursor));
         beginRawInput();
-    } else if (e->button() == Qt::LeftButton && m_editor && !m_editor->placementAsset().isEmpty() &&
+    } else if (e->button() == Qt::LeftButton && m_editor && !m_editor->placementAsset().isEmpty() && m_editor->placementAsset()!="@water" &&
                m_hit.valid) {
         m_editor->placeAt(m_hit.x, m_hit.y, m_hit.z);
     } else if (e->button() == Qt::LeftButton && m_editor && m_editor->tool() == 6 && m_hit.valid) {
@@ -718,7 +731,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_editor->stamp(m_hit, m_reverse);
         m_stampClock.restart();
     } else if (e->button() == Qt::LeftButton && m_editor && m_editor->tool() == -1 &&
-               !m_editor->inspectionOnly() && m_editor->placementAsset().isEmpty()) {
+               !m_editor->inspectionOnly() && (m_editor->placementAsset().isEmpty() || m_editor->placementAsset()=="@water")) {
         m_editor->selectSceneNode(pickCreation(e->position()), e->modifiers().testFlag(Qt::ShiftModifier));
     }
     e->accept();
@@ -773,6 +786,12 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         }
     }
     if (m_buttons == Qt::NoButton) {
+        if (m_altNav && !m_builder) {
+            m_orbitFramePending=false;
+            m_orbitSettle.stop();
+            updatePreviewDetail();
+            pick(e->position());
+        }
         m_velocity = {};
         endRawInput();
         unsetCursor();
@@ -1128,6 +1147,10 @@ void Viewport::stopInput() {
     endRawInput();
     m_keys.clear();
     m_buttons = Qt::NoButton;
+    if (m_orbitFramePending) {
+        m_orbitFramePending=false;
+        emit cameraChanged();
+    }
     m_altNav = false;
     m_selecting = false;
     if (m_sculpting && m_editor)
@@ -1149,6 +1172,10 @@ void Viewport::mouseUngrabEvent() {
     stopInput();
 }
 void Viewport::tick() {
+    if (m_orbitFramePending) {
+        m_orbitFramePending=false;
+        pick(m_pointer);
+    }
     if (m_ghostUntilRevision && m_metrics->renderedSourceRevision.load() >= m_ghostUntilRevision)
         clearAssetPreview();
     const float dt = std::min(.05f, float(m_elapsed.restart()) * .001f);
@@ -1368,6 +1395,13 @@ void Viewport::jumpTo(int x, int z) {
     changedCamera();
 }
 
+bool Viewport::dropWater(bool lake,double x,double y) {
+    if (!m_editor || m_builder || m_editor->inspectionOnly() || m_editor->placementAsset()!="@water" ||
+        !std::isfinite(x) || !std::isfinite(y) || x<0 || x>=width() || y<0 || y>=height()) return false;
+    const auto farPoint=viewProjection().inverted()*QVector4D(float(x/width()*2-1),float(1-y/height()*2),1,1);
+    const auto bed=m_editor->world().raycast(m_camera,farPoint.toVector3DAffine()-m_camera,100000,true);
+    return bed.valid && m_editor->placeWater(bed.x,bed.y,bed.z,lake);
+}
 bool Viewport::dropAsset(const QString &id, double x, double y) {
     if (!m_editor)
         return false;
@@ -1511,7 +1545,7 @@ QVariantList Viewport::creationOverlay() const {
         if (p.enabled)
             add(p.id, p.name, p.position, "asset");
     for(const auto &n:creation.waterNodes)if(n.enabled)
-        add(n.id,n.name,{n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f},"water");
+        add(n.id,n.name,{n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f},n.basin?"lake":"water");
     for (const auto &n : creation.roadNodes)
         if (n.enabled) {
             auto p=n.position;

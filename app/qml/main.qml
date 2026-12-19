@@ -477,7 +477,7 @@ ApplicationWindow {
         Pane {
             objectName: "leftBrushSettings"
             id:toolSettings
-            readonly property bool water:["@water","@lake"].includes(editor.placementAsset)
+            readonly property bool water:editor.placementAsset==="@water"
             visible: win.inScene && (editor.tool >= 0 || water)
             Layout.preferredWidth: 256; Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
@@ -491,31 +491,66 @@ ApplicationWindow {
                         visible:toolSettings.water
                         width:parent.width;spacing:10
                         Label {text:"水体设置";font.bold:true;Layout.leftMargin:12;Layout.topMargin:14}
-                        RowLayout {
-                            Layout.fillWidth:true;Layout.leftMargin:10;Layout.rightMargin:10
-                            Repeater {
-                                model:[["water","河道","river"],["lake","湖泊","lake"]]
-                                delegate:WorkbenchButton {
-                                    required property var modelData
-                                    id:waterMode
-                                    objectName:"waterPlacement_"+modelData[0]
-                                    Layout.fillWidth:true;Layout.preferredWidth:1
-                                    checked:editor.placementAsset==="@"+modelData[0]
-                                    Accessible.name:modelData[1]
-                                    contentItem:RowLayout {
-                                        WorkbenchGlyph{kind:waterMode.modelData[2];ink:"#8acde5"}
-                                        Label{text:waterMode.modelData[1];color:Theme.text;Layout.fillWidth:true}
+                        Repeater {
+                            model:[["water","河道","river","拖到地面，连接节点开挖河道"],["lake","湖泊","lake","拖到洼地，按水位填水"]]
+                            delegate:Rectangle {
+                                id:waterCard
+                                required property var modelData
+                                objectName:"waterPlacement_"+modelData[0]
+                                Layout.fillWidth:true;Layout.leftMargin:10;Layout.rightMargin:10
+                                implicitHeight:68;radius:4
+                                color:grab.containsMouse?Theme.hover:Theme.field
+                                border.color:grab.dragging?Theme.accent:Theme.border
+                                Accessible.name:modelData[1]
+                                RowLayout {
+                                    anchors.fill:parent;anchors.margins:9;spacing:10
+                                    WorkbenchGlyph {kind:waterCard.modelData[2];ink:"#8acde5";Layout.preferredWidth:27;Layout.preferredHeight:27}
+                                    ColumnLayout {
+                                        Layout.fillWidth:true;spacing:3
+                                        Label {text:waterCard.modelData[1];font.bold:true;color:Theme.text}
+                                        Label {text:waterCard.modelData[3];font.pixelSize:11;color:Theme.secondary;wrapMode:Text.Wrap;Layout.fillWidth:true}
                                     }
-                                    onClicked:editor.beginPlacement("@"+modelData[0])
+                                    Label {text:"⠿";color:Theme.muted}
+                                }
+                                MouseArea {
+                                    id:grab
+                                    anchors.fill:parent;hoverEnabled:true;preventStealing:true
+                                    cursorShape:dragging?Qt.ClosedHandCursor:Qt.OpenHandCursor
+                                    property point start
+                                    property bool dragging:false
+                                    onPressed:mouse=>{start=Qt.point(mouse.x,mouse.y);dragging=false}
+                                    onPositionChanged:mouse=>{
+                                        if(!pressed)return
+                                        if(Math.hypot(mouse.x-start.x,mouse.y-start.y)>5)dragging=true
+                                        const p=mapToItem(win.contentItem,mouse.x,mouse.y)
+                                        ghost.x=p.x-16;ghost.y=p.y-16
+                                    }
+                                    onCanceled:dragging=false
+                                    onReleased:mouse=>{
+                                        const view=editor.cameraController
+                                        const drop=dragging && view && view.visible && toolSettings.water && win.inScene
+                                        dragging=false
+                                        if(!drop)return
+                                        const p=mapToItem(view,mouse.x,mouse.y)
+                                        if(p.x>=0 && p.y>=0 && p.x<view.width && p.y<view.height){
+                                            view.forceActiveFocus()
+                                            view.dropWater(waterCard.modelData[0]==="lake",p.x,p.y)
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    id:ghost;parent:win.contentItem;z:9999;visible:grab.dragging && toolSettings.water
+                                    width:32;height:32;radius:16;color:"#d5202c3b";border.color:"#82cfdd"
+                                    WorkbenchGlyph{anchors.centerIn:parent;kind:waterCard.modelData[2];ink:"#8acde5"}
                                 }
                             }
                         }
                         Label {
                             Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
                             wrapMode:Text.Wrap;color:Theme.secondary
-                            text:editor.placementAsset==="@lake"?"点击洼地内部，自动填水到最低溢出口。选中湖泊后可调整水位 Y。":"点击地面放置水源，拖动 ＋ 连接水源或湖泊。按住 Shift 连线可指定瀑布。"
+                            text:"拖动节点旁的 ＋ 连接河道或湖泊。按住 Shift 连线指定瀑布。"
                         }
-                        Label {Layout.leftMargin:12;color:Theme.muted;text:"Esc 结束放置"}
+                        Label {Layout.leftMargin:12;color:Theme.muted;text:"Esc 收起水体设置"}
                     }
                 }
             }

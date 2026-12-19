@@ -34,7 +34,7 @@ Rectangle {
   Rectangle{width:28;height:1;color:Theme.border;anchors.horizontalCenter:parent.horizontalCenter}
   WorkbenchButton {
    objectName:"tool_water"
-   width:36;height:36;flat:true;checked:["@water","@lake"].includes(editor.placementAsset)
+   width:36;height:36;flat:true;checked:editor.placementAsset==="@water"
    ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:"水体 · 河道与湖泊";Accessible.name:ToolTip.text
    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:"water";ink:"#8acde5"}}
    onClicked:editor.beginPlacement(checked?"":"@water")

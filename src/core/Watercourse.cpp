@@ -108,6 +108,8 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
     const double dx=b.position.x()-a.position.x(),dz=b.position.z()-a.position.z();
     const double length=std::hypot(dx,dz),nx=-dz/length,nz=dx/length;
     const int y0=waterLevel(w,a),y1=waterLevel(w,b);
+    const auto &first=a.basin?b:a;
+    const auto &last=b.basin?a:b;
     const int steps=std::max(2,int(std::ceil(length/3.)));
     const int reach=std::min(32,int(std::round(std::min(32.,length*.23)*edge.meander/100)));
     const int n=reach*2+1;
@@ -159,10 +161,10 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
         const double x=a.position.x()+dx*t+nx*d,z=a.position.z()+dz*t+nz*d;
         // An even number of blocks is centred between columns. Interpolate
         // that half-cell offset too so a two-wide reach never becomes one.
-        const double shift=std::lerp(a.width%2?0.:.5,b.width%2?0.:.5,t);
-        result.push_back({x+shift,z+shift,t,std::lerp(double(a.width),double(b.width),t)*.5,ground(x,z),
-            qRound(std::lerp(double(y0),double(y1),t)),qRound(std::lerp(double(a.depth),double(b.depth),t)),
-            qRound(std::lerp(double(a.bank),double(b.bank),t))});
+        const double shift=std::lerp(first.width%2?0.:.5,last.width%2?0.:.5,t);
+        result.push_back({x+shift,z+shift,t,std::lerp(double(first.width),double(last.width),t)*.5,ground(x,z),
+            qRound(std::lerp(double(y0),double(y1),t)),qRound(std::lerp(double(first.depth),double(last.depth),t)),
+            qRound(std::lerp(double(first.bank),double(last.bank),t))});
         if(i>=4 && t>.1 && t<.9) {
             const auto drop=result[i-4].ground-result[i].ground;
             if(drop>steepest) {steepest=drop;lip=i-2;}
@@ -241,7 +243,7 @@ bool splitWater(const World &w,CreationState &s,const QString &id,const QString 
         (waterLevel(w,*a)==waterLevel(w,*b) && a->id>b->id)) std::swap(a,b);
     const auto line=path(w,*a,*b,*edge,[]{});
     const auto &mid=line[line.size()/2];
-    WaterNode n=*a;
+    WaterNode n=a->basin ? *b : *a;
     n.id=nodeId;
     n.name=QString("河道控制点 · %1").arg(s.waterNodes.size()+1);
     n.basin=n.followGround=false;
@@ -285,15 +287,14 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     std::unordered_map<int,ChannelHit> hits;
     QHash<QString,const WaterNode *> nodes;
     size_t visits=0;
-    auto stamp=[&](const Sample &p,const WaterNode &style,const QString &owner,bool lake) {
-        const double extent=lake?p.radius*1.14+1:p.radius+1;
+    auto stamp=[&](const Sample &p,const WaterNode &style,const QString &owner) {
+        const double extent=p.radius+1;
         for(int z=std::max(w.originZ,int(std::ceil(p.z-extent)));z<=std::min(w.originZ+w.depth-1,int(std::floor(p.z+extent)));++z)
             for(int x=std::max(w.originX,int(std::ceil(p.x-extent)));x<=std::min(w.originX+w.width-1,int(std::floor(p.x+extent)));++x) {
                 if(!(++visits%32768))checkpoint();
                 if(visits>80000000)throw std::runtime_error("水道采样量过大，请缩小河宽或分段");
                 const double dx=x-p.x,dz=z-p.z;
                 double d=std::sqrt(dx*dx+dz*dz)/p.radius;
-                if(lake && p.radius>=8)d*=1.+.23*(perlin2D(x/11.,z/11.,321)-.5);
                 if(d>=1.)continue;
                 const int col=w.column(x,z);
                 auto &current=hits[col];
@@ -342,7 +343,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             continue;
         }
         const double shift=node.width%2?0.:.5;
-        stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node,node.id,true);
+        stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node,node.id);
     }
     for(const auto &edge:s.waterEdges)if(edge.enabled) {
         auto a=nodes.value(edge.from),b=nodes.value(edge.to);
@@ -355,7 +356,9 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         bool hasFall=edge.mode=="falls";
         if (edge.mode=="auto") for (size_t j=1;j<line.size();++j)
             if (line[j-1].level-line[j].level>=4) hasFall=true;
+        int begin=0, finish=int(line.size())-1;
         auto align=[&](const WaterNode &node,bool start) {
+            if (!node.basin) return;
             const int level=waterLevel(w,node);
             int end=0;
             auto sample=[&](int i)->Sample& {return line[start?i:line.size()-1-i];};
@@ -367,7 +370,10 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 if (it==hits.end() || it->second.owner!=node.id) break;
                 end=i;
             }
-            if (!node.basin && (hasFall || node.width<16)) return;
+            // End the cut at the first wet column. Never cut through a lake
+            // to reach its handle or excavate a pool at an invalid seed.
+            if (start) begin=end;
+            else finish=int(line.size())-1-end;
             const int limit=std::min(int(line.size()-1)/2,end+int(sample(end).radius*1.5)+2);
             for (int i=0;i<int(line.size())-1;++i) {
                 auto &p=sample(i);
@@ -378,6 +384,12 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 }
             }
         };
+        auto dryLake=[&](const WaterNode &n) {
+            if (!n.basin) return false;
+            const auto it=hits.find(w.column(qRound(n.position.x()),qRound(n.position.z())));
+            return it==hits.end() || it->second.distance>=0;
+        };
+        if (dryLake(*a) || dryLake(*b)) continue;
         align(*a,true);
         align(*b,false);
         if (guides && edge.mode!="river" && line.front().level>line.back().level) {
@@ -394,13 +406,13 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 }
             }
         }
-        for(size_t i=0;i<line.size();++i) {
+        for(int i=begin;i<=finish;++i) {
             const auto &p=line[i];
             // Avoid re-stamping enormous disks for sub-block advances.
             // Keep every change of level and both ends of a cliff.
-            stamp(p,p.t<.5?*a:*b,edge.id,false);
+            stamp(p,a->basin?*b:b->basin?*a:p.t<.5?*a:*b,edge.id);
             const auto stride=std::min(10,int(p.radius*.15));
-            for(int j=1;j<stride && i+2<line.size() && line[i+1].level==p.level;++j)++i;
+            for(int j=1;j<stride && i+1<finish && line[i+1].level==p.level;++j)++i;
         }
     }
     WaterColumns out;

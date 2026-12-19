@@ -100,9 +100,7 @@ void main(){
         col+=u.sunColor.rgb*spec*.95*u.groundColor.w;
         col=col/(vec3(1)+col*.35);
     }
-    // Only the common horizontal sea plane has a geometric reflection capture.
-    // Isolated voxel water at other elevations uses sky reflection, never a
-    // knowingly wrong mirror plane. Glass and water do not enter the capture.
+    // Only sample the scene capture at its actual elevation.
     if(u.water.z>.5 && faceNormal.y>.5){
         vec3 reflectedRay=reflect(-view,n);
         vec3 reflected=mix(u.horizonColor.rgb,u.skyColor.rgb,pow(clamp(reflectedRay.y,0.0,1.0),.45));
@@ -116,7 +114,7 @@ void main(){
         uv+=n.xz*(.012+.028*fresnel);
         vec2 reflectionDx=dFdx(uv), reflectionDy=dFdy(uv);
         float edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
-        if(abs(worldPos.y-u.water.w)<.05 && projected.w>0.0 && edge>0.0)
+        if(abs(worldPos.y-u.waterFog.w)<.05 && projected.w>0.0 && edge>0.0)
             reflected=mix(reflected,textureGrad(reflectionColor,uv,reflectionDx*1.5,reflectionDy*1.5).rgb,smoothstep(0.0,.025,edge));
         col=mix(col,reflected*u.waterReflectionTint.rgb,.55+.40*fresnel);
     }
@@ -157,18 +155,23 @@ void main(){
         col=mix(col,vec3(1.0,0.68,0.2),coverage*(.12+.78*outline));
     }
 
-    // Inland water has no underlying sea-plane fog. Tint the visible bed
-    // according to local water depth even when viewed directly from above.
-    float inland = step(u.water.w + .1, worldPos.y);
-    float absorption = (1.0-exp(-depth*15.0))*clamp(u.skyEffects.x,0.0,1.0);
-    float alpha=mix(.18+inland*(.17+.48*absorption),.92,fresnel);
+    // The sea gets submerged fog in the terrain pass. Compose the same
+    // transmission here for higher water, using its local depth.
+    float inland=step(u.water.w+.1,worldPos.y);
+    float alpha=clamp(mix(.18,.92,fresnel)+foam*.18,0.,1.);
+    if(inland>.5 && faceNormal.y>.5 && u.waterFog.z>.5){
+        float segment=depth*64./max(.10,abs(view.y));
+        float fog=1.-exp(-u.waterFog.x*max(0.,segment-u.waterFog.y));
+        float extra=(1.-alpha)*fog;
+        col=(col*alpha+u.waterFogColor.rgb*extra)/(alpha+extra);
+        alpha+=extra;
+    }
     if (inland>.5 && abs(faceNormal.y)<.1) {
         vec2 p=vec2(dot(worldPos.xz,vec2(1)),(worldPos.y+u.water.x*4.0)*.17);
         float spray=clamp(.42+waterGradient(p).x*.15,0.0,.8);
         col=mix(col,u.waterFoamColor.rgb,spray*clamp(u.skyEffects.y,0.0,1.0));
         alpha=max(alpha,.72);
     }
-    alpha=clamp(alpha+foam*.18,0.0,1.0);
     // Reveal the single outline on the bed, even through a deep river.
     if(u.params.x>.5 && u.brush.y<worldPos.y) {
         vec3 ray=worldPos-u.camera.xyz;

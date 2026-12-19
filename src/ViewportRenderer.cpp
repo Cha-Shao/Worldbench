@@ -95,7 +95,46 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::vector<PreviewDraw> m_copyDraws;
     bool m_additive = false;
     wb::MeshPtr m_proxy, m_seaPreview;
-    float m_desiredSea = 0;
+    float m_desiredSea = 0, m_mirrorPlane = 0;
+    // Sample the current view, not the whole channel map. One planar capture
+    // is shared by the dominant visible level. Other levels use sky reflection.
+    float visiblePlane() const {
+        const auto sea=seaSurface();
+        if (m_seaPreview || !m_scene || !m_scene->generated || !m_scene->generated->channels) return sea;
+        const auto &channels=*m_scene->generated->channels;
+        const auto area=m_scene->worldArea;
+        const auto inverse=m_matrix.inverted();
+        std::map<int,int> scores;
+        for (int j=-2;j<=2;++j) for (int i=-2;i<=2;++i) {
+            const auto ray=inverse.map(QVector3D(.32f*i,.30f*j,1))-m_camera;
+            if (ray.y()>=-.0001f) continue;
+            const int weight=7-std::abs(i)-std::abs(j);
+            auto sample=[&](float plane) {
+                const auto p=m_camera+ray*((plane-m_camera.y())/ray.y());
+                const int x=int(std::floor(p.x())),z=int(std::floor(p.z()));
+                if (!area.contains(x,z)) return -1000;
+                const int col=(z-area.y())*area.width()+x-area.x();
+                auto top=channels.top.find(col);
+                return top==channels.top.end() ? -1000 : int(top->second)+1;
+            };
+            // Candidate heights come from major water levels and the previous
+            // capture. Validate the ray against the actual wet column.
+            int hit=-1000;
+            auto test=[&](int plane) {
+                if (plane<=sea || plane>=m_camera.y() || plane<=hit) return;
+                int y=sample(float(plane));
+                if (y>sea && y<m_camera.y() && y>hit && sample(float(y))==y) hit=y;
+            };
+            test(int(m_mirrorPlane));
+            for (int plane:channels.levels) test(plane);
+            if (hit>sea) scores[hit]+=weight;
+        }
+        int best=0;
+        float result=sea;
+        for (const auto &[plane,score]:scores)
+            if (score>best) {result=float(plane);best=score;}
+        return result;
+    }
     bool m_seaEditing = false;
     float seaSurface() const { return m_seaPreview ? m_desiredSea : m_scene ? m_scene->seaSurface : 0; }
     std::map<wb::MeshPtr, GpuChunk, std::owner_less<wb::MeshPtr>> m_chunks;
@@ -573,7 +612,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         u[124] = float(std::fmod(m_clock.elapsed() * .001 * m_environment.waveSpeed / 35.f, 3600.));
         u[125] = m_environment.waterWaves ? m_environment.waveStrength / 100.f : 0;
         u[126] = m_environment.waterReflections && m_reflectionReady;
-        u[127] = seaSurface();
+        u[127] = reflection ? m_mirrorPlane : seaSurface();
+        u[147] = m_mirrorPlane;
         u[128] = shadows;
         u[129] = 1.f / m_shadowSizes[0];
         u[130] = reflection;
@@ -1070,8 +1110,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             for (const auto &[mesh, transform] : m_objectTransforms)
                 visibleWater |= !mesh->water.empty() && wb::visibleMesh(*mesh, m_matrix * transform);
         }
+        m_mirrorPlane = visibleWater && m_environment.waterReflections ? visiblePlane() : seaSurface();
         const bool reflection =
-            visibleWater && m_environment.waterReflections && m_camera.y() > seaSurface() + .05f;
+            visibleWater && m_environment.waterReflections && m_camera.y() > m_mirrorPlane + .05f;
         std::array<ShadowView, 2> shadowViews{};
         bool updateShadow = false;
         std::array<bool, 2> updateCascades{};
@@ -1103,10 +1144,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         QVector3D reflectedCamera = m_camera;
         if (m_scene) {
             QMatrix4x4 mirror;
-            mirror.translate(0, 2 * seaSurface(), 0);
+            mirror.translate(0, 2 * m_mirrorPlane, 0);
             mirror.scale(1, -1, 1);
             reflectedView = m_matrix * mirror;
-            reflectedCamera.setY(2 * seaSurface() - m_camera.y());
+            reflectedCamera.setY(2 * m_mirrorPlane - m_camera.y());
         }
         // Waves perturb the sampling normal, not scene geometry. A static camera
         // and scene reuse their reflection/shadows indefinitely during animation.

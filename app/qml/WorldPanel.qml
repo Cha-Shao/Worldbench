@@ -68,7 +68,7 @@ Pane {
       spacing:8
       Text {visible:node.group;text:sceneList.collapsed[node.nodeId]?"▸":"▾";color:Theme.secondary}
       WorkbenchGlyph {
-       visible:node.group||node.nodeKind==="water-node"||node.nodeKind==="road-node";kind:node.group?"river":node.nodeKind==="water-node"?(node.nodeBasin?"lake":"water"):"road"
+       visible:node.group||node.nodeKind==="water-node"||node.nodeKind==="road-node";kind:node.group?"river":node.nodeKind==="water-node"?(node.nodeBasin?"lake":"river"):"road"
        ink:node.nodeVisible?"#89cde5":Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16
       }
       Canvas {

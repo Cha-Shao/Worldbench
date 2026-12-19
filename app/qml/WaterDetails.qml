@@ -36,7 +36,7 @@ ColumnLayout {
         }
     }
     Label {
-        text:root.source.basin?(root.source.dry?"当前水位没有形成封闭湖面。请检查水位是否高于湖底、低于溢出口，并将节点移入洼地。":"湖面沿连通的洼地展开，调整水位可改变岸线。"):"点击地表放置水源，从 ＋ 拖到另一水源开挖河道。按住 Shift 连线指定瀑布。"
+        text:root.source.basin?(root.source.dry?"当前水位没有形成封闭湖面。请检查水位是否高于湖底、低于溢出口，并将节点移入洼地。":"湖面沿连通的洼地展开，调整水位可改变岸线。"):"从水体设置拖入河道节点，从 ＋ 拖到另一水源开挖河道。按住 Shift 连线指定瀑布。"
         Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary
     }
     RowLayout {
@@ -64,25 +64,21 @@ ColumnLayout {
     RowLayout {
         visible:!root.source.basin
         WorkbenchCheckBox {
-            text:"水位随地形";objectName:"waterFollow";checked:root.source.followGround
+            text:"水位随地形";objectName:"waterFollow";checked:!!root.source.followGround
             onToggled:if(checked)root.edit({followGround:true});else root.setPosition(1,root.source.level)
         }
         Item{Layout.fillWidth:true}
         Label {text:"Y  "+root.source.level;color:"#88cdf2"}
     }
-    NumberRow {title:"水位 Y";visible:!root.source.followGround;keyName:"level";lo:-62;hi:318;current:root.source.level||0;onApply:v=>root.setPosition(1,v)}
+    NumberRow {title:"水位 Y";visible:root.source.basin || !root.source.followGround;keyName:"level";lo:-62;hi:318;current:root.source.level||0;onApply:v=>root.setPosition(1,v)}
     Label {
-        visible:root.source.level<editor.seaLevel || root.source.level-root.source.depth < -63
+        visible:root.source.level<editor.seaLevel || (!root.source.basin && root.source.level-root.source.depth < -63)
         text:root.source.level<editor.seaLevel?"水源低于海平面，水面将被海水覆盖至 Y "+editor.seaLevel+"。":"河床已接近世界底部，实际水深会减小。"
         Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.warning
     }
     NumberRow {visible:!root.source.basin;title:"宽度（格）";keyName:"width";lo:2;hi:256;current:root.source.width||9;onApply:v=>root.edit({width:v})}
     NumberRow {visible:!root.source.basin;title:"中心水深";keyName:"depth";lo:1;hi:64;current:root.source.depth||3;onApply:v=>root.edit({depth:v})}
     NumberRow {title:root.source.basin?"岸边范围（格）":"岸坡过渡（格）";keyName:"bank";lo:0;hi:24;current:root.source.bank??6;onApply:v=>root.edit({bank:v})}
-    WorkbenchCheckBox {
-        text:"按洼地填水";checked:!!root.source.basin
-        onToggled:root.edit({basin:checked,followGround:false,position:[root.source.position[0],root.source.level,root.source.position[2]]})
-    }
     Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.border}
     Label {text:"相连水道  "+root.edges.length;font.bold:true}
     RowLayout {
@@ -158,7 +154,7 @@ ColumnLayout {
             required property var modelData
             readonly property string key:modelData[0]
             Layout.fillWidth:true
-            Label {text:zone.modelData[1]+"材质";font.bold:true}
+            Label {text:zone.key==="bed"?(root.source.basin?"湖底材质":"河床材质"):"岸边材质";font.bold:true}
             ReferencePicker {
                 objectName:zone.key==="bed"?"waterBed":"waterShore"
                 Layout.fillWidth:true;selected:root.source[zone.key]||""

@@ -1532,11 +1532,12 @@ bool Editor::previewContains(int x, int z) const {
     return std::find(m_scene->chunkIds.begin(), m_scene->chunkIds.end(), id) != m_scene->chunkIds.end();
 }
 void Editor::setPreviewCenter(int x, int z) {
-    const auto before = desiredChunks();
+    const int oldX=m_previewX,oldZ=m_previewZ;
     m_previewX = std::clamp(x, m_world.originX, m_world.originX + m_world.width - 1);
     m_previewZ = std::clamp(z, m_world.originZ, m_world.originZ + m_world.depth - 1);
-    auto after = desiredChunks();
-    if (before == after)
+    if (!m_exactPreviewEnabled || m_inspectionOnly || (m_world.width<=256 && m_world.depth<=256) ||
+        ((oldX-m_world.originX)/16==(m_previewX-m_world.originX)/16 &&
+         (oldZ-m_world.originZ)/16==(m_previewZ-m_world.originZ)/16))
         return;
     // Retain the whole surface cache; only moved cutout edges and missing exact chunks rebuild.
     m_farDirty = true;

@@ -689,6 +689,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 auto &columns=channels->surface;
                 columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides);
                 channels->top.reserve(columns.size());
+                std::array<int,World::MaxY-World::MinY> waterAreas{};
                 QHash<QString,const WaterNode *> styles;
                 QHash<QString,PcgPlan> plans;
                 for (const auto &n:w.creation.waterNodes) if (n.enabled) {
@@ -756,6 +757,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     }
                     if (c.curtain > c.bed) {
                         channels->top.emplace(index, short(c.curtain));
+                        if (c.curtain>w.seaLevel) ++waterAreas[c.curtain-World::MinY];
                         const QRect column(x,z,1,1);
                         channels->bounds |= column;
                         const int page = (x-w.originX)/64 + (z-w.originZ)/64 * ((w.width+63)/64);
@@ -764,6 +766,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             put(x,y,z,Water,true,false);
                     }
                 }
+                for (int y=World::MinY;y<World::MaxY;++y)
+                    if (waterAreas[y-World::MinY]) channels->levels.push_back(y+1);
+                auto &levels=channels->levels;
+                std::stable_sort(levels.begin(),levels.end(),[&](int a,int b){
+                    return waterAreas[a-1-World::MinY]>waterAreas[b-1-World::MinY];
+                });
+                if (levels.size()>12) levels.resize(12);
                 if (!columns.empty()) out->channels=std::move(channels);
             }
             // Roads: explicit graph connections, surface-following or grade-controlled bridge/tunnel.

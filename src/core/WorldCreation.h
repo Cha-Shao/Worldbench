@@ -418,6 +418,7 @@ struct GeneratedCreation {
         std::unordered_map<int, QRect> wetPages;
         WaterfallGuides guides;
         WaterColumns surface;
+        std::vector<int> levels;
     };
     std::shared_ptr<const Channels> channels;
     std::vector<QVector3D> scatterPoints;

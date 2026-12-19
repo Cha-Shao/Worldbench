@@ -715,6 +715,12 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                     obj[i.key()] = i.value();
             if (action == "add" && !obj.contains("id"))
                 obj["id"] = fresh("object");
+            if constexpr (std::is_same_v<T, wb::WaterNode>) {
+                if (action=="patch" && changes.contains("basin") && changes["basin"].toBool()!=it->basin) {
+                    error="请从水体设置拖入对应类型的节点";
+                    return false;
+                }
+            }
             T value;
             if (!T::fromJson(obj, value, error))
                 return false;
@@ -1458,7 +1464,8 @@ bool Editor::placeWater(int x,int y,int z,bool lake) {
     auto next=m_world.creation;
     wb::WaterNode n;
     n.id=fresh("water-node");
-    n.name=QString(lake?"湖泊 · %1":"水源 · %1").arg(next.waterNodes.size()+1);
+    n.name=QString(lake?"湖泊 · %1":"河道 · %1").arg(next.waterNodes.size()+1);
+    if (!m_world.assets || !m_world.assets->catalog.contains(n.bed)) n.bed="minecraft:stone";
     n.basin=lake;
     n.followGround=!lake;
     if (lake) y=wb::basinLevel(m_world,x,z);
@@ -1545,8 +1552,7 @@ QVariantMap Editor::evaluatePcg(const QString &id, double x, double z) const {
     return {{"ok", false}, {"error", "图不存在"}};
 }
 bool Editor::placeAt(int x, int y, int z) {
-    if(m_placementAsset=="@water" || m_placementAsset=="@lake")
-        return placeWater(x,y,z,m_placementAsset=="@lake");
+    if (m_placementAsset=="@water") return false;
     if (m_roadPlacement)
         return m_placementAsset=="@road" ? addRoadNode(x,y,z) : placeAssetInstance(m_placementAsset,x,y+1,z);
     if (m_placementAsset.isEmpty())

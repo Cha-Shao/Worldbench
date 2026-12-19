@@ -320,9 +320,15 @@ bool AssetPreset::fromJson(const QJsonObject &o, AssetPreset &out, QString &erro
     return true;
 }
 QJsonObject WaterNode::toJson() const {
-    return {{"id",id},{"name",name},{"position",vec3(position)},{"width",width},{"depth",depth},
-            {"followGround",followGround},{"enabled",enabled},{"bed",bed},{"bank",bank},{"basin",basin},{"shore",shore},
-            {"bedGraph",bedGraph},{"shoreGraph",shoreGraph}};
+    QJsonObject data{{"id",id},{"name",name},{"position",vec3(position)},{"enabled",enabled},
+                     {"bed",bed},{"bank",bank},{"basin",basin},{"shore",shore},
+                     {"bedGraph",bedGraph},{"shoreGraph",shoreGraph}};
+    if (!basin) {
+        data["width"]=width;
+        data["depth"]=depth;
+        data["followGround"]=followGround;
+    }
+    return data;
 }
 bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
     if (!text(o,"id",n.id) || !text(o,"name",n.name) || !readVec3(o["position"],n.position) ||
@@ -340,7 +346,9 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
         return false;
     }
     n.bed=o["bed"].toString("minecraft:gravel");
-    n.basin=o["basin"].toBool();
+    // Early lake placements had no discriminator, just the generated name.
+    n.basin=o.contains("basin") ? o["basin"].toBool() : n.name.startsWith("湖泊 · ");
+    if (n.basin) { n.width=9; n.depth=3; }
     n.shore=o["shore"].toString();
     n.bedGraph=o["bedGraph"].toString();
     n.shoreGraph=o["shoreGraph"].toString();

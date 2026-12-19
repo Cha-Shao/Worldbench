@@ -96,6 +96,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int shadowQuality() const { return m_shadowQuality; }
     void setRenderScale(int value);
     void setShadowQuality(int value);
+    Q_INVOKABLE bool dropWater(bool lake,double x,double y);
     Q_INVOKABLE void previewAsset(const QString &id, double x, double y);
     Q_INVOKABLE void clearAssetPreview();
     wb::MeshPtr selectionProxy() const { return m_selectionProxy; }
@@ -335,7 +336,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     float m_yaw = -38.66f, m_pitch = -19.36f, m_speed = 35;
     QPointF m_pointer, m_anchorGlobal;
     wb::Hit m_hit;
-    QTimer m_timer, m_metricsTimer;
+    QTimer m_timer, m_metricsTimer, m_orbitSettle;
+    bool m_orbitFramePending=false;
     QElapsedTimer m_toolCycleClock;
     bool m_toolCycleActive = false;
     int m_toolCycleLast = -1;

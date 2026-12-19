@@ -39,7 +39,14 @@ Item {
     c.beginPath();c.arc(x,y,12,0,Math.PI*2);c.fill();c.stroke();c.beginPath();
     if(m.kind==="volume"){c.rect(x-6,y-5,12,10);c.moveTo(x-3,y-8);c.lineTo(x+7,y-8);c.lineTo(x+7,y+2)}
     else if(m.kind==="asset"){c.moveTo(x-6,y);c.lineTo(x,y-6);c.lineTo(x+6,y);c.lineTo(x+6,y+6);c.lineTo(x-6,y+6);c.closePath()}
-    else if(m.kind==="water"){c.moveTo(x,y-8);c.bezierCurveTo(x-4,y-2,x-6,y,x-6,y+2);c.arc(x,y+2,6,Math.PI,0,true);c.lineTo(x,y-8)}
+    else if(m.kind==="water"){
+     c.moveTo(x-5,y-7);c.bezierCurveTo(x+6,y-1,x-12,y+2,x-2,y+7)
+     c.moveTo(x+2,y-7);c.bezierCurveTo(x+12,y-1,x-6,y+2,x+5,y+7)
+    }
+    else if(m.kind==="lake"){
+     c.moveTo(x-7,y-2);c.lineTo(x-3,y-6);c.lineTo(x+1,y-2);c.lineTo(x+4,y-5);c.lineTo(x+7,y-2)
+     for(let dy of [2,6]){c.moveTo(x-7,y+dy);c.lineTo(x-3.5,y+dy-2);c.lineTo(x,y+dy);c.lineTo(x+3.5,y+dy-2);c.lineTo(x+7,y+dy)}
+    }
     else if(m.kind==="road"){c.moveTo(x-5,y+6);c.lineTo(x-2,y-6);c.moveTo(x+3,y+6);c.lineTo(x+6,y-6)}
     else {c.moveTo(x-7,y+5);c.lineTo(x-1,y-5);c.lineTo(x+2,y);c.lineTo(x+5,y-3);c.lineTo(x+8,y+5)}
     c.stroke()

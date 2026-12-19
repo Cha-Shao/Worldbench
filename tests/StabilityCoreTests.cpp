@@ -204,6 +204,12 @@ int main(int argc, char **argv) {
                 auto &state=basin.creation;
                 wb::WaterNode lake{"lake","Basin",{0,24,0},5,2,false,true,"minecraft:stone"};
                 lake.basin=true;
+                auto legacy=lake.toJson();
+                legacy.remove("basin");
+                legacy["name"]="湖泊 · 1";
+                legacy["followGround"]=true;
+                check(wb::WaterNode::fromJson(legacy,lake,error) && lake.basin && !lake.followGround,
+                      "early lakes use fill mode without excavation");
                 lake.shore="minecraft:sand";
                 state.waterNodes.push_back(lake);
                 check(basin.rebuildCreation(error),"enclosed lake");
@@ -225,6 +231,9 @@ int main(int argc, char **argv) {
                 state.waterNodes.push_back({"in","Stream",{-41,33,0},5,2,false,true,"minecraft:stone"});
                 state.waterEdges.push_back({"feed","in","lake","river",0});
                 check(basin.rebuildCreation(error) && basin.block(0,19,0)==wb::Dirt,"bed graph");
+                check(!lake.toJson().contains("width") && !lake.toJson().contains("depth") &&
+                      !lake.toJson().contains("followGround"),"lake persists only fill settings");
+                check(basin.height(0,0)==19 && basin.height(3,2)==26,"river stops at shore without cutting through lake");
                 for(int x=-11;x<=10;++x)
                     check(basin.block(x,24,0)==wb::Water && basin.block(x,25,0)==wb::Air,
                           "river meets a level lake");
