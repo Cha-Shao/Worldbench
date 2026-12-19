@@ -118,6 +118,7 @@ class Editor : public QObject {
     Q_INVOKABLE bool checkLibraryLocation();
     Q_INVOKABLE bool setLibraryPath(const QUrl &directory);
     Q_INVOKABLE bool refreshLibrary();
+    Q_INVOKABLE void requestLibraryRefresh();
     Q_INVOKABLE bool prepareLibraryAsset(const QString &id);
     Q_INVOKABLE bool removeLibraryAsset(const QString &id);
     Q_INVOKABLE QString importLibraryGraph(const QUrl &url);
@@ -490,6 +491,10 @@ class Editor : public QObject {
     bool writeDirectoryProject(const QUrl &parent, const QString &name, const wb::World &world,
                                bool copyContent);
     QJsonObject m_sharedCatalog;
+    QTimer m_libraryRetry;
+    bool m_libraryScanning = false, m_libraryRescan = false;
+    quint64 m_libraryRefreshEpoch = 0;
+    void applyLibraryCatalog(const QJsonObject &catalog);
     QHash<QString, QString> m_loadedLibraryVersions;
     QSet<QString> m_ownedLibraryIds;
     void initializeSharedLibrary();

@@ -25,6 +25,37 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     shelf->setProperty("expanded", true);
     check(QTest::qWaitFor([&] { return shelf->height() > 150; }), "terrain library shelf opens");
     QTest::qWait(200);
+    {
+        // Change the actual directory from outside the editor, then return to
+        // the main window. The first click must work before the scan publishes.
+        QWindow outside;
+        outside.resize(180, 90);
+        outside.show();
+        outside.requestActivate();
+        check(QTest::qWaitForWindowActive(&outside), "activate second window");
+        const auto path = QDir(editor.libraryPath()).filePath("external-focus");
+        check(QDir().mkpath(path), "external library change while inactive");
+        const auto before = editor.revision();
+        auto *toggle = window->findChild<QQuickItem *>("assetShelfToggle");
+        check(toggle && toggle->isVisible(), "shelf button available after activation");
+        window->requestActivate();
+        check(QTest::qWaitForWindowActive(window), "activate editor again");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+        check(!shelf->property("expanded").toBool() && editor.revision() == before,
+              "first click works before catalog refresh");
+        check(QTest::qWaitFor([&] { return editor.libraryFolders().contains("external-focus"); }),
+              "external changes become visible after returning");
+        check(editor.revision() == before + 1, "activation publishes a single catalog update");
+        editor.requestLibraryRefresh();
+        editor.requestLibraryRefresh();
+        check(QDir().rmdir(path) && editor.refreshLibrary(), "manual refresh supersedes activation");
+        QTest::qWait(600);
+        check(editor.revision() == before + 2 && !editor.libraryFolders().contains("external-focus"),
+              "stale scan cannot restore removed folders");
+        shelf->setProperty("expanded", true);
+        QTest::qWait(180);
+    }
     const auto folder = files.filePath("地形资料/山地");
     check(QDir().mkpath(folder), "nested terrain library folder");
     QImage white(16, 16, QImage::Format_Grayscale16); white.fill(Qt::white);

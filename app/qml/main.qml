@@ -88,7 +88,15 @@ ApplicationWindow {
     property string browserScope:editor.libraryScope
     onBrowserScopeChanged:{win.activate("");openTabs.clear()}
     onCatalogChanged: if (openTabs.count) syncTabs()
-    onActiveChanged:if(active&&!editor.commandBusy&&!editor.exportBusy)editor.refreshLibrary()
+    onActiveChanged: {
+        if (active && !projectHubOpen) activationRefresh.restart()
+        else activationRefresh.stop()
+    }
+    Timer {
+        id: activationRefresh
+        interval: 300
+        onTriggered: if (win.active && !win.projectHubOpen) editor.requestLibraryRefresh()
+    }
     Connections { target:editor; function onWorldReset(){win.activate("");openTabs.clear()} }
     Connections { target:editor.structureEditor; function onAssetOpened(id){if(win.inBuilder&&win.activeId!==id)win.openAsset(id)} }
     Connections {target:editor;function onTerrainCreated(id){win.openAsset(id)}}

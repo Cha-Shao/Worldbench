@@ -37,6 +37,9 @@ bool sameLibraryContent(wb::World a, const wb::World &b) {
 }
 } // namespace
 void Editor::initializeSharedLibrary() {
+    m_libraryRetry.setSingleShot(true);
+    m_libraryRetry.setInterval(450);
+    connect(&m_libraryRetry, &QTimer::timeout, this, &Editor::requestLibraryRefresh);
     QSettings settings;
     // Tests never share the installation's catalog, including test Editors
     // created for previews. Production uses the root requested by the user.
@@ -76,9 +79,77 @@ QStringList Editor::libraryFolders() const {
     result.sort(Qt::CaseInsensitive);
     return result;
 }
+void Editor::applyLibraryCatalog(const QJsonObject &catalog) {
+    m_sharedCatalog = catalog;
+    ++m_revision;
+    m_libraryRevision = 0;
+    emit changed();
+}
+
+void Editor::requestLibraryRefresh() {
+    m_libraryRetry.stop();
+    if (m_libraryScanning) {
+        m_libraryRescan = true;
+        return;
+    }
+    if (commandBusy() || exportBusy()) {
+        m_libraryRetry.start();
+        return;
+    }
+
+    // The directory walk hashes every asset. Keep both I/O and comparison off
+    // the UI thread. Workers own their inputs and may outlive the editor.
+    struct Scan {
+        QJsonObject catalog;
+        QString error;
+    };
+    m_libraryScanning = true;
+    const auto path = m_sharedLibraryPath;
+    const auto revision = m_revision;
+    const auto epoch = m_libraryRefreshEpoch;
+    auto *watcher = new QFutureWatcher<Scan>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, path, revision, epoch] {
+        watcher->deleteLater();
+        m_libraryScanning = false;
+        if (m_libraryRescan) {
+            m_libraryRescan = false;
+            m_libraryRetry.start();
+            return;
+        }
+        if (epoch != m_libraryRefreshEpoch || path != m_sharedLibraryPath)
+            return;
+        const auto result = watcher->result();
+        if (result.catalog.isEmpty() && result.error.isEmpty())
+            return;
+        if (revision != m_revision || commandBusy() || exportBusy()) {
+            m_libraryRetry.start();
+            return;
+        }
+        if (!result.error.isEmpty()) {
+            // A file may still be copying. Keep the last usable catalog and
+            // avoid opening a modal dialog on return to the window.
+            m_status = "资产库自动刷新失败，请稍后手动刷新。 " + result.error;
+            emit changed();
+            return;
+        }
+        applyLibraryCatalog(result.catalog);
+    });
+    watcher->setFuture(QtConcurrent::run([path, previous = m_sharedCatalog] {
+        Scan result;
+        wb::SharedLibrary store(path);
+        if (store.read(result.error) && store.catalog != previous)
+            result.catalog = store.catalog;
+        return result;
+    }));
+}
+
 bool Editor::refreshLibrary() {
     if (commandBusy() || exportBusy())
         return false;
+    // Explicit GUI/MCP refreshes must observe disk state before returning.
+    ++m_libraryRefreshEpoch;
+    m_libraryRetry.stop();
+    m_libraryRescan = false;
     wb::SharedLibrary store(m_sharedLibraryPath);
     QString error;
     if (!store.read(error)) {
@@ -86,10 +157,7 @@ bool Editor::refreshLibrary() {
         return false;
     }
     if (m_sharedCatalog != store.catalog)
-        ++m_revision;
-    m_sharedCatalog = store.catalog;
-    m_libraryRevision = 0;
-    emit changed();
+        applyLibraryCatalog(store.catalog);
     return true;
 }
 bool Editor::setLibraryPath(const QUrl &directory) {
