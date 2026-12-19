@@ -38,6 +38,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8)
         m_textureAnisotropy = 8;
     m_showInstanceIcons = QSettings().value("rendering/instanceIcons", true).toBool();
+    m_transparentWater = QSettings().value("rendering/transparentWater", false).toBool();
     m_blockGrid = QSettings().value("rendering/blockGrid", false).toBool();
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
     setAcceptHoverEvents(true);
@@ -131,6 +132,13 @@ void Viewport::setShowInstanceIcons(bool enabled) {
     m_showInstanceIcons = enabled;
     QSettings().setValue("rendering/instanceIcons", enabled);
     emit cameraChanged();
+    update();
+}
+void Viewport::setTransparentWater(bool enabled) {
+    if (m_transparentWater == enabled) return;
+    m_transparentWater = enabled;
+    QSettings().setValue("rendering/transparentWater", enabled);
+    emit transparentWaterChanged();
     update();
 }
 void Viewport::setBlockGrid(bool enabled) {

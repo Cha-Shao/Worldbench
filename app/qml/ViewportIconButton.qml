@@ -75,6 +75,11 @@ WorkbenchButton {
     else if(root.glyph==="mode_frame"){c.rect(2,7,14,14);c.rect(8,2,14,14);c.moveTo(2,7);c.lineTo(8,2);c.moveTo(16,21);c.lineTo(22,16);c.moveTo(2,21);c.lineTo(8,16);c.moveTo(16,7);c.lineTo(22,2)}
     else {c.rect(2,3,13,14);c.rect(9,9,13,13);c.moveTo(12,16);c.lineTo(20,16);if(root.glyph==="mode_replace"){c.moveTo(17,13);c.lineTo(20,16);c.lineTo(17,19)}}
     c.stroke()
+   }else if(root.glyph==="transparentWater"){
+    c.moveTo(12,2);c.bezierCurveTo(9,6,6,9,6,12)
+    c.bezierCurveTo(6,20,18,20,18,12);c.bezierCurveTo(18,9,15,6,12,2)
+    c.moveTo(9,12);c.quadraticCurveTo(10,15,12,15)
+    c.moveTo(2,20);c.bezierCurveTo(6,16,8,24,12,20);c.bezierCurveTo(16,16,18,24,22,20);c.stroke()
    }else if(root.glyph==="primitives"){
     c.moveTo(12,2);c.lineTo(17,10);c.lineTo(7,10);c.closePath()
     c.rect(2,13,8,8);c.moveTo(22,17);c.arc(18,17,4,0,Math.PI*2);c.stroke()

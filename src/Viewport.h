@@ -42,6 +42,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(int rawPackets READ rawPackets NOTIFY cameraChanged)
     Q_PROPERTY(int textureAnisotropy READ textureAnisotropy WRITE setTextureAnisotropy NOTIFY cameraChanged)
     Q_PROPERTY(bool showInstanceIcons READ showInstanceIcons WRITE setShowInstanceIcons NOTIFY cameraChanged)
+    Q_PROPERTY(bool transparentWater READ transparentWater WRITE setTransparentWater NOTIFY transparentWaterChanged)
     Q_PROPERTY(bool blockGrid READ blockGrid WRITE setBlockGrid NOTIFY cameraChanged)
     Q_PROPERTY(bool antialiasing READ antialiasing WRITE setAntialiasing NOTIFY cameraChanged)
     Q_PROPERTY(int renderScale READ renderScale WRITE setRenderScale NOTIFY cameraChanged)
@@ -88,6 +89,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setTextureAnisotropy(int value);
     bool showInstanceIcons() const { return m_showInstanceIcons; }
     void setShowInstanceIcons(bool enabled);
+    bool transparentWater() const { return m_transparentWater; }
+    void setTransparentWater(bool enabled);
     bool blockGrid() const { return m_blockGrid; }
     void setBlockGrid(bool enabled);
     bool antialiasing() const { return sampleCount() > 1; }
@@ -154,6 +157,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
   signals:
     void metricsChanged();
     void editorChanged();
+    void transparentWaterChanged();
     void cameraChanged();
 
   protected:
@@ -270,6 +274,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QPointF m_builderBoxStart, m_builderBoxEnd;
     void finishBuilderBox(bool cancel = false);
     int m_textureAnisotropy = 8;
+    bool m_transparentWater = false;
     bool m_blockGrid = false, m_showInstanceIcons = true;
     int m_renderScale = 100, m_shadowQuality = 2;
     void updateRenderSize();

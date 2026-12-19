@@ -261,6 +261,13 @@ int main(int argc, char **argv) {
                   << twenty << std::endl;
         check(shallow > 20 && five > ten + 10 && ten < 10 && twenty < 5,
               "underwater light path becomes fogged after the start distance while shore remains clear");
+        v->setTransparentWater(true);
+        depthImage = capture("water-bed-preview");
+        check(brightness({48,21,0}) > twenty+15 && brightness({16,21,0}) > ten+15,
+              "deep beds visible across the viewport without a brush");
+        v->setTransparentWater(false);
+        depthImage = capture("water-bed-restored");
+        check(brightness({48,21,0}) < 5,"restores deep fog when disabled");
         check(editor.setEnvironment({{"waterFogStart", 128}}), "move fog start past all depths");
         auto clearWater = capture("water-fog-start-128");
         check(mean(depthImage, clearWater, QRect(0, 0, clearWater.width(), clearWater.height())) > 2,

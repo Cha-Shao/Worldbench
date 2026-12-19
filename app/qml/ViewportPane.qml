@@ -28,6 +28,14 @@ Rectangle {
                 Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
                 ViewportIconButton {objectName:"instanceIconsToggle";glyph:"eye";hint:"显示 / 隐藏全部实例图标与名称";checkable:true;checked:viewport.showInstanceIcons;onClicked:viewport.showInstanceIcons=!viewport.showInstanceIcons}
                 ViewportIconButton {objectName:"blockGridToggle";glyph:"grid";hint:"显示 / 隐藏方块网格线";checkable:true;checked:viewport.blockGrid;onClicked:viewport.blockGrid=!viewport.blockGrid}
+                ViewportIconButton {
+                    objectName:"transparentWaterToggle"
+                    glyph:"transparentWater"
+                    hint:"透明水体 · 查看水底，仅影响视口预览"
+                    checkable:true
+                    checked:viewport.transparentWater
+                    onClicked:{viewport.transparentWater=!viewport.transparentWater;viewport.forceActiveFocus()}
+                }
                 ViewportIconButton {objectName:"environmentToggle";glyph:"sun";hint:"环境光照预览 · 参数见环境组件";checkable:true;checked:editor.environmentDetails.enabled;onClicked:editor.setEnvironment({enabled:!editor.environmentDetails.enabled})}
                 ViewportIconButton {objectName:"frameWorld";glyph:"map";hint:"显示全图 · 双击远处地表进入精确编辑";onClicked:{viewport.frameWorld();viewport.forceActiveFocus()}}
                 ViewportIconButton {glyph:"focus";hint:"聚焦 · F";onClicked:{viewport.focusTarget();viewport.forceActiveFocus()}}

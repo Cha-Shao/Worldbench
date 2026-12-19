@@ -285,7 +285,7 @@ int main(int argc, char **argv) {
             v->applyCamera({{"position",QJsonArray{0,78,68}},{"yaw",0.},{"pitch",-47.}});
             wait();
             QTest::mouseMove(win,v->mapToScene({200,200}).toPoint());
-            for(int t:{5,1,6}) {
+            for(int t:{0,1,4,5,6}) {
                 editor.setTool(t);
                 QTest::qWait(150);
                 win->grabWindow().save(folder+QString("/panel-%1.png").arg(t));
@@ -370,6 +370,15 @@ int main(int argc, char **argv) {
                 {"changes",QVariantMap{{"mode","falls"},{"fallAt",48}}}}),"make waterfall");
             wait();
             win->grabWindow().save(folder+"/waterfall.png");
+            const auto waterScene=editor.scene();
+            const auto waterRevision=editor.revision();
+            const auto originalWater=v->transparentWater();
+            click("transparentWaterToggle");
+            check(v->transparentWater()!=originalWater && editor.scene()==waterScene &&
+                  editor.revision()==waterRevision,"transparent preview leaves world and meshes intact");
+            win->grabWindow().save(folder+"/waterfall-toggle.png");
+            click("transparentWaterToggle");
+            check(v->transparentWater()==originalWater,"restore normal water");
             check(editor.scene()->waterVertices>0,"visible inland water in published scene above sea level");
             const auto shape=editor.world().generated->heights;
             auto *lip=named("waterfallHandle_"+editor.world().creation.waterEdges.front().id);

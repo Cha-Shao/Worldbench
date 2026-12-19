@@ -60,7 +60,7 @@ struct GpuChunk {
 };
 class Renderer final : public QQuickRhiItemRenderer {
     int m_textureAnisotropy = 8;
-    bool m_blockGrid = false;
+    bool m_blockGrid = false, m_transparentWater = false;
     QRhi *m_rhi = nullptr;
     std::unique_ptr<QRhiBuffer> m_uniform, m_reflectionUniform;
     std::array<std::unique_ptr<QRhiBuffer>, 2> m_shadowUniform;
@@ -503,6 +503,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_desiredSea = float(v->editor()->seaLevel() + 1);
             m_seaEditing = v->editor()->seaLevelEditing();
             m_blockGrid = v->blockGrid();
+            m_transparentWater = v->transparentWater() && !m_builderActive;
             m_textureAnisotropy = v->textureAnisotropy();
             m_radius = v->editor()->radius();
             m_brushInverse.setToIdentity();
@@ -634,7 +635,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         u[141] = float(m_textureAnisotropy);
         u[144] = m_environment.waterFogDensity / 100.f;
         u[145] = float(m_environment.waterFogStart);
-        u[146] = m_environment.water;
+        u[146] = m_environment.water && !m_transparentWater;
+        u[142] = m_transparentWater;
         color(148, m_environment.waterFogColor, 1);
         color(152, m_environment.waterSurfaceColor, 1);
         color(156, m_environment.waterReflectionColor, 1);

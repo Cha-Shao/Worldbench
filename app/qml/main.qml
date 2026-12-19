@@ -487,25 +487,28 @@ ApplicationWindow {
                 onActiveModeChanged:if(contentItem)contentItem.contentY=0
                 Column {
                     width:brushScroll.availableWidth
-                    spacing:10
+                    spacing:0
                     RowLayout {
                         width:parent.width
-                        height:42
+                        height:40
                         spacing:8
                         WorkbenchGlyph {
                             Layout.leftMargin:12
+                            Layout.preferredWidth:24;Layout.preferredHeight:24
                             kind:toolSettings.water?"water":"tool"+editor.tool
                             ink:Theme.accent
                         }
                         Label {
                             Layout.fillWidth:true
-                            font.pixelSize:14
+                            font.pixelSize:16
                             font.bold:true
                             text:toolSettings.water?"水体设置":(["抬升 / 降低","整平地表","挖掘","填充","材质涂绘","平滑地形","矩形选区"][editor.tool]||"")
                         }
                         WorkbenchButton {
                             flat:true
                             Layout.rightMargin:8
+                            leftPadding:5;rightPadding:5
+                            Layout.preferredWidth:32;Layout.preferredHeight:30
                             contentItem:WorkbenchGlyph {kind:"info";ink:Theme.secondary}
                             ToolTip.visible:hovered
                             ToolTip.delay:350
@@ -515,6 +518,7 @@ ApplicationWindow {
                         }
                     }
                     Rectangle {width:parent.width-24;x:12;height:1;color:Theme.border}
+                    Item {width:1;height:10}
                     ToolPanel{width:parent.width;visible:!toolSettings.water && editor.tool<=5}
                     SelectionPanel{width:parent.width;visible:!toolSettings.water && editor.tool===6}
                     ColumnLayout {
