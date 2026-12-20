@@ -486,6 +486,60 @@ int main(int argc, char **argv) {
             click("waterIndividual");wait();
             check(editor.world().creation.waterNodes.front().width==15,"return to updated system");
             waterPatch("water-system:"+first,{{"width",13}});
+            auto checkWaterMaterial=[&](QString field,QString id,QString title) {
+                auto *picker=named(field);
+                check(picker && picker->isVisible() && picker->property("caption").toString()==title,
+                      "water material shows its Chinese name");
+                const auto ref=picker->property("active").toMap();
+                check(ref["name"].toString()==id && ref==editor.materialReference(id),
+                      "water material shows current swatch");
+                if (!pack.isEmpty()) {
+                    const auto thumb=ref["thumbnail"].toString();
+                    check(!thumb.isEmpty() && QTest::qWaitFor([&]{
+                        auto *image=visualItem(picker,"referenceImage-"+id);
+                        return image && image->property("status").toInt()==1 &&
+                               image->property("source").toUrl().toString()==thumb;
+                    }),"correct water texture loaded");
+                }
+            };
+            const QString bankMaterial=pack.isEmpty()?"minecraft:sand":"minecraft:gravel";
+            check(editor.materialReference("minecraft:gravel")["title"]=="沙砾","bundled gravel translation");
+            waterPatch("water-system:"+first,{{"side","minecraft:dirt"},{"shore",bankMaterial}});
+            editor.setSelectedNode("water-system:"+first);wait();
+            checkWaterMaterial("waterBed","minecraft:stone","石头");
+            checkWaterMaterial("waterSide","minecraft:dirt","泥土");
+            checkWaterMaterial("waterShore",bankMaterial,pack.isEmpty()?"沙子":"沙砾");
+            click("waterLakeTab");wait();
+            checkWaterMaterial("waterBed","minecraft:sand","沙子");
+            click("waterRiverTab");wait();
+            waterPatch("water-system:"+first,{{"side",""},{"shore",""}});
+            waterPatch("water-system:"+first,{{"side","minecraft:sand"},{"shore","minecraft:dirt"}});
+            checkWaterMaterial("waterSide","minecraft:sand","沙子");
+            checkWaterMaterial("waterShore","minecraft:dirt","泥土");
+            editor.setSelectedNode(first);wait();
+            click("waterIndividual");wait();
+            waterPatch(first,{{"side","minecraft:dirt"},{"shore",bankMaterial}});
+            checkWaterMaterial("waterSide","minecraft:dirt","泥土");
+            checkWaterMaterial("waterShore",bankMaterial,pack.isEmpty()?"沙子":"沙砾");
+            auto *scroll=named("sceneDetailsScroll")->property("contentItem").value<QObject *>();
+            check(scroll,"water details scroll");
+            QTest::mouseMove(win,v->mapToScene({200,200}).toPoint());
+            scroll->setProperty("contentY",std::max(0.,scroll->property("contentHeight").toDouble()-
+                                                       scroll->property("height").toDouble()));
+            QTest::qWait(180);
+            win->grabWindow().save(folder+"/water-materials.png");
+            scroll->setProperty("contentY",0.);
+            QTest::qWait(100);
+            click("waterIndividual");wait();
+            editor.setSelectedNode("water-system:"+first);wait();
+            click("waterLakeTab");wait();
+            check(editor.creationEdit("waterStyle",{{"id","water-system:"+first},{"basin",true},
+                {"changes",QVariantMap{{"shore","minecraft:stone"}}}}),"set lake shore base block");
+            wait();
+            checkWaterMaterial("waterShore","minecraft:stone","石头");
+            editor.undo();wait();
+            click("waterRiverTab");wait();
+            waterPatch("water-system:"+first,{{"side",""},{"shore",""}});
             const auto profileId=editor.createRiverProfile("",{{"width",13},{"side","minecraft:stone"}});
             wait();
             check(!profileId.isEmpty() && editor.prepareLibraryAsset(profileId),"create native river profile");

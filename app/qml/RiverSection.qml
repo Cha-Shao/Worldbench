@@ -45,19 +45,23 @@ Canvas {
         if(!colors[id]){
             const ref=editor.materialReference(id)
             colors[id]=ref.color||fallback
-            if(editable && ref.thumbnail){
+            if(ref.thumbnail){
                 colors[id+"#image"]=ref.thumbnail
                 if(!isImageLoaded(ref.thumbnail))loadImage(ref.thumbnail)
             }
         }
         return colors[id]
     }
+    Connections {
+        target:editor
+        function onCatalogChanged(){view.colors=({});view.requestPaint()}
+    }
     onImageLoaded:requestPaint()
-    function cell(c,x,y,id,defaultColor,custom) {
-        c.fillStyle=custom||editable?tint(id,defaultColor):defaultColor
+    function cell(c,x,y,id,defaultColor) {
+        c.fillStyle=tint(id,defaultColor)
         c.fillRect(x,y,dx+.25,dy+.25)
         const image=colors[id+"#image"]
-        if(image && dx>=16 && isImageLoaded(image))c.drawImage(image,x+1,y+1,dx-2,dy-2)
+        if(image && dx>=5 && dy>=5 && isImageLoaded(image))c.drawImage(image,x+1,y+1,dx-2,dy-2)
     }
     onPaint:{
         const c=getContext("2d"),s=dataRow
@@ -67,7 +71,7 @@ Canvas {
         for(let i=-s.bank;i<s.width+s.bank;i++){
             const x=ox+(i+s.bank)*dx
             if(i<0||i>=s.width){
-                cell(c,x,oy,s.shore,s.shore?"#dbb777":"#78946a",false)
+                cell(c,x,oy,s.shore,s.shore?"#dbb777":"#78946a")
                 continue
             }
             const b=bandAt(i),depth=depthAt(b)
@@ -76,7 +80,7 @@ Canvas {
             c.fillStyle="#83d6ed";c.fillRect(x,oy,dx+.25,Math.min(2,dy))
             for(let layer=0;layer<s.bedLayers;layer++){
                 const paint=s.paint?.[b*16+layer]
-                cell(c,x,oy+(depth+layer)*dy,paint||(side?s.side:s.bed),side?"#a5adb8":"#ae805d",!!paint)
+                cell(c,x,oy+(depth+layer)*dy,paint||(side?s.side:s.bed),side?"#a5adb8":"#ae805d")
             }
         }
         if(editable && dx>6){

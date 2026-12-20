@@ -154,6 +154,66 @@ struct ChannelHit {
     bool side=false,painted=false,mouth=false;
     int band=-1;
 };
+// Only lower a ridge between two submerged beds. Walk parallel grid lines
+// through the actual stamped footprint, including the rounded node cap.
+struct Outlet {
+    QString lake,edge;
+    double x,z,dx,dz,radius;
+};
+void gradeOutlet(const World &w,std::unordered_map<int,ChannelHit> &hits,const Outlet &o,
+                 const std::function<void()> &checkpoint) {
+    const bool alongX=std::abs(o.dx)>=std::abs(o.dz);
+    const double major=alongX?o.dx:o.dz, minor=alongX?o.dz:o.dx;
+    if (std::abs(major)<.001) return;
+    const int sign=major<0?-1:1;
+    const int origin=qRound(alongX?o.x:o.z);
+    const double slope=minor/std::abs(major);
+    const int half=int(std::ceil(o.radius*1.7))+2;
+    const int length=int(std::ceil(std::abs(major)+o.radius))+2;
+    std::vector<ChannelHit *> row;
+    std::vector<int> lower;
+    for (int lane=-half;lane<=half;++lane) {
+        if (!(lane%32)) checkpoint();
+        row.clear();
+        const ChannelHit *lake=nullptr,*river=nullptr;
+        for (int i=-half;i<=length;++i) {
+            const int u=origin+sign*i;
+            const int v=qRound((alongX?o.z:o.x)+i*slope)+lane;
+            const int x=alongX?u:v,z=alongX?v:u;
+            const auto it=w.contains(x,0,z)?hits.find(w.column(x,z)):hits.end();
+            if (it==hits.end()) {
+                if (!row.empty()) break;
+                lake=nullptr;
+                continue;
+            }
+            auto &h=it->second;
+            if (h.distance<0 && h.owner==o.lake) {
+                if (!row.empty()) break;
+                lake=&h;
+            } else if (h.mouth && h.owner==o.edge) {
+                if (lake) row.push_back(&h);
+            } else if (!row.empty()) {
+                if (h.distance>=0 && !h.mouth) river=&h;
+                break;
+            } else lake=nullptr;
+        }
+        if (row.empty()) continue;
+        // Track the lowest approach on either side. Their higher value is
+        // the shallowest continuous passage. Never fill a deeper pool.
+        lower.clear();
+        int left=lake->bed;
+        for (const auto *h:row) {
+            left=std::min(left,h->bed);
+            lower.push_back(left);
+        }
+        int right=river?river->bed:row.back()->bed;
+        for (int i=int(row.size())-1;i>=0;--i) {
+            auto &h=*row[i];
+            right=std::min(right,h.bed);
+            h.reference=h.bed=std::max(lower[i],right);
+        }
+    }
+}
 // Route along a corridor perpendicular to the chord. A bounded dynamic program
 // scores elevation, excavation and changes of direction; a final smoothing
 // pass removes grid zigzags without shifting either endpoint.
@@ -345,6 +405,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     QHash<QString,const RiverProfile *> profiles;
     for (const auto &profile:s.riverProfiles) profiles.insert(profile.id,&profile);
     std::unordered_map<int,ChannelHit> hits;
+    std::vector<Outlet> outlets;
     QHash<QString,const WaterNode *> nodes;
     size_t visits=0;
     auto stamp=[&](const Sample &p,const WaterNode &style,const QString &owner) {
@@ -368,7 +429,8 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                     std::max(1,qRound(p.depth*(1.-d*d*d)));
                 const int ground=w.heights[col];
                 const int level=std::clamp(p.mouth?p.level:std::min(ground,p.level),World::MinY+2,World::MaxY-2);
-                const int bed=std::max(World::MinY+1,std::min(ground,level-depth));
+                // Extending the lake raises water only, not the river bed.
+                const int bed=std::max(World::MinY+1,std::min(ground,level)-depth);
                 const bool side=!style.side.isEmpty() && d*p.radius>=std::max(.75,p.radius-style.sideWidth);
                 current={d,bed,level,p.bank,side?style.side:style.bed,owner,style.id,bed,side};
                 current.mouth=p.mouth;
@@ -453,6 +515,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             // Measure from the shoreline, not the centre of a potentially
             // huge basin. Flare the throat and blend back to the usual width.
             const double reach=std::max(2.,sample(end).radius*2.);
+            int last=end;
             double distance=0;
             for (int i=0;i<int(line.size());++i) {
                 auto &p=sample(i);
@@ -460,11 +523,18 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 if (i<=end || distance<=reach) {
                     p.level=level;
                     p.mouth=i>=end;
-                    if (p.mouth) p.radius*=1.+.20*(1.-distance/reach);
+                    if (p.mouth) {
+                        last=i;
+                        p.radius*=1.+.20*(1.-distance/reach);
+                    }
                 } else if (!hasFall && i+1<int(line.size())) {
                     const int prev=sample(i-1).level;
                     p.level=std::clamp(p.level,prev-1,prev+1);
                 }
+            }
+            if (last>end) {
+                const auto &shore=sample(end),&tip=sample(last);
+                outlets.push_back({node.id,edge.id,shore.x,shore.z,tip.x-shore.x,tip.z-shore.z,shore.radius});
             }
         };
         auto dryLake=[&](const WaterNode &n) {
@@ -498,6 +568,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             for(int j=1;j<stride && i+1<finish && line[i+1].level==p.level;++j)++i;
         }
     }
+    for (const auto &outlet:outlets) gradeOutlet(w,hits,outlet,checkpoint);
     WaterColumns out;
     // Rings outside the cut change the surface material only.
     struct Shore { int level, width; QString owner, style; };

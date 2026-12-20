@@ -127,6 +127,19 @@ std::shared_ptr<const BlockModel> fallbackModel(int b) {
         m->diagnostic = "未找到可渲染的 JSON 模型（可能使用游戏专用渲染器）";
     return m;
 }
+static const QJsonObject &blockTranslations() {
+    static const QJsonObject bundledChinese = [] {
+        initializeBlockNames();
+        QFile f(":/translations/zh_cn_blocks_1.20.1.json");
+        if (!f.open(QIODevice::ReadOnly))
+            return QJsonObject{};
+        return QJsonDocument::fromJson(f.readAll()).object();
+    }();
+    return bundledChinese;
+}
+QString bundledBlockTitle(const QString &id) {
+    return blockTranslations().value("block."+QString(id).replace(':','.')).toString();
+}
 std::shared_ptr<AssetLibrary> AssetLibrary::load(const QStringList &paths, QString &error,
                                                  Progress progress) {
     auto lib = std::make_shared<AssetLibrary>();
@@ -136,13 +149,7 @@ std::shared_ptr<AssetLibrary> AssetLibrary::load(const QStringList &paths, QStri
             progress(percent, message);
     };
     report(0, "开始解析资源");
-    static const QJsonObject bundledChinese = [] {
-        initializeBlockNames();
-        QFile f(":/translations/zh_cn_blocks_1.20.1.json");
-        if (!f.open(QIODevice::ReadOnly))
-            return QJsonObject{};
-        return QJsonDocument::fromJson(f.readAll()).object();
-    }();
+    const auto &bundledChinese=blockTranslations();
     QJsonObject english, chinese;
     QMap<QString, QImage> images;
     qint64 budget = 0;

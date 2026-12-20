@@ -248,9 +248,39 @@ int main(int argc, char **argv) {
                     for (int x=-15;x<=-10;++x) for (int z=-3;z<=3;++z)
                         check(outlet.block(x,24,z)==wb::Water && outlet.block(x,25,z)==wb::Air &&
                               outlet.height(x,z)<=outlet.heights[outlet.column(x,z)],"wide outlet matches lake without an embankment");
+                    for(int x=-15;x<=-10;++x)
+                        check(outlet.height(x,0)==19 && outlet.block(x,20,0)==wb::Water,
+                              "lake outlet cuts through the submerged sill to stream depth");
                     check(outlet.height(0,0)==19 && outlet.height(3,2)==26,"preserve lake floor and island");
                     std::swap(outlet.creation.waterEdges.front().from,outlet.creation.waterEdges.front().to);
-                    check(outlet.rebuildCreation(error) && outlet.block(-15,24,0)==wb::Water,"reversed outlet level");
+                    check(outlet.rebuildCreation(error) && outlet.block(-15,24,0)==wb::Water &&
+                          outlet.height(-11,0)==19,"reversed outlet level and bed");
+                    for (int width:{8,9}) {
+                        auto longer=outlet;
+                        auto &river=longer.creation.waterNodes.back();
+                        river.position.setX(-36);
+                        river.width=width;
+                        for (int x=-39;x<=-12;++x) for(int z=-5;z<=5;++z)
+                            longer.heights.set(longer.column(x,z),x>=-18?26:21);
+                        check(longer.rebuildCreation(error),"river beyond a raised shoreline");
+                        for(int x=-22;x<=-10;++x) for(int z=-2;z<=2;++z)
+                            check(longer.height(x,z)==19 && longer.block(x,20,z)==wb::Water,
+                                  "even and odd outlets clear the bed across the channel");
+                        check(longer.height(-13,8)==26 && longer.height(3,2)==26,"dry bank and island remain");
+                    }
+                    auto diagonal=outlet;
+                    diagonal.creation.waterNodes.back().position={-18,21,-36};
+                    for(int z=-40;z<=-13;++z)for(int x=-23;x<=0;++x)
+                        diagonal.heights.set(diagonal.column(x,z),21);
+                    check(diagonal.rebuildCreation(error),"diagonal outlet builds");
+                    for(int z=-7;z>=-18;--z)
+                        check(diagonal.height(qRound(z*.5),z)==19,"no sill on diagonal centreline");
+                    const int i=diagonal.column(-5,-10);
+                    const auto *channel=diagonal.channel(i);
+                    check(channel && channel->reference==19,"new stroke references graded bed");
+                    diagonal.creation.bedEdits[{-5,-10}]={channel->owner,18,"minecraft:sand",19};
+                    check(diagonal.rebuildCreation(error) && diagonal.height(-5,-10)==18 &&
+                          diagonal.block(-5,18,-10)==wb::Sand,"manual bed changes survive grading");
                 }
                 wb::CreationState copy;
                 check(wb::loadCreation(wb::saveCreation(state),copy,error) && copy==state,"lake style and level round trip");

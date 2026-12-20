@@ -41,7 +41,11 @@ Item {
     property string label:""
     readonly property bool material:kind==="block"
     readonly property string key:material?selected.split("[")[0]:selected
-    property var swatch:({})
+    property int catalogRevision:0
+    readonly property var swatch:{
+        const revision=catalogRevision
+        return controller && material && selected ? controller.materialReference(selected) : ({})
+    }
     readonly property var entries:material||!visible?[]:options||controller.referenceAssets.filter(a=>
         a.id!==excludeId && (!filterKind||a.kind===filterKind) &&
         a.collection===(kind==="graph"?"graphs":kind==="road"?"roadStyles":kind==="riverProfile"?"riverProfiles":"assets"))
@@ -51,14 +55,7 @@ Item {
     signal chosen(string value)
     implicitHeight:compact?40:48
     implicitWidth:215
-    function updateSwatch(){
-        swatch=controller && material && key?controller.materialReference(selected):({})
-    }
-    onSelectedChanged:updateSwatch()
-    onControllerChanged:updateSwatch()
-    onMaterialChanged:updateSwatch()
-    Component.onCompleted:updateSwatch()
-    Connections {target:root.controller;function onCatalogChanged(){root.updateSwatch();if(popup.visible)popup.load()}}
+    Connections {target:root.controller;function onCatalogChanged(){root.catalogRevision++;if(popup.visible)popup.load()}}
     function pick(value) {
         // Loading an asset or rebuilding a lake can run a nested event loop.
         // Let the option finish its click before the popup releases its delegates.

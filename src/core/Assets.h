@@ -68,5 +68,6 @@ class AssetLibrary {
     bool writeCache(const QString &file, const QByteArray &key) const;
 };
 std::shared_ptr<const BlockModel> fallbackModel(int builtin);
+QString bundledBlockTitle(const QString &id);
 QImage whiteAtlas();
 } // namespace wb
