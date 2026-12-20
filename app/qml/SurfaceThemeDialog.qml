@@ -30,8 +30,9 @@ Dialog {
    WorkbenchCheckBox {id:enabledBox;objectName:"themeEnabled";text:"启用高度主题"}
    WorkbenchCheckBox {id:beaches;text:"水位附近及以下使用沙滩材料";enabled:enabledBox.checked}
    Item{Layout.fillWidth:true}
+   HelpIcon {hint:"勾选后点击“应用并预览”才会生效，修改参数后需要重新应用。关闭时区间和边界噪声不会改变地表。独立涂绘和挖空优先保留。"}
   }
-  Label{objectName:"themeStateHint";text:!enabledBox.checked?"主题未启用：勾选上方开关，再点击“应用并预览”。关闭状态下，区间和边界噪声不会改变地表。":!editor.surfaceTheme.enabled?"主题已勾选，尚未应用。点击“应用并预览”后生效。":"主题已启用。修改参数后仍需点击“应用并预览”；独立涂绘和挖空优先保留。";Layout.fillWidth:true;wrapMode:Text.WordWrap;color:!enabledBox.checked||!editor.surfaceTheme.enabled?"#efc778":Theme.secondary}
+  Label{objectName:"themeStateHint";text:!enabledBox.checked?"主题未启用":!editor.surfaceTheme.enabled?"尚未应用":"主题已启用";color:!enabledBox.checked||!editor.surfaceTheme.enabled?Theme.warning:Theme.secondary}
   RowLayout{
    spacing:8
    Label{text:"区间名称";Layout.preferredWidth:132}
@@ -80,7 +81,7 @@ Dialog {
   }
   RowLayout {
    WorkbenchButton {objectName:"addThemeBand";text:"+ 高度区间";enabled:enabledBox.checked&&bands.count<16&&bands.count>0&&bands.get(bands.count-1).minHeight<318;onClicked:{const y=bands.get(bands.count-1).minHeight;bands.append({minHeight:Math.min(318,y+16),name:"新区间",surface:3,subsurface:3,depth:4})}}
-   Label{text:"默认区间从−63覆盖至下一起点，无需设置起点；其他行可编辑。厚度含表层。";color:Theme.muted;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:0;wrapMode:Text.WordWrap}
+   HelpIcon {hint:"默认区间从 −63 覆盖至下一起点，无需设置起点。其他行可编辑，厚度含表层。"}
   }
   RowLayout {
    enabled:enabledBox.checked
@@ -90,9 +91,9 @@ Dialog {
    WorkbenchSpinBox{id:edgeScale;from:1;to:256;Layout.preferredWidth:112}
    Label{text:"种子"}
    WorkbenchSpinBox{id:seed;from:-1000000;to:1000000;Layout.preferredWidth:150}
+   HelpIcon {hint:"噪声只改变区间分界附近的材料，不改变山高。分界 Y=30、幅度 8 格时主要影响 Y=22–38。单一区间、相同材料或沙滩覆盖区域可能看不出变化。"}
    Item{Layout.fillWidth:true}
   }
-  Label{text:"噪声仅在区间分界附近改变材料，不改变山高。例如分界Y=30、幅度8格，主要影响Y=22–38。单一区间、相同材料或沙滩覆盖区域可能看不出变化。";Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.muted}
   RowLayout {
    Item{Layout.fillWidth:true}
    WorkbenchButton {objectName:"applySurfaceTheme";text:"应用并预览";enabled:!editor.commandBusy&&!editor.exportBusy;onClicked:dialog.apply()}

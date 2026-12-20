@@ -1,7 +1,6 @@
 import "Theme.js" as Theme
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 Rectangle {
  color: Theme.window
  Column {

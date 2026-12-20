@@ -25,6 +25,9 @@ Canvas {
         case "cursor":line([5,2,20,13,13,14,10,22,5,2]);break
         case "tool0":line([1,20,9,6,15,16,19,11,23,20]);line([18,2,18,9]);line([15,5,18,2,21,5]);break
         case "tool1":line([2,17,7,10,17,10,22,17]);line([2,21,22,21]);break
+        case "tool2":line([3,8,7,8,10,19,14,19,17,8,21,8]);line([12,2,12,13]);line([9,10,12,13,15,10]);break
+        case "tool3":line([3,8,7,8,10,19,14,19,17,8,21,8]);line([12,13,12,2]);line([9,5,12,2,15,5]);break
+        case "update":line([12,3,12,15]);line([6,9,12,15,18,9]);line([3,15,3,20,21,20,21,15]);break
         case "tool4":line([7,16,18,3,22,7,11,20,7,16]);line([8,17,3,21,9,22]);break
         case "tool5":c.moveTo(1,17);c.bezierCurveTo(7,2,16,2,23,17);line([1,21,23,21]);break
         case "tool6":c.setLineDash([3,2]);c.rect(2,3,20,18);break

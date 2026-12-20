@@ -706,6 +706,27 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
               "selection tool stays compact while other tools open parameters");
         auto icon = findTool(window->contentItem(), "builderTool_" + QString(tool));
         check(!icon->property("glyph").toString().isEmpty(), "every building tool has an icon");
+        auto *help = findTool(toolsPanel, "builderToolHelp");
+        auto *title = findTool(toolsPanel, "builderToolTitle");
+        auto *detailsHelp = findTool(window->contentItem(), "builderDetailsHelp");
+        check(detailsHelp && detailsHelp->isVisible() &&
+                  detailsHelp->property("hint").toString().contains("形状是独立部件"),
+              "building help remains available across selections");
+        if (toolsPanel->isVisible()) {
+            check(help && help->isVisible() && !help->property("hint").toString().isEmpty() &&
+                      title && title->parentItem()->property("viewportGlyph") == icon->property("glyph") &&
+                      !title->property("truncated").toBool(),
+                  "building heading matches tool rail with compact help");
+            if (QString(tool) == "block") {
+                QTest::mouseMove(window, help->mapToScene({14,14}).toPoint());
+                check(QTest::qWaitFor([&] { return help->property("showing").toBool(); }, 2500),
+                      "hover opens help");
+                window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/help.png");
+                QTest::mouseMove(window, title->mapToScene({4,4}).toPoint());
+                check(QTest::qWaitFor([&] { return !help->property("showing").toBool(); }, 1500),
+                      "leaving closes help");
+            }
+        }
         check(toolsPanel->width() >= 236 && actualViewport->width() > 300,
               "minimum window preserves readable panel and viewport");
         if (QString(tool) == "shape" || QString(tool) == "select")

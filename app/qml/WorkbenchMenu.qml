@@ -1,4 +1,3 @@
-import "Theme.js" as Theme
 import QtQuick
 import QtQuick.Controls
 Menu {

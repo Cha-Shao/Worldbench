@@ -30,12 +30,12 @@ SpinBox {
  up.indicator:Rectangle {
   x:control.width-width;width:22;height:control.height;visible:!control.compact
   color:control.up.pressed?Theme.selection:control.up.hovered?Theme.hover:"transparent"
-  Text{anchors.centerIn:parent;text:"+";font.pixelSize:15;color:control.up.enabled?Theme.secondary:Theme.disabled}
+  Text{anchors.centerIn:parent;text:"+";font.pixelSize:15;color:control.up.indicator.enabled?Theme.secondary:Theme.disabled}
  }
  down.indicator:Rectangle {
   width:22;height:control.height;visible:!control.compact
   color:control.down.pressed?Theme.selection:control.down.hovered?Theme.hover:"transparent"
-  Text{anchors.centerIn:parent;text:"−";font.pixelSize:15;color:control.down.enabled?Theme.secondary:Theme.disabled}
+  Text{anchors.centerIn:parent;text:"−";font.pixelSize:15;color:control.down.indicator.enabled?Theme.secondary:Theme.disabled}
  }
  background:Rectangle{color:Theme.field;border.color:control.axisColor!=="transparent"?control.axisColor:control.activeFocus?Theme.accent:Theme.border;border.width:1}
  contentItem:TextInput {

@@ -28,7 +28,13 @@ ColumnLayout {
   if(preview){if(parameterGesture)editor.previewCreationParameter("patch",data)}
   else editor.creationEdit("patch",data)
  }
- Label {text:root.objectKind==="waterSystems"?"水系 · "+root.detailsData.count+" 个节点":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.basin?"湖泊":"河道节点"):"道路对象";font.bold:true;Layout.margins:12}
+ PanelHeading {
+  Layout.leftMargin:12;Layout.rightMargin:8
+  title:root.objectKind==="waterSystems"?"水系 · "+root.detailsData.count+" 个节点":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.basin?"湖泊":"河道节点"):"道路对象"
+  glyph:root.objectKind==="waterSystems"?"water":root.objectKind==="waterNodes"?(root.detailsData.basin?"lake":"river"):root.objectKind==="presets"?"open":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"material":"graph"):"road"
+  hint:root.objectKind==="volumes"?"资产保留节点图、依赖、尺寸、过渡和参数。跨工程时解除地貌绑定，从资产库拖入后可重新绑定。":
+       root.objectKind==="roadNodes"?"拖动视口中节点旁的 ＋ 到另一节点，或在下方选择终点。":""
+ }
  WorkbenchTextField {visible:root.objectKind!=="waterSystems";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
  Loader {
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
@@ -47,10 +53,6 @@ ColumnLayout {
    allowClear:true;onChosen:id=>root.patch("styleId",id)
   }
   Label {text:"连接道路";font.bold:true}
-  Label {
-   Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary
-   text:"拖动视口中节点旁的 ＋ 到另一节点，或在下方选择终点。"
-  }
   RowLayout {
    Layout.fillWidth:true;visible:roadTarget.count>0
    SceneNodePicker {id:roadTarget;objectName:"roadTarget";Layout.fillWidth:true;Layout.minimumWidth:0;nodes:parent.parent.other}
@@ -150,7 +152,6 @@ ColumnLayout {
   WorkbenchCheckBox {text:"仅实际贡献区域";checked:root.detailsData.contributionOnly!==false;onToggled:root.patch("contributionOnly",checked)}
  }
  WorkbenchButton {objectName:"storePcgAsset";Layout.margins:12;text:"将范围加入资产库";visible:root.objectKind==="volumes";onClicked:editor.storePcgAsset(root.detailsData.id)}
- Label {visible:root.objectKind==="volumes";text:"资产保留节点图、依赖、尺寸、过渡和参数。跨工程时解除地貌绑定；从资产库拖入后可重新绑定。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
  WorkbenchButton {Layout.margins:12;text:"保存为资产预设…";visible:root.objectKind==="presets";onClicked:{presetFile.currentFolder=editor.dialogFolder("assetPresetSave");presetFile.open()}}
  FileDialog{id:presetFile;fileMode:FileDialog.SaveFile;nameFilters:["Worldbench资产 (*.wbasset)"];onRejected:editor.rememberDialogFolder("assetPresetSave",currentFolder,true);onAccepted:{editor.rememberDialogFolder("assetPresetSave",selectedFile);editor.saveAssetPreset(root.detailsData.id,selectedFile)}}
  WorkbenchButton {Layout.margins:12;text:"删除此对象";visible:root.objectKind!=="waterSystems";onClicked:editor.creationEdit("remove",{kind:root.detailsData.kind,id:root.detailsData.id})}

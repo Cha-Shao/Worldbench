@@ -170,7 +170,10 @@ Pane {
     background:Rectangle{color:Theme.panel}
     ColumnLayout {
      anchors.fill:parent;spacing:12
-     Label{text:"路网资产";font.bold:true;font.pixelSize:16}
+     PanelHeading {
+      title:"路网资产";glyph:"road"
+      hint:"修改会同步到使用此资产的全部路段。"+(network.style.bend>0?"路口位置固定，短路段自动减小弯幅。":"")
+     }
      WorkbenchTextField {Layout.fillWidth:true;text:network.style.name||"";onEditingFinished:if(text!==network.style.name)editor.renameLibraryAsset(network.styleId,text)}
      RowLayout {
       Layout.fillWidth:true
@@ -209,10 +212,6 @@ Pane {
       }
       WorkbenchButton {text:"换一组";onClicked:network.patch("bendSeed",(network.style.bendSeed+1+Math.floor(Math.random()*999999))%1000000)}
      }
-     Label {
-      Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary
-      text:"修改会同步到使用此资产的全部路段。"+(network.style.bend>0?"路口位置固定，短路段自动减小弯幅。":"")
-     }
      Item {Layout.fillHeight:true}
     }
    }
@@ -223,7 +222,10 @@ Pane {
       objectName:"placeRoadNode";text:"在场景放置节点"
       onClicked:{editor.beginPlacement(network.styleId||"@road");panel.placeRequested()}
      }
-     Label{text:"也可把路网资产拖到地表。拖动节点旁的 ＋ 到另一节点即可连路，沿用起点的路面和宽度。";wrapMode:Text.Wrap;color:Theme.secondary;Layout.fillWidth:true}
+     Item {Layout.fillWidth:true}
+     HelpIcon {
+      hint:"把路网资产拖到地表，拖动起点旁的 ＋ 到终点，沿用起点的路面和宽度。继续添加节点可接长道路或创建岔路。\n随地表按每格地面高度铺路。陡坡可切换到切填整平，跨越河谷可使用桥梁，穿山可使用隧道。修改资产会更新引用它的所有路段。"
+     }
     }
     RowLayout {Layout.fillWidth:true;Layout.margins:12
      visible:from.count>0 && editor.roadNodes.length>1
@@ -257,8 +259,6 @@ Pane {
        }
       }
       Label {text:"连接两个节点，铺出第一段路";font.bold:true;font.pixelSize:16;Layout.alignment:Qt.AlignHCenter}
-      Label {text:"把资产拖到场景里的起点和终点。按住起点旁的加号，拖到终点后松开。再放一个节点，就能接长道路或创建岔路。"
-       horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;Layout.fillWidth:true;color:Theme.secondary}
      }
      delegate:Frame {
       required property var modelData;width:Math.max(0,ListView.view.width-14);height:edgeContent.implicitHeight+topPadding+bottomPadding+10
@@ -297,7 +297,6 @@ Pane {
      }
      ScrollBar.vertical: WorkbenchScrollBar {}
     }
-    Label{Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;text:"随地表按每格地面高度铺路。陡坡可切换到切填整平，跨越河谷可使用桥梁，穿山可使用隧道。修改资产会更新引用它的所有路段。";color:Theme.secondary}
    }
  }
  }

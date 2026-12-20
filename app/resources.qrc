@@ -12,6 +12,9 @@
 <file alias="main.qml">qml/main.qml</file>
 <file alias="ToolRail.qml">qml/ToolRail.qml</file>
 <file alias="SettingsPanel.qml">qml/SettingsPanel.qml</file>
+<file alias="HelpIcon.qml">qml/HelpIcon.qml</file>
+<file alias="PanelHeading.qml">qml/PanelHeading.qml</file>
+<file alias="ViewportGlyph.qml">qml/ViewportGlyph.qml</file>
 <file alias="WorkbenchGlyph.qml">qml/WorkbenchGlyph.qml</file>
 <file alias="MenuSurface.qml">qml/MenuSurface.qml</file>
 <file alias="MenuHighlight.qml">qml/MenuHighlight.qml</file>

@@ -54,7 +54,7 @@ Item {
             id: "sculpt",
             name: "结构雕刻",
             icon: "sculpt",
-            hint: "左键雕刻，Shift 临时平滑，Esc 取消。雕刻会将受影响的形状和修改器转为普通方块。"
+            hint: "左键雕刻，Shift 临时平滑，Esc 取消。Ctrl+滚轮调半径，Shift+滚轮调强度。雕刻会将受影响的形状和修改器转为普通方块。"
         },
         {
             id: "box",
@@ -232,19 +232,35 @@ Item {
                     ColumnLayout {
                         anchors.fill: parent
                         spacing: 0
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.margins: 12
-                            Label {
-                                objectName: "builderToolTitle"
-                                Layout.fillWidth: true
-                                text: root.activeInfo.name
-                                font.bold: true
-                                font.pixelSize: 14
-                            }
-                            Label {
-                                text: root.activeInfo.key || ""
-                                color: Theme.muted
+                        PanelHeading {
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 8
+                            viewportGlyph: root.activeInfo.icon
+                            title: root.activeInfo.name
+                            titleName: "builderToolTitle"
+                            shortcut: root.activeInfo.key || ""
+                            helpName: "builderToolHelp"
+                            hint: {
+                                const lines = [root.activeInfo.hint]
+                                switch (root.activeTool) {
+                                case "sculpt":
+                                    lines.push(sculptModes.model[sculptModes.active][2])
+                                    lines.push(builder.options.sculptMode === "move" ? "强度控制拖拽跟随速度。" : "按住持续雕刻，强度越低变化越慢。")
+                                    lines.push(builder.options.brushFalloff === 1 || !builder.options.brushDecay ? "当前为硬边。" :
+                                               builder.options.brushDecay === 100 ? "从笔心向外逐渐减弱。" : "亮圈内为完整强度，向外圈逐渐减弱。")
+                                    break
+                                case "block":
+                                    if (root.currentShape !== "block")
+                                        lines.push("蓝色添加，红色减去，黄色替换。仅预览实际变动的方块，确认后恢复原材质。")
+                                    break
+                                case "box":
+                                    lines.push("单击已有线框选中，再拖动面或顶点控制柄。Shift 多选，W 移动，E 旋转，R 缩放。")
+                                    break
+                                case "pivot":
+                                    lines.push("按格拖动，Esc 取消拖动，Ctrl+S 选择保存项。")
+                                    break
+                                }
+                                return lines.join("\n")
                             }
                             ViewportIconButton {
                                 objectName: "builderCollapseTools"
@@ -255,7 +271,9 @@ Item {
                         }
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 1
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 12
+                            implicitHeight: 1
                             color: Theme.border
                         }
                         WorkbenchScrollView {
@@ -268,15 +286,9 @@ Item {
                             ColumnLayout {
                                 width: left.availableWidth
                                 spacing: 8
-                                Label {
-                                    Layout.fillWidth: true
-                                    Layout.margins: 12
-                                    wrapMode: Text.WordWrap
-                                    color: Theme.secondary
-                                    text: root.activeInfo.hint
-                                }
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    Layout.topMargin: 8
                                     Layout.leftMargin: 12
                                     Layout.rightMargin: 12
                                     Layout.bottomMargin: 16
@@ -311,13 +323,6 @@ Item {
                                                 onClicked: builder.setOption("sculptMode", modelData[0])
                                             }
                                         }
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: sculptModes.model[sculptModes.active][2]
-                                        color: Theme.secondary
-                                        wrapMode: Text.WordWrap
-                                        font.pixelSize: 12
                                     }
                                     SectionTitle { text: "刷头" }
                                     RowLayout {
@@ -423,15 +428,6 @@ Item {
                                             currentIndex: builder.options.brushFalloff
                                             onActivated: builder.setOption("brushFalloff", currentIndex)
                                         }
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        font.pixelSize: 11
-                                        color: Theme.secondary
-                                        text: (builder.options.sculptMode === "move" ? "强度控制拖拽跟随速度。" : "按住持续雕刻，强度越低变化越慢。")
-                                              + (builder.options.brushFalloff === 1 || !builder.options.brushDecay ? "当前为硬边。" :
-                                                 builder.options.brushDecay === 100 ? "从笔心向外逐渐减弱。" : "亮圈内为完整强度，向外圈逐渐减弱。")
                                     }
                                 }
                                     ColumnLayout {
@@ -641,13 +637,6 @@ Item {
                                                 }
                                             }
                                         }
-                                        Label {
-                                            visible: root.activeTool === "block" && root.currentShape !== "block"
-                                            Layout.fillWidth: true
-                                            wrapMode: Text.WordWrap
-                                            color: Theme.secondary
-                                            text: "半透明预览：蓝色添加 · 红色减去 · 黄色替换\n只标记实际变动的方块，确认后恢复原材质。"
-                                        }
                                         RowLayout {
                                             visible: root.activeTool === "block" && root.currentShape === "stairs"
                                             Label {
@@ -731,13 +720,6 @@ Item {
                                                     })
                                                 }
                                             }
-                                        }
-                                        Label {
-                                            visible: !(root.viewState.selectionBoxes || []).length
-                                            text: "拖动新建；单击已有线框选中。选中后可拖动面或顶点控制柄。"
-                                            color: Theme.muted
-                                            Layout.fillWidth: true
-                                            wrapMode: Text.WordWrap
                                         }
                                         ColumnLayout {
                                             Layout.fillWidth: true
@@ -829,12 +811,6 @@ Item {
                                         Label {
                                             text: "已选 " + (root.viewState.selection || []).length + " 个部件 / " + (root.viewState.selectedCells || 0) + " 个方块"
                                             color: Theme.muted
-                                            Layout.fillWidth: true
-                                            wrapMode: Text.WordWrap
-                                        }
-                                        Label {
-                                            text: "Shift 多选 · W 移动 · E 旋转 · R 缩放"
-                                            color: Theme.secondary
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
                                         }
@@ -955,13 +931,6 @@ Item {
                                                     mode: modelData.id
                                                 })
                                             }
-                                        }
-                                        Label {
-                                            Layout.topMargin: 8
-                                            Layout.fillWidth: true
-                                            wrapMode: Text.WordWrap
-                                            text: "按格拖动，Ctrl+S 选择保存项。\nEsc 取消当前拖动。"
-                                            color: Theme.muted
                                         }
                                     }
                                     ColumnLayout {
@@ -1382,7 +1351,7 @@ Item {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.margins: 8
-                            text: (builder.tool === "sculpt" ? "Shift 平滑 · Ctrl+滚轮 半径 · Shift+滚轮 强度 · Esc 取消" : builder.tool === "block" ? "左键减去 / 右键添加 · 右键长按转向" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
+                            text: root.activeInfo.name + " · " + (root.viewState.blocks || 0) + " 方块"
                             color: Theme.secondary
                             font.pixelSize: 11
                         }
@@ -1479,7 +1448,7 @@ Item {
                     }
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 1
+                        implicitHeight: 1
                         color: Theme.border
                     }
                     WorkbenchScrollView {
@@ -1494,9 +1463,13 @@ Item {
                         ColumnLayout {
                             width: detailsScroll.availableWidth
                             spacing: 12
-                            Label {
-                                text: "详细信息"
-                                font.bold: true
+                            PanelHeading {
+                                title: "详细信息"
+                                helpName: "builderDetailsHelp"
+                                hint: (root.selectedPart.id ? "点击顶点、边或面，拖动 XYZ 轴调整。部件围绕自身枢轴变换，按 P 编辑部件枢轴。"
+                                                            : "单击或框选部件，Shift 追加选择。取消选择后按 P 编辑资产枢轴。")
+                                    + "\n形状是独立部件。方块编辑与选区修改记录为撤销步骤。"
+                                    + (["pyramid", "polygon"].includes(root.selectedPart.shape) ? "\n改变边数会重建规则轮廓，可撤销。" : "")
                             }
                             WorkbenchTextField {
                                 Layout.fillWidth: true
@@ -1511,10 +1484,11 @@ Item {
                                 }
                             }
                             Label {
+                                visible: !!root.selectedPart.id
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 color: Theme.secondary
-                                text: root.selectedPart.id ? ((root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + root.selectedPart.blocks + " 方块") : "选择部件以查看详情"
+                                text: (root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + (root.selectedPart.blocks || 0) + " 方块"
                             }
                             ReferencePicker {
                                 objectName: "builderPartMaterial"
@@ -1545,14 +1519,6 @@ Item {
                                         sides: value
                                     })
                                 }
-                            }
-                            Label {
-                                visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
-                                text: "改变边数会重建规则轮廓，可撤销。"
-                                color: Theme.muted
-                                font.pixelSize: 11
-                                wrapMode: Text.WordWrap
-                                Layout.fillWidth: true
                             }
                             RowLayout {
                                 visible: root.selectedPart.shape === "stairs"
@@ -1662,13 +1628,6 @@ Item {
                                 text: "删除选中 · Delete"
                                 enabled: (root.viewState.selection || []).length > 0
                                 onClicked: builder.command("remove")
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                color: Theme.muted
-                                font.pixelSize: 11
-                                text: "形状是独立部件；方块编辑与选区修改记录为撤销步骤。点击顶点、边或面后，拖动 XYZ 轴调整。部件变换围绕自身枢轴。选中部件按 P 编辑部件枢轴，取消选择后按 P 编辑资产枢轴。"
                             }
                         }
                     }

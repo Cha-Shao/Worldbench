@@ -83,10 +83,9 @@ RowLayout {
         id:side;Layout.preferredWidth:292;Layout.fillHeight:true;contentWidth:availableWidth;clip:true
         ColumnLayout {
             width:side.availableWidth-26;x:12;spacing:9
-            RowLayout {
-                Layout.topMargin:12
-                WorkbenchGlyph {kind:"river";ink:"#87cce8"}
-                Label {text:"河道截面";font.bold:true;font.pixelSize:15}
+            PanelHeading {
+                title:"河道截面"; glyph:"river"
+                hint:"拖动曲线调整水深，左右同步。涂绘模式下在河床格上指定材质，右键清除。滚轮缩放，点击缩放百分比恢复全图。"
             }
             WorkbenchTextField {
                 Layout.fillWidth:true;text:root.profile.name||"";maximumLength:128

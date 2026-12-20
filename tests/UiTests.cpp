@@ -87,11 +87,52 @@ class UpdateServiceTests {
                   updater.status().contains("pre.3"),
               "latest status shows full version");
         check(dialog->property("visible").toBool(), "latest version result stays visible");
+        auto *badge = win->findChild<QQuickItem *>("windowUpdate");
+        check(badge && !badge->isVisible(), "current version has no update badge");
+        check(QMetaObject::invokeMethod(dialog, "close") &&
+                  QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }),
+              "manual check can be dismissed");
         updater.m_currentVersion = "0.26.2-pre.2-updatetest";
-        updater.parseRelease(payload);
+        QTemporaryDir feeds;
+        QFile feed(feeds.filePath("manifest.json"));
+        const auto manifest = QByteArrayLiteral(R"({"schema":1,"releases":)") + payload + "}";
+        check(feeds.isValid() && feed.open(QIODevice::WriteOnly) &&
+                  feed.write(manifest) == manifest.size(), "write isolated startup feed");
+        feed.close();
+        updater.m_checkEndpoints = {QUrl::fromLocalFile(feed.fileName())};
+        QSignalSpy checked(&updater, &UpdateService::checkFinished);
+        check(win->setProperty("checkUpdatesOnStartup", true) && checked.wait(7000) &&
+                  checked.size() == 1 && !updater.m_interactiveCheck,
+              "startup timer performs background check against local manifest");
         check(updater.updateAvailable() && updater.latestVersion().contains("pre.3") &&
                   updater.m_archiveAsset.archive,
               "unsorted releases select newer pre3 ZIP");
+        auto *drag = win->findChild<QQuickItem *>("windowTitleDrag");
+        check(drag && QTest::qWaitFor([&] {
+                  return badge->isVisible() && badge->width() > 0 &&
+                         drag->mapToScene({drag->width(), 0}).x() <= badge->mapToScene({0, 0}).x();
+              }) && !dialog->property("visible").toBool(),
+              "background check shows badge outside title drag area without interrupting editing");
+        auto clickBadge = [&] {
+            QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier,
+                              badge->mapToScene({badge->width()/2, badge->height()/2}).toPoint());
+            return QTest::qWaitFor([&] { return dialog->property("visible").toBool(); }) &&
+                   !updater.checking() && updater.updateAvailable();
+        };
+        if (qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+            win->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE") + "/update.png");
+        check(clickBadge(), "badge opens cached release without restarting check");
+        check(QMetaObject::invokeMethod(dialog, "close") &&
+                  QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }) &&
+                  badge->isVisible() && clickBadge(),
+              "later keeps update available in title bar");
+        check(QMetaObject::invokeMethod(dialog, "close") &&
+                  QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }),
+              "dismiss update before switching to project hub");
+        win->setProperty("projectHubOpen", true);
+        QTest::qWait(60);
+        check(badge->isVisible() && clickBadge(), "badge opens the same update dialog on the project hub");
+        win->setProperty("projectHubOpen", false);
         check(!updater.parseRelease("invalid json") &&
                   updater.m_parseError.contains(QString::fromUtf8("格式无效")),
               "invalid response reports failure");
@@ -1520,6 +1561,16 @@ int main(int argc, char **argv) {
         editor.setTool(0);
         QTest::qWait(40);
         check(editor.selectedNode() == "terrain-foundation", "tool selection preserves scene selection");
+        auto *layerHelp = visualItem(win->contentItem(), "layerDetailsHelp");
+        auto *brushHelp = visualItem(win->contentItem(), "sceneToolHelp");
+        check(layerHelp && layerHelp->isVisible() && layerHelp->property("hint").toString().contains("基础实例") &&
+                  brushHelp && brushHelp->isVisible() && brushHelp->property("hint").toString().contains("抬升"),
+              "foundation and brush descriptions live in compact help icons");
+        QTest::mouseMove(win, layerHelp->mapToScene({14, 14}).toPoint());
+        check(QTest::qWaitFor([&] { return layerHelp->property("showing").toBool(); }, 2500),
+              "scene help opens on hover");
+        if (qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+            win->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE") + "/scene.png");
         const auto baseline = editor.world().heights;
         QPoint point = v->mapToScene(QPointF(v->width() * .58, v->height() * .61)).toPoint();
         QTest::mouseMove(win, point);
@@ -1822,6 +1873,8 @@ int main(int argc, char **argv) {
         check(environmentSignals.size() >= 2 && !editor.commandBusy(),
               "unchanged lighting scrub clears UI busy state");
         editor.setSelectedNode("terrain-base-1");
+        check(layerHelp->isVisible() && layerHelp->property("hint").toString().contains("兼容层") &&
+                  !layerHelp->property("showing").toBool(), "legacy layer displays its own help on demand");
         auto beforeBlocks = editor.world().overrides;
         auto revision = editor.revision();
         auto result = call("fill_box", {{"min", QJsonArray{0, 90, 0}},

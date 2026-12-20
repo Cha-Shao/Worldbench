@@ -69,12 +69,16 @@ ColumnLayout {
             }
         }
     }
-    Label {
-        text: root.selectedMaterial
-        wrapMode: Text.WrapAnywhere
+    RowLayout {
         Layout.fillWidth: true
-        color: Theme.secondary
-        font.pixelSize: 11
+        Label {
+            text: root.selectedMaterial
+            wrapMode: Text.WrapAnywhere
+            Layout.fillWidth: true
+            color: Theme.secondary
+            font.pixelSize: 11
+        }
+        HelpIcon { hint: "模型按所选状态放置。门的上下半、栅栏连接需分别指定，当前不模拟游戏邻居更新。" }
     }
     Repeater {
         model: root.selectedMaterial === controller.structureMaterial ? controller.materialProperties : []
@@ -97,12 +101,5 @@ ColumnLayout {
                 }
             }
         }
-    }
-    Label {
-        text: "模型状态按所选值放置；门的上下半、栅栏连接需分别指定，当前不模拟游戏邻居更新。"
-        Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        color: Theme.muted
-        font.pixelSize: 11
     }
 }

@@ -10,6 +10,12 @@ Item {
     objectName: "settingsPanel"
     property string page: "camera"
     property int pageIndex: page === "camera" ? 0 : page === "performance" ? 1 : page === "shortcuts" ? 2 : 3
+    component SettingRow: RowLayout {
+        Layout.leftMargin: 20
+        Layout.rightMargin: 20
+        spacing: 6
+        Layout.alignment: Qt.AlignLeft
+    }
 
     property int shortcutRevision: 0
     Connections {target:editor;function onShortcutsChanged(){panel.shortcutRevision++}}
@@ -121,31 +127,44 @@ Item {
                     Layout.fillWidth: true; spacing: 12
                     Label { text: "透视相机与输入"; font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }
                     Label { text: editor.cameraController ? editor.cameraController.cameraText : ""; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
-                    WorkbenchCheckBox { text: "Windows 原始鼠标输入"; checked: editor.cameraController ? editor.cameraController.rawInput : false; Layout.leftMargin: 20; onToggled: if (editor.cameraController) editor.cameraController.rawInput = checked }
-                    WorkbenchCheckBox { text: "飞行惯性（平滑加速 / 减速）"; checked: editor.cameraController ? editor.cameraController.flightInertia : true; Layout.leftMargin: 20; onToggled: if (editor.cameraController) editor.cameraController.flightInertia = checked }
-                    Label { text: "松开方向键时短暂减速；松开右键、Esc 或切换窗口立即停止。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
+                    SettingRow {
+                        WorkbenchCheckBox { text: "Windows 原始鼠标输入"; checked: editor.cameraController ? editor.cameraController.rawInput : false; onToggled: if (editor.cameraController) editor.cameraController.rawInput = checked }
+                        HelpIcon { hint: "原始输入绕过系统指针加速。松开鼠标、Esc 或切出窗口会释放捕获。关闭时使用普通相对拖动，受桌面边界限制。" }
+                    }
+                    SettingRow {
+                        WorkbenchCheckBox { text: "飞行惯性（平滑加速 / 减速）"; checked: editor.cameraController ? editor.cameraController.flightInertia : true; onToggled: if (editor.cameraController) editor.cameraController.flightInertia = checked }
+                        HelpIcon { hint: "松开方向键时短暂减速；松开右键、Esc 或切换窗口立即停止。" }
+                    }
                     Label { text: "旋转灵敏度  " + (editor.cameraController ? editor.cameraController.sensitivity.toFixed(2) : "") + " °/计数"; color: Theme.secondary; Layout.leftMargin: 20 }
                     WorkbenchSlider { Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; from: .01; to: .5; stepSize: .01; value: editor.cameraController ? editor.cameraController.sensitivity : .12; onMoved: if (editor.cameraController) editor.cameraController.sensitivity = value }
                     Label { text: editor.cameraController && editor.cameraController.rawActive ? "原始输入：捕获中" : "原始输入：导航时启用"; color: Theme.muted; Layout.leftMargin: 20 }
                     Label { text: "已接收原始输入包：" + (editor.cameraController ? editor.cameraController.rawPackets : 0); color: Theme.secondary; Layout.leftMargin: 20 }
                     WorkbenchButton { text: "重置视角"; Layout.leftMargin: 20; onClicked: if (editor.cameraController) editor.cameraController.resetCamera() }
-                    Label { text: "原始输入绕过系统指针加速。松开鼠标、Esc 或切出窗口会释放捕获。关闭时使用普通相对拖动，受桌面边界限制。"; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; wrapMode: Text.WordWrap; color: Theme.muted }
                     Item { Layout.preferredHeight: 20 }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 12
                     Label { text: "性能与精度"; font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }
-                    WorkbenchCheckBox { text: "4× 多重采样抗锯齿"; checked: editor.cameraController ? editor.cameraController.antialiasing : true; Layout.leftMargin: 20; onToggled: if (editor.cameraController) editor.cameraController.antialiasing = checked }
-                    Label { text: "使用视口原生多重采样平滑体素轮廓和水面边缘。关闭后使用单采样，可在低端设备上节省显存与带宽。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
-                    Label {text:"方块贴图各向异性过滤";Layout.leftMargin:20;color:Theme.text}
+                    SettingRow {
+                        WorkbenchCheckBox { text: "4× 多重采样抗锯齿"; checked: editor.cameraController ? editor.cameraController.antialiasing : true; onToggled: if (editor.cameraController) editor.cameraController.antialiasing = checked }
+                        HelpIcon { hint: "使用视口原生多重采样平滑体素轮廓和水面边缘。关闭后使用单采样，可在低端设备上节省显存与带宽。" }
+                    }
+                    SettingRow {
+                        Label {text:"方块贴图各向异性过滤";color:Theme.text}
+                        HelpIcon { hint: "斜视地面时沿像素覆盖方向过滤贴图，减少闪烁与摩尔纹；8× 需要更多纹理采样。" }
+                    }
                     WorkbenchComboBox {objectName:"textureAnisotropy";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;model:["关闭 · 常规 MIP","4× · 均衡","8× · 清晰（默认）"];currentIndex:editor.cameraController?(editor.cameraController.textureAnisotropy===8?2:editor.cameraController.textureAnisotropy===4?1:0):2;onActivated:if(editor.cameraController)editor.cameraController.textureAnisotropy=[1,4,8][currentIndex]}
-                    Label {text:"斜视地面时沿像素覆盖方向过滤贴图，减少闪烁与摩尔纹；8× 需要更多纹理采样。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.secondary}
-                    Label {text:"视口渲染比例 · "+(editor.cameraController?editor.cameraController.renderScale:100)+"%";Layout.leftMargin:20;color:Theme.text}
+                    SettingRow {
+                        Label {text:"视口渲染比例 · "+(editor.cameraController?editor.cameraController.renderScale:100)+"%";color:Theme.text}
+                        HelpIcon { hint: "只缩放 3D 像素缓冲，界面文字、命中和地形精度不变。大窗口渲染吃力时可以试试 75%。" }
+                    }
                     WorkbenchSlider {objectName:"renderScale";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;from:50;to:100;stepSize:5;value:editor.cameraController?editor.cameraController.renderScale:100;onMoved:if(editor.cameraController)editor.cameraController.renderScale=Math.round(value)}
-                    Label {text:"只缩放3D像素缓冲，界面文字、命中位置和地形精度不变。大窗口GPU耗时较高时可试75%。这是空间缩放，不是DLSS/FSR或插帧。";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;wrapMode:Text.WordWrap;color:Theme.secondary}
                     Label {text:"太阳阴影质量 · 近景 / 全图";Layout.leftMargin:20;color:Theme.text}
                     WorkbenchComboBox {objectName:"shadowQuality";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;model:["节省 · 1024 / 512","均衡 · 2048 / 1024","精细 · 4096 / 2048"];currentIndex:editor.cameraController?editor.cameraController.shadowQuality:2;onActivated:if(editor.cameraController)editor.cameraController.shadowQuality=currentIndex}
-                    Label {text:"地形工作内存";font.pixelSize:15;color:Theme.text;Layout.leftMargin:20}
+                    SettingRow {
+                        Label {text:"地形工作内存";font.pixelSize:15;color:Theme.text;}
+                        HelpIcon { hint: "地形、已放置资产、散点网格和颜色页共用此预算。相同散点网格只计一次。默认 50%，可设 5%–80%，修改后自动重新构建。撤销、原始地形、构建临时数据和显存另有开销，软件总占用可能高于此值。未放置的资产库素材不计入场景网格。显存上传另按显卡驱动报告的额度控制。" }
+                    }
                     Label {objectName:"terrainMemorySummary";text:editor.physicalMemoryGiB>0 ? "物理内存 " + editor.physicalMemoryGiB.toFixed(1) + " GiB · 工作预算 " + editor.terrainMemoryGiB.toFixed(2) + " GiB" : "未能读取物理内存，暂用 512 MiB 工作预算";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.accent}
                     RowLayout {
                         Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20
@@ -154,22 +173,28 @@ Item {
                         Item {Layout.fillWidth:true}
                         WorkbenchButton {objectName:"resetTerrainMemory";text:"恢复 50%";onClicked:editor.terrainMemoryPercent=50}
                     }
-                    Label {text:"地形、已放置资产、散点网格和颜色页共用此预算。相同散点网格只计一次。默认 50%，可设 5%–80%，修改后自动重新构建。撤销、原始地形、构建临时数据和显存另有开销，软件总占用可能高于此值。未放置的资产库素材不计入场景网格。显存上传另按显卡驱动报告的额度控制。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.secondary}
-                    Label { text: "全精度区域半径（区块）"; color: Theme.text; Layout.leftMargin: 20 }
+                    SettingRow {
+                        Label { text: "全精度区域半径（区块）"; color: Theme.text }
+                        HelpIcon { hint: "范围越大，近处真实方块细节越多，同时构网、显存和后台线程开销也会增加。远景使用误差约束的连续地表。" }
+                    }
                     RowLayout { Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
                         WorkbenchSlider { id: exactRadius; from: 1; to: 12; stepSize: 1; snapMode: Slider.SnapAlways; value: editor.exactRadiusChunks; Layout.fillWidth: true; onMoved: editor.exactRadiusChunks = Math.round(value) }
                         Label { text: editor.exactRadiusChunks + " · 约 " + (editor.exactRadiusChunks * 2 + 1) + "×" + (editor.exactRadiusChunks * 2 + 1) + " 区块"; Layout.preferredWidth: 180; color: Theme.accent }
                     }
-                    Label { text: "范围越大，近处真实方块细节越多，同时构网、显存和后台线程开销也会增加。远景使用误差约束的连续地表。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
-                    Label { text: "交互预览"; font.pixelSize: 15; color: Theme.text; Layout.leftMargin: 20 }
-                    Label { text: "地貌实例拖动期间发布完整的低精度预览快照，保证轮廓实时更新且不混入旧碎片；松开后合并脏区域并只进行一次正式高精度构建。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
+                    SettingRow {
+                        Label { text: "交互预览"; font.pixelSize: 15; color: Theme.text }
+                        HelpIcon { hint: "地貌实例拖动期间发布完整的低精度预览快照，保证轮廓实时更新且不混入旧碎片；松开后合并脏区域并只进行一次正式高精度构建。" }
+                    }
                     Label { text: "当前构网：" + editor.meshUpdateSummary; color: Theme.secondary; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20 }
                     Item { Layout.preferredHeight: 20 }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 8
-                    Label { text: "快捷键绑定"; font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }
-                    Label { text: "点击绑定按钮后按下组合键，再保存。冲突时确认可解除原功能绑定，取消则不修改。录制时不会执行快捷键；支持清空绑定。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
+                    SettingRow {
+                        Layout.topMargin: 20
+                        Label { text: "快捷键绑定"; font.pixelSize: 19; color: Theme.text }
+                        HelpIcon { hint: "点击绑定按钮后按下组合键，再保存。冲突时确认可解除原功能绑定，取消则不修改。录制时不会执行快捷键；支持清空绑定。" }
+                    }
                     ListModel { id: shortcutModel
                         ListElement { action: "save"; label: "保存全部…" }
                         ListElement { action: "copyObjects"; label: "复制实例或部件" }
@@ -210,11 +235,18 @@ Item {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 12
-                    Label {text:"共享资产库";font.pixelSize:19;color:Theme.text;Layout.margins:20;Layout.bottomMargin:0}
+                    SettingRow {
+                        Layout.topMargin: 20
+                        Label {text:"共享资产库";font.pixelSize:19;color:Theme.text;}
+                        HelpIcon { hint: "所有工程共用。导入素材会转换为 Worldbench 资产；切换位置会复制并校验现有库，成功后保留原目录。已放置的实例随工程保存。" }
+                    }
                     Label {objectName:"libraryLocation";text:editor.sharedLibraryPath;wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.accent}
-                    Label {text:"所有工程共用。导入素材会转换为 Worldbench 资产；切换位置会复制并校验现有库，成功后保留原目录。已放置的实例随工程保存。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.secondary}
                     WorkbenchButton {objectName:"chooseLibraryLocation";text:"更改资产库位置…";Layout.leftMargin:20;enabled:!editor.commandBusy&&!editor.exportBusy;onClicked:libraryFolderDialog.open()}
-                    Label { text: "Minecraft 资源与导入诊断"; font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }
+                    SettingRow {
+                        Layout.topMargin: 20
+                        Label { text: "Minecraft 资源与导入诊断"; font.pixelSize: 19; color: Theme.text }
+                        HelpIcon { hint: "从顶部“资源”菜单载入客户端 JAR，然后叠加 ZIP。后载入的包优先。\n专用实体渲染模型、动画及模组格式尚未支持；缺失模型显示洋红色方块。\n手动成功导入或移除来源后会记为默认资源。打开工程优先使用工程自带来源；清除默认设置不移除当前工程资源。" }
+                    }
                     Label { text: editor.assetStage; visible: editor.assetStage.length > 0; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; wrapMode: Text.WordWrap; color: Theme.accent }
                     BlueProgressBar { id: resourceProgress; objectName: "resourceProgress"; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; visible: editor.assetStage.length > 0; from: 0; to: 100; value: editor.assetProgress
                     }
@@ -227,14 +259,12 @@ Item {
                     }
                     Label { text: editor.defaultResourceSources.length ? "默认资源：" + editor.defaultResourceSources.join("\n") : "尚未设置默认资源"; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; wrapMode: Text.WrapAnywhere; color: Theme.secondary; font.pixelSize: 11 }
                     WorkbenchButton { text: "清除默认资源设置"; enabled: !editor.assetBusy && editor.defaultResourceSources.length > 0; Layout.leftMargin: 20; onClicked: editor.clearDefaultResources() }
-                    Label { text: "手动成功导入或移除来源后会记为默认资源。打开工程优先使用工程自带来源；清除默认设置不移除当前工程资源。"; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; wrapMode: Text.WordWrap; color: Theme.secondary; font.pixelSize: 11 }
                     Label { text: editor.resourceSummary; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: Theme.secondary }
                     Repeater { model: editor.resourceSources; delegate: ColumnLayout { required property string modelData; required property int index; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
                         Label { text: (index === 0 ? "基础 · " : "覆盖 " + index + " · ") + modelData; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true; font.pixelSize: 11; color: Theme.text }
                         WorkbenchButton { text: index === 0 ? "清除所有来源" : "移除此覆盖包"; enabled: !editor.assetBusy && !editor.exportBusy; onClicked: editor.removeResource(index) }
                     }}
                     Label { text: editor.resourceDiagnostics; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; color: "#d5ba82"; font.pixelSize: 11 }
-                    Label { text: "从顶部“资源”菜单载入客户端 JAR，然后叠加 ZIP。后载入的包优先。\n专用实体渲染模型、动画及模组格式尚未支持；缺失模型显示洋红色方块。"; color: Theme.muted; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; wrapMode: Text.WordWrap }
                     Item { Layout.preferredHeight: 20 }
                 }
             }

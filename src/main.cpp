@@ -170,6 +170,9 @@ int main(int argc, char **argv) {
     stage(1);
     engine.rootContext()->setContextProperty("editor", &editor);
     engine.rootContext()->setContextProperty("updater", &updater);
+    engine.setInitialProperties({{"checkUpdatesOnStartup", !isolatedAutomation &&
+                                   !app.arguments().contains("--smoke-test") &&
+                                   !app.arguments().contains("--frame-world")}});
     engine.load(QUrl("qrc:/main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

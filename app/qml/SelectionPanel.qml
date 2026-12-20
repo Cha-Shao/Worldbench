@@ -41,7 +41,7 @@ ColumnLayout {
   PanelAction {glyph:"trash";hint:"清除选区";enabled:area.valid;onClicked:editor.clearSelection()}
  }
  WorkbenchCheckBox {text:"仅在选区内绘制";checked:editor.selectionOnly;enabled:area.valid;onToggled:editor.selectionOnly=checked;Layout.leftMargin:8}
- Rectangle {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;height:1;color:Theme.border}
+ Rectangle {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;implicitHeight:1;color:Theme.border}
  GridLayout {
   columns:3;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   Label{text:"轴"} Label{text:"起点"} Label{text:"终点"}
@@ -57,7 +57,7 @@ ColumnLayout {
   Layout.leftMargin:12;Layout.rightMargin:12
   onClicked:editor.setSelection(minX.value,minZ.value,maxX.value,maxZ.value)
  }
- Rectangle {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;height:1;color:Theme.border}
+ Rectangle {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;implicitHeight:1;color:Theme.border}
  RowLayout {
   Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
   Label {text:"高度偏移";color:Theme.secondary}

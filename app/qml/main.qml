@@ -240,6 +240,24 @@ ApplicationWindow {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
+            WorkbenchButton {
+                id: updateBadge
+                objectName: "windowUpdate"
+                visible: updater.updateAvailable
+                Layout.preferredWidth: 34
+                Layout.preferredHeight: 30
+                flat: true
+                padding: 0
+                focusPolicy: Qt.NoFocus
+                contentItem: Item {
+                    WorkbenchGlyph { anchors.centerIn: parent; width: 21; height: 21; kind: "update"; ink: Theme.success }
+                }
+                ToolTip.visible: hovered
+                ToolTip.delay: 300
+                ToolTip.text: "发现新版本 " + updater.latestVersion + " · 查看更新"
+                Accessible.name: ToolTip.text
+                onClicked: updateDialog.open()
+            }
             WindowButton { id: minimizeButton; objectName: "windowMinimize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "minimize"; ToolTip.text: "最小化"; ToolTip.visible: hovered; onClicked: win.showMinimized() }
             WindowButton { objectName: "windowMaximize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: win.visibility === Window.Maximized ? "restore" : "maximize"; ToolTip.text: "最大化 / 还原"; ToolTip.visible: hovered; onClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized() }
             WindowButton { objectName: "windowClose"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "close"; ToolTip.text: "关闭"; ToolTip.visible: hovered; onClicked: win.requestAction("close") }
@@ -249,7 +267,7 @@ ApplicationWindow {
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: minimizeButton.x + 12
+            width: (updateBadge.visible ? updateBadge.x : minimizeButton.x) + 12
             onPressed: win.startSystemMove()
             onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
         }
@@ -489,34 +507,13 @@ ApplicationWindow {
                 Column {
                     width:brushScroll.availableWidth
                     spacing:0
-                    RowLayout {
-                        width:parent.width
-                        height:40
-                        spacing:8
-                        WorkbenchGlyph {
-                            Layout.leftMargin:12
-                            Layout.preferredWidth:24;Layout.preferredHeight:24
-                            kind:toolSettings.water?"water":"tool"+editor.tool
-                            ink:Theme.accent
-                        }
-                        Label {
-                            Layout.fillWidth:true
-                            font.pixelSize:16
-                            font.bold:true
-                            text:toolSettings.water?"水体设置":(["抬升 / 降低","整平地表","挖掘","填充","材质涂绘","平滑地形","矩形选区"][editor.tool]||"")
-                        }
-                        WorkbenchButton {
-                            flat:true
-                            Layout.rightMargin:8
-                            leftPadding:5;rightPadding:5
-                            Layout.preferredWidth:32;Layout.preferredHeight:30
-                            contentItem:WorkbenchGlyph {kind:"info";ink:Theme.secondary}
-                            ToolTip.visible:hovered
-                            ToolTip.delay:350
-                            ToolTip.text:toolSettings.water?"拖动 ＋ 连线，Shift 连线指定瀑布。点击连线插点、断开或设置河段。":
-                                (["左键抬升地表，Shift + 左键降低。","左键整平至落笔高度，可选择仅抬高或降低。","","","左键涂绘表面材质。","柔化局部高度差，保留地下空腔和瀑布落差。","按住左键拖出矩形。选区只在本次会话有效，可用于限制笔刷和导出。"][editor.tool]||"")
-                            Accessible.name:ToolTip.text
-                        }
+                    PanelHeading {
+                        x:12; width:parent.width-20; height:40
+                        glyph:toolSettings.water?"water":"tool"+editor.tool
+                        title:toolSettings.water?"水体设置":(["抬升 / 降低","整平地表","挖掘","填充","材质涂绘","平滑地形","矩形选区"][editor.tool]||"")
+                        helpName:"sceneToolHelp"
+                        hint:toolSettings.water?"拖动 ＋ 连线，Shift 连线指定瀑布。点击连线插点、断开或设置河段。":
+                            (["左键抬升地表，Shift + 左键降低。","左键整平至落笔高度，可选择仅抬高或降低。","从笔刷范围内挖去方块。","在笔刷范围内填充方块。","左键涂绘表面材质。","柔化局部高度差，保留地下空腔和瀑布落差。","按住左键拖出矩形。选区只在本次会话有效，可用于限制笔刷和导出。"][editor.tool]||"")
                     }
                     Rectangle {width:parent.width-24;x:12;height:1;color:Theme.border}
                     Item {width:1;height:10}
@@ -668,16 +665,24 @@ ApplicationWindow {
         }
     }
     function checkUpdates() {
+        updateCheckTimer.stop()
         updateDialog.open()
-        updater.checkForUpdates(true)
+        if (!updater.ready) updater.checkForUpdates(true)
     }
     Connections {
         target: updater
-        function onCheckFinished(available) { if (available) updateDialog.open() }
+        function onCheckFinished(available) { if (available && !windowChrome.visible) updateDialog.open() }
         function onInstallReady() { win.requestAction("installUpdate") }
         function onExitingForUpdate() { win.allowClose = true }
     }
-    Timer { id: updateCheckTimer; interval: 1800; running: Qt.application.applicationName === "Worldbench"; repeat: false; onTriggered: updater.checkForUpdates(false) }
+    property bool checkUpdatesOnStartup: false
+    Timer {
+        id: updateCheckTimer
+        interval: 1800
+        running: win.checkUpdatesOnStartup
+        repeat: false
+        onTriggered: updater.checkForUpdates(false)
+    }
     Dialog {
         id: updateDialog; objectName: "updateDialog"; title: "Worldbench 更新"; modal: true
         width: Math.min(680, win.width - 80); height: Math.min(540, win.height - 120)
@@ -705,7 +710,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
                 Item { Layout.fillWidth: true }
-                WorkbenchButton { objectName: "updateRetry"; text: "重新检查"; enabled: !updater.checking && !updater.downloading; onClicked: win.checkUpdates() }
+                WorkbenchButton { objectName: "updateRetry"; text: "重新检查"; enabled: !updater.checking && !updater.downloading; onClicked: updater.checkForUpdates(true) }
                 WorkbenchButton { objectName: "updateReleasePage"; text: "打开发布页"; enabled: updater.releaseUrl.length > 0; onClicked: updater.openReleasePage() }
                 WorkbenchButton { text: updater.downloading ? "下载中…" : updater.ready ? "安装并重启" : "立即更新"; enabled: updater.updateAvailable && !updater.downloading && !editor.commandBusy && !editor.assetBusy && !editor.exportBusy; onClicked: updater.installUpdate() }
                 WorkbenchButton { text: updater.updateAvailable ? "稍后" : "关闭"; enabled: !updater.downloading; onClicked: updateDialog.close() }
@@ -747,7 +752,7 @@ ApplicationWindow {
             anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 14; spacing: 12
             Label { visible: editor.fullRender.busy; text: "全图渲染 " + editor.fullRender.progress + "%"; color: Theme.accent }
             WorkbenchButton { visible: editor.fullRender.busy; text: "取消渲染"; implicitHeight: 28; onClicked: editor.cancelFullRender() }
-            Rectangle { width: 6; height: 6; radius: 3; color: editor.meshBusy ? "#e4b763" : Theme.accent }
+            Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: editor.meshBusy ? "#e4b763" : Theme.accent }
             Label { text: editor.creationBusy ? "正在更新创作对象" : editor.regionBusy ? editor.regionStatus : editor.status; color: Theme.secondary; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
             BlueProgressBar {objectName:"creationProgressBar";visible:editor.creationBusy;from:0;to:100;value:editor.creationProgress;Layout.preferredWidth:140}
             WorkbenchButton {text:"取消生成";visible:editor.creationBusy && editor.creationCancellable;implicitHeight:28;onClicked:editor.cancelCreation()}

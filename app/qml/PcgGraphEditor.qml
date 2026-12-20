@@ -170,14 +170,19 @@ Rectangle {
     ColumnLayout {
      width:nodeDetailsScroll.availableWidth;spacing:8
      property var current:root.node(root.detailId)
-     Label {text:parent.current?root.nodeSpec(parent.current).name:"节点详情";font.bold:true;Layout.fillWidth:true;Layout.margins:12;font.pixelSize:14;elide:Text.ElideRight}
-     Label {
-      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-      visible:!!parent.current && !!text
-      text:parent.current?(root.nodeSpec(parent.current).description||""):""
-      wrapMode:Text.Wrap;color:Theme.secondary
+     PanelHeading {
+      Layout.leftMargin:12;Layout.rightMargin:8
+      title:parent.current?root.nodeSpec(parent.current).name:"节点详情"
+      glyph:parent.current?(root.nodeSpec(parent.current).group||"graph"):(root.terrainMode?"terrain":"graph")
+      helpName:"nodeDetailsHelp"
+      hint:{
+       if(!parent.current)return "右键添加或拖动平移，滚轮缩放，左键框选。F 聚焦，Ctrl+D 创建副本，Delete 删除。\n"+(root.terrainMode?"从生成节点开始，接到高度输出。用实例蒙版控制与其他地形的交界。右键添加节点，也可从端口拖到空白处。":"拖动端口连线，松到空白处添加节点。Alt 单击断线，Ctrl 拖动已连接的输入可改接。")
+       const lines=[root.nodeSpec(parent.current).description||""]
+       lines.push(isolatePad.enabled?"点击或拖动预览图定位中心。横纵半径控制保留范围，羽化控制交界。":curve.visible?"在预览图拖动控制点，左键追加，右键移除。半径使用 0 至 1 的相对值。":root.terrainMode?"黑色为 0，白色为 1。将字段接到对应输出，构建后可在材质和散点图直接读取。":"字段预览中黑色为 0，白色为 1。手绘蒙版可点击图像绘制圆盘，范围取当前图的第一个实例。")
+       if(numericFields.count>0)lines.push("拖动数值时，Shift 精调 ×0.1，Ctrl 快调 ×10。")
+       return lines.filter(Boolean).join("\n")
+      }
      }
-     Label {visible:!parent.current; text:root.terrainMode?"从生成节点开始，接到高度输出。用实例蒙版控制与其他地形的交界。右键添加节点，也可以从端口拖到空白处。":"拖动端口连线，松到空白处添加节点。Alt 单击断线，Ctrl 拖动已连接的输入可改接。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.margins:12;color:Theme.muted}
      RowLayout {
       visible:root.node(root.detailId)?.type==="macro";Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
       WorkbenchButton {objectName:"unpackMacro";text:"展开编辑";Layout.fillWidth:true;onClicked:macros.unpack(root.detailId)}
@@ -315,7 +320,6 @@ Rectangle {
        onClicked:function(m){paint(m)}
       }
      }
-     Label{Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary;visible:!!root.detailId;text:isolatePad.enabled?"点击或拖动上图定位中心。横纵半径控制保留范围，羽化控制交界。":curve.visible?"在上图拖动控制点，左键追加，右键移除。半径使用 0 至 1 的相对值。":root.terrainMode?"黑色为 0，白色为 1。将字段接到对应输出，构建后可在材质和散点图直接读取。":"字段预览：黑0 / 白1。手绘蒙版节点可点击图像绘制圆盘；范围取当前图的第一个实例。"}
      Loader {
       Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
       active:root.node(root.detailId)?.type==="subgraph";visible:active
@@ -334,12 +338,6 @@ Rectangle {
         }
        }
       }
-     }
-     Label {
-      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.Wrap
-      visible:!!parent.current && numericFields.count>0
-      text:"拖动数值  ·  Shift 精调 ×0.1  ·  Ctrl 快调 ×10"
-      color:Theme.muted;font.pixelSize:11
      }
      Repeater {
       id:numericFields
@@ -472,7 +470,7 @@ Rectangle {
     }
    }
   }
-  Label {Layout.fillWidth:true;Layout.margins:8;text:canvasView.sourcePin ? (canvasView.over ? (canvasView.compatible(canvasView.sourcePin,canvasView.over) ? "松开连接 · 已占用的输入将被替换" : "端口方向相同或会形成循环") : "松到空白处搜索兼容节点 · Esc 取消") : root.message||"右键添加或拖动平移  ·  滚轮缩放  ·  左键框选  ·  F 聚焦  ·  Ctrl+D 创建副本  ·  Delete 删除";color:Theme.secondary;elide:Text.ElideRight}
+  Label {Layout.fillWidth:true;Layout.margins:8;text:canvasView.sourcePin ? (canvasView.over ? (canvasView.compatible(canvasView.sourcePin,canvasView.over) ? "松开连接 · 已占用的输入将被替换" : "端口方向相同或会形成循环") : "松到空白处搜索兼容节点 · Esc 取消") : root.message||"";color:Theme.secondary;elide:Text.ElideRight}
  }
  FileDialog{id:heightFile;fileMode:FileDialog.SaveFile;defaultSuffix:"png";nameFilters:["PNG (*.png)"];onAccepted:editor.exportTerrainImage(root.graphId,selectedFile)}
  FileDialog{id:graphFile;title:fileMode===FileDialog.SaveFile?"保存 PCG 图":"导入 PCG 图";nameFilters:["Worldbench PCG (*.wbpcg *.json)"];onRejected:editor.rememberDialogFolder(fileMode===FileDialog.SaveFile?"pcgGraphSave":"pcgGraphImport",currentFolder,true);onAccepted:{editor.rememberDialogFolder(fileMode===FileDialog.SaveFile?"pcgGraphSave":"pcgGraphImport",selectedFile);if(fileMode===FileDialog.OpenFile){let id=editor.importLibraryGraph(selectedFile);if(id)root.graphImported(id)}else editor.creationFile("save_graph",root.graphId,selectedFile)}}

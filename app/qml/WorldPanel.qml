@@ -114,9 +114,15 @@ Pane {
     ColumnLayout {
     Layout.fillWidth:true;visible:!editor.creationDetails.valid && !editor.terrainDetails.valid && editor.selectedNode.indexOf("environment")!==0;spacing:12
     property var selectedLayer:editor.layerDetails
-    Label{text:"详细信息";font.bold:true;Layout.margins:12;color:Theme.text}
-    WorkbenchTextField {readOnly:parent.selectedLayer.foundation; text:parent.selectedLayer.name;Layout.fillWidth:true;Layout.margins:12;onEditingFinished:editor.renameSculptLayer(text)}
-    Label{text:parent.selectedLayer.foundation?"类型   基础地形实例（固定工程范围）":"类型   兼容全局雕刻层";color:Theme.secondary;Layout.leftMargin:12}
+    readonly property bool legacyLayer:selectedLayer.id==="terrain-base-1"
+    PanelHeading {
+     Layout.leftMargin:12;Layout.rightMargin:8
+     title:"详细信息";glyph:"terrain";helpName:"layerDetailsHelp"
+     hint:parent.selectedLayer.foundation?"基础实例固定工程范围。选中后笔刷只修改基础地形，被上层遮挡时可独显检查。":
+         (parent.legacyLayer?"兼容层保留原有全局高度修改。":"全局雕刻层的修改保存在场景坐标中。")+"要让修改随实例变换，请在大纲选择该地形实例。"
+    }
+    WorkbenchTextField {readOnly:parent.selectedLayer.foundation; text:parent.selectedLayer.name;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onEditingFinished:editor.renameSculptLayer(text)}
+    Label{text:parent.selectedLayer.foundation?"类型   基础地形实例（固定工程范围）":parent.legacyLayer?"类型   兼容全局雕刻层":"类型   全局雕刻层";color:Theme.secondary;Layout.leftMargin:12}
     Label{text:"尺寸   "+parent.selectedLayer.width+" × "+parent.selectedLayer.depth+" 方块";color:Theme.secondary;Layout.leftMargin:12}
     Label{text:"原点   X "+parent.selectedLayer.originX+" / Z "+parent.selectedLayer.originZ;color:Theme.secondary;Layout.leftMargin:12}
     Label{text:"高度   Y "+parent.selectedLayer.minY+" … "+parent.selectedLayer.maxY;color:Theme.secondary;Layout.leftMargin:12}
@@ -125,7 +131,6 @@ Pane {
     Label{text:"雕刻列   "+parent.selectedLayer.editedColumns;color:Theme.secondary;Layout.leftMargin:12}
     WorkbenchButton {text:"移除此雕刻层";visible:parent.selectedLayer.removable;Layout.fillWidth:true;Layout.margins:12;onClicked:editor.removeSculptLayer()}
     Label{text:"体素修改   "+parent.selectedLayer.overrideCells+" 格";color:Theme.secondary;Layout.leftMargin:12}
-    Label{text:parent.selectedLayer.foundation?"基础实例固定工程范围。选中后笔刷只修改基础地形；被上层遮挡时可独显检查。":"兼容层保留原有全局高度修改，不归属某个实例。需要修改随实例变换时，请在大纲选择该地形实例。";color:Theme.muted;Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap}
     }
    }
   }
