@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.46",
+      "tag_name": "v1.1.0-pre.47",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.46",
-      "body": "- 修复选择湖底或湖岸 PCG 资产时弹窗可能导致程序退出的问题，同步修复共用的资产和方块选择器。\n- 从湖泊节点进入水系设置会直接打开湖泊页。湖底和湖岸分别显示 PCG 引用。\n- 验证了多套着色图、分层方块、切换、撤销和保存重开。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.46/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.47",
+      "body": "- 沿湖泊出口削去水下凸起，保留湖面、岛屿和深洼。\n- 修复水下两侧、外岸等位置首次选材后预览和中文名称未刷新的问题，截面预览跟随材质。\n- 已有工程重新打开后会重算河口，请先用副本检查。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.47/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.46-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.46/Worldbench-1.1.0-pre.46-setup.exe",
-          "size": 48852152,
-          "digest": "sha256:27ac6028d965abcb93d633c5794ee3878c8f53d1fa5f1b18d7ea8bb5676c7105"
+          "name": "Worldbench-1.1.0-pre.47-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.47/Worldbench-1.1.0-pre.47-setup.exe",
+          "size": 48852680,
+          "digest": "sha256:8ba31f51b2c8cc5e2c5d4e33face88b90b99d2ad69af5cfe2e52fc5410e5174f"
         },
         {
-          "name": "Worldbench-1.1.0-pre.46-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.46/Worldbench-1.1.0-pre.46-win-x64.zip",
-          "size": 63060591,
-          "digest": "sha256:7f4e9049633a3d0c07596bac1d1ae3c6b3e49e8e5bd6674f858139a35569e70f"
+          "name": "Worldbench-1.1.0-pre.47-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.47/Worldbench-1.1.0-pre.47-win-x64.zip",
+          "size": 63063085,
+          "digest": "sha256:8541a0481d1f175a47cae97239dd64a7fc3271719713010caa4e438be0fb6b94"
         }
       ]
     }
