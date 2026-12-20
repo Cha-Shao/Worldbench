@@ -172,14 +172,12 @@ QVariantMap Editor::materialReference(const QString &state) const {
                     {"options",options},{"fallback",it->preview && it->preview->fallback}};
         }
     }
-    // Projects may reference blocks before the resource pack is loaded.
-    // Keep vanilla translations and built-in swatches available in that case.
-    for (int i=0;i<wb::BlockCount;++i) {
-        const auto &info=wb::info(i);
-        if (name==QString::fromUtf8(info.minecraft))
-            return {{"name",name},{"title",QString::fromUtf8(info.name)},
-                    {"color",QColor::fromRgbF(info.r,info.g,info.b,info.a)}};
+    // A texture-only pack uses the built-in palette's model thumbnails.
+    if (!m_world.assets || m_world.assets->catalog.isEmpty()) {
+        for (const auto &row:blockCatalog(name))
+            if (row.toMap().value("name")==name) return row.toMap();
     }
+    // A project may reference other vanilla blocks before its pack is loaded.
     const auto title=wb::bundledBlockTitle(name);
     if (title.isEmpty()) return {};
     return {{"name",name},{"title",title},{"fallback",true},{"color",QColor("#92999b")}};
