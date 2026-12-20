@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.42",
+      "tag_name": "v1.1.0-pre.43",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.42",
-      "body": "- 场景视口顶部增加透明水体开关，可直接查看河床、湖底和海床。关闭后恢复原有水面效果。\n- 统一放大场景工具标题和图标，缩短标题与分隔线的距离。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.42/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.43",
+      "body": "- 提高透明模式的水面可见度，斜视和岸边的水面轮廓更清楚。保留水底视野和笔刷局部减淡，普通模式不变。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.43/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.42-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.42/Worldbench-1.1.0-pre.42-setup.exe",
-          "size": 48832640,
-          "digest": "sha256:0aef8893da7f5ae6fd1f45e0585805d078bcfdb8501fa0ae994765a419de2db9"
+          "name": "Worldbench-1.1.0-pre.43-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.43/Worldbench-1.1.0-pre.43-setup.exe",
+          "size": 48829024,
+          "digest": "sha256:a85b0498c4994f72f689801b470812628d1beb348d8cdb2ba950f0329c770079"
         },
         {
-          "name": "Worldbench-1.1.0-pre.42-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.42/Worldbench-1.1.0-pre.42-win-x64.zip",
-          "size": 63027715,
-          "digest": "sha256:52245f734b6e59b15d4835ca98a81e73f04b10403982c8d94fe060a2371346c7"
+          "name": "Worldbench-1.1.0-pre.43-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.43/Worldbench-1.1.0-pre.43-win-x64.zip",
+          "size": 63027811,
+          "digest": "sha256:7abab9447a432caf5917ec8a448e12fd0bd298329ccbe5815500bf533ce97685"
         }
       ]
     }
