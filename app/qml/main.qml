@@ -733,7 +733,8 @@ ApplicationWindow {
                     const configuration=JSON.parse(editor.mcpConfiguration);
                     configuration.mcpServers.worldbench.args=[];
                     return JSON.stringify(configuration,null,4);
-                }; readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.family: "Consolas"; font.pixelSize: 12 }
+                }
+                readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.family: "Consolas"; font.pixelSize: 12 }
             }
             WorkbenchButton { text: "复制自动连接配置"; enabled: editor.mcpEnabled; onClicked: editor.copyMcpConfiguration() }
             Label { text: editor.mcpActivity; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.muted }
