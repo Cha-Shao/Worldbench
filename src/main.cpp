@@ -225,8 +225,11 @@ int main(int argc, char **argv) {
         if (auto *viewport = engine.rootObjects().first()->findChild<Viewport *>("voxelViewport"))
             viewport->applyCamera({{"position", QJsonArray{9, 11, 17}}, {"yaw", -27}, {"pitch", -18}});
     }
+    // Normal launches advertise a current-user local session too. Unit-test
+    // Editor objects remain opt-in, and isolated launches ignore user opt-out.
+    if (!isolatedAutomation) app.setProperty("automaticMcp",true);
+    editor.setMcpEnabled(isolatedAutomation || QSettings().value("automation/mcpEnabled",true).toBool());
     if (isolatedAutomation) {
-        editor.setMcpEnabled(true);
         QFile configuration(dataRoot + "/mcp.json");
         if (!configuration.open(QIODevice::WriteOnly) ||
             configuration.write(editor.mcpConfiguration().toUtf8()) < 0) return 2;

@@ -268,6 +268,47 @@ int main(int argc, char **argv) {
                                   "even and odd outlets clear the bed across the channel");
                         check(longer.height(-13,8)==26 && longer.height(3,2)==26,"dry bank and island remain");
                     }
+                    // Short uphill reach. A full-width lake stamp used to
+                    // overrun the node and cut a six-block step into the river.
+                    for(int width:{12,13}) {
+                        auto inlet=basin;
+                        auto &node=inlet.creation.waterNodes.back();
+                        node.width=width;node.depth=3;node.position.setX(-15);
+                        inlet.creation.waterEdges.front().mode="auto";
+                        inlet.creation.waterNodes.push_back({"up","Upstream",{-36,32,0},width,3,true,"minecraft:stone"});
+                        inlet.creation.waterEdges.push_back({"approach","up","in","auto",0});
+                        for (int x=-42;x<-10;++x) for (int z=-10;z<=10;++z)
+                            inlet.heights.set(inlet.column(x,z),24+std::min(8,-x-11));
+                        check(inlet.rebuildCreation(error),"high inlet builds");
+                        for (int z=-2;z<=2;++z) {
+                            int last=24;
+                            for (int x=-11;x>=-24;--x) {
+                                const auto *c=inlet.channel(inlet.column(x,z));
+                                check(c && c->level>=last && c->level<=last+1 && c->curtain==c->level,
+                                      "a short inlet has no upstream lake pit or false falls");
+                                last=c->level;
+                            }
+                            for (int x=-11;x>=-24;--x) {
+                                const auto *c=inlet.channel(inlet.column(x,z));
+                                check(c && c->bed>=c->level-3 && c->bed<c->level,"ramped inlet keeps a shallow bed");
+                            }
+                            check(inlet.height(-15,z)>=25 && inlet.height(-15,z)<28 && inlet.height(-20,z)==29,
+                                  "upstream bed keeps design depth without a pit");
+                        }
+                        const auto original=inlet;
+                        auto &edge=inlet.creation.waterEdges.front();
+                        std::swap(edge.from,edge.to);
+                        check(inlet.rebuildCreation(error),"reverse high inlet builds");
+                        for(int x=-24;x<=-11;++x) for(int z=-2;z<=2;++z) {
+                            const auto *a=inlet.channel(inlet.column(x,z)),*b=original.channel(original.column(x,z));
+                            check(a && b && a->level==b->level && a->bed==b->bed,"reversing an inlet preserves graded surface and depth");
+                        }
+                        const auto *c=inlet.channel(inlet.column(-15,0));
+                        const int bed=c->bed;
+                        inlet.creation.bedEdits[{-15,0}]={c->owner,bed-2,"minecraft:sand",bed};
+                        check(inlet.rebuildCreation(error) && inlet.height(-15,0)==bed-2 &&
+                              inlet.block(-15,bed-2,0)==wb::Sand,"inlet ramp preserves a manual excavation and paint");
+                    }
                     auto diagonal=outlet;
                     diagonal.creation.waterNodes.back().position={-18,21,-36};
                     for(int z=-40;z<=-13;++z)for(int x=-23;x<=0;++x)

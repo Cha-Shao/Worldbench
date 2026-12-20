@@ -16,7 +16,7 @@ class McpServer : public QObject {
 
   private:
     Editor *m_editor;
-    QLocalServer m_server;
+    QLocalServer m_server, m_discovery;
     QSet<QLocalSocket *> m_clients;
     QString m_name, m_token, m_activity = "MCP 已关闭";
 };

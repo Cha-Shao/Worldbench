@@ -3,6 +3,7 @@
 #include "Viewport.h"
 #include "core/Project.h"
 #include <QBuffer>
+#include <QClipboard>
 #include <QDir>
 #include <QDirIterator>
 #include <QDragEnterEvent>
@@ -1678,6 +1679,11 @@ int main(int argc, char **argv) {
 
         // Exercise the real stdio process, local transport, protocol handshake and shared history.
         editor.setMcpEnabled(true);
+        editor.copyMcpConfiguration();
+        const auto automaticConfig=QJsonDocument::fromJson(QGuiApplication::clipboard()->text().toUtf8()).object()
+                                       ["mcpServers"].toObject()["worldbench"].toObject();
+        check(automaticConfig["command"].toString().endsWith("WorldbenchMcp.exe") &&
+              automaticConfig["args"].toArray().isEmpty(),"copied MCP config survives editor restarts without session secrets");
         const auto config = QJsonDocument::fromJson(editor.mcpConfiguration().toUtf8())
                                 .object()["mcpServers"]
                                 .toObject()["worldbench"]

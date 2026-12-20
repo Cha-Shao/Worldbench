@@ -456,6 +456,8 @@ bool Editor::mcpEnabled() const {
     return m_mcp && m_mcp->enabled();
 }
 void Editor::setMcpEnabled(bool enabled) {
+    if (qApp->property("automaticMcp").toBool())
+        QSettings().setValue("automation/mcpEnabled",enabled);
     if (m_mcp)
         m_mcp->setEnabled(enabled);
     emit changed();
@@ -467,7 +469,14 @@ QString Editor::mcpActivity() const {
     return m_mcp ? m_mcp->activity() : QString();
 }
 void Editor::copyMcpConfiguration() {
-    QGuiApplication::clipboard()->setText(mcpConfiguration());
+    if (!mcpEnabled()) return;
+    auto config=QJsonDocument::fromJson(mcpConfiguration().toUtf8()).object();
+    auto servers=config["mcpServers"].toObject();
+    auto server=servers["worldbench"].toObject();
+    server["args"]=QJsonArray{};
+    servers["worldbench"]=server;
+    config["mcpServers"]=servers;
+    QGuiApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(config).toJson(QJsonDocument::Indented)));
 }
 QJsonObject Editor::worldInfo() const {
     QJsonArray terrain;

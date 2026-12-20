@@ -244,6 +244,19 @@ QJsonArray toolList() {
 }
 } // namespace
 McpServer::McpServer(Editor *editor) : QObject(editor), m_editor(editor) {
+    connect(&m_discovery, &QLocalServer::newConnection, this, [this] {
+        while (auto *socket=m_discovery.nextPendingConnection()) {
+            connect(socket,&QLocalSocket::disconnected,socket,&QObject::deleteLater);
+            // The separate discovery pipe has the same current-user ACL as
+            // the editor pipe. Tokens remain confined to the local user.
+            const auto config=QJsonDocument::fromJson(configuration().toUtf8()).object();
+            QJsonObject info{{"pid",double(QCoreApplication::applicationPid())},
+                             {"directory",QCoreApplication::applicationDirPath()},
+                             {"configuration",config}};
+            socket->write(QJsonDocument(info).toJson(QJsonDocument::Compact)+'\n');
+            socket->disconnectFromServer();
+        }
+    });
     connect(&m_server, &QLocalServer::newConnection, this, [this] {
         while (auto *socket = m_server.nextPendingConnection()) {
             m_clients.insert(socket);
@@ -349,6 +362,7 @@ void McpServer::setEnabled(bool enable) {
     if (enable == enabled())
         return;
     if (!enable) {
+        m_discovery.close();
         m_server.close();
         const auto clients = m_clients;
         for (auto *c : clients)
@@ -364,9 +378,18 @@ void McpServer::setEnabled(bool enable) {
         emit m_editor->failure(m_server.errorString());
         return;
     }
-    m_activity = "MCP 已开启 · 本地当前用户 · 等待客户端";
+    m_discovery.setSocketOptions(QLocalServer::UserAccessOption);
+    const auto discovery="Worldbench-discovery-"+QString::number(QCoreApplication::applicationPid());
+    if (!m_discovery.listen(discovery)) {
+        m_server.close();
+        m_token.clear();
+        emit m_editor->failure("MCP 自动发现启动失败："+m_discovery.errorString());
+        return;
+    }
+    m_activity = "MCP 已开启 · 本地当前用户 · 支持自动连接";
 }
 McpServer::~McpServer() {
+    m_discovery.close();
     m_server.disconnect(this);
     const auto clients = m_clients;
     for (auto *client : clients) {

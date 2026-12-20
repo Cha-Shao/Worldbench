@@ -725,12 +725,17 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 12
             WorkbenchCheckBox { text: "允许本机 LLM 客户端操作当前编辑器"; checked: editor.mcpEnabled; onToggled: editor.mcpEnabled = checked }
-            Label { text: "启用后复制下方 stdio 配置到支持 MCP 的客户端。配置仅对本次启用有效。\nLLM 可读取、填方块、雕刻、撤销、移动相机及截图；不提供任意代码执行。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; color: Theme.secondary }
+            Label { text: "MCP 默认随软件启动，仅允许本机当前用户连接。客户端运行 WorldbenchMcp.exe 即可自动连接，无需每次复制配置。多窗口时用 --list 查看，再用 --pid 指定。\n关闭后记住此选择。下方自动连接配置可跨重启使用。LLM 可编辑工程，不提供任意代码执行。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; color: Theme.secondary }
             WorkbenchScrollView {
                 Layout.fillWidth: true; Layout.preferredHeight: 230; clip: true
-                TextArea { text: editor.mcpConfiguration; readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.family: "Consolas"; font.pixelSize: 12 }
+                TextArea { text: {
+                    if (!editor.mcpEnabled) return "MCP 已关闭";
+                    const configuration=JSON.parse(editor.mcpConfiguration);
+                    configuration.mcpServers.worldbench.args=[];
+                    return JSON.stringify(configuration,null,4);
+                }; readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.family: "Consolas"; font.pixelSize: 12 }
             }
-            WorkbenchButton { text: "复制 MCP 客户端配置"; enabled: editor.mcpEnabled; onClicked: editor.copyMcpConfiguration() }
+            WorkbenchButton { text: "复制自动连接配置"; enabled: editor.mcpEnabled; onClicked: editor.copyMcpConfiguration() }
             Label { text: editor.mcpActivity; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.muted }
         }
     }

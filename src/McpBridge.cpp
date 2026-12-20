@@ -1,6 +1,14 @@
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QDir>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <QLocalSocket>
 #include <iostream>
 #include <string>
@@ -20,15 +28,74 @@ int main(int argc, char **argv) {
         int i = args.indexOf(key);
         return i >= 0 ? args.value(i + 1) : QString();
     };
-    const auto pipe = value("--pipe"), token = value("--token");
-    if (pipe.isEmpty() || token.isEmpty()) {
-        std::cerr << "Use the MCP client configuration copied from Worldbench's Automation menu.\n";
+    auto pipe = value("--pipe"), token = value("--token");
+    const auto wanted=value("--pid");
+    if ((args.contains("--pipe") != args.contains("--token")) ||
+        (args.contains("--pipe") && (pipe.isEmpty() || token.isEmpty())) ||
+        (args.contains("--pid") && (wanted.isEmpty() || wanted.toLongLong()<=0))) {
+        std::cerr << "Use --pipe NAME --token TOKEN together, or --pid PID, or no arguments.\n";
         return 2;
+    }
+    if (pipe.isEmpty()) {
+        QStringList names;
+#ifdef Q_OS_WIN
+        WIN32_FIND_DATAW data;
+        HANDLE search=FindFirstFileW(L"\\\\.\\pipe\\*",&data);
+        if (search!=INVALID_HANDLE_VALUE) {
+            do {
+                const auto name=QString::fromWCharArray(data.cFileName);
+                if (name.startsWith("Worldbench-discovery-")) names<<name;
+            } while (FindNextFileW(search,&data));
+            FindClose(search);
+        }
+#else
+        names=QDir(QDir::tempPath()).entryList({"Worldbench-discovery-*"},QDir::System);
+#endif
+        names.sort();
+        QJsonArray sessions;
+        for (const auto &name:names) {
+            if (!wanted.isEmpty() && name!="Worldbench-discovery-"+wanted) continue;
+            QLocalSocket discovery;
+            discovery.connectToServer(name);
+            if (!discovery.waitForConnected(300)) continue;
+            QByteArray info;
+            while (!info.contains('\n') && info.size()<16384) {
+                if (!discovery.bytesAvailable() && !discovery.waitForReadyRead(300)) break;
+                info+=discovery.readAll();
+            }
+            const auto object=QJsonDocument::fromJson(info).object();
+            // Do not accidentally attach a release helper to a development
+            // binary, or the other way around.
+            if (QDir(object["directory"].toString()).absolutePath().compare(
+                QCoreApplication::applicationDirPath(),Qt::CaseInsensitive)!=0) continue;
+            const auto server=object["configuration"].toObject()["mcpServers"].toObject()["worldbench"].toObject();
+            const auto arguments=server["args"].toArray();
+            if (arguments.size()!=4 || arguments[0]!="--pipe" || arguments[2]!="--token" ||
+                arguments[1].toString().isEmpty() || arguments[3].toString().isEmpty()) continue;
+            sessions.append(object);
+        }
+        if (args.contains("--list")) {
+            QJsonArray list;
+            for (const auto &s:sessions) {
+                const auto o=s.toObject();
+                list.append(QJsonObject{{"pid",o["pid"]},{"directory",o["directory"]}});
+            }
+            // Listing deliberately omits the ephemeral token.
+            std::cout<<QJsonDocument(list).toJson(QJsonDocument::Compact).constData()<<'\n';
+            return 0;
+        }
+        if (sessions.size()!=1) {
+            std::cerr << (sessions.isEmpty()?"No running Worldbench session in this installation. Open Worldbench or check its MCP setting.\n":
+                         "Multiple Worldbench windows. Use --list, then --pid PID.\n");
+            return 3;
+        }
+        const auto arguments=sessions[0].toObject()["configuration"].toObject()["mcpServers"].toObject()["worldbench"].toObject()["args"].toArray();
+        pipe=arguments[1].toString();token=arguments[3].toString();
     }
     QLocalSocket socket;
     socket.connectToServer(pipe);
     if (!socket.waitForConnected(5000)) {
-        std::cerr << "Worldbench session unavailable. Enable MCP and copy a fresh configuration.\n";
+        std::cerr << "Worldbench session unavailable. Reconnect without arguments or select a running --pid.\n";
         return 3;
     }
     // stdio transport: one UTF-8 JSON-RPC message per line; stdout contains protocol only.

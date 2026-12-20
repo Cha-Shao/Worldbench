@@ -145,6 +145,9 @@ struct Sample {
     double x,z,t,radius;
     int ground,level,depth,bank;
     bool mouth=false;
+    // A rising approach must not stamp lake level across the upstream cap.
+    double rise=0, shoreX=0, shoreZ=0, axisX=0, axisZ=0;
+    int lakeLevel=0;
 };
 struct ChannelHit {
     double distance=2;
@@ -159,9 +162,13 @@ struct ChannelHit {
 struct Outlet {
     QString lake,edge;
     double x,z,dx,dz,radius;
+    bool rising=false;
 };
 void gradeOutlet(const World &w,std::unordered_map<int,ChannelHit> &hits,const Outlet &o,
                  const std::function<void()> &checkpoint) {
+    // Rising approaches have a graded surface and full river depth.
+    // Do not propagate a low lake bed uphill through the sill-only pass.
+    if (o.rising) return;
     const bool alongX=std::abs(o.dx)>=std::abs(o.dz);
     const double major=alongX?o.dx:o.dz, minor=alongX?o.dz:o.dx;
     if (std::abs(major)<.001) return;
@@ -423,15 +430,26 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 // A wet basin owns its bed. Give its outlet precedence over
                 // overlapping node caps so a short reach cannot recreate a lip.
                 if (current.distance<0 || (p.mouth!=current.mouth ? !p.mouth : d>=current.distance)) continue;
-                const int band=std::clamp(int(d*style.width*.5+(style.width%2?.5:0.)),0,(style.width-1)/2);
+                // The round cap clips the footprint. On a ramp, measure
+                // depth across the river, not along its rounded upstream end.
+                const double cross=p.rise>0 ? std::min(1.,std::abs((x-p.shoreX)*p.axisZ-(z-p.shoreZ)*p.axisX)/p.radius) : d;
+                const int band=std::clamp(int(cross*style.width*.5+(style.width%2?.5:0.)),0,(style.width-1)/2);
                 const int depth=profile && !profile->depths.empty() ?
                     std::max(1,qRound(double(profile->depthAt(band))*p.depth/profile->depth)) :
-                    std::max(1,qRound(p.depth*(1.-d*d*d)));
+                    std::max(1,qRound(p.depth*(1.-cross*cross*cross)));
                 const int ground=w.heights[col];
-                const int level=std::clamp(p.mouth?p.level:std::min(ground,p.level),World::MinY+2,World::MaxY-2);
+                int surface=p.mouth?p.level:std::min(ground,p.level);
+                if (p.rise>0) {
+                    // Project the actual column, including the rounded end cap.
+                    // Only cut down to the ramp where terrain stands above it.
+                    const double along=(x-p.shoreX)*p.axisX+(z-p.shoreZ)*p.axisZ;
+                    const int ramp=p.lakeLevel+qRound(std::max(0.,along-.75)*p.rise);
+                    surface=std::max(p.lakeLevel,std::min(ground,ramp));
+                }
+                const int level=std::clamp(surface,World::MinY+2,World::MaxY-2);
                 // Extending the lake raises water only, not the river bed.
                 const int bed=std::max(World::MinY+1,std::min(ground,level)-depth);
-                const bool side=!style.side.isEmpty() && d*p.radius>=std::max(.75,p.radius-style.sideWidth);
+                const bool side=!style.side.isEmpty() && cross*p.radius>=std::max(.75,p.radius-style.sideWidth);
                 current={d,bed,level,p.bank,side?style.side:style.bed,owner,style.id,bed,side};
                 current.mouth=p.mouth;
                 current.band=band;
@@ -534,7 +552,28 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             }
             if (last>end) {
                 const auto &shore=sample(end),&tip=sample(last);
-                outlets.push_back({node.id,edge.id,shore.x,shore.z,tip.x-shore.x,tip.z-shore.z,shore.radius});
+                // Blend toward the river elevation at the outer end of the
+                // approach. A lower reach still gets the level lake extension.
+                const double dx=tip.x-shore.x,dz=tip.z-shore.z;
+                const double span=std::hypot(dx,dz);
+                const int rise=tip.ground-level;
+                if (edge.mode!="falls" && rise>0 && span>1. && rise<=std::ceil(span)+2) {
+                    for (int i=end;i<=last;++i) {
+                        auto &p=sample(i);
+                        p.rise=std::min(1.,rise/std::max(1.,span-.75));
+                        p.shoreX=shore.x;p.shoreZ=shore.z;
+                        p.axisX=dx/span;p.axisZ=dz/span;
+                        p.lakeLevel=level;
+                        p.level=level+qRound(std::max(0.,(p.x-shore.x)*p.axisX+(p.z-shore.z)*p.axisZ-.75)*p.rise);
+                    }
+                    if (!hasFall) for (int i=last+1;i+1<int(line.size());++i) {
+                        const int prev=sample(i-1).level;
+                        auto &p=sample(i);
+                        const int target=edge.mode=="auto"?p.ground:p.level;
+                        p.level=std::clamp(target,prev-1,prev+1);
+                    }
+                }
+                outlets.push_back({node.id,edge.id,shore.x,shore.z,tip.x-shore.x,tip.z-shore.z,shore.radius,tip.rise>0});
             }
         };
         auto dryLake=[&](const WaterNode &n) {

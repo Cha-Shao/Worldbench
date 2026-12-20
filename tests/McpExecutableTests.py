@@ -75,7 +75,40 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 if time.monotonic() > deadline: raise TimeoutError("MCP configuration not produced")
                 time.sleep(.1)
             configuration = json.loads((profile / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["worldbench"]
-            bridge = Bridge(configuration)
+            # The GUI starts MCP itself. A persistent client config contains
+            # only the helper path and --pid, no copied one-session token.
+            selected={"command":configuration["command"],"args":["--pid",str(application.pid)]}
+            listing=subprocess.run([configuration["command"],"--list"],capture_output=True,text=True,timeout=10)
+            check(listing.returncode==0,"automatic MCP session listing succeeds")
+            listed=json.loads(listing.stdout)
+            check(any(s["pid"]==application.pid for s in listed) and "token" not in listing.stdout,
+                  "automatic discovery lists live PID without exposing tokens")
+            invalid=subprocess.run([configuration["command"],"--pipe","missing"],capture_output=True,timeout=10)
+            check(invalid.returncode==2,"incomplete explicit configuration is rejected")
+            automatic=Bridge({"command":configuration["command"],"args":[]})
+            check("result" in automatic.request("ping",{}),"no-argument helper connects to the sole matching session")
+            automatic.stop()
+            second_profile=base/"second-profile"
+            second_profile.mkdir()
+            second=subprocess.Popen([str(args.executable.resolve()),"--automation-test",str(second_profile)],stdout=log,stderr=log)
+            try:
+                deadline=time.monotonic()+45
+                while not (second_profile/"mcp.json").exists():
+                    check(second.poll() is None,"second editor remains running")
+                    if time.monotonic()>deadline: raise TimeoutError("Second editor did not start")
+                    time.sleep(.1)
+                ambiguous=subprocess.run([configuration["command"]],input="",text=True,capture_output=True,timeout=10)
+                check(ambiguous.returncode==3 and "Multiple" in ambiguous.stderr,
+                      "multiple editors require explicit PID instead of choosing one")
+                other=Bridge({"command":configuration["command"],"args":["--pid",str(second.pid)]})
+                check("result" in other.request("ping",{}),"explicit PID connects with two editors open")
+                other.stop()
+                explicit=Bridge(configuration)
+                check("result" in explicit.request("ping",{}),"legacy manual configuration stays compatible")
+                explicit.stop()
+            finally:
+                second.terminate();second.wait(timeout=10)
+            bridge = Bridge(selected)
             tools = bridge.request("tools/list", {})["result"]["tools"]
             check(len(tools) == 18, "all 18 MCP tools discoverable")
             environment_description = next(t["description"] for t in tools if t["name"] == "environment")
