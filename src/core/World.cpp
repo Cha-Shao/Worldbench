@@ -628,6 +628,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                 world.palette[mat].name=="minecraft:water" || world.palette[mat].name=="minecraft:lava") return;
             next.block=mat;
             next.material=world.palette[mat].label();
+            next.painted=true;
         } else if (next.bed==current->bed) return;
         // Keep dry depressions dry until an open path reaches them.
         next.curtain=next.bed;

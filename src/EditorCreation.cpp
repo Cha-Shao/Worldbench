@@ -664,7 +664,6 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             return false;
         }
         if (!commitCreation(std::move(next),"插入河道控制点")) return false;
-        beginPlacement("");
         setSelectedNode(id);
         return true;
     }
@@ -1467,7 +1466,6 @@ bool Editor::placeWater(int x,int y,int z,bool lake) {
     n.name=QString(lake?"湖泊 · %1":"河道 · %1").arg(next.waterNodes.size()+1);
     if (!m_world.assets || !m_world.assets->catalog.contains(n.bed)) n.bed="minecraft:stone";
     n.basin=lake;
-    n.followGround=!lake;
     if (lake) y=wb::basinLevel(m_world,x,z);
     n.position=QVector3D(x,std::clamp(y,wb::World::MinY+2,wb::World::MaxY-2),z);
     next.waterNodes.push_back(n);
@@ -1700,12 +1698,10 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
     for(auto &n:next.waterNodes)
         if(n.id==m_selectedNode) {
             found=true;
-            if(n.followGround && qRound(changes.value("y").toDouble())) {
-                n.position.setY(wb::waterLevel(m_world,n));
-                n.followGround=false;
-            }
             for(int axis=0;axis<3;++axis)
-                n.position[axis]+=float(std::round(changes.value(positions[axis],0).toDouble()));
+                if(axis!=1 || n.basin)
+                    n.position[axis]+=float(std::round(changes.value(positions[axis],0).toDouble()));
+            if (!n.basin) n.position.setY(wb::waterLevel(m_world,n));
         }
     for (auto &n : next.roadNodes)
         if (n.id == m_selectedNode) {

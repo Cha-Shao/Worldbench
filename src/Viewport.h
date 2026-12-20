@@ -123,6 +123,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void applyCamera(const QJsonObject &arguments);
     QJsonObject cameraState() const;
     QVariantMap gizmoOverlay() const;
+    Q_INVOKABLE bool overGizmo(QPointF p) const { return hitGizmo(p,gizmoOverlay())>=0; }
     QVariantList creationOverlay() const;
     Q_PROPERTY(QVariantList waterfallHandles READ waterfallHandles NOTIFY cameraChanged)
     QVariantList waterfallHandles() const;

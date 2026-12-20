@@ -326,7 +326,9 @@ QJsonObject WaterNode::toJson() const {
     if (!basin) {
         data["width"]=width;
         data["depth"]=depth;
-        data["followGround"]=followGround;
+        data["side"]=side;
+        data["sideWidth"]=sideWidth;
+        data["bedLayers"]=bedLayers;
     }
     return data;
 }
@@ -336,6 +338,9 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
         (o.contains("bank") && !readInteger(o["bank"],n.bank,0,24)) ||
         (o.contains("bed") && !o["bed"].isString()) ||
         (o.contains("basin") && !o["basin"].isBool()) ||
+        (o.contains("side") && !o["side"].isString()) ||
+        (o.contains("sideWidth") && !readInteger(o["sideWidth"],n.sideWidth,0,32)) ||
+        (o.contains("bedLayers") && !readInteger(o["bedLayers"],n.bedLayers,1,16)) ||
         (o.contains("shore") && !o["shore"].isString()) ||
         (o.contains("bedGraph") && !o["bedGraph"].isString()) ||
         (o.contains("shoreGraph") && !o["shoreGraph"].isString()) ||
@@ -352,7 +357,7 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
     n.shore=o["shore"].toString();
     n.bedGraph=o["bedGraph"].toString();
     n.shoreGraph=o["shoreGraph"].toString();
-    n.followGround=!n.basin && o["followGround"].toBool(true);
+    if (!n.basin) n.side=o["side"].toString();
     n.enabled=o["enabled"].toBool(true);
     return true;
 }
@@ -472,8 +477,11 @@ QJsonObject saveCreation(const CreationState &s) {
     for (const auto &x:s.waterNodes) waterNodes.append(x.toJson());
     for (const auto &x:s.waterEdges) waterEdges.append(x.toJson());
     QJsonArray beds;
-    for (auto it=s.bedEdits.cbegin(); it!=s.bedEdits.cend(); ++it)
-        beds.append(QJsonArray{it.key().first,it.key().second,it->owner,it->height,it->material});
+    for (auto it=s.bedEdits.cbegin(); it!=s.bedEdits.cend(); ++it) {
+        QJsonArray row{it.key().first,it.key().second,it->owner,it->height,it->material};
+        if (it->reference!=-9999) row.append(it->reference);
+        beds.append(row);
+    }
     for (auto &x : s.caveMarkers)
         c.append(x.toJson());
     QJsonArray library;
@@ -565,13 +573,15 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
             const auto row=item.toArray();
             const int x=row.at(0).toInt(INT_MAX), z=row.at(1).toInt(INT_MAX);
             const int h=row.at(3).toInt(INT_MAX);
-            if (row.size()!=5 || x < -10000000 || x>10000000 || z < -10000000 || z>10000000 ||
+            const int reference=row.size()==6?row.at(5).toInt(INT_MAX):-9999;
+            if ((row.size()!=5 && row.size()!=6) || (row.size()==6 && (reference < -63 || reference>319)) ||
+                x < -10000000 || x>10000000 || z < -10000000 || z>10000000 ||
                 h < -63 || h>319 || row.at(2).toString().isEmpty() || !row.at(4).isString() ||
                 s.bedEdits.contains({x,z})) {
                 error="河床编辑坐标或材质无效";
                 return false;
             }
-            s.bedEdits.insert({x,z},BedEdit{row.at(2).toString(),h,row.at(4).toString()});
+            s.bedEdits.insert({x,z},BedEdit{row.at(2).toString(),h,row.at(4).toString(),reference});
         }
     }
     for (auto key:{"waterNodes","waterEdges"})

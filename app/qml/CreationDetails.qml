@@ -28,7 +28,7 @@ ColumnLayout {
   if(preview){if(parameterGesture)editor.previewCreationParameter("patch",data)}
   else editor.creationEdit("patch",data)
  }
- Label {text:root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.basin?"湖泊":"水源与河道"):"道路对象";font.bold:true;Layout.margins:12}
+ Label {text:root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.basin?"湖泊":"河道截面"):"道路对象";font.bold:true;Layout.margins:12}
  WorkbenchTextField {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
  Loader {
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12

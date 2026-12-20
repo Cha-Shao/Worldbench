@@ -205,17 +205,19 @@ struct RoadEdge {
     static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
 };
 
-// Position is the top water block, as for sea level. In automatic mode
-// the terrain is sampled before any channel cuts or generated placements.
+// Lakes use position.y as the fill level. Rivers sample terrain at X/Z
+// before channel cuts and generated placements, ignoring legacy Y values.
 struct WaterNode {
     QString id, name;
     QVector3D position;
     int width=9, depth=3;
-    bool followGround=true, enabled=true;
+    bool enabled=true;
     QString bed="minecraft:gravel";
     int bank=6;
     bool basin=false;
     QString shore, bedGraph, shoreGraph;
+    QString side;
+    int sideWidth=1, bedLayers=1;
     bool operator==(const WaterNode &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, WaterNode &, QString &error);
@@ -252,6 +254,11 @@ struct BedEdit {
     QString owner;
     int height = 0;
     QString material;
+    // Reference before this stroke. Legacy edits and lake beds are absolute.
+    int reference = -9999;
+    int resolve(int base) const {
+        return reference==-9999 ? height : std::clamp(base+height-reference,-63,318);
+    }
     bool operator==(const BedEdit &) const = default;
 };
 struct CreationState {
@@ -289,6 +296,9 @@ struct WaterColumn {
     QString style;
     // Keep an open channel across a waterfall, including both landings.
     bool fallChannel = false;
+    int reference = -9999;
+    bool side = false;
+    bool painted = false;
     int brushedHeight(int y) const { return fallChannel ? std::min(y,level-1) : y; }
 };
 using WaterColumns=std::unordered_map<int,WaterColumn>;

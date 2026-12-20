@@ -735,6 +735,7 @@ void Editor::setTool(int v) {
     if (v == 2 || v == 3) return; // Retired volume brushes; retain old project data.
     endStroke();
     saveBrushProfile();
+    if (v>=0 && m_placementAsset=="@water") m_placementAsset.clear();
     m_tool = m_inspectionOnly ? -1 : std::clamp(v, -1, 6);
     restoreBrushProfile();
     emit changed();

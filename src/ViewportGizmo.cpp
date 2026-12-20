@@ -128,9 +128,9 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
             t.scaleY = int(std::abs(p.scale.y()) * 100);
             t.scaleZ = int(std::abs(p.scale.z()) * 100);
         }
-    for(const auto &n:state.waterNodes)
+    if(m_editor->placementAsset()=="@water") for(const auto &n:state.waterNodes)
         if(n.id==id && n.enabled) {
-            kind="water";
+            kind=n.basin?"water":"river";
             t.name=n.name;
             anchor={n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f};
         }
@@ -206,7 +206,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     }
     if (!m_showInstanceIcons || m_builder) markers.clear();
     QVariantMap result{{"markers", markers}, {"axes", axes}, {"mode", m_gizmoMode}};
-    if ((kind == "road" || kind=="water") && m_gizmoMode != 0)
+    if ((kind == "road" || kind=="water" || kind=="river") && m_gizmoMode != 0)
         return result;
     if (!selected || m_editor->tool() != -1)
         return result;
@@ -241,6 +241,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     QVariantList planes;
     if (m_gizmoMode != 1) {
         for (int n = 0; n < 3; ++n) {
+            if (kind=="river" && n!=1) continue;
             QVariantList points;
             for (auto pair : {QPointF(.22, .22), QPointF(.43, .22), QPointF(.43, .43), QPointF(.22, .43)}) {
                 const auto p = projectPoint(
@@ -255,6 +256,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     result["planes"] = planes;
     const QString colors[3] = {"#ef6666", "#76d789", "#70a9ff"};
     for (int k = 0; k < 3; ++k) {
+        if (kind=="river" && k==1) continue;
         if (kind == "asset" && m_gizmoMode == 1 && k != 1)
             continue;
         QVariantList points;

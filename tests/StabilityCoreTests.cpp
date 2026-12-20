@@ -142,7 +142,7 @@ int main(int argc, char **argv) {
             auto w=wb::World::create(options);
             {
                 auto lake=w;
-                lake.creation.waterNodes={{"source","Lake",{0,26,0},9,4,true,true,"minecraft:stone"}};
+                lake.creation.waterNodes={{"source","Lake",{0,26,0},9,4,true,"minecraft:stone"}};
                 check(lake.rebuildCreation(error),"build brush lake");
                 auto pick=[&](int x) {
                     return lake.raycast({float(x)+.5f,48,.5f},{0,-1,0},64,true);
@@ -202,13 +202,13 @@ int main(int argc, char **argv) {
                 basin.heights.restoreDelta("terrain-base-1",basin.column(15,0),-7);
                 check(wb::basinLevel(basin,0,0)==26,"auto water level at spill crest");
                 auto &state=basin.creation;
-                wb::WaterNode lake{"lake","Basin",{0,24,0},5,2,false,true,"minecraft:stone"};
+                wb::WaterNode lake{"lake","Basin",{0,24,0},5,2,true,"minecraft:stone"};
                 lake.basin=true;
                 auto legacy=lake.toJson();
                 legacy.remove("basin");
                 legacy["name"]="湖泊 · 1";
                 legacy["followGround"]=true;
-                check(wb::WaterNode::fromJson(legacy,lake,error) && lake.basin && !lake.followGround,
+                check(wb::WaterNode::fromJson(legacy,lake,error) && lake.basin,
                       "early lakes use fill mode without excavation");
                 lake.shore="minecraft:sand";
                 state.waterNodes.push_back(lake);
@@ -228,7 +228,7 @@ int main(int argc, char **argv) {
                 check(basin.rebuildCreation(error) && basin.block(11,26,0)==wb::Dirt && basin.block(0,19,0)==wb::Stone,
                       "shore graph replaces only shore");
                 state.waterNodes.front().bedGraph=g.id;
-                state.waterNodes.push_back({"in","Stream",{-41,33,0},5,2,false,true,"minecraft:stone"});
+                state.waterNodes.push_back({"in","Stream",{-41,33,0},5,2,true,"minecraft:stone"});
                 state.waterEdges.push_back({"feed","in","lake","river",0});
                 check(basin.rebuildCreation(error) && basin.block(0,19,0)==wb::Dirt,"bed graph");
                 check(!lake.toJson().contains("width") && !lake.toJson().contains("depth") &&
@@ -245,9 +245,36 @@ int main(int argc, char **argv) {
                 check(basin.rebuildCreation(error) && basin.block(qRound(state.waterNodes.back().position.x()),
                       qRound(state.waterNodes.back().position.y()),12)==wb::Water,"river goes through moved bend");
             }
+            {
+                auto cut=w;
+                auto &river=cut.creation;
+                river.waterNodes={{"r","River",{0,150,0},9,3,true,"minecraft:dirt"}};
+                auto &style=river.waterNodes.front();
+                style.side="minecraft:stone";style.sideWidth=2;
+                style.shore="minecraft:sand";style.bank=2;style.bedLayers=2;
+                cut.heights.set(cut.column(5,0),21);
+                check(cut.rebuildCreation(error) && cut.height(0,0)==23 &&
+                      cut.block(0,23,0)==wb::Dirt && cut.block(0,22,0)==wb::Dirt &&
+                      cut.block(3,cut.height(3,0),0)==wb::Stone &&
+                      cut.height(5,0)==21 && cut.block(5,21,0)==wb::Sand &&
+                      cut.block(7,26,0)!=wb::Sand,"profile separates bottom, side and untouched outer terrain");
+                for (const auto &[i,h]:cut.generated->heights)
+                    check(h<=cut.heights[i],"a channel never fills above terrain");
+                auto hit=cut.raycast({.5f,60,.5f},{0,-1,0},100,true);
+                wb::TerrainStroke brush(cut,"terrain-foundation");
+                check(brush.stamp(hit,0,1,1,wb::Stone,true),"deepen terrain-relative bed");
+                brush.finish("brush");
+                cut.heights.fill(31);
+                style.depth=5;style.bed="minecraft:sand";
+                check(cut.rebuildCreation(error) && cut.height(0,0)==25 &&
+                      cut.block(0,25,0)==wb::Sand,"brush follows elevation and depth without pinning materials");
+                wb::CreationState roundTrip;
+                check(wb::loadCreation(wb::saveCreation(river),roundTrip,error) && roundTrip==river,
+                      "profile and relative bed edits persist");
+            }
             auto &s=w.creation;
-            s.waterNodes={{"a","Source",{-36,34,0},11,4,false,true,"minecraft:stone"},
-                          {"b","Lake",{36,16,0},18,5,false,true,"minecraft:sand"}};
+            s.waterNodes={{"a","Source",{-36,34,0},11,4,true,"minecraft:stone"},
+                          {"b","Lake",{36,16,0},18,5,true,"minecraft:sand"}};
             s.waterEdges={{"flow","a","b","falls",0,40}};
             auto pair=s;
             pair.waterEdges.clear();
@@ -260,6 +287,9 @@ int main(int argc, char **argv) {
             check(impact.contains(-36,0) && !impact.contains(6000,0) &&
                   wb::waterFootprint(s,QRect(-1,0,2,1)).contains(36,0),
                   "refresh the edited lake and both ends of affected rivers only");
+            // A real plateau supplies the lip. No artificial elevation under the river.
+            for(int z=-64;z<64;++z) for(int x=-64;x<64;++x)
+                w.heights.set(w.column(x,z),x<22?34:16);
             check(w.rebuildCreation(error),"waterfall builds");
             check(w.height(-36,0)==30 && w.block(-36,30,0)==wb::Stone && w.block(-36,34,0)==wb::Water &&
                   w.block(-36,35,0)==wb::Air && w.height(36,0)==11 && w.block(36,11,0)==wb::Sand,
@@ -333,18 +363,19 @@ int main(int argc, char **argv) {
             std::swap(s.waterEdges.front().from,s.waterEdges.front().to);
             s.waterEdges.front().fallAt=40;
             check(w.rebuildCreation(error) && w.generated->heights==original,"water flows downhill in both drag directions");
-            check(w.height(-36,6)>=34 && w.height(-36,9)>26 && w.height(-36,14)==26,
-                  "raised headwater transitions back to untouched hillside");
+            check(w.height(-36,6)==34 && w.height(-36,9)==34 && w.height(-36,14)==34,
+                  "banks retain original hillside");
+            s.waterNodes.front().position.setY(120);
+            check(w.rebuildCreation(error) && w.generated->heights==original,"source Y cannot raise a channel");
             s.waterEdges.push_back({"duplicate","a","b"});
             check(!w.rebuildCreation(error) && w.generated->heights==original,"reject repeated connection atomically");
             s.waterEdges.clear();
-            check(w.rebuildCreation(error) && w.height(0,0)==26 && w.block(0,27,0)==wb::Air,"disconnect restores natural ground");
-            s.waterNodes.front().followGround=true;
+            check(w.rebuildCreation(error) && w.height(0,0)==34 && w.block(0,35,0)==wb::Air,"disconnect restores natural ground");
+            w.heights.fill(26);
             check(w.rebuildCreation(error) && w.height(-36,0)==22,"source follows unmodified terrain");
             s.waterNodes.front().enabled=false;
             check(w.rebuildCreation(error) && w.height(-36,0)==26,"hidden source removes excavated basin");
             s.waterNodes.front().enabled=true;
-            s.waterNodes.back().followGround=true;
             s.waterEdges={{"natural","a","b","auto",0,50}};
             for(int z=-64;z<64;++z) for(int x=-64;x<0;++x)w.heights.set(w.column(x,z),48);
             check(w.rebuildCreation(error) && w.block(-6,48,0)==wb::Water && w.block(6,48,0)==wb::Air &&

@@ -512,7 +512,7 @@ ApplicationWindow {
                             contentItem:WorkbenchGlyph {kind:"info";ink:Theme.secondary}
                             ToolTip.visible:hovered
                             ToolTip.delay:350
-                            ToolTip.text:toolSettings.water?"拖入节点，用 ＋ 连线。Shift 连线指定瀑布，Esc 收起设置。":
+                            ToolTip.text:toolSettings.water?"拖动 ＋ 连线，Shift 连线指定瀑布。点击连线插点、断开或设置河段。":
                                 (["左键抬升地表，Shift + 左键降低。","左键整平至落笔高度，可选择仅抬高或降低。","","","左键涂绘表面材质。","柔化局部高度差，保留地下空腔和瀑布落差。","按住左键拖出矩形。选区只在本次会话有效，可用于限制笔刷和导出。"][editor.tool]||"")
                             Accessible.name:ToolTip.text
                         }

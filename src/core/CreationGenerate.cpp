@@ -711,9 +711,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     const int x=w.originX+index%w.width,z=w.originZ+index/w.width;
                     const auto *source=styles.value(c.style);
                     const bool wet=c.curtain>c.bed;
-                    auto plan=plans.constFind(wet?source->bedGraph:source->shoreGraph);
+                    // Keep the contact ring brushable even with a zero-width bank.
+                    auto plan=(!wet && !source->bank) ? plans.cend() :
+                              plans.constFind(wet?source->bedGraph:source->shoreGraph);
                     const auto edit=w.creation.bedEdits.constFind({x,z});
-                    if (plan!=plans.cend() && (edit==w.creation.bedEdits.cend() ||
+                    if (!c.side && plan!=plans.cend() && (edit==w.creation.bedEdits.cend() ||
                         edit->owner!=c.owner || edit->material.isEmpty())) {
                         if (!(++shaded%2048)) checkpoint(15,"计算河床和岸边材质");
                         const double slope=std::atan(.5*std::hypot(ground(x+1,z)-ground(x-1,z),
@@ -754,6 +756,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         c.block=block(c.material);
                         if (w.isAir(c.block) || c.block==Water) throw std::runtime_error("河床需要实体方块");
                         put(x,c.bed,z,c.block);
+                        if (wet && !source->basin && (c.side || plan==plans.cend()))
+                            for(int layer=1;layer<source->bedLayers && c.bed-layer>World::MinY;++layer)
+                                put(x,c.bed-layer,z,c.block);
                     }
                     if (c.curtain > c.bed) {
                         channels->top.emplace(index, short(c.curtain));

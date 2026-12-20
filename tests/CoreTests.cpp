@@ -471,8 +471,11 @@ int main(int argc, char **argv) {
                     .toJson());
         };
         auto river=World::create(WorldOptions{48,42,-60,24,0,true});
-        river.creation.waterNodes={{"a","Source",{-12,36,0},9,4,false,true,"minecraft:stone"},
-                                   {"b","Pool",{18,21,0},12,5,false,true,"minecraft:sand"}};
+        for(int z=river.originZ;z<river.originZ+river.depth;++z)
+            for(int x=river.originX;x<river.originX+river.width;++x)
+                river.heights.set(river.column(x,z),x<5?36:21);
+        river.creation.waterNodes={{"a","Source",{-12,36,0},9,4,true,"minecraft:stone"},
+                                   {"b","Pool",{18,21,0},12,5,true,"minecraft:sand"}};
         river.creation.waterEdges={{"fall","a","b","falls",35,47}};
         QString riverError;
         check(river.rebuildCreation(riverError) && river.block(-12,36,0)==Water &&

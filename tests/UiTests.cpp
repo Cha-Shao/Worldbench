@@ -317,6 +317,8 @@ int main(int argc, char **argv) {
             const auto second=editor.selectedNode();
             check(editor.world().creation.waterNodes.back().basin,"lake placement uses the existing basin");
             auto &terrain=const_cast<wb::World &>(editor.world());
+            for(int z=-20;z<=20;++z) for(int x=-48;x<22;++x)
+                terrain.heights.set(terrain.column(x,z),18);
             for(int z=-8;z<=8;++z) for(int x=23;x<=39;++x)
                 terrain.heights.set(terrain.column(x,z),2);
             check(editor.creationEdit("patch",{{"kind","waterNodes"},{"id",second},
@@ -329,13 +331,12 @@ int main(int argc, char **argv) {
             QTest::keyClick(win,Qt::Key_Escape);
             check(named("water_x") && named("water_x")->property("value").toInt()==31,
                   "water inspector exposes actual scene position");
-            click("waterTargetButton");
-            named("waterTargetSearch")->setProperty("text","-31");
-            QTest::qWait(230);
-            check(named("waterTargetResults")->property("count").toInt()==1,"find water node by coordinate");
-            win->grabWindow().save(folder+"/water-picker.png");
-            QTest::keyClick(win,Qt::Key_Escape);
-            QTest::qWait(200);
+            QTest::qWait(220);
+            for(const auto &m:v->gizmoOverlay()["markers"].toList())
+                check(m.toMap()["kind"]!="water" && m.toMap()["kind"]!="lake","no water icons outside water tool");
+            check(!named("waterSocket_"+first) && !named("waterTargetButton"),"no ports or redundant picker");
+            click("tool_water");
+            wait();
             auto *a=named("waterSocket_"+first),*b=named("waterSocket_"+second);
             check(a && b,"both source sockets");
             auto p=a->mapToScene({10,10}).toPoint(),q=b->mapToScene({10,10}).toPoint();
@@ -355,8 +356,24 @@ int main(int argc, char **argv) {
             editor.setSelectedNode(first);
             QTest::qWait(180);
             const auto reach=editor.world().creation.waterEdges.front().id;
-            check(named("splitWater_"+reach),"bend action available");
-            check(editor.creationEdit("splitWater",{{"id",reach}}),"split river");
+            editor.setSelectedNode({});
+            QTest::qWait(200);
+            check(named("waterLinks") && named("waterLinks")->property("linkCount").toInt()==1,
+                  "persistent water link with neither endpoint selected");
+            auto openReach=[&] {
+                auto *left=named("waterSocket_"+first), *right=named("waterSocket_"+second);
+                check(left && right,"water sockets available");
+                const auto mid=(left->mapToScene({-14,34})+right->mapToScene({-14,34}))*.5;
+                QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,mid.toPoint());
+                QTest::qWait(220);
+            };
+            openReach();
+            win->grabWindow().save(folder+"/water-link-menu.png");
+            click("disconnectWater");wait();
+            check(editor.world().creation.waterEdges.empty(),"disconnect from viewport");
+            editor.undo();wait();
+            openReach();
+            click("splitWater");
             wait();
             check(editor.world().creation.waterNodes.size()==3 && editor.world().creation.waterEdges.size()==2 &&
                   editor.selectedNode()==editor.world().creation.waterNodes.back().id,"new bend selected");
@@ -369,6 +386,9 @@ int main(int argc, char **argv) {
             check(editor.creationEdit("patch",{{"kind","waterEdges"},{"id",editor.world().creation.waterEdges.front().id},
                 {"changes",QVariantMap{{"mode","falls"},{"fallAt",48}}}}),"make waterfall");
             wait();
+            check(named("waterProfile") && named("waterProfile")->isVisible() &&
+                  named("water_bedLayers") && named("water_sideWidth") && named("waterSide") &&
+                  (!named("water_level") || !named("water_level")->isVisible()),"river profile and materials replace fixed elevation");
             win->grabWindow().save(folder+"/waterfall.png");
             const auto waterScene=editor.scene();
             const auto waterRevision=editor.revision();

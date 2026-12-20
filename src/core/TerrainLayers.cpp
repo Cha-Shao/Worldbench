@@ -374,7 +374,7 @@ Command TerrainStroke::finish(const QString &label) {
         c.creationBefore=std::make_shared<CreationState>(world.creation);
         for (auto it=world.bedPreview.cbegin();it!=world.bedPreview.cend();++it) {
             const int x=world.originX+it.key()%world.width, z=world.originZ+it.key()/world.width;
-            world.creation.bedEdits.insert({x,z},BedEdit{it->owner,it->bed,it->material});
+            world.creation.bedEdits.insert({x,z},BedEdit{it->owner,it->bed,it->painted?it->material:QString{},it->reference});
         }
         world.bedPreview.clear();
         c.creationAfter=std::make_shared<CreationState>(world.creation);

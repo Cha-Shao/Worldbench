@@ -110,20 +110,25 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             def water_edit(kind, changes):
                 return mutate("creation", {"action":"edit", "operation":"add",
                               "data":{"kind":kind, "changes":changes}})
+            mutate("creation", {"action":"set_sea_level","y":-60})
+            column=bridge.call("read_region", {"min":[-5,-63,0],"max":[-5,319,0]})
+            top=max(y-63 for y,i in enumerate(column["blocks"]) if column["palette"][i]!="minecraft:air")
             for key, x, level in (("spring", -10, 82), ("pool", 10, 70)):
                 water_edit("waterNodes", {"id":key, "name":key, "position":[x,level,0],
                            "width":7, "depth":4, "bank":4, "bed":"minecraft:stone", "followGround":False})
             water_edit("waterEdges", {"id":"falls", "from":"pool", "to":"spring",
-                       "mode":"falls", "fallAt":50, "meander":0})
-            water = bridge.call("read_region", {"min":[-5,78,0], "max":[-5,83,0]})
+                       "mode":"auto", "fallAt":50, "meander":0})
+            water = bridge.call("read_region", {"min":[-5,top-4,0], "max":[-5,top+1,0]})
             check([water["palette"][i] for i in water["blocks"]] ==
                   ["minecraft:stone"]+["minecraft:water[level=0]"]*4+["minecraft:air"],
-                  "connected high spring has a stone bed and four source layers")
+                  "river ignores elevated node Y and cuts four source layers into the terrain")
+            mutate("creation", {"action":"edit","operation":"patch",
+                                "data":{"kind":"waterEdges","id":"falls","changes":{"mode":"falls"}}})
             mutate("creation", {"action":"edit","operation":"splitWater","data":{"id":"falls"}})
             network=bridge.call("creation",{"action":"inspect"})["creation"]
             check(len(network["waterNodes"])==3 and len(network["waterEdges"])==2 and
                   sum(e["mode"]=="falls" for e in network["waterEdges"])==1,"MCP split keeps one waterfall")
-            for _ in range(4): mutate("undo")
+            for _ in range(6): mutate("undo")
             budget_info = initial_info["preview"]
             check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
                   abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,

@@ -1069,7 +1069,10 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
                                              "toolPaint",    "toolSmooth",  "toolSelect"};
         for (int i = 0; i < int(actions.size()); ++i) {
             if (i != 2 && i != 3 && matchesShortcut(e, m_editor->shortcut(actions[i]))) {
-                m_editor->setTool(i == 0 ? -1 : i);
+                if (i==0 && m_editor->placementAsset()=="@water")
+                    m_editor->beginPlacement("");
+                else
+                    m_editor->setTool(i == 0 ? -1 : i);
                 e->accept();
                 return;
             }
@@ -1552,7 +1555,7 @@ QVariantList Viewport::creationOverlay() const {
     for (const auto &p : creation.presets)
         if (p.enabled)
             add(p.id, p.name, p.position, "asset");
-    for(const auto &n:creation.waterNodes)if(n.enabled)
+    if (m_editor->placementAsset()=="@water") for(const auto &n:creation.waterNodes)if(n.enabled)
         add(n.id,n.name,{n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f},n.basin?"lake":"water");
     for (const auto &n : creation.roadNodes)
         if (n.enabled) {
@@ -1565,7 +1568,7 @@ QVariantList Viewport::creationOverlay() const {
 }
 QVariantList Viewport::waterfallHandles() const {
     QVariantList handles;
-    if (!m_editor || m_editor->selectedNode().isEmpty()) return handles;
+    if (!m_editor || m_editor->placementAsset()!="@water" || m_editor->selectedNode().isEmpty()) return handles;
     const auto &world=m_editor->world();
     if (!world.generated || !world.generated->channels) return handles;
     const auto &guides=world.generated->channels->guides;

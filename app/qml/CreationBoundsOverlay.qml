@@ -1,19 +1,119 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import "Theme.js" as Theme
 Item {
  id:root
  required property var viewport
  DropArea {anchors.fill:parent;keys:["worldbench-asset","application/x-worldbench-asset"];onDropped:function(drop){let id=drop.source&&drop.source.assetId?drop.source.assetId:drop.getDataAsString("application/x-worldbench-asset");if(id){viewport.dropAsset(id,drop.x,drop.y);drop.acceptProposedAction()}}}
  readonly property bool placingWater:editor.placementAsset==="@water"
- onPlacingWaterChanged:if(placingWater){viewport.showInstanceIcons=true;viewport.gizmoMode=0;viewport.forceActiveFocus()}
+ onPlacingWaterChanged:{
+  origin="";draggingFall=null
+  if(placingWater){viewport.showInstanceIcons=true;viewport.gizmoMode=0;viewport.forceActiveFocus()}
+  else reachMenu.close()
+ }
  Label {anchors.top:parent.top;anchors.topMargin:16;anchors.left:parent.left;anchors.leftMargin:12;visible:!!editor.placementAsset && !root.placingWater;text:editor.roadPlacement?"点击地表放置道路节点 · Esc 结束":"点击地表放置资产 · Esc 取消";color:"#ddf2e9";padding:8;background:Rectangle{color:"#d0344b4b";radius:4}}
  // Ports sit clear of the transform origin. A single grab owner survives
  // projection changes and fresh model lists while dragging.
  readonly property bool showPorts:viewport.showInstanceIcons && (editor.tool===-1 || !!editor.placementAsset)
  readonly property var nodes:showPorts && (editor.roadNodes.length || editor.waterNodes.length) ?
-     viewport.creationOverlay.filter(n=>["road","water","lake"].includes(n.kind)) : []
- readonly property var falls:showPorts && (!editor.placementAsset || placingWater) && !viewport.gizmoOverlay.dragging?viewport.waterfallHandles:[]
+     viewport.creationOverlay.filter(n=>placingWater?(n.kind==="water"||n.kind==="lake"):n.kind==="road") : []
+ readonly property var falls:showPorts && placingWater && !viewport.gizmoOverlay.dragging?viewport.waterfallHandles:[]
+ // Keep one projected link per edge, also when neither end is selected.
+ readonly property var links:{
+  if(!placingWater || !showPorts)return []
+  const byId=new Map(),result=[]
+  for(const n of nodes)byId.set(n.id,n)
+  for(const e of editor.waterEdges){
+   const a=byId.get(e.from),b=byId.get(e.to)
+   if(!a||!b||!e.enabled)continue
+   result.push({edge:e,a:a,b:b})
+  }
+  return result
+ }
+ function linkAt(p) {
+  let closest=null,dist=7
+  for(const link of links){
+   const a=link.a,b=link.b,dx=b.x-a.x,dy=b.y-a.y
+   const len=Math.hypot(dx,dy)
+   if(len<28)continue
+   const t=((p.x-a.x)*dx+(p.y-a.y)*dy)/(len*len)
+   if(t*len<13 || (1-t)*len<13)continue
+   const d=Math.abs((p.y-a.y)*dx-(p.x-a.x)*dy)/len
+   if(d<dist){closest=link;dist=d}
+  }
+  return closest
+ }
+ Canvas {
+  id:wires;anchors.fill:parent;objectName:"waterLinks";visible:root.links.length>0
+  onVisibleChanged:if(visible)requestPaint()
+  readonly property int linkCount:root.links.length
+  onPaint:{
+   const c=getContext("2d")
+   c.reset();c.clearRect(0,0,width,height)
+   for(const link of root.links){
+    const a=link.a,b=link.b
+    const active=a.selected||b.selected||reachMenu.visible&&link.edge.id===reachMenu.edge.id
+    c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y)
+    c.lineWidth=active?4.5:3.5;c.strokeStyle="#a0142833";c.stroke()
+    c.lineWidth=active?2.5:1.5;c.strokeStyle=active?"#ffd472":"#8deaff";c.stroke()
+   }
+  }
+ }
+ onLinksChanged:wires.requestPaint()
+ Popup {
+  id:reachMenu;objectName:"waterLinkMenu"
+  property var edge:({})
+  property string endpoints:""
+  width:Math.min(268,root.width)
+  padding:10
+  background:MenuSurface {}
+  onVisibleChanged:wires.requestPaint()
+  function patch(changes){close();editor.creationEdit("patch",{kind:"waterEdges",id:edge.id,changes:changes})}
+  contentItem:ColumnLayout {
+   spacing:7
+   Label {text:reachMenu.endpoints;Layout.fillWidth:true;elide:Text.ElideMiddle;font.bold:true}
+   RowLayout {
+    Layout.fillWidth:true
+    Repeater {
+     model:[["auto","自动","water"],["river","河流","river"],["falls","瀑布","falls"]]
+     delegate:WorkbenchButton {
+      required property var modelData
+      objectName:"waterMode_"+modelData[0]
+      checked:reachMenu.edge.mode===modelData[0];Layout.fillWidth:true;Layout.preferredWidth:1
+      Accessible.name:modelData[1]
+      contentItem:RowLayout {
+       WorkbenchGlyph{kind:modelData[2];ink:"#8acde5"}
+       Label{text:modelData[1]}
+      }
+      onClicked:reachMenu.patch({mode:modelData[0]})
+     }
+    }
+   }
+   RowLayout {
+    Label {text:"顺应地形 %";Layout.fillWidth:true}
+    WorkbenchSpinBox {from:0;to:100;value:reachMenu.edge.meander??55;Layout.preferredWidth:110
+     onValueModified:if(!scrubbing)reachMenu.patch({meander:value})
+     onScrubFinished:cancelled=>{if(!cancelled)reachMenu.patch({meander:value})}
+    }
+   }
+   RowLayout {
+    visible:reachMenu.edge.mode==="falls"
+    Label {text:"落差位置 %";Layout.fillWidth:true}
+    WorkbenchSpinBox {from:5;to:95;value:reachMenu.edge.fallAt??50;Layout.preferredWidth:110
+     onValueModified:if(!scrubbing)reachMenu.patch({fallAt:value})
+     onScrubFinished:cancelled=>{if(!cancelled)reachMenu.patch({fallAt:value})}
+    }
+   }
+   RowLayout {
+    Layout.fillWidth:true
+    WorkbenchButton {objectName:"splitWater";text:"＋ 插入节点";Layout.fillWidth:true
+     onClicked:{reachMenu.close();editor.creationEdit("splitWater",{id:reachMenu.edge.id})}}
+    WorkbenchButton {objectName:"disconnectWater";text:"断开";Layout.fillWidth:true
+     onClicked:{reachMenu.close();editor.creationEdit("remove",{kind:"waterEdges",id:reachMenu.edge.id})}}
+   }
+  }
+ }
  property var draggingFall:null
  property int fallAt:50
  function findFall(point){
@@ -97,6 +197,16 @@ Item {
     root.fallAt=handle.percent;root.draggingFall=handle;return
    }
    const port=root.socket(mouse)
+   if(!port && !editor.commandBusy && !(mouse.modifiers&Qt.AltModifier)){
+    const link=root.linkAt(mouse)
+    if(link && !viewport.overGizmo(Qt.point(mouse.x,mouse.y))){
+     reachMenu.edge=link.edge
+     reachMenu.endpoints=link.a.name+"  —  "+link.b.name
+     reachMenu.x=Math.max(0,Math.min(mouse.x,root.width-reachMenu.width))
+     reachMenu.y=Math.max(0,Math.min(mouse.y,root.height-reachMenu.implicitHeight))
+     reachMenu.open();return
+    }
+   }
    if(!port || editor.commandBusy || (mouse.modifiers&Qt.AltModifier)){mouse.accepted=false;return}
    root.tip=Qt.point(mouse.x,mouse.y);root.origin=port.id
   }
