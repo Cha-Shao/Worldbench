@@ -60,6 +60,12 @@ Item {
     Component.onCompleted:updateSwatch()
     Connections {target:root.controller;function onCatalogChanged(){root.updateSwatch();if(popup.visible)popup.load()}}
     function pick(value) {
+        // Loading an asset or rebuilding a lake can run a nested event loop.
+        // Let the option finish its click before the popup releases its delegates.
+        Qt.callLater(root.commitPick, value)
+    }
+    function commitPick(value) {
+        if(!popup.visible)return
         if(!material && !options && value && !entries.find(a=>a.id===value)?.loaded && !controller.prepareLibraryAsset(value))return
         popup.close()
         chosen(value)

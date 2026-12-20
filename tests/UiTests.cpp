@@ -423,6 +423,54 @@ int main(int argc, char **argv) {
             check(editor.world().creation.waterEdges.front().mode=="auto","undo waterfall");
             editor.redo();wait();
             check(editor.world().generated->heights==shape,"redo waterfall");
+            const auto unshaded=editor.world();
+            auto waterGraph=[&](QString name,QString top,QString under) {
+                check(editor.createPcgGraph(name,true),"create water surface asset");
+                auto graph=editor.world().creation.graphs.back();
+                graph.nodes.back().parameters["block"]=top;
+                graph.nodes.back().parameters["under"]=under;
+                check(editor.creationEdit("graph",graph.toJson().toVariantMap()),"set surface layers");
+                wait();
+                return graph.id;
+            };
+            const auto sand=waterGraph("浅滩 · 沙子","minecraft:sand","minecraft:stone");
+            const auto silt=waterGraph("湖底 · 泥土","minecraft:dirt","minecraft:sand");
+            const auto rock=waterGraph("河床 · 石头","minecraft:stone","minecraft:dirt");
+            editor.setSelectedNode("water-system:"+first);
+            wait();
+            click("waterLakeTab");
+            wait();
+            auto chooseGraph=[&](QString field,QString id) {
+                click("waterGraph_"+field+"Button");
+                click("waterGraph_"+field+"Choice_"+id);
+                wait();
+            };
+            chooseGraph("bed",silt);
+            check(editor.world().creation.waterNodes.back().bedGraph==silt &&
+                  editor.world().creation.waterNodes.front().bedGraph.isEmpty() &&
+                  editor.world().block(31,2,0)==wb::Dirt && editor.world().block(31,1,0)==wb::Sand,
+                  "lake picker applies layered PCG to lake only");
+            chooseGraph("shore",sand);
+            check(editor.world().creation.waterNodes.back().shoreGraph==sand &&
+                  editor.world().block(40,editor.world().height(40,0),0)==wb::Sand,"lake shore picker");
+            win->grabWindow().save(folder+"/lake-pcg.png");
+            editor.setSelectedNode(second);wait();
+            click("waterParent");wait();
+            check(named("waterLakeTab")->property("checked").toBool(),"lake opens its own system tab");
+            chooseGraph("bed",rock);
+            check(editor.world().block(31,2,0)==wb::Stone && editor.world().block(31,1,0)==wb::Dirt,
+                  "change lake bed PCG in the same inspector");
+            editor.undo();wait();
+            check(editor.world().block(31,2,0)==wb::Dirt,"undo only lake bed PCG replacement");
+            editor.redo();wait();
+            check(editor.world().block(31,2,0)==wb::Stone,"redo lake bed PCG replacement");
+            // Painting previously bare shores creates new entries in the sparse
+            // height map. Compare actual column heights across the entire map.
+            for(int z=unshaded.originZ;z<unshaded.originZ+unshaded.depth;++z)
+                for(int x=unshaded.originX;x<unshaded.originX+unshaded.width;++x)
+                    if (editor.world().height(x,z)!=unshaded.height(x,z))
+                        throw std::runtime_error("lake PCG changed terrain height");
+            const auto shadedShape=editor.world().generated->heights;
             editor.setSelectedNode(first);
             wait();
             click("waterIndividual");wait();
@@ -477,7 +525,11 @@ int main(int argc, char **argv) {
             check(editor.save(project) && editor.open(project),"water save and reopen");
             check(reopenErrors.isEmpty(),"standalone copy migrates the profile without stale project-library versions");
             wait();
-            check(editor.world().generated->heights==shape,"same river after reopen");
+            check(editor.world().generated->heights==shadedShape,"same river after reopen");
+            check(editor.world().creation.waterNodes.back().bedGraph==rock &&
+                  editor.world().creation.waterNodes.back().shoreGraph==sand &&
+                  editor.world().block(31,2,0)==wb::Stone && editor.world().block(31,1,0)==wb::Dirt,
+                  "lake bed and shore PCG survive reopening");
             check(editor.world().creation.waterNodes.front().alternate["width"].toInt()==17 &&
                   !editor.riverProfile(profileId).isEmpty(),"suspended overrides and profile survive reopen");
             editor.setTool(0);

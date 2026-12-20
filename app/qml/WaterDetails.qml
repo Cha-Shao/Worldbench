@@ -13,7 +13,7 @@ ColumnLayout {
     readonly property var profile:style.useProfile && style.profileId ? getProfile(style.profileId):({})
     function getProfile(id){editor.libraryAssets;return editor.riverProfile(id)}
     function edit(changes){return editor.creationEdit("waterStyle",{id:source.id,basin:basin,changes:changes})}
-    onGroupChanged:lakes=false
+    onGroupChanged:if(!group)lakes=false
     function setPosition(index,value) {
         const pos=source.position.slice()
         pos[index]=value
@@ -82,14 +82,17 @@ ColumnLayout {
         }
         WorkbenchButton {
             text:"水系设置";objectName:"waterParent"
-            onClicked:editor.selectedNode=root.source.systemId
+            onClicked:{
+                root.lakes=root.basin
+                editor.selectedNode=root.source.systemId
+            }
         }
     }
     RowLayout {
         visible:root.group && !!root.source.lake && !!root.source.river
         Layout.fillWidth:true
-        WorkbenchButton {text:"河道";checked:!root.basin;Layout.fillWidth:true;onClicked:root.lakes=false}
-        WorkbenchButton {text:"湖泊";checked:root.basin;Layout.fillWidth:true;onClicked:root.lakes=true}
+        WorkbenchButton {objectName:"waterRiverTab";text:"河道";checked:!root.basin;Layout.fillWidth:true;onClicked:root.lakes=false}
+        WorkbenchButton {objectName:"waterLakeTab";text:"湖泊";checked:root.basin;Layout.fillWidth:true;onClicked:root.lakes=true}
     }
     ColumnLayout {
         visible:root.group || !!root.source.individual
@@ -137,16 +140,23 @@ ColumnLayout {
             section:root.profile.id?root.profile:root.style
         }
         Repeater {
-            model:root.style.useProfile?[]:root.style.basin?[["bed","湖底"],["shore","岸边"]]:[["bed","河底"],["side","水下两侧"],["shore","外岸"]]
+            // A picker can publish new details while its popup is still handling a click.
+            // Keep its delegate alive across style updates and library loads.
+            model:["bed","side","shore"]
             delegate:ColumnLayout {
                 id:zone
                 required property var modelData
-                readonly property string key:modelData[0]
+                readonly property string key:modelData
+                visible:!root.style.useProfile && (!root.basin || key!=="side")
                 Layout.fillWidth:true
                 RowLayout {
                     Layout.fillWidth:true
                     Rectangle {implicitWidth:9;implicitHeight:9;radius:2;color:zone.key==="bed"?"#ae805d":zone.key==="side"?"#a5adb8":"#dbb777"}
-                    Label {text:zone.modelData[1];font.bold:true;Layout.fillWidth:true}
+                    Label {
+                        readonly property string title:zone.key==="bed"?(root.basin?"湖底":"河底"):zone.key==="side"?"水下两侧":root.basin?"湖岸":"外岸"
+                        text:title+(root.style[zone.key+"Graph"]?" · PCG":"")
+                        font.bold:true;Layout.fillWidth:true;elide:Text.ElideRight
+                    }
                     ReferencePicker {
                         objectName:zone.key==="bed"?"waterBed":zone.key==="side"?"waterSide":"waterShore"
                         Layout.preferredWidth:155;Layout.minimumWidth:80;compact:true;selected:root.style[zone.key]||""
@@ -159,7 +169,7 @@ ColumnLayout {
                     visible:zone.key!=="side";objectName:"waterGraph_"+zone.key
                     Layout.fillWidth:true;compact:true;kind:"graph";filterKind:"material";allowClear:true
                     selected:root.style[zone.key+"Graph"]||""
-                    label:!selected?"选择地表着色资产（可选）":""
+                    label:!selected?(root.basin?(zone.key==="bed"?"选择湖底 PCG 着色":"选择湖岸 PCG 着色"):"选择地表着色资产（可选）"):""
                     onChosen:v=>root.edit({[zone.key+"Graph"]:v})
                 }
             }
