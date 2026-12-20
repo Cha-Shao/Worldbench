@@ -265,6 +265,15 @@ int main(int argc, char **argv) {
         depthImage = capture("water-bed-preview");
         check(brightness({48,21,0}) > twenty+15 && brightness({16,21,0}) > ten+15,
               "deep beds visible across the viewport without a brush");
+        // The bed should remain visible without losing the surface itself.
+        // Compare two tints over identical ground with waves and fog disabled.
+        check(editor.setEnvironment({{"waterSurfaceColor","#ffffff"}}),"set contrasting water tint");
+        const auto brightSurface=capture("water-preview-contrast");
+        const auto center=(screen({0,21,0})*depthImage.devicePixelRatio()).toPoint();
+        const auto contrast=mean(depthImage,brightSurface,QRect(center-QPoint(32,32),QSize(64,64)));
+        std::cout << "Transparent surface tint contrast: " << contrast << std::endl;
+        check(contrast>24, "transparent surface retains tint above the bed");
+        check(editor.setEnvironment({{"waterSurfaceColor","#000000"}}),"restore test tint");
         v->setTransparentWater(false);
         depthImage = capture("water-bed-restored");
         check(brightness({48,21,0}) < 5,"restores deep fog when disabled");

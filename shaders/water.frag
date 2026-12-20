@@ -172,6 +172,10 @@ void main(){
         col=mix(col,u.waterFoamColor.rgb,spray*clamp(u.skyEffects.y,0.0,1.0));
         alpha=max(alpha,.72);
     }
+    // Keep the waterline visible from above and give shore foam and
+    // grazing reflections some contrast before the local brush fade.
+    if (u.transparentWater>.5)
+        alpha=min(.38,.27+.10*fresnel+.08*foam);
     // Reveal the single outline on the bed, even through a deep river.
     if(u.params.x>.5 && u.brush.y<worldPos.y) {
         vec3 ray=worldPos-u.camera.xyz;
@@ -181,7 +185,5 @@ void main(){
             alpha*=mix(.22,1.,smoothstep(u.brush.w+.35,u.brush.w+1.65,d));
         }
     }
-    // Limit grazing reflections and waterfall spray in the editing view.
-    if (u.transparentWater>.5) alpha=min(alpha,.15);
     fragColor=vec4(col,alpha);
 }
