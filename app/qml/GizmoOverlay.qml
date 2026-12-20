@@ -4,12 +4,36 @@ Item {
  id:root
  property var viewport
  property var overlay:viewport.gizmoOverlay
- onOverlayChanged:drawing.requestPaint()
+ property bool hydro:false
+ // Reuse the marker items while navigating. Only the small axis widget
+ // needs rasterization, not an entire high-DPI framebuffer per mouse move.
+ Repeater {
+  model:root.hydro?(root.overlay.markers?.length||0):0
+  delegate:Rectangle {
+   required property int index
+   readonly property var badge:root.overlay.markers?.[index]||({x:-60,y:-60})
+   x:badge.x-12;y:badge.y-12;width:24;height:24;radius:12
+   color:badge.selected?"#27586c":"#202c3b"
+   border.color:badge.enabled?"#82cfdd":"#74818d";border.width:badge.selected?2:1
+   WorkbenchGlyph {
+    anchors.centerIn:parent;implicitWidth:16;implicitHeight:16
+    kind:parent.badge.kind==="water"?"river":parent.badge.kind==="asset"?"open":parent.badge.kind||"terrain"
+    ink:"#82cfdd"
+   }
+   Text {visible:!!parent.badge.selected;x:29;y:5;text:parent.badge.name||"";font.pixelSize:12;color:"#e0f5ff"}
+  }
+ }
+ onOverlayChanged:if(drawing.visible)drawing.requestPaint()
  Canvas {
-  id:drawing;anchors.fill:parent
+  id:drawing;objectName:"sceneTransformOverlay"
+  x:root.hydro?Math.round((root.overlay.cx||0)-144):0
+  y:root.hydro?Math.round((root.overlay.cy||0)-144):0
+  width:root.hydro?288:root.width;height:root.hydro?288:root.height
+  visible:!!root.overlay.active || !root.hydro && !!root.overlay.markers?.length
+  onVisibleChanged:if(visible)requestPaint()
   onWidthChanged:requestPaint();onHeightChanged:requestPaint()
   onPaint:{
-   var c=getContext("2d");c.reset();c.clearRect(0,0,width,height)
+   var c=getContext("2d");c.reset();c.clearRect(0,0,width,height);c.translate(-drawing.x,-drawing.y)
    var o=root.overlay,axes=o.axes||[],planes=o.planes||[]
    function path(p){c.beginPath();for(var n=0;n<p.length;n++){if(n===0)c.moveTo(p[n].x,p[n].y);else c.lineTo(p[n].x,p[n].y)}}
    var sector=o.sector||[],ticks=o.ticks||[]
@@ -33,7 +57,7 @@ Item {
      c.font="bold 13px sans-serif";c.fillText(["X","Y","Z"][a.axis],end.x+(ux<-.3?-17:9),end.y+(uy>.4?16:-7))
     }
    }
-   var icons=o.markers||[]
+   var icons=root.hydro?[]:o.markers||[]
    for(var n=0;n<icons.length;n++){
     var m=icons[n],x=m.x,y=m.y;c.fillStyle=m.selected?"#27586c":"#202c3b";c.strokeStyle=m.enabled?"#82cfdd":"#74818d";c.lineWidth=m.selected?2:1
     c.beginPath();c.arc(x,y,12,0,Math.PI*2);c.fill();c.stroke();c.beginPath();

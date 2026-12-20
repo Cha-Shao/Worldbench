@@ -237,6 +237,21 @@ int main(int argc, char **argv) {
                 for(int x=-11;x<=10;++x)
                     check(basin.block(x,24,0)==wb::Water && basin.block(x,25,0)==wb::Air,
                           "river meets a level lake");
+                {
+                    auto outlet=basin;
+                    auto &stream=outlet.creation.waterNodes.back();
+                    stream.width=9;stream.position.setX(-15);
+                    for (int x=-20;x<=-12;++x) for (int z=-4;z<=4;++z)
+                        outlet.heights.set(outlet.column(x,z),21);
+                    outlet.creation.waterEdges.front().mode="auto";
+                    check(outlet.rebuildCreation(error),"short low outlet builds");
+                    for (int x=-15;x<=-10;++x) for (int z=-3;z<=3;++z)
+                        check(outlet.block(x,24,z)==wb::Water && outlet.block(x,25,z)==wb::Air &&
+                              outlet.height(x,z)<=outlet.heights[outlet.column(x,z)],"wide outlet matches lake without an embankment");
+                    check(outlet.height(0,0)==19 && outlet.height(3,2)==26,"preserve lake floor and island");
+                    std::swap(outlet.creation.waterEdges.front().from,outlet.creation.waterEdges.front().to);
+                    check(outlet.rebuildCreation(error) && outlet.block(-15,24,0)==wb::Water,"reversed outlet level");
+                }
                 wb::CreationState copy;
                 check(wb::loadCreation(wb::saveCreation(state),copy,error) && copy==state,"lake style and level round trip");
                 check(wb::splitWater(basin,state,"feed","bend","more",error) && wb::waterSystems(state).size()==1,
@@ -260,6 +275,24 @@ int main(int argc, char **argv) {
                       cut.block(7,26,0)!=wb::Sand,"profile separates bottom, side and untouched outer terrain");
                 for (const auto &[i,h]:cut.generated->heights)
                     check(h<=cut.heights[i],"a channel never fills above terrain");
+                {
+                    auto custom=cut;
+                    wb::RiverProfile profile;
+                    profile.id="profile";profile.name="Gravel";profile.width=9;profile.depth=5;
+                    profile.depths={5,4,2,2,1};profile.bedLayers=2;profile.side="minecraft:stone";
+                    profile.paint={{16,"minecraft:sand"},{17,"minecraft:stone"}};
+                    custom.creation.riverProfiles.push_back(profile);
+                    auto &channel=custom.creation.waterNodes.front();
+                    channel.useProfile=true;channel.profileId=profile.id;
+                    check(custom.rebuildCreation(error) && custom.height(0,0)==21 &&
+                          custom.block(1,22,0)==wb::Sand && custom.block(-1,21,0)==wb::Stone &&
+                          custom.height(-2,0)==24,"custom mirrored section with a painted sublayer");
+                    wb::CreationState saved;
+                    check(wb::loadCreation(wb::saveCreation(custom.creation),saved,error) && saved==custom.creation,
+                          "river section round trip");
+                    custom.creation.riverProfiles.clear();
+                    check(!custom.rebuildCreation(error),"reject missing profile");
+                }
                 auto hit=cut.raycast({.5f,60,.5f},{0,-1,0},100,true);
                 wb::TerrainStroke brush(cut,"terrain-foundation");
                 check(brush.stamp(hit,0,1,1,wb::Stone,true),"deepen terrain-relative bed");

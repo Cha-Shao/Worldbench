@@ -44,7 +44,7 @@ Item {
     property var swatch:({})
     readonly property var entries:material||!visible?[]:options||controller.referenceAssets.filter(a=>
         a.id!==excludeId && (!filterKind||a.kind===filterKind) &&
-        a.collection===(kind==="graph"?"graphs":kind==="road"?"roadStyles":"assets"))
+        a.collection===(kind==="graph"?"graphs":kind==="road"?"roadStyles":kind==="riverProfile"?"riverProfiles":"assets"))
     readonly property var active:material?swatch:(entries.find(a=>a.id===key)||{})
     readonly property string caption:label||active.title||active.name||selected||
         (material?"选择材质":kind==="graph"?"选择子图":"选择结构")

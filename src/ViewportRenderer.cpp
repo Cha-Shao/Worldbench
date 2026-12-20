@@ -1105,12 +1105,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             auto wet = [&](const wb::MeshPtr &mesh) {
                 return mesh && !mesh->water.empty() && wb::visibleMesh(*mesh, m_matrix);
             };
-            for (const auto &mesh : m_scene->chunks)
-                visibleWater |= wet(mesh);
-            for (const auto &tile : m_scene->farTiles)
-                visibleWater |= wet(tile.mesh);
-            for (const auto &[mesh, transform] : m_objectTransforms)
-                visibleWater |= !mesh->water.empty() && wb::visibleMesh(*mesh, m_matrix * transform);
+            visibleWater = visibleWater || std::any_of(m_scene->chunks.begin(),m_scene->chunks.end(),wet) ||
+                std::any_of(m_scene->farTiles.begin(),m_scene->farTiles.end(),[&](const auto &tile){return wet(tile.mesh);}) ||
+                std::any_of(m_objectTransforms.begin(),m_objectTransforms.end(),[&](const auto &item){
+                    return !item.first->water.empty() && wb::visibleMesh(*item.first,m_matrix*item.second);
+                });
         }
         m_mirrorPlane = visibleWater && m_environment.waterReflections ? visiblePlane() : seaSurface();
         const bool reflection =
@@ -1172,17 +1171,15 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (!mesh)
                 return;
             retained.insert(mesh);
-            bool needed = false;
             const bool mainVisible = isVisible(mesh, m_matrix);
-            needed |= mainVisible;
-            if (updateReflection && isVisible(mesh, reflectedView)) {
-                needed = true;
-            }
-            if (updateShadow)
-                for (int i = 0; i < 2; ++i)
-                    if (updateCascades[i] && !mesh->opaque.empty() && isVisible(mesh, m_shadowView[i])) {
-                        needed = true;
-                    }
+            const bool reflectedVisible = updateReflection && isVisible(mesh, reflectedView);
+            bool needed=mainVisible || reflectedVisible;
+            std::array<bool,2> casts{};
+            if (updateShadow && !mesh->opaque.empty())
+                for (int i = 0; i < 2; ++i) {
+                    casts[i]=updateCascades[i] && isVisible(mesh,m_shadowView[i]);
+                    needed |= casts[i];
+                }
             if (needed && !upload(mesh, updates)) {
                 if (m_metrics)
                     m_metrics->uploadFailed = true;
@@ -1190,12 +1187,10 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
             if (mainVisible)
                 visible.push_back(mesh);
-            if (updateReflection && isVisible(mesh, reflectedView))
-                reflected.push_back(mesh);
+            if (reflectedVisible) reflected.push_back(mesh);
             if (updateShadow)
                 for (int i = 0; i < 2; ++i)
-                    if (updateCascades[i] && !mesh->opaque.empty() && isVisible(mesh, m_shadowView[i]))
-                        casters[i].push_back(mesh);
+                    if (casts[i]) casters[i].push_back(mesh);
         };
         if (m_scene && !replaceScene) {
             for (auto mesh : m_scene->chunks)

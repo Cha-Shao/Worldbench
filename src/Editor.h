@@ -315,7 +315,7 @@ class Editor : public QObject {
     QVariantList assetPresets() const;
     QVariantList waterNodes() const;
     QVariantList waterEdges() const;
-    Q_INVOKABLE bool placeWater(int x,int y,int z,bool lake=false);
+    Q_INVOKABLE bool placeWater(int x,int y,int z,bool lake=false,const QString &profileId={});
     Q_INVOKABLE bool connectWater(const QString &from,const QString &to,const QString &mode="auto");
     Q_INVOKABLE QVariantMap createGraphMacro(const QVariantMap &request);
     Q_INVOKABLE QVariantList graphMacros(bool terrain) const;
@@ -336,6 +336,8 @@ class Editor : public QObject {
     Q_INVOKABLE bool importStructureAsset(const QUrl &url);
     Q_INVOKABLE bool saveAssetPreset(const QString &assetId, const QUrl &url);
     Q_INVOKABLE bool placeAssetInstance(const QString &assetId, int x = 0, int y = 0, int z = 0);
+    Q_INVOKABLE QString createRiverProfile(const QString &folder = {},const QVariantMap &settings = {});
+    Q_INVOKABLE QVariantMap riverProfile(const QString &id) const;
     Q_INVOKABLE QString createRoadStyle(const QString &folder = {});
     Q_INVOKABLE QVariantMap roadStyle(const QString &id) const;
     Q_INVOKABLE bool placeRoadNode(const QString &styleId, int x, int y, int z);

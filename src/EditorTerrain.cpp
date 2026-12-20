@@ -33,6 +33,7 @@ void Editor::deleteSceneNode() {
         return;
     }
     auto detail = creationDetails();
+    if (detail["kind"]=="waterSystems") return;
     if (detail["valid"].toBool())
         creationEdit("remove", {{"kind", detail["kind"]}, {"id", detail["id"]}});
     else if (terrainDetails()["valid"].toBool())

@@ -67,7 +67,7 @@ Canvas {
             line([2,15,7,13,12,15,17,13,22,15]);line([3,20,7,18,12,20,17,18,21,20]);line([2,10,8,4,13,10,17,6,22,10]);break
         case "falls":
             line([2,5,10,5,10,17,16,17]);line([2,9,6,9,6,21,22,21]);line([14,4,14,13]);line([18,6,18,13]);line([21,11,18,14,15,11]);break
-        case "river":
+        case "riverProfile":case "river":
             c.moveTo(5,2);c.bezierCurveTo(20,10,-6,15,9,22)
             c.moveTo(14,2);c.bezierCurveTo(29,10,3,15,18,22);break
         case "宏":case "macro":

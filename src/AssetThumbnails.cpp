@@ -249,16 +249,18 @@ QString Editor::requestStructureThumbnail(const QString &id, const QString &key)
                 payload.creation.assets.back().parts.clear();
                 break;
             }
+        for (const auto &style : m_world.creation.riverProfiles)
+            if (style.id == id) {payload.creation.riverProfiles.push_back(style); break;}
         for (const auto &style : m_world.creation.roadStyles)
             if (style.id == id) {payload.creation.roadStyles.push_back(style); break;}
-        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty()) {
+        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty() && payload.creation.riverProfiles.empty()) {
             if (const auto *graph = wb::libraryGraph(m_world.creation, id))
                 payload.creation.graphs.push_back(*graph);
             else
                 for (const auto &t : m_world.heights.instances)
                     if (t.id == id) { payload.heights.instances.push_back(t); break; }
         }
-        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty() && payload.creation.graphs.empty() &&
+        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty() && payload.creation.riverProfiles.empty() && payload.creation.graphs.empty() &&
             payload.heights.instances.empty()) return {};
     }
     m_pendingThumbnails.insert(cacheKey);
@@ -314,6 +316,18 @@ QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id
     image.fill(QColor("#20282a"));
     QPainter painter(&image);
     painter.scale(density, density);
+    for (const auto &p:world.creation.riverProfiles) if (p.id==id) {
+        const double dx=144./(p.width+2*p.bank),dy=68./(p.depth+p.bedLayers);
+        for (int i=-p.bank;i<p.width+p.bank;++i) {
+            const double x=8+(p.bank+i)*dx;
+            if (i<0 || i>=p.width) {painter.fillRect(QRectF(x,11,dx,dy),QColor("#d4b87e"));continue;}
+            const int band=std::abs(2*i+1-p.width)/2;
+            const double h=dy*p.depthAt(band);
+            painter.fillRect(QRectF(x,11,dx,h),QColor("#388fc0"));
+            painter.fillRect(QRectF(x,11+h,dx,p.bedLayers*dy),
+                             QColor(band>=(p.width+1)/2-p.sideWidth?"#a6b3ba":"#ab7754"));
+        }
+    }
     for (const auto &style : world.creation.roadStyles) {
         if (style.id!=id) continue;
         painter.setRenderHint(QPainter::Antialiasing);

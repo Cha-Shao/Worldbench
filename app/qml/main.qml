@@ -323,6 +323,7 @@ ApplicationWindow {
             Action {icon.name:"graph"; text:"新建 PCG 图"; enabled:!editor.commandBusy; onTriggered:win.newGraph(false) }
             Action {icon.name:"material"; text:"新建地表材质"; enabled:!editor.commandBusy; onTriggered:win.newGraph(true) }
             Action {icon.name:"输入"; text:"导入资产…"; enabled:!editor.commandBusy; onTriggered:win.importAsset() }
+            Action {icon.name:"river";text:"新建河道截面";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRiverProfile("",{});if(id)win.openAsset(id)}}
             Action {icon.name:"road"; text:"新建路网资产";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
             Action {icon.name:"road"; text:"道路网络"; onTriggered:win.openAsset("@road") }
             MenuSeparator {}

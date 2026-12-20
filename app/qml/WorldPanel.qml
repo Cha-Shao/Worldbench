@@ -60,7 +60,7 @@ Pane {
      required property bool nodeBasin
      readonly property bool group:nodeKind==="water-system"
      leftPadding:nodeKind==="water-node"?28:8
-     id:node
+     id:node;objectName:"outline_"+nodeId
      enabled:!editor.regionBusy
      width:sceneList.rowWidth;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNodes.includes(nodeId)
      background:Rectangle { color:parent.highlighted?Theme.selection:parent.hovered?Theme.hover:"transparent" }
@@ -82,9 +82,9 @@ Pane {
       anchors.fill: parent
       anchors.rightMargin: 32
       onPressed: sceneList.cancelFlick()
-      onClicked: mouse => node.group?sceneList.toggle(node.nodeId):editor.selectSceneNode(node.nodeId, !!(mouse.modifiers & Qt.ShiftModifier))
+      onClicked: mouse => node.group && mouse.x<28?sceneList.toggle(node.nodeId):editor.selectSceneNode(node.nodeId, !!(mouse.modifiers & Qt.ShiftModifier))
      }
-     onClicked: if(group)sceneList.toggle(nodeId);else editor.selectedNode = nodeId
+     onClicked:editor.selectedNode=nodeId
      WorkbenchButton {
       id:eyeButton
       objectName:"eye_"+node.nodeId

@@ -511,7 +511,7 @@ bool validateCreation(const CreationState &s, QString &error) {
         if (!s.folders.contains(path))
             return fail("资产引用了不存在的文件夹");
     if (!unique(s.graphs) || !unique(s.volumes) || !unique(s.assets) || !unique(s.presets) ||
-        !unique(s.waterNodes) || !unique(s.waterEdges) || !unique(s.roadStyles) || !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
+        !unique(s.riverProfiles) || !unique(s.waterNodes) || !unique(s.waterEdges) || !unique(s.roadStyles) || !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
         return fail("创作对象ID必须唯一，单类最多4096项");
     for (auto &g : s.graphs) {
         if (!g.validate(error))

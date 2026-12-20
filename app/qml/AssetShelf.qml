@@ -24,7 +24,7 @@ Rectangle {
         for(let i=0;i<grid.count;i++){let item=grid.itemAtIndex(i);if(item&&item.modelData.isFolder){let p=mapToItem(item,point.x,point.y);if(p.x>=0&&p.x<item.width&&p.y>=0&&p.y<item.height)return item.modelData.path}}
         return undefined
     }
-    readonly property var kinds:["open","closed","terrain","road","graph","material","range","materialRange"]
+    readonly property var kinds:["open","closed","terrain","road","riverProfile","graph","material","range","materialRange"]
     property var filters:[]
     function toggleFilter(kind){
         filters=filters.includes(kind)?filters.filter(k=>k!==kind):filters.concat([kind])
@@ -74,6 +74,7 @@ Rectangle {
         ContextAction {glyph:"closed";text:"新建封闭结构";onTriggered:root.created(editor.structureEditor.create("新建封闭结构","closed"))}
         ContextAction {glyph:"graph";text:"新建 PCG 图";onTriggered:root.graphRequested(false)}
         ContextAction {glyph:"material";text:"新建地表材质";onTriggered:root.graphRequested(true)}
+        ContextAction {glyph:"river";objectName:"createRiverProfileAction";text:"新建河道截面";onTriggered:{const id=editor.createRiverProfile(root.folder||"",{});if(id)root.editorRequested(id)}}
         ContextAction {glyph:"road";objectName:"createRoadAction";text:"新建路网资产";onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
         WorkbenchMenu {
             title:"新建节点地形"
@@ -122,7 +123,7 @@ Rectangle {
     signal importRequested()
     signal graphRequested(bool material)
     function kindName(kind) {
-        return ({graph:"PCG 图",range:"PCG 范围预设",materialRange:"地表材质范围预设",open:"开放结构",closed:"封闭结构",material:"地表材质",terrain:"地形实例",road:"路网资产"})[kind] || kind
+        return ({graph:"PCG 图",range:"PCG 范围预设",materialRange:"地表材质范围预设",open:"开放结构",closed:"封闭结构",material:"地表材质",terrain:"地形实例",road:"路网资产",riverProfile:"河道截面"})[kind] || kind
     }
     color:Theme.window
     property string saveId:""
@@ -363,7 +364,7 @@ Rectangle {
                             }
                         }
                         Text {text:card.modelData.name;width:parent.width;elide:Text.ElideRight;color:Theme.text;font.pixelSize:12}
-                        Text {text:card.modelData.isFolder?"文件夹":root.kindName(card.modelData.kind)+(card.modelData.kind==="road"?" · "+card.modelData.width+" 格":card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
+                        Text {text:card.modelData.isFolder?"文件夹":root.kindName(card.modelData.kind)+(["road","riverProfile"].includes(card.modelData.kind)?" · "+card.modelData.width+" 格":card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
                     }
                     MouseArea {
                         id:drag;objectName:"libraryPointer-"+card.modelData.id;anchors.fill:parent;hoverEnabled:true;preventStealing:true

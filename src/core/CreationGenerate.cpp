@@ -692,7 +692,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 std::array<int,World::MaxY-World::MinY> waterAreas{};
                 QHash<QString,const WaterNode *> styles;
                 QHash<QString,PcgPlan> plans;
-                for (const auto &n:w.creation.waterNodes) if (n.enabled) {
+                const auto waterStyles=resolvedWaterNodes(w.creation);
+                QHash<QString,const RiverProfile *> profiles;
+                for (const auto &p:w.creation.riverProfiles) profiles.insert(p.id,&p);
+                for (const auto &n:waterStyles) if (n.enabled) {
                     styles.insert(n.id,&n);
                     for (const auto &id:{n.bedGraph,n.shoreGraph}) if (!id.isEmpty() && !plans.contains(id)) {
                         const auto *g=libraryGraph(w.creation,id);
@@ -756,9 +759,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         c.block=block(c.material);
                         if (w.isAir(c.block) || c.block==Water) throw std::runtime_error("河床需要实体方块");
                         put(x,c.bed,z,c.block);
-                        if (wet && !source->basin && (c.side || plan==plans.cend()))
-                            for(int layer=1;layer<source->bedLayers && c.bed-layer>World::MinY;++layer)
-                                put(x,c.bed-layer,z,c.block);
+                        if (wet && !source->basin && (c.side || plan==plans.cend())) {
+                            const auto *profile=source->useProfile?profiles.value(source->profileId):nullptr;
+                            for(int layer=1;layer<source->bedLayers && c.bed-layer>World::MinY;++layer) {
+                                const auto material=profile?profile->paint.value(c.band*16+layer):QString{};
+                                put(x,c.bed-layer,z,material.isEmpty()?c.block:block(material));
+                            }
+                        }
                     }
                     if (c.curtain > c.bed) {
                         channels->top.emplace(index, short(c.curtain));

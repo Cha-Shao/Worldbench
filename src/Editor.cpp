@@ -84,7 +84,7 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
     return same;
 }
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
-    return a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
+    return a.riverProfiles==b.riverProfiles && a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
            a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges &&
            sameOutput(a, b, "output_surface", affected);
 }
@@ -133,8 +133,24 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
     auto metadata = before;
     metadata.pcgAssets = after.pcgAssets;
     metadata.roadStyles = after.roadStyles;
+    if (before.riverProfiles!=after.riverProfiles) {
+        QSet<QString> active;
+        for (const auto &n:after.waterNodes)
+            if (n.enabled && n.useProfile && !n.profileId.isEmpty()) active.insert(n.profileId);
+        for (const auto &p:before.riverProfiles) if (active.contains(p.id)) {
+            const auto it=std::find_if(after.riverProfiles.begin(),after.riverProfiles.end(),
+                [&](const auto &other){return p.id==other.id;});
+            if (it==after.riverProfiles.end() || *it!=p) return false;
+        }
+        metadata.riverProfiles=after.riverProfiles;
+    }
     if(metadata.waterNodes.size()==after.waterNodes.size())
-        for(size_t i=0;i<after.waterNodes.size();++i)metadata.waterNodes[i].name=after.waterNodes[i].name;
+        for(size_t i=0;i<after.waterNodes.size();++i) {
+            auto &n=metadata.waterNodes[i];
+            n.name=after.waterNodes[i].name;
+            n.alternate=after.waterNodes[i].alternate;
+            n.individual=after.waterNodes[i].individual;
+        }
     // Unconnected nodes never change the road surface.
     if (before.roadEdges == after.roadEdges) {
         auto connected = [](const wb::CreationState &state) {

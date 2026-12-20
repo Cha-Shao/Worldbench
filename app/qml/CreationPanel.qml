@@ -20,10 +20,11 @@ Pane {
   Label{Layout.fillWidth:true;Layout.margins:8;visible:(editor.creationState.diagnostics||[]).length>0;text:(editor.creationState.diagnostics||[]).join("\n");color:Theme.warning;wrapMode:Text.WordWrap}
   Loader {
    Layout.fillWidth:true;Layout.fillHeight:true
-   sourceComponent:panel.graph?graphPage:panel.kind==="terrain"?terrainPage:panel.kind==="road"?roadPage:
+   sourceComponent:panel.kind==="riverProfile"?riverPage:panel.graph?graphPage:panel.kind==="terrain"?terrainPage:panel.kind==="road"?roadPage:
                    ["open","closed"].includes(panel.kind)?structurePage:null
   }
  }
+ Component {id:riverPage;RiverEditor {assetId:panel.asset.id||""}}
  Component {
   id:graphPage
   ColumnLayout {

@@ -319,11 +319,75 @@ bool AssetPreset::fromJson(const QJsonObject &o, AssetPreset &out, QString &erro
     out.enabled = o["enabled"].toBool(true);
     return true;
 }
+int RiverProfile::depthAt(int band) const {
+    if (band>=0 && band<int(depths.size())) return depths[band];
+    const double d=(2.*band+(width%2?0:1))/width;
+    return std::max(1,qRound(depth*(1.-d*d*d)));
+}
+QJsonObject RiverProfile::toJson() const {
+    QJsonArray shape;
+    for (int d:depths) shape.append(d);
+    QJsonObject cells;
+    for (auto it=paint.cbegin();it!=paint.cend();++it) cells[QString::number(it.key())]=it.value();
+    return {{"id",id},{"name",name},{"width",width},{"depth",depth},{"bank",bank},
+            {"sideWidth",sideWidth},{"bedLayers",bedLayers},{"bed",bed},{"side",side},
+            {"shore",shore},{"depths",shape},{"paint",cells}};
+}
+bool RiverProfile::fromJson(const QJsonObject &o,RiverProfile &r,QString &error) {
+    if (!text(o,"id",r.id) || !text(o,"name",r.name) ||
+        !readInteger(o["width"],r.width,2,256) || !readInteger(o["depth"],r.depth,1,64) ||
+        !readInteger(o["bank"],r.bank,0,24) || !readInteger(o["sideWidth"],r.sideWidth,0,32) ||
+        !readInteger(o["bedLayers"],r.bedLayers,1,16) || !o["bed"].isString() ||
+        !o["side"].isString() || !o["shore"].isString() ||
+        !o["depths"].isArray() || !o["paint"].isObject()) {
+        error="河道截面尺寸或材质无效";return false;
+    }
+    r.bed=o["bed"].toString();r.side=o["side"].toString();r.shore=o["shore"].toString();
+    const auto shape=o["depths"].toArray();
+    const int bands=(r.width+1)/2;
+    if (!shape.isEmpty() && shape.size()!=bands) {error="截面列数与河宽不符";return false;}
+    r.depths.clear();r.paint.clear();
+    for (const auto d:shape) {
+        int h;
+        if (!readInteger(d,h,1,r.depth)) {error="截面深度越界";return false;}
+        r.depths.push_back(h);
+    }
+    const auto cells=o["paint"].toObject();
+    for (auto it=cells.begin();it!=cells.end();++it) {
+        bool ok=false;
+        const int k=it.key().toInt(&ok);
+        if (!ok || QString::number(k)!=it.key() || k<0 || k/16>=bands ||
+            k%16>=r.bedLayers || !it.value().isString() || it.value().toString().isEmpty()) {
+            error="截面方块位置或材质无效";return false;
+        }
+        r.paint[k]=it.value().toString();
+    }
+    return true;
+}
+QJsonObject WaterNode::style() const {
+    auto o=toJson();
+    for (auto k:{"id","name","position","enabled","basin","individual","alternate"}) o.remove(k);
+    return o;
+}
+bool WaterNode::applyStyle(const QJsonObject &patch,QString &error) {
+    const auto fields=style();
+    auto o=toJson();
+    for (auto it=patch.begin();it!=patch.end();++it)
+        if (fields.contains(it.key())) o[it.key()]=it.value();
+    WaterNode next;
+    if (!fromJson(o,next,error)) return false;
+    *this=std::move(next);
+    return true;
+}
 QJsonObject WaterNode::toJson() const {
     QJsonObject data{{"id",id},{"name",name},{"position",vec3(position)},{"enabled",enabled},
                      {"bed",bed},{"bank",bank},{"basin",basin},{"shore",shore},
                      {"bedGraph",bedGraph},{"shoreGraph",shoreGraph}};
+    if (individual) data["individual"]=true;
+    if (!alternate.isEmpty()) data["alternate"]=alternate;
     if (!basin) {
+        data["profileId"]=profileId;
+        data["useProfile"]=useProfile;
         data["width"]=width;
         data["depth"]=depth;
         data["side"]=side;
@@ -338,6 +402,10 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
         (o.contains("bank") && !readInteger(o["bank"],n.bank,0,24)) ||
         (o.contains("bed") && !o["bed"].isString()) ||
         (o.contains("basin") && !o["basin"].isBool()) ||
+        (o.contains("profileId") && !o["profileId"].isString()) ||
+        (o.contains("individual") && !o["individual"].isBool()) ||
+        (o.contains("alternate") && !o["alternate"].isObject()) ||
+        (o.contains("useProfile") && !o["useProfile"].isBool()) ||
         (o.contains("side") && !o["side"].isString()) ||
         (o.contains("sideWidth") && !readInteger(o["sideWidth"],n.sideWidth,0,32)) ||
         (o.contains("bedLayers") && !readInteger(o["bedLayers"],n.bedLayers,1,16)) ||
@@ -357,7 +425,13 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
     n.shore=o["shore"].toString();
     n.bedGraph=o["bedGraph"].toString();
     n.shoreGraph=o["shoreGraph"].toString();
-    if (!n.basin) n.side=o["side"].toString();
+    n.individual=o["individual"].toBool();
+    n.alternate=o["alternate"].toObject();
+    if (!n.basin) {
+        n.side=o["side"].toString();
+        n.profileId=o["profileId"].toString();
+        n.useProfile=o["useProfile"].toBool();
+    }
     n.enabled=o["enabled"].toBool(true);
     return true;
 }
@@ -460,6 +534,8 @@ bool CaveMarker::fromJson(const QJsonObject &o, CaveMarker &out, QString &error)
 
 QJsonObject saveCreation(const CreationState &s) {
     QJsonArray g, v, a, p, n, e, c, styles;
+    QJsonArray profiles;
+    for (const auto &profile:s.riverProfiles) profiles.append(profile.toJson());
     for (const auto &style : s.roadStyles) styles.append(style.toJson());
     for (auto &x : s.graphs)
         g.append(x.toJson());
@@ -498,7 +574,7 @@ QJsonObject saveCreation(const CreationState &s) {
             {"volumes", v},
             {"assets", a},
             {"presets", p},
-            {"roadStyles", styles},
+            {"riverProfiles",profiles},{"roadStyles", styles},
             {"roadNodes", n},
             {"roadEdges", e},
             {"waterNodes",waterNodes},{"waterEdges",waterEdges},{"bedEdits",beds},
@@ -544,6 +620,12 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
         if (!AssetPreset::fromJson(v.toObject(), x, error))
             return false;
         s.presets.push_back(std::move(x));
+    }
+    if (o.contains("riverProfiles") && !arr("riverProfiles")) {error="河道截面列表无效";return false;}
+    for (const auto &v:o["riverProfiles"].toArray()) {
+        RiverProfile x;
+        if (!RiverProfile::fromJson(v.toObject(),x,error)) return false;
+        s.riverProfiles.push_back(std::move(x));
     }
     if (o.contains("roadStyles") && !arr("roadStyles")) {error="道路资产列表无效";return false;}
     for (const auto &v : o["roadStyles"].toArray()) {

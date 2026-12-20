@@ -28,11 +28,11 @@ ColumnLayout {
   if(preview){if(parameterGesture)editor.previewCreationParameter("patch",data)}
   else editor.creationEdit("patch",data)
  }
- Label {text:root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.basin?"湖泊":"河道截面"):"道路对象";font.bold:true;Layout.margins:12}
- WorkbenchTextField {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
+ Label {text:root.objectKind==="waterSystems"?"水系 · "+root.detailsData.count+" 个节点":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.basin?"湖泊":"河道节点"):"道路对象";font.bold:true;Layout.margins:12}
+ WorkbenchTextField {visible:root.objectKind!=="waterSystems";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
  Loader {
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  active:root.objectKind==="waterNodes";visible:active
+  active:["waterNodes","waterSystems"].includes(root.objectKind);visible:active
   sourceComponent:Component{WaterDetails {source:root.detailsData}}
  }
  ColumnLayout {
@@ -153,5 +153,5 @@ ColumnLayout {
  Label {visible:root.objectKind==="volumes";text:"资产保留节点图、依赖、尺寸、过渡和参数。跨工程时解除地貌绑定；从资产库拖入后可重新绑定。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
  WorkbenchButton {Layout.margins:12;text:"保存为资产预设…";visible:root.objectKind==="presets";onClicked:{presetFile.currentFolder=editor.dialogFolder("assetPresetSave");presetFile.open()}}
  FileDialog{id:presetFile;fileMode:FileDialog.SaveFile;nameFilters:["Worldbench资产 (*.wbasset)"];onRejected:editor.rememberDialogFolder("assetPresetSave",currentFolder,true);onAccepted:{editor.rememberDialogFolder("assetPresetSave",selectedFile);editor.saveAssetPreset(root.detailsData.id,selectedFile)}}
- WorkbenchButton {Layout.margins:12;text:"删除此对象";onClicked:editor.creationEdit("remove",{kind:root.detailsData.kind,id:root.detailsData.id})}
+ WorkbenchButton {Layout.margins:12;text:"删除此对象";visible:root.objectKind!=="waterSystems";onClicked:editor.creationEdit("remove",{kind:root.detailsData.kind,id:root.detailsData.id})}
 }

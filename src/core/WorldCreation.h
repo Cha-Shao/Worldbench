@@ -205,6 +205,20 @@ struct RoadEdge {
     static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
 };
 
+// The section is mirrored around the centreline. Each radial column can
+// have its own depth and up to 16 painted layers, indexed from the bed down.
+struct RiverProfile {
+    QString id,name;
+    int width=13,depth=4,bank=3,sideWidth=2,bedLayers=1;
+    QString bed="minecraft:dirt",side="minecraft:gravel",shore="minecraft:sand";
+    std::vector<int> depths;
+    QMap<int,QString> paint;
+    int depthAt(int band) const;
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &,RiverProfile &,QString &error);
+    bool operator==(const RiverProfile &) const = default;
+};
+
 // Lakes use position.y as the fill level. Rivers sample terrain at X/Z
 // before channel cuts and generated placements, ignoring legacy Y values.
 struct WaterNode {
@@ -218,6 +232,13 @@ struct WaterNode {
     QString shore, bedGraph, shoreGraph;
     QString side;
     int sideWidth=1, bedLayers=1;
+    QString profileId;
+    bool useProfile=false,individual=false;
+    // When individual, holds the inherited style. Otherwise holds the
+    // suspended override. Position, level, identity and visibility stay local.
+    QJsonObject alternate;
+    QJsonObject style() const;
+    bool applyStyle(const QJsonObject &,QString &error);
     bool operator==(const WaterNode &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, WaterNode &, QString &error);
@@ -269,6 +290,7 @@ struct CreationState {
     std::vector<PcgVolume> volumes;
     std::vector<StructureAsset> assets;
     std::vector<AssetPreset> presets;
+    std::vector<RiverProfile> riverProfiles;
     std::vector<RoadStyle> roadStyles;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;
@@ -280,6 +302,7 @@ struct CreationState {
 };
 
 class World;
+std::vector<WaterNode> resolvedWaterNodes(const CreationState &);
 int waterLevel(const World &, const WaterNode &);
 int basinLevel(const World &,int x,int z);
 bool splitWater(const World &, CreationState &, const QString &edgeId, const QString &nodeId,
@@ -299,6 +322,7 @@ struct WaterColumn {
     int reference = -9999;
     bool side = false;
     bool painted = false;
+    int band = -1;
     int brushedHeight(int y) const { return fallChannel ? std::min(y,level-1) : y; }
 };
 using WaterColumns=std::unordered_map<int,WaterColumn>;

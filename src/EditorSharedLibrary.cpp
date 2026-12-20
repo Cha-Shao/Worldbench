@@ -30,6 +30,7 @@ bool sameLibraryContent(wb::World a, const wb::World &b) {
     };
     names(a.creation.assets, b.creation.assets);
     names(a.creation.graphs, b.creation.graphs);
+    names(a.creation.riverProfiles, b.creation.riverProfiles);
     names(a.creation.roadStyles, b.creation.roadStyles);
     names(a.creation.pcgAssets, b.creation.pcgAssets);
     names(a.heights.instances, b.heights.instances);
@@ -236,6 +237,8 @@ wb::World Editor::libraryPayload(const wb::World &source, const QString &id) {
         state.graphs.push_back(*graph);
         assets = wb::scatterReferences(*graph);
     }
+    for (const auto &p:source.creation.riverProfiles)
+        if (p.id==id) state.riverProfiles.push_back(p);
     for (const auto &style : source.creation.roadStyles)
         if (style.id == id) state.roadStyles.push_back(style);
     for (const auto &value : source.creation.pcgAssets)
@@ -274,6 +277,8 @@ QJsonObject Editor::libraryRow(const wb::World &world, const QString &id) {
     for (const auto &g : world.creation.graphs)
         if (g.id == id)
             fill(g.name, g.surfaceMaterial ? "material" : "graph", "graphs", 64, 64, 64);
+    for (const auto &p:world.creation.riverProfiles)
+        if (p.id==id) fill(p.name,"riverProfile","riverProfiles",p.width,p.depth,1);
     for (const auto &style : world.creation.roadStyles)
         if (style.id == id) {
             fill(style.name,"road","roadStyles",style.width,1,style.width);
@@ -315,10 +320,12 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
     removed(before.creation.assets, after.creation.assets);
     removed(before.creation.graphs, after.creation.graphs);
     removed(before.creation.pcgAssets, after.creation.pcgAssets);
+    removed(before.creation.riverProfiles, after.creation.riverProfiles);
     removed(before.creation.roadStyles, after.creation.roadStyles);
     changed(before.creation.assets, after.creation.assets);
     changed(before.creation.graphs, after.creation.graphs);
     changed(before.creation.pcgAssets, after.creation.pcgAssets);
+    changed(before.creation.riverProfiles, after.creation.riverProfiles);
     changed(before.creation.roadStyles, after.creation.roadStyles);
     if (before.creation.caveMarkers != after.creation.caveMarkers)
         for (const auto &a : after.creation.assets)
@@ -457,6 +464,7 @@ bool Editor::prepareLibraryAsset(const QString &id) {
     merge(candidate.creation.assets, payload.creation.assets);
     merge(candidate.creation.graphs, payload.creation.graphs);
     merge(candidate.creation.pcgAssets, payload.creation.pcgAssets);
+    merge(candidate.creation.riverProfiles, payload.creation.riverProfiles);
     merge(candidate.creation.roadStyles, payload.creation.roadStyles);
     merge(candidate.creation.caveMarkers, payload.creation.caveMarkers);
     merge(candidate.heights.instances, payload.heights.instances);
@@ -501,6 +509,8 @@ bool Editor::writeLibraryMetadata(const QString &id, const QString &key, const Q
         for (auto &a : m_world.creation.graphs)
             if (a.id == id)
                 a.name = value;
+        for (auto &a : m_world.creation.riverProfiles)
+            if (a.id == id) a.name = value;
         for (auto &a : m_world.creation.roadStyles)
             if (a.id == id) a.name = value;
         for (auto &a : m_world.creation.pcgAssets)
@@ -569,8 +579,10 @@ QString Editor::libraryDeleteReason(const QString &id, const QString &folder) co
         if (!t.libraryOnly && ids.contains(t.librarySourceId))
             return "当前场景正在使用这个目录内的地形资产，请先移除相应实例";
     for (const auto &n:m_world.creation.waterNodes)
-        if (ids.contains(n.bedGraph) || ids.contains(n.shoreGraph))
-            return "请先解除水系中河床或岸边的地表材质引用";
+        if (ids.contains(n.bedGraph) || ids.contains(n.shoreGraph) || ids.contains(n.profileId) ||
+            ids.contains(n.alternate["profileId"].toString()) || ids.contains(n.alternate["bedGraph"].toString()) ||
+            ids.contains(n.alternate["shoreGraph"].toString()))
+            return "水系或节点保留的设置仍引用此资产，请先解除引用";
     for (const auto &node : m_world.creation.roadNodes)
         if (ids.contains(node.styleId)) return "请先移除或更换使用这项路网资产的节点";
     for (const auto &edge : m_world.creation.roadEdges)
@@ -778,6 +790,9 @@ bool Editor::adoptProjectLibrary(const QString &path) {
         emit failure(error);
         return false;
     }
+    // Optimistic file versions belong to one library. A standalone copy
+    // opened after a directory project can contain the very same asset IDs.
+    if (m_sharedLibraryPath!=libraryPath) m_loadedLibraryVersions.clear();
     m_projectContentPath = contentPath;
     m_sharedLibraryPath = libraryPath;
     m_sharedCatalog = store.catalog;
@@ -838,6 +853,8 @@ bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, cons
     for (const auto &a : world.creation.graphs)
         ids << a.id;
     for (const auto &a : world.creation.pcgAssets)
+        ids << a.id;
+    for (const auto &a : world.creation.riverProfiles)
         ids << a.id;
     for (const auto &a : world.creation.roadStyles)
         ids << a.id;

@@ -391,7 +391,8 @@ void Viewport::changedCamera() {
     m_pitch = std::clamp(m_pitch, -89.f, 89.f);
     // Raw mouse packets can arrive faster than frames. Keep the pivot and
     // displayed terrain stable while the camera travels around it.
-    if (m_altNav && !m_builder && m_buttons==Qt::LeftButton) {
+    if (!m_builder && ((m_altNav && m_buttons==Qt::LeftButton) ||
+                       m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton))) {
         m_orbitFramePending=true;
         m_orbitSettle.start();
         update();
@@ -649,7 +650,7 @@ void Viewport::focusTarget() {
             center = (v.min + v.max) * .5f;
             span = v.max - v.min;
         }
-    for(const auto &n:w.creation.waterNodes)if(n.id==id) {
+    for(const auto &n:wb::resolvedWaterNodes(w.creation))if(n.id==id) {
         center={n.position.x()+.5f,float(wb::waterLevel(w,n)+1),n.position.z()+.5f};
         span={float(n.width),float(n.depth),float(n.width)};
     }
@@ -794,7 +795,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         }
     }
     if (m_buttons == Qt::NoButton) {
-        if (m_altNav && !m_builder) {
+        if (!m_builder && (m_altNav || m_orbitFramePending || m_orbitSettle.isActive())) {
             m_orbitFramePending=false;
             m_orbitSettle.stop();
             updatePreviewDetail();
@@ -1234,7 +1235,11 @@ void Viewport::tick() {
         if (!displacement.isNull()) {
             m_focusedPlacement.clear();
             m_camera += displacement;
-            changedCamera();
+            // Flight is already frame paced and needs streaming while held.
+            m_orbitSettle.stop();
+            m_orbitFramePending=false;
+            updatePreviewDetail();
+            pick(m_pointer);
         }
     } else
         m_velocity = {};
@@ -1485,6 +1490,8 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
         if (row["id"] == id && std::none_of(state.assets.begin(), state.assets.end(),
                                             [&](const auto &a) { return a.id == id; })) {
             const float w = row["width"].toFloat(), h = row["height"].toFloat(), d = row["depth"].toFloat();
+            if (row["kind"]=="riverProfile")
+                return showBox({-w*.5f,-h,-w*.5f},{w*.5f,0,w*.5f},row["name"].toString());
             return showBox({-w * .5f, 0, -d * .5f}, {w * .5f, h, d * .5f}, row["name"].toString());
         }
     }
@@ -1536,15 +1543,17 @@ QVariantList Viewport::creationOverlay() const {
     if (!m_editor)
         return objects;
     const auto &creation = m_editor->renderCreation();
+    const auto selected=m_editor->selectedNodes();
+    const auto transform=viewProjection();
     auto add = [&](const QString &id, const QString &name, QVector3D center, const QString &kind) {
-        bool visible;
-        const auto c = projectPoint(center, &visible);
-        if (visible)
-            objects << QVariantMap{{"id", id},
+        const auto q=transform*QVector4D(center,1);
+        if (q.w()<=.15f || q.z()<=-q.w() || q.z()>=q.w()) return;
+        const QPointF c((q.x()/q.w()+1)*width()*.5,(1-q.y()/q.w())*height()*.5);
+        objects << QVariantMap{{"id", id},
                                    {"name", name},
                                    {"x", c.x()},
                                    {"y", c.y()},
-                                   {"selected", m_editor->selectedNodes().contains(id)},
+                                   {"selected", selected.contains(id)},
                                    {"kind", kind}};
     };
     if (m_ghostVolume && (!m_ghostVisible || !m_ghostMesh))

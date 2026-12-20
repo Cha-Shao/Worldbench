@@ -17,6 +17,8 @@
 <file alias="MenuHighlight.qml">qml/MenuHighlight.qml</file>
 <file alias="ReferenceOption.qml">qml/ReferenceOption.qml</file>
 <file alias="ContextAction.qml">qml/ContextAction.qml</file>
+<file alias="RiverSection.qml">qml/RiverSection.qml</file>
+<file alias="RiverEditor.qml">qml/RiverEditor.qml</file>
 <file alias="WaterDetails.qml">qml/WaterDetails.qml</file>
 <file alias="SceneNodePicker.qml">qml/SceneNodePicker.qml</file>
 <file alias="ReferencePicker.qml">qml/ReferencePicker.qml</file>

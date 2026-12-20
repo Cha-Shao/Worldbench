@@ -279,7 +279,9 @@ int main(int argc, char **argv) {
             };
             const auto pack=qEnvironmentVariable("WB_REAL_PACK");
             if(!pack.isEmpty())QSettings().setValue("resources/defaultSources",QStringList{pack});
-            check(editor.createWorld(128,42,10,4,-60,false),"water test project");
+            check(editor.createProject(QUrl::fromLocalFile(settingsRoot.path()),"Hydro",128,128,42,10,4,-60,false),
+                  "water test project");
+            check(editor.libraryScope()=="project","profiles in project library");
             win->resize(1660,950);win->setProperty("projectHubOpen",false);
             v->setShowInstanceIcons(true);
             v->applyCamera({{"position",QJsonArray{0,78,68}},{"yaw",0.},{"pitch",-47.}});
@@ -386,9 +388,14 @@ int main(int argc, char **argv) {
             check(editor.creationEdit("patch",{{"kind","waterEdges"},{"id",editor.world().creation.waterEdges.front().id},
                 {"changes",QVariantMap{{"mode","falls"},{"fallAt",48}}}}),"make waterfall");
             wait();
-            check(named("waterProfile") && named("waterProfile")->isVisible() &&
+            click("outline_water-system:"+first);
+            wait();
+            check(editor.creationDetails()["kind"]=="waterSystems" && named("waterProfile") && named("waterProfile")->isVisible() &&
                   named("water_bedLayers") && named("water_sideWidth") && named("waterSide") &&
                   (!named("water_level") || !named("water_level")->isVisible()),"river profile and materials replace fixed elevation");
+            win->grabWindow().save(folder+"/system.png");
+            editor.setSelectedNode(first);
+            wait();
             win->grabWindow().save(folder+"/waterfall.png");
             const auto waterScene=editor.scene();
             const auto waterRevision=editor.revision();
@@ -416,10 +423,63 @@ int main(int argc, char **argv) {
             check(editor.world().creation.waterEdges.front().mode=="auto","undo waterfall");
             editor.redo();wait();
             check(editor.world().generated->heights==shape,"redo waterfall");
+            editor.setSelectedNode(first);
+            wait();
+            click("waterIndividual");wait();
+            auto waterPatch=[&](const QString &id,QVariantMap changes) {
+                check(editor.creationEdit("waterStyle",{{"id",id},{"changes",changes}}),"apply river settings");wait();
+            };
+            waterPatch(first,{{"width",17}});
+            click("waterIndividual");wait();
+            check(editor.world().creation.waterNodes.front().width==13,"disable individual restores system");
+            waterPatch("water-system:"+first,{{"width",15}});
+            click("waterIndividual");wait();
+            check(editor.world().creation.waterNodes.front().width==17,"resume retained override");
+            click("waterIndividual");wait();
+            check(editor.world().creation.waterNodes.front().width==15,"return to updated system");
+            waterPatch("water-system:"+first,{{"width",13}});
+            const auto profileId=editor.createRiverProfile("",{{"width",13},{"side","minecraft:stone"}});
+            wait();
+            check(!profileId.isEmpty() && editor.prepareLibraryAsset(profileId),"create native river profile");
+            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(profileId))),"open profile tab");
+            wait();
+            check(named("riverEditor") && named("riverEditor")->isVisible(),"section asset editor visible");
+            win->grabWindow().save(folder+"/profile.png");
+            auto *grid=named("sectionGrid");
+            check(grid && grid->isVisible(),"interactive grid");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,grid->mapToScene({grid->width()*.5,grid->height()*.48}).toPoint());
+            wait();
+            check(!editor.riverProfile(profileId)["depths"].toList().empty(),"paint depth in editor");
+            click("riverTool1");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,grid->mapToScene({grid->width()*.5,grid->height()*.5+grid->width()/19.}).toPoint());
+            wait();
+            check(!editor.riverProfile(profileId)["paint"].toMap().empty(),"paint a material in the mirrored bed");
+            check(QMetaObject::invokeMethod(win,"activate",Q_ARG(QVariant,QVariant(""))),"return to scene");
+            wait();
+            waterPatch("water-system:"+first,{{"profileId",profileId},{"useProfile",true}});
+            check(!editor.libraryDeleteReason(profileId,{}).isEmpty(),"protect referenced profile");
+            check(editor.placeAssetInstance(profileId,-16,19,15),"place a river section asset on terrain");
+            wait();
+            const auto tributary=editor.selectedNode();
+            check(editor.connectWater(tributary,first),"extend established system in reverse");
+            wait();
+            waterPatch("water-system:"+first,{{"useProfile",false},{"width",11}});
+            check(editor.world().creation.waterNodes.back().width==11 &&
+                  editor.world().creation.waterNodes.front().width==11 &&
+                  editor.world().creation.waterNodes[1].basin,"system changes all river nodes and preserves lake");
+            editor.undo();wait();
+            editor.undo();wait();
+            editor.undo();wait();
+            check(editor.world().creation.waterNodes.size()==2,"undo tributary placement");
+            waterPatch("water-system:"+first,{{"useProfile",false}});
             auto project=QUrl::fromLocalFile(settingsRoot.filePath("hydro.wbench"));
+            QSignalSpy reopenErrors(&editor,&Editor::failure);
             check(editor.save(project) && editor.open(project),"water save and reopen");
+            check(reopenErrors.isEmpty(),"standalone copy migrates the profile without stale project-library versions");
             wait();
             check(editor.world().generated->heights==shape,"same river after reopen");
+            check(editor.world().creation.waterNodes.front().alternate["width"].toInt()==17 &&
+                  !editor.riverProfile(profileId).isEmpty(),"suspended overrides and profile survive reopen");
             editor.setTool(0);
             editor.setRadius(2);
             editor.setStrength(1);
@@ -455,6 +515,11 @@ int main(int argc, char **argv) {
             v->applyCamera({{"position",QJsonArray{0.,40.,62.}},{"yaw",0.},{"pitch",-6.}});
             wait();
             const QPointF orbitStart(v->width()*.43,v->height()*.30);
+            editor.beginPlacement("@water");
+            editor.setSelectedNode(first);
+            wait();
+            check(named("sceneTransformOverlay") && named("sceneTransformOverlay")->width()<=288,
+                  "water transform canvas bounded independently of window size");
             const auto wasExact=editor.exactPreviewEnabled();
             check(wasExact,"near camera starts in precise view");
             // Send a single burst to the viewport. Desktop focus changes
@@ -466,16 +531,20 @@ int main(int argc, char **argv) {
                               type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::AltModifier);
                 QCoreApplication::sendEvent(v,&e);
             };
+            QSignalSpy cameraUpdates(v,&Viewport::cameraChanged);
             orbitEvent(QEvent::MouseButtonPress,0);
             for(int dy=12;dy<=360;dy+=12) {
                 orbitEvent(QEvent::MouseMove,dy);
                 check(editor.exactPreviewEnabled()==wasExact,"orbit holds exact view while crossing LOD threshold");
             }
+            check(cameraUpdates.size()<5,"coalesce orbit burst before frame");
+            std::cout<<"Orbit updates per 30 events: "<<cameraUpdates.size()<<std::endl;
             std::cout<<"Orbit height "<<v->camera().y()<<std::endl;
             check(v->camera().y()>60,"orbit reaches high camera");
             orbitEvent(QEvent::MouseButtonRelease,360);
             wait();
             check(!editor.exactPreviewEnabled(),"orbit releases high precision on settle");
+            editor.beginPlacement("");
             editor.setExactRadiusChunks(4);
             check(editor.createPcgGraph("Macro UI",true),"new material graph");
             auto id=editor.pcgGraphs().last().toMap()["id"].toString();

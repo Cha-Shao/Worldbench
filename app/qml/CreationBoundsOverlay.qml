@@ -16,10 +16,12 @@ Item {
  // Ports sit clear of the transform origin. A single grab owner survives
  // projection changes and fresh model lists while dragging.
  readonly property bool showPorts:viewport.showInstanceIcons && (editor.tool===-1 || !!editor.placementAsset)
- readonly property var nodes:showPorts && (editor.roadNodes.length || editor.waterNodes.length) ?
+ readonly property var nodes:showPorts && (placingWater?editor.waterNodes.length:editor.roadNodes.length) ?
      viewport.creationOverlay.filter(n=>placingWater?(n.kind==="water"||n.kind==="lake"):n.kind==="road") : []
  readonly property var falls:showPorts && placingWater && !viewport.gizmoOverlay.dragging?viewport.waterfallHandles:[]
  // Keep one projected link per edge, also when neither end is selected.
+ readonly property var systemMembers:placingWater && editor.selectedNode.startsWith("water-system:") ?
+     new Set(editor.sceneNodes.filter(n=>n.parent===editor.selectedNode).map(n=>n.id)):null
  readonly property var links:{
   if(!placingWater || !showPorts)return []
   const byId=new Map(),result=[]
@@ -44,23 +46,28 @@ Item {
   }
   return closest
  }
- Canvas {
-  id:wires;anchors.fill:parent;objectName:"waterLinks";visible:root.links.length>0
-  onVisibleChanged:if(visible)requestPaint()
+ // Keep the geometry in the scene graph instead of uploading a full
+ // viewport-sized canvas on every camera change.
+ Item {
+  id:wires;anchors.fill:parent;objectName:"waterLinks";clip:true
   readonly property int linkCount:root.links.length
-  onPaint:{
-   const c=getContext("2d")
-   c.reset();c.clearRect(0,0,width,height)
-   for(const link of root.links){
-    const a=link.a,b=link.b
-    const active=a.selected||b.selected||reachMenu.visible&&link.edge.id===reachMenu.edge.id
-    c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y)
-    c.lineWidth=active?4.5:3.5;c.strokeStyle="#a0142833";c.stroke()
-    c.lineWidth=active?2.5:1.5;c.strokeStyle=active?"#ffd472":"#8deaff";c.stroke()
+  Repeater {
+   model:wires.linkCount
+   delegate:Rectangle {
+    required property int index
+    readonly property var link:root.links[index]||null
+    readonly property real dx:link?link.b.x-link.a.x:0
+    readonly property real dy:link?link.b.y-link.a.y:0
+    readonly property bool hot:!!link && (link.a.selected||link.b.selected||root.systemMembers?.has(link.a.id)||
+        reachMenu.visible && link.edge.id===reachMenu.edge.id)
+    x:link?link.a.x:0;y:(link?link.a.y:0)-height/2
+    width:Math.hypot(dx,dy);height:hot?4.5:3.5
+    transformOrigin:Item.Left;rotation:Math.atan2(dy,dx)*180/Math.PI
+    antialiasing:true;color:"#a0142833"
+    Rectangle {anchors.fill:parent;anchors.margins:1;color:parent.hot?"#ffd472":"#8deaff";antialiasing:true}
    }
   }
  }
- onLinksChanged:wires.requestPaint()
  Popup {
   id:reachMenu;objectName:"waterLinkMenu"
   property var edge:({})
@@ -68,7 +75,6 @@ Item {
   width:Math.min(268,root.width)
   padding:10
   background:MenuSurface {}
-  onVisibleChanged:wires.requestPaint()
   function patch(changes){close();editor.creationEdit("patch",{kind:"waterEdges",id:edge.id,changes:changes})}
   contentItem:ColumnLayout {
    spacing:7
@@ -133,10 +139,11 @@ Item {
   fallAt=next
  }
  Repeater {
-  model:root.falls
+  model:root.falls.length
   delegate:Rectangle {
    id:handle
-   required property var modelData
+   required property int index
+   readonly property var modelData:root.falls[index]||({points:[],percent:50})
    objectName:"waterfallHandle_"+modelData.id
    readonly property bool moving:root.draggingFall?.id===modelData.id
    readonly property int at:moving?root.fallAt:modelData.percent
@@ -167,9 +174,10 @@ Item {
  onVisibleChanged:if(!visible){origin="";draggingFall=null}
  Shortcut {sequence:"Escape";enabled:!!root.origin||!!root.draggingFall;onActivated:{root.origin="";root.draggingFall=null}}
  Repeater {
-  model:root.nodes
+  model:root.nodes.length
   delegate:Rectangle {
-   required property var modelData
+   required property int index
+   readonly property var modelData:root.nodes[index]||({x:-50,y:-50})
    objectName:(modelData.kind==="road"?"road":"water")+"Socket_"+modelData.id
    x:modelData.x+14;y:modelData.y-34;width:20;height:20;radius:10
    border.width:1;border.color:"#96d7df"
