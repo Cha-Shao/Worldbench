@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.52",
+      "tag_name": "v1.1.0-pre.54",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.52",
-      "body": "修复从 pre.50 升级到 pre.51 后，窗口标题和检查更新页面将当前版本显示为 `1`、可能重复提示更新的问题。\n\n- 如果现在看到 `Worldbench 1`，请保存工作，通过「帮助 → 检查更新」安装本版。重启后应显示 `Worldbench 1.1.0-pre.52`。\n- 增加构建和打包校验。程序报告的版本必须与发布版本一致。\n- 沿用 pre.51 的工程格式、Java 存档导入和工作区拖放功能。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.52/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.54",
+      "body": "本版合并了快速飞行、实例图标和 Windows 窗口贴靠的改动，并优化了大地形绘制。保存工程后可从「帮助 → 检查更新」直接升级到 1.1.0-pre.54。\n\n- 连续绘制时只刷新当前落点附近的地形，减少重复界面刷新。保留整笔撤销和原有预览精度。\n- 飞行时按帧同步相机和图标，减少快速转向时图标跳动。\n- 主窗口支持 Windows 原生标题栏拖动、边缘贴靠及最大化按钮布局入口，窄窗可继续使用视口和工具栏。\n\n在 3072×3072 工程副本上，实例材质绘制的观测帧间隔 P95 从 36.8 降到 26.1 毫秒。含程序化内容的场景仍可能有长帧，抬升松手后画面完全稳定约需 3.5 秒。请分别反馈拖动时和松手后的表现。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.54/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.52-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.52/Worldbench-1.1.0-pre.52-setup.exe",
-          "size": 48898496,
-          "digest": "sha256:2b99aeedcf7838b7edb137e25c1d2b5c8d36db975a0ba36bfeb56441e8379e9f"
+          "name": "Worldbench-1.1.0-pre.54-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.54/Worldbench-1.1.0-pre.54-setup.exe",
+          "size": 48901448,
+          "digest": "sha256:f8b85c091e617ca708976669c9d36b006fc2ebe1d09c11df1999bf021ec8f1e7"
         },
         {
-          "name": "Worldbench-1.1.0-pre.52-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.52/Worldbench-1.1.0-pre.52-win-x64.zip",
-          "size": 63133914,
-          "digest": "sha256:4db12e7f9f1693cfe354d138e9b7dce15fbf246df7a0843e2a1eb8e57556f8de"
+          "name": "Worldbench-1.1.0-pre.54-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.54/Worldbench-1.1.0-pre.54-win-x64.zip",
+          "size": 63138879,
+          "digest": "sha256:c32fbcd6fee86009037b95ad53df06a7eda1d4e9f76253d8df60b5406748aedd"
         }
       ]
     }
