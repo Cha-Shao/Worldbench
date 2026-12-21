@@ -385,7 +385,9 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
             return uint32_t(id);
         const int wx = r.x() + x, wz = r.y() + z;
         const int h = heights[w.column(wx, wz)];
-        const auto color = in.colors.at(w.blockAtHeight(wx, h, wz, h));
+        const auto block = w.blockAtHeight(wx,h,wz,h);
+        auto color = in.colors.at(block);
+        if (block == Grass) color = w.grassColor(color,wx,wz);
         const float px = wx + .5f + (x == 0 && left ? -.5f : x == r.width() && right ? .5f : 0.f);
         const float pz = wz + .5f + (z == 0 && top ? -.5f : z == r.height() && bottom ? .5f : 0.f);
         id = int32_t(mesh->opaque.size());
@@ -531,7 +533,9 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
                 const bool interior = tx >= r.left() && tx <= r.right() + 1 &&
                                       tz >= r.top() && tz <= r.bottom() + 1;
                 const int h = interior && (!w.generated || w.generated->heights.empty()) ? w.heights[column] : w.height(x, z);
-                const auto c = materials.colors.at(w.blockAtHeight(x, h, z, h));
+                const auto block = w.blockAtHeight(x,h,z,h);
+                auto c = materials.colors.at(block);
+                if (block == Grass) c = w.grassColor(c,x,z);
                 const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f),
                                                     std::clamp(c.y(), 0.f, 1.f),
                                                     std::clamp(c.z(), 0.f, 1.f), 1.f);
@@ -583,7 +587,8 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
                               ? (grid ? int(grid->heights[z * (tile.step + 1) + x]) - 1 : w.height(wx,wz))
                               : w.height(wx, wz);
             const auto block = w.blockAtHeight(wx, h, wz, h);
-            const auto c = in.colors.at(block);
+            auto c = in.colors.at(block);
+            if (block == Grass) c = w.grassColor(c,wx,wz);
             // Holes/non-heightfield geometry remain a separately labelled R2
             // task. Do not make whole triangles disappear because one texel is air.
             const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f), std::clamp(c.y(), 0.f, 1.f),

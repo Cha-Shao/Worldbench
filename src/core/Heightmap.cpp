@@ -201,6 +201,8 @@ bool sameSceneTerrain(const std::vector<TerrainInstance> &a, const std::vector<T
         while (j != b.end() && j->libraryOnly) ++j;
         if (i == a.end() || j == b.end()) return i == a.end() && j == b.end();
         auto aScene=*i,bScene=*j;
+        // A display name is saved and undoable, but no terrain or PCG input uses it.
+        aScene.name.clear(); bScene.name.clear();
         aScene.draft={}; bScene.draft={};
         if (aScene != bScene) return false;
         ++i; ++j;

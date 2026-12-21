@@ -345,6 +345,7 @@ struct PcgSample {
     const QJsonObject *parameters = nullptr;
     double region = 0;
     std::array<double,5> channels{};
+    double gradientX = 0, gradientZ = 0;
 };
 struct PcgPlan;
 struct PcgInstruction {
@@ -360,7 +361,7 @@ struct PcgInstruction {
         PaintMask, Add, Multiply, Min, Max, Mix, Compare, Range, Remap, Curve, Clamp, Output };
     Op op = Op::Output;
     double aDefault = 0, bDefault = 0, valueDefault = 1;
-    std::array<double, 5> args{};
+    std::array<double, 8> args{};
     QString parameterName;
     std::vector<std::array<double, 2>> points;
     void decode();
@@ -422,6 +423,8 @@ struct GeneratedCreation {
             bool operator==(const Layer &) const = default;
         };
         std::array<uint32_t,4096> heads{};
+        // One horizontal biome sample per Minecraft 4x4 quart, repeated vertically.
+        std::array<uint8_t,256> biomes{};
         std::vector<Layer> layers;
     };
     using PaintTiles=std::unordered_map<int,std::shared_ptr<PaintTile>>;

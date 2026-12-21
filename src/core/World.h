@@ -183,6 +183,10 @@ class World {
     bool contains(int x, int y, int z) const;
     int column(int x, int z) const;
     int height(int x, int z) const;
+    uint8_t biomeAt(int x, int z) const;
+    QVector4D grassColor(QVector4D color, int x, int z) const;
+    static constexpr const char *Biomes[] = {"minecraft:plains", "minecraft:forest",
+        "minecraft:taiga", "minecraft:birch_forest", "minecraft:meadow", "minecraft:swamp"};
     // Transient stroke overlay. Render snapshots share it until the next stamp.
     QHash<int, WaterColumn> bedPreview;
     const WaterColumn *channel(int index) const;

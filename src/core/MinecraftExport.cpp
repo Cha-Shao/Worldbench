@@ -126,6 +126,19 @@ QByteArray chunk(const World &w, int cx, int cz) {
     n.lng("LastUpdate", 0);
     n.lng("InhabitedTime", 0);
     n.byte("isLightOn", 0);
+    std::vector<uint8_t> biomes;
+    std::vector<int> quart;
+    for (int z=2;z<16;z+=4)
+        for (int x=2;x<16;x+=4) {
+            const auto id=w.biomeAt(cx*16+x,cz*16+z);
+            auto it=std::find(biomes.begin(),biomes.end(),id);
+            quart.push_back(int(it-biomes.begin()));
+            if (it==biomes.end()) biomes.push_back(id);
+        }
+    std::vector<int> indices3d;
+    for (int y=0;y<4;++y) indices3d.insert(indices3d.end(),quart.begin(),quart.end());
+    int biomeBits=1;
+    while ((1u<<biomeBits)<biomes.size()) ++biomeBits;
     n.list("sections", 10, 24);
     for (int sy = -4; sy < 20; ++sy) {
         n.byte("Y", sy);
@@ -155,8 +168,9 @@ QByteArray chunk(const World &w, int cx, int cz) {
         }
         n.end();
         n.compound("biomes");
-        n.list("palette", 8, 1);
-        n.str("minecraft:plains");
+        n.list("palette", 8, int(biomes.size()));
+        for (auto id:biomes) n.str(World::Biomes[id]);
+        if (biomes.size()>1) n.longs("data",pack(indices3d,biomeBits));
         n.end();
         n.end();
     }

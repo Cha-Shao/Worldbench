@@ -295,6 +295,12 @@ int main(int argc, char **argv) {
                       "hierarchy matches uncached bilinear ray intersection");
         {
             auto linked = world.heights.instances;
+            auto renamed = linked;
+            renamed.front().name += "-renamed";
+            check(renamed != linked && wb::sameSceneTerrain(renamed, linked),
+                  "terrain rename preserves the generated scene but remains a document change");
+            renamed.front().x++;
+            check(!wb::sameSceneTerrain(renamed, linked), "renaming and moving still invalidates terrain");
             linked.front().librarySourceId = "original-heightmap";
             linked.front().inverted = true;
             auto encoded = wb::saveTerrain(linked);

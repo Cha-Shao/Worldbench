@@ -67,7 +67,7 @@ Pane {
    RowLayout {
     Layout.fillWidth:true;Layout.margins:6
     WorkbenchButton {
-     objectName:"toggleTerrainControls";text:prefs.showInstance?"收起实例":"实例信息"
+     objectName:"toggleTerrainControls";visible:workspace.width>=820;text:prefs.showInstance?"收起实例":"实例信息"
      onClicked:prefs.showInstance=!prefs.showInstance
     }
     WorkbenchComboBox {objectName:"terrainLayout";model:["自动分屏","左右分屏","上下分屏"];currentIndex:prefs.splitMode
@@ -75,10 +75,10 @@ Pane {
      Layout.preferredWidth:112
     }
     WorkbenchCheckBox {id:lockResult;text:"锁定最终输出";onToggled:preview.restart()}
-    WorkbenchCheckBox {id:compareInput;enabled:workspace.comparable;text:"对比输入";onToggled:preview.restart()}
+    WorkbenchCheckBox {id:compareInput;visible:workspace.width>=720;enabled:workspace.comparable;text:"对比输入";onToggled:preview.restart()}
     WorkbenchSlider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:workspace.queuePreview()}
     Label {text:editor.generatingTerrain?"正在构建…":graphView.node(workspace.target)?graphView.nodeSpec(graphView.node(workspace.target)).name:"最终高度";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
-    Label {text:workspace.moving?"快速预览":graphView.unbuilt?"中精度 · 待构建":workspace.target?"节点预览":"已构建";color:graphView.unbuilt?Theme.accent:Theme.secondary}
+    Label {visible:workspace.width>=820;text:workspace.moving?"快速预览":graphView.unbuilt?"中精度 · 待构建":workspace.target?"节点预览":"已构建";color:graphView.unbuilt?Theme.accent:Theme.secondary}
     WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:["原尺寸","512","1024","2048","4096","8192","16384"];currentIndex:3}
     WorkbenchButton {objectName:"buildTerrain";text:"构建";enabled:!!graphView.graph.id&&!editor.commandBusy&&!editor.generatingTerrain
       onClicked:editor.generateTerrain(graphView.graphId,graphView.graph,0,[0,512,1024,2048,4096,8192,16384][resolution.currentIndex])}
@@ -88,7 +88,7 @@ Pane {
    SplitView {
     Layout.fillWidth:true;Layout.fillHeight:true
     WorkbenchScrollView {
-     id:terrainControls;objectName:"terrainInstanceSidebar";visible:prefs.showInstance
+     id:terrainControls;objectName:"terrainInstanceSidebar";visible:prefs.showInstance && workspace.width>=820
      SplitView.preferredWidth:278;SplitView.minimumWidth:244
      SplitView.maximumWidth:Math.max(244,Math.min(420,workspace.width-560))
      clip:true;contentWidth:availableWidth

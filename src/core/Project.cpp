@@ -5,6 +5,7 @@
 #include <QtEndian>
 #include <QFileInfo>
 #include <QCryptographicHash>
+#include "ProjectDigest.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -133,7 +134,7 @@ QString paintFile(const QByteArray &stamp) {
     if(stamp.size()!=32)return {};
     const auto base=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     if(base.isEmpty())return {};
-    QDir dir(base+"/paint-v1");
+    QDir dir(base+"/paint-v2-quart");
     if(!dir.exists() && !dir.mkpath("."))return {};
     return dir.filePath(QString::fromLatin1(stamp.toHex())+".bin");
 }
@@ -142,8 +143,7 @@ bool restorePaint(World &w,const QString &path) {
     QFile f(path);
     if(!f.open(QIODevice::ReadOnly) || f.size()<40 || f.size()>MaxCacheBytes)return false;
     const auto expected=f.read(32);
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    if(!hash.addData(&f)||hash.result()!=expected||!f.seek(32))return false;
+    if(projectDigest(f)!=expected||!f.seek(32))return false;
     auto data=std::make_shared<GeneratedCreation>(w.width,w.depth);
     data->materialRuns=std::make_shared<const std::vector<GeneratedCreation::MaterialRun>>();
     QDataStream in(&f);
@@ -155,9 +155,11 @@ bool restorePaint(World &w,const QString &path) {
         in>>id>>layers;
         if(in.status()!=QDataStream::Ok || id>=65536 || (id%256)*64>=uint32_t(w.width) ||
             (id/256)*64>=uint32_t(w.depth) || data->paint.contains(id) || layers>4194304 ||
-            16384ll+16ll*layers>f.bytesAvailable())return false;
+            16640ll+16ll*layers>f.bytesAvailable())return false;
         auto tile=std::make_shared<GeneratedCreation::PaintTile>();
         if(in.readRawData(reinterpret_cast<char*>(tile->heads.data()),16384)!=16384)return false;
+        if(in.readRawData(reinterpret_cast<char*>(tile->biomes.data()),256)!=256)return false;
+        for(auto v:tile->biomes)if(v>=std::size(World::Biomes))return false;
         for(auto v:tile->heads)if(v>layers)return false;
         tile->layers.resize(layers);
         static_assert(sizeof(GeneratedCreation::PaintTile::Layer)==16);
@@ -189,6 +191,7 @@ void storePaint(const World &w,const QString &path) {
     for(const auto &[id,tile]:w.generated->paint) {
         if(!number(id)||!number(quint32(tile->layers.size())) ||
            !put(QByteArrayView(reinterpret_cast<const char*>(tile->heads.data()),16384)) ||
+           !put(QByteArrayView(reinterpret_cast<const char*>(tile->biomes.data()),256)) ||
            !put(QByteArrayView(reinterpret_cast<const char*>(tile->layers.data()),qsizetype(tile->layers.size()*16))))return;
     }
     if(!f.seek(0)||f.write(hash.result())!=32||!f.commit())return;

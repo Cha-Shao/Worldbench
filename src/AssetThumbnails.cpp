@@ -205,6 +205,9 @@ void drawGraph(QPainter &p, const wb::PcgGraph &graph, const wb::PcgVolume &volu
                            0., 1.);
             wb::PcgSample sample{volume.min.x() + localX, volume.min.z() + localZ, h, h, slope, localX,
                                  localZ, mask, volume.seed, 1, &volume.overrides};
+            const double dz=.88*std::cos(v*8.)+.855*std::cos(v*19.);
+            sample.gradientX=std::tan(slope*3.141592653589793/180.)/std::hypot(1.,dz);
+            sample.gradientZ=dz*sample.gradientX;
             sample.region = 1;
             sample.channels = {1.-ridge, slope/90., (1.-ridge)*v, slope/80., std::max(0., 1.-ridge*6.)};
             auto values = plan.evaluateValues(sample);

@@ -210,6 +210,8 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                         color = it->second;
                         color.setW(face.color.w());
                     }
+                    if (b == Grass && face.normal.y() > .5f)
+                        color = w.grassColor(color,x,z);
                     for (int t : tri) {
                         const auto &p = face.points[t];
                         const auto &n = face.normal;

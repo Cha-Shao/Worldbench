@@ -393,6 +393,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             QString e;
             if (!parseCreationBlock(text, state, e))
                 throw std::runtime_error(e.toStdString());
+            if (state.name=="minecraft:grass_block" && state.properties.isEmpty())
+                state.properties["snowy"]="false";
             if (w.assets && w.assets->catalog.contains(state.name) && !w.assets->validate(state, e))
                 throw std::runtime_error(e.toStdString());
             Block b = w.intern(state);
@@ -725,6 +727,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                                 ground(x,z+1)-ground(x,z-1)))*180/3.141592653589793;
                         PcgSample sample{double(x),double(z),double(c.bed),double(w.heights.base(index)),
                             slope,x-double(source->position.x()),z-double(source->position.z()),1.,uint32_t(w.seed)};
+                        sample.gradientX=(ground(x+1,z)-ground(x-1,z))*.5;
+                        sample.gradientZ=(ground(x,z+1)-ground(x,z-1))*.5;
                         sample.channels=terrainChannelsAt(w.heights.instances,x,z,{});
                         sample.channels[4]=wet?0.:1.;
                         sample.region=regionAt(w.heights.instances,x,z,{});
@@ -958,15 +962,18 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 }
             }
             size_t surfaceArea=0;
+            bool biomePaint=false;
             for(auto &v:w.creation.volumes) if(v.enabled && v.visible) {
                 auto g=std::find_if(w.creation.graphs.begin(),w.creation.graphs.end(),[&](auto &g){return g.id==v.graphId;});
                 if(g!=w.creation.graphs.end() && g->enabled && std::any_of(g->nodes.begin(),g->nodes.end(),
                     [](auto &n){return n.type=="output_surface";})) {
+                    for (const auto &node:g->nodes)
+                        biomePaint |= node.type=="output_surface" && node.parameters["biome"].toInt()>0;
                     auto rect=v.footprint().toAlignedRect().intersected({w.originX,w.originZ,w.width,w.depth});
                     if(!rect.isEmpty())surfaceArea+=size_t(rect.width())*rect.height();
                 }
             }
-            const bool tiled=surfaceArea>250000 || (cached && !w.generated->paint.empty());
+            const bool tiled=biomePaint || surfaceArea>250000 || (cached && !w.generated->paint.empty());
             // A dense surface lives outside voxel pages. Preserve object cells,
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
@@ -1201,17 +1208,17 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 }
                                 if (mask <= 0)
                                     return {double(x), double(z), double(h), 0, 0, 0, 0, 0};
-                                double slope = useSlope ? std::atan(std::hypot(
-                                                   (ground(std::min(x + 1, w.originX + w.width - 1), z) -
-                                                    ground(std::max(x - 1, w.originX), z)) *
-                                                       .5,
-                                                   (ground(x, std::min(z + 1, w.originZ + w.depth - 1)) -
-                                                    ground(x, std::max(z - 1, w.originZ))) *
-                                                       .5)) *
-                                               180 / 3.141592653589793 : 0.;
-                                return {double(x), double(z), double(h), useBase ? double(w.heights.base(index)) : 0.,
-                                     slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
+                                PcgSample sample{double(x), double(z), double(h), useBase ? double(w.heights.base(index)) : 0.,
+                                     0., local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, nullptr};
+                                if (useSlope) {
+                                    sample.gradientX = (ground(std::min(x+1,w.originX+w.width-1),z) -
+                                                        ground(std::max(x-1,w.originX),z))*.5;
+                                    sample.gradientZ = (ground(x,std::min(z+1,w.originZ+w.depth-1)) -
+                                                        ground(x,std::max(z-1,w.originZ)))*.5;
+                                    sample.slope = std::atan(std::hypot(sample.gradientX,sample.gradientZ))*180/3.141592653589793;
+                                }
+                                return sample;
                         };
                         if (phase == 0) {
                             // Compile palette choices once. Resolve block IDs on first hit in
@@ -1225,6 +1232,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 bool probability;
                                 double threshold;
                                 int depth;
+                                int biome;
                                 Choice under;
                                 std::vector<Choice> top;
                                 double total = 0;
@@ -1234,6 +1242,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 const auto &p = plan.instructions[o.index].parameters;
                                 Paint m{p["probability"].toBool(), p["threshold"].toDouble(.5),
                                         std::clamp(p["depth"].toInt(3),1,64),
+                                        std::clamp(p["biome"].toInt(),0,int(std::size(World::Biomes))-1),
                                         {p["under"].toString("minecraft:dirt")},
                                         {{p["block"].toString("minecraft:stone")}}};
                                 for (const auto &alt : p["alternatives"].toArray()) {
@@ -1301,6 +1310,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if (++paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");
                                         auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
                                         if (!tile) tile=std::make_shared<GeneratedCreation::PaintTile>();
+                                        if (m.biome && (x&3)==2 && (z&3)==2)
+                                            tile->biomes[(((z-w.originZ)&63)>>2)*16+(((x-w.originX)&63)>>2)] = uint8_t(m.biome);
                                         auto &head=tile->heads[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
                                         tile->layers.push_back({int16_t(h),int16_t(m.depth),top,under,head});
                                         head=uint32_t(tile->layers.size());

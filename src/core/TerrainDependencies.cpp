@@ -2,7 +2,7 @@
 #include <cmath>
 
 namespace wb {
-QRect terrainChangeArea(const World &world, const Command &command) {
+static QRect affectedArea(const World &world, const Command &command) {
     QRect area = command.heightArea;
     auto column = [&](int x, int z) {
         const QRect point(x, z, 1, 1);
@@ -30,7 +30,38 @@ QRect terrainChangeArea(const World &world, const Command &command) {
                     column(world.originX + index % world.width, world.originZ + index / world.width);
             }
         }
+    if (command.terrainAfter) {
+        for (int direction = 0; direction < 2; ++direction) {
+            const auto *list = direction ? command.terrainAfter.get() : command.terrainBefore.get();
+            const auto *other = direction ? command.terrainBefore.get() : command.terrainAfter.get();
+            if (list)
+                for (size_t n = 0; n < list->size(); ++n) {
+                    const auto &instance = (*list)[n];
+                    if (other && n < other->size() && instance == (*other)[n])
+                        continue;
+                    if (instance.enabled && !instance.libraryOnly) {
+                        // QRect's right and bottom are inclusive. An aligned terrain
+                        // can still sample at its maximum local X and Z.
+                        auto bounds = instance.bounds().toAlignedRect().adjusted(0, 0, 1, 1);
+                        area = area.isEmpty() ? bounds : area.united(bounds);
+                    }
+                }
+        }
+    }
     return area;
+}
+QRect terrainChangeArea(const World &world, const Command &command) {
+    if (command.terrainAfter) {
+        // Keep the full rebuild for cross-instance dependencies, where the
+        // changed terrain's footprint need not bound the affected PCG output.
+        const auto &state = world.creation;
+        if (command.creationAfter || command.seaAfter || command.themeAfter ||
+            !state.waterNodes.empty() || !state.roadEdges.empty() || !state.presets.empty() ||
+            std::any_of(state.volumes.begin(), state.volumes.end(),
+                        [](const auto &volume) { return !volume.sourceId.isEmpty(); }))
+            return {};
+    }
+    return affectedArea(world, command);
 }
 bool creationAffectedByTerrain(const World &world, const Command &command) {
     if (command.seaAfter)
@@ -44,23 +75,7 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
                              : command.editsAfter->heights.empty()))
         return false; // Instance-owned brush voxels, like legacy terrain voxels, compose below generated
                       // assets.
-    QRect area = terrainChangeArea(world, command);
-    if (command.terrainAfter) {
-        for (int direction = 0; direction < 2; ++direction) {
-            const auto *list = direction ? command.terrainAfter.get() : command.terrainBefore.get();
-            const auto *other = direction ? command.terrainBefore.get() : command.terrainAfter.get();
-            if (list)
-                for (size_t n = 0; n < list->size(); ++n) {
-                    const auto &instance = (*list)[n];
-                    if (other && n < other->size() && instance == (*other)[n])
-                        continue;
-                    if (instance.enabled && !instance.libraryOnly) {
-                        auto bounds = instance.bounds().toAlignedRect();
-                        area = area.isEmpty() ? bounds : area.united(bounds);
-                    }
-                }
-        }
-    }
+    QRect area = affectedArea(world, command);
     if (area.isEmpty())
         return false;
     // Slope filters read adjacent heights. A scattered object may sample ground

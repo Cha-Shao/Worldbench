@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.49" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.50" CACHE STRING "Displayed application version")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -44,10 +44,13 @@ add_library(worldbench_core STATIC
   src/core/TerrainDependencies.cpp
   src/core/TerrainLayers.cpp
   src/core/FullMapRender.cpp
-  src/core/ProjectChunks.cpp src/core/ProjectCompression.cpp src/core/HeightDeltas.cpp src/core/RegionEdit.cpp
+  src/core/ProjectDigest.cpp src/core/ProjectChunks.cpp src/core/ProjectCompression.cpp src/core/HeightDeltas.cpp src/core/RegionEdit.cpp
   src/core/Environment.cpp src/core/RenderSupport.cpp src/core/World.cpp src/core/WorldCreation.cpp src/core/StructureModel.cpp src/core/ShapeGeometry.cpp src/core/Pcg.cpp src/core/StructureImport.cpp src/core/CreationGenerate.cpp src/core/NbtPayload.cpp src/core/SkyImage.cpp src/core/SurfaceTheme.cpp src/core/HeightField.cpp src/core/Heightmap.cpp src/core/HeightmapRay.cpp src/core/TerrainProject.cpp src/core/TerrainGraph.cpp src/core/Search.cpp src/core/Assets.cpp src/core/Project.cpp src/core/Mesh.cpp src/core/MinecraftExport.cpp)
 target_include_directories(worldbench_core PUBLIC src)
 target_link_libraries(worldbench_core PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate meshoptimizer)
+if(WIN32)
+  target_link_libraries(worldbench_core PRIVATE bcrypt)
+endif()
 qt_add_resources(worldbench_core block_names PREFIX /translations BASE src/core/resources FILES src/core/resources/zh_cn_blocks_1.20.1.json src/core/resources/pinyin_search.json src/core/resources/legacy_blockstates.json src/core/resources/block_properties_1.20.1.json)
 qt_add_executable(Worldbench WIN32 src/main.cpp src/Editor.cpp src/EditorTools.cpp src/EditorCreation.cpp src/StructureEditor.cpp src/BuildingAudio.cpp src/EditorSharedLibrary.cpp src/AssetThumbnails.cpp src/EditorTerrain.cpp src/EditorTheme.cpp src/EditorEnvironment.cpp src/EditorFullRender.cpp src/McpServer.cpp src/UpdateService.cpp src/Viewport.cpp src/ViewportRenderer.cpp src/ViewportGizmo.cpp src/ViewportBuilder.cpp app/resources.qrc app/worldbench.rc)
 # Recompile the Windows shell icon even when only the ICO changes.

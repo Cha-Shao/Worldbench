@@ -93,7 +93,7 @@ Rectangle {
  function stepFor(key,type) {
      if(["seed","octaves","steps","iterations","depth","spacing","minScale","maxScale","embed"].includes(key))
          return {step:1000,drag:key==="seed"?1000:250,quantum:1000}
-     if(["scale","warp","direction","distance","minSlope","maxSlope","altitude"].includes(key)
+     if(["windDirection","windDrift","scale","warp","direction","distance","minSlope","maxSlope","altitude"].includes(key)
         || (key==="radius" && type==="blur"))
          return {step:1000,drag:1000,quantum:type==="blur"?1000:1}
      if(key==="talus")return {step:1,drag:1,quantum:1}
@@ -119,7 +119,7 @@ Rectangle {
      return ok
  }
  function patchParam(key,value,preview){if(detailId!==selected)return;let g=clone();for(let n of g.nodes)if(n.id===selected)n.parameters[key]=value;if(preview&&terrainMode)pendingTerrain=g;else if(preview)editor.previewCreationParameter("graph",g);else save(g)}
- function paramName(k){return ({radiusX:"横向半径 · 0–1",radiusZ:"纵向半径 · 0–1",extend:"区间外延伸",linear:"线性过渡",rawGradient:"原始高度差",inset:"边界内缩比例",mode:"合成方式",strength:"强度",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材质",assets:"加权结构",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
+ function paramName(k){return ({radiusX:"横向半径 · 0–1",radiusZ:"纵向半径 · 0–1",extend:"区间外延伸",linear:"线性过渡",rawGradient:"原始高度差",inset:"边界内缩比例",mode:"合成方式",strength:"强度",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",windDirection:"来风角度 · 0° 西 / 90° 北",windDrift:"迎风积雪下延（格）",lee:"背风减雪 · 0–1",biome:"群系染色 · 整列",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材质",assets:"加权结构",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
  function node(id){for(let n of graph.nodes||[])if(n.id===id)return n;return null}
  ColumnLayout {
   anchors.fill:parent;spacing:0
@@ -366,8 +366,16 @@ Rectangle {
        Label {text:row.exported?.label||root.paramName(row.modelData);Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.secondary}
        Loader {
         Layout.fillWidth:true
-        sourceComponent:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
+        sourceComponent:row.modelData==="biome"?biomeField:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
                         typeof row.fieldValue==="boolean"?toggleField:textField
+       }
+       Component {
+        id:biomeField
+        WorkbenchComboBox {
+         objectName:"pcgBiome";model:["保持原群系","森林","针叶林","桦木森林","草甸","沼泽"]
+         currentIndex:Number(row.fieldValue)
+         onActivated:root.patchParam("biome",currentIndex)
+        }
        }
        Component {
         id:modeField

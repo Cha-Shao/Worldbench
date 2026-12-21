@@ -426,7 +426,7 @@ void Editor::endTerrainEdit(bool cancel) {
         QString error;
         // A heightmap drag keeps the last procedural/asset snapshot while the
         // interactive surface is being displayed. Revalidate ground contact once.
-        if (prepareCreation(candidate, error, false)) {
+        if (prepareCreation(candidate, error, false, false, false, wb::terrainChangeArea(candidate, c))) {
             const auto previous = m_world.generated;
             rememberGeneration(m_state, previous, false);
             m_world = std::move(candidate);

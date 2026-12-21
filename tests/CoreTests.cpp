@@ -428,6 +428,17 @@ int main(int argc, char **argv) {
         const auto exported = exportMinecraft(fixture, base + "/minecraft");
         check(exported.ok && exported.chunks == 4, "export four chunks including negatives");
         check(!exportMinecraft(fixture, base + "/minecraft").ok, "refuse overwriting world");
+        {
+            auto mixed = fixture;
+            auto colors = std::make_shared<GeneratedCreation>(32, 32);
+            auto tile = std::make_shared<GeneratedCreation::PaintTile>();
+            for (int z = 0; z < 4; ++z)
+                for (int x = 0; x < 4; ++x)
+                    tile->biomes[z * 16 + x] = uint8_t((x + 2 * z) % 6);
+            colors->paint.emplace(0, tile);
+            mixed.generated = colors;
+            check(exportMinecraft(mixed, base + "/biomes").ok, "mixed biome export");
+        }
         std::atomic_bool cancel = true;
         check(!exportMinecraft(fixture, base + "/cancelled", &cancel).ok &&
                   !QFile::exists(base + "/cancelled"),

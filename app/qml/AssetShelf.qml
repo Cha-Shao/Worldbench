@@ -7,6 +7,11 @@ import "Theme.js" as Theme
 Rectangle {
     id:root
     property var viewport
+    property var docking
+    function viewPoint(item,mouse) {
+        const global=item.mapToGlobal(mouse.x,mouse.y)
+        return viewport.mapFromGlobal(global.x,global.y)
+    }
     // Qt delivers editor notifications during a drag. Keep delegates alive for
     // focus, double-click recognition and pointer grabs until the catalog changes.
     property string inventorySignature:JSON.stringify(editor.libraryAssets)
@@ -118,7 +123,10 @@ Rectangle {
         }
     }
     property bool expanded:false
-    onExpandedChanged: tooltipCard = null
+    onExpandedChanged: {
+        tooltipCard = null
+        if (!expanded && docking) docking.place("home")
+    }
     signal editorRequested(string id)
     signal importRequested()
     signal graphRequested(bool material)
@@ -212,9 +220,20 @@ Rectangle {
                 WorkbenchButton {
                     id:toggle;objectName:"assetShelfToggle"
                     text:(root.expanded?"▾  ":"▸  ")+"资产浏览器"
-                    flat:true;implicitHeight:28;focusPolicy:Qt.NoFocus
+                    flat:true;implicitHeight:28;focusPolicy:Qt.NoFocus;Layout.maximumWidth:root.expanded&&root.width<500?84:130
                     background:Rectangle {radius:Theme.radius;color:toggle.hovered?Theme.hover:"transparent"}
                     onClicked:root.expanded=!root.expanded
+                    DragHandler {
+                        id:shelfDrag;target:null
+                        onActiveTranslationChanged:if(active && root.docking)root.docking.drag(toggle,centroid.position)
+                        onActiveChanged:if(!active && root.docking)root.docking.drop()
+                        onCanceled:if(root.docking)root.docking.cancelDrag()
+                    }
+                }
+                ViewportIconButton {
+                    objectName:"shelfDetach";visible:!!root.docking && root.docking.mode==="home"
+                    glyph:"dock_float";hint:"独立窗口 · 也可拖动资产浏览器标题停靠到视口边缘"
+                    onClicked:root.docking.place("float")
                 }
                 WorkbenchComboBox {
                     objectName:"libraryScope";visible:root.expanded;implicitWidth:root.width<620?105:125
@@ -277,7 +296,7 @@ Rectangle {
             spacing:0
             visible:root.expanded;Layout.fillWidth:true;Layout.fillHeight:true
             Rectangle {
-                Layout.preferredWidth:168;Layout.fillHeight:true;color:Theme.panel
+                Layout.preferredWidth:root.width<530?120:168;Layout.fillHeight:true;color:Theme.panel
                 ColumnLayout {
                     anchors.fill:parent;anchors.margins:4;spacing:1
                     RowLayout {
@@ -379,11 +398,11 @@ Rectangle {
                         onPositionChanged:function(mouse){
                             if(!pressedButtons) root.tooltipCard=card
                             if((pressedButtons&Qt.LeftButton)&&Math.hypot(mouse.x-startPoint.x,mouse.y-startPoint.y)>8){dragging=true;root.dragActive=true}
-                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.modelData.isFolder){let p=mapToItem(root.viewport,mouse.x,mouse.y);root.viewport.previewAsset(card.modelData.id,p.x,p.y)}
+                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.modelData.isFolder){let p=root.viewPoint(drag,mouse);root.viewport.previewAsset(card.modelData.id,p.x,p.y)}
                         }
                         onReleased:function(mouse){
                             const shouldDrop=dragging&&!root.dragCancelled
-                            const p=root.viewport?mapToItem(root.viewport,mouse.x,mouse.y):Qt.point(-1,-1)
+                            const p=root.viewport?root.viewPoint(drag,mouse):Qt.point(-1,-1)
                             const assetId=card.modelData.id
                             const dropFolder=root.folderUnderPoint(mapToItem(root,mouse.x,mouse.y))
                             const sourceFolder=card.modelData.isFolder?card.modelData.path:undefined

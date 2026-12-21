@@ -1353,7 +1353,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         QRect area;
         if (command.creationAfter && command.heightArea.isValid())
             area = wb::terrainChangeArea(m_world,command);
-        else if (!command.creationAfter && !command.themeAfter && !command.terrainAfter && !command.seaAfter)
+        else if (!command.creationAfter && !command.themeAfter && !command.seaAfter)
             area = wb::terrainChangeArea(m_world, command);
         else if (reuseScatter && !reuseMaterials && previousGenerated && !previousGenerated->paint.empty())
             area = paintChange;

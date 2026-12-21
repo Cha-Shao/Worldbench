@@ -1,6 +1,7 @@
 #include "core/Project.h"
 #include "core/ProjectSession.h"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QThread>
@@ -34,6 +35,19 @@ int main(int argc, char **argv) {
         check(!caseAlias.acquire(error), "case alias cannot bypass lease");
 #endif
         check(first->unchanged(error), "unchanged source accepted");
+        {
+            QFile sample(temp.filePath("digest-test.bin"));
+            QByteArray data(2 * 1024 * 1024 + 43, 'w');
+            data[1024 * 1024 + 31] = 'b';
+            check(sample.open(QIODevice::ReadWrite) && sample.write(data) == data.size() &&
+                  sample.seek(32), "prepare multi-buffer hash input");
+            const auto view = QByteArrayView(data).sliced(32);
+            auto expected = QCryptographicHash::hash(view, QCryptographicHash::Sha256);
+            check(wb::projectDigest(view) == expected && wb::projectDigest(sample) == expected,
+                  "native SHA-256 matches Qt, including after the cache header");
+            check(wb::projectDigest(sample) == QCryptographicHash::hash(QByteArray{}, QCryptographicHash::Sha256),
+                  "empty input digest at EOF");
+        }
         world.setBlock(0, 12, 0, wb::Glass);
         check(wb::saveProject(path, world, error), "simulate external non-cooperating writer");
         QByteArray external;

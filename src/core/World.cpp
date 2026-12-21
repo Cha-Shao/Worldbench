@@ -174,6 +174,21 @@ Block World::brushBlock(int x,int y,int z,int h) const {
     }
     return terrainBlock(x,y,z,h);
 }
+uint8_t World::biomeAt(int x, int z) const {
+    if (!generated || generated->paint.empty() || !contains(x,0,z)) return 0;
+    x=std::clamp(floorDiv(x,4)*4+2-originX,0,width-1);
+    z=std::clamp(floorDiv(z,4)*4+2-originZ,0,depth-1);
+    auto it=generated->paint.find(GeneratedCreation::tileKey(x,z));
+    if (it==generated->paint.end()) return 0;
+    return it->second->biomes[((z&63)>>2)*16+((x&63)>>2)];
+}
+QVector4D World::grassColor(QVector4D color,int x,int z) const {
+    // Relative to the default atlas tint. Resource packs retain texture detail.
+    static const QVector4D tint[]={{1,1,1,1},{.83f,.99f,.98f,1},{.85f,.92f,1.34f,1},
+                                    {.91f,.98f,1.14f,1},{.83f,1.04f,1.18f,1},{.72f,.79f,.83f,1}};
+    static_assert(std::size(tint)==std::size(Biomes));
+    return color*tint[biomeAt(x,z)];
+}
 int World::height(int x, int z) const {
     if (!contains(x, 0, z))
         return MinY - 1;

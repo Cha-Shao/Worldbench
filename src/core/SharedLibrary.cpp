@@ -1,5 +1,5 @@
 #include "SharedLibrary.h"
-#include <QCryptographicHash>
+#include "ProjectDigest.h"
 #include <QDateTime>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -27,8 +27,7 @@ QJsonArray sortedFolders(const QJsonArray &folders) {
 }
 QString digest(const QString &path) {
     QFile f(path);
-    QCryptographicHash h(QCryptographicHash::Sha256);
-    return f.open(QIODevice::ReadOnly) && h.addData(&f) ? QString::fromLatin1(h.result().toHex()) : QString{};
+    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(projectDigest(f).toHex()) : QString{};
 }
 bool regular(QString path) {
     path = QFileInfo(path).absoluteFilePath();
@@ -69,7 +68,7 @@ QByteArray encodeAsset(QJsonObject row, const World &world, QString &error) {
     row.remove("folder");
     row["schema"] = 2;
     row["payloadSha256"] =
-        QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        QString::fromLatin1(projectDigest(bytes).toHex());
     auto metadata = QJsonDocument(row).toJson(QJsonDocument::Compact);
     if (metadata.size() > 4 * 1024 * 1024) {
         error = "资产元数据过大";
@@ -172,7 +171,7 @@ bool SharedLibrary::readAsset(const QString &path, QJsonObject &row, World *worl
     if (!world)
         return true;
     auto bytes = f.readAll();
-    if (QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() !=
+    if (projectDigest(bytes).toHex() !=
         row.value("payloadSha256").toString().toLatin1()) {
         error = "资产内容校验失败：" + path;
         return false;
@@ -420,7 +419,7 @@ bool SharedLibrary::put(QJsonObject row, const World &payload, const QString &ex
     if (!writeBytes(temp, bytes, error))
         return false;
     pending[id] = temp;
-    row["record"] = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    row["record"] = QString::fromLatin1(projectDigest(bytes).toHex());
     row["previewKey"] = row.value("record");
     row["path"] = relativeAsset(row);
     row.remove("legacy");
@@ -476,7 +475,7 @@ bool SharedLibrary::commit(QString &error) {
             pending[it.key()] = tmp;
             r.remove("legacy");
             r["record"] =
-                QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+                QString::fromLatin1(projectDigest(bytes).toHex());
             r["previewKey"] = r.value("record");
         }
         r["path"] = rel;

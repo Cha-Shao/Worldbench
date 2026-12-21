@@ -737,6 +737,27 @@ int main(int argc, char **argv) {
         add("volumes", volume.toJson());
         settle();
         check(editor.world().generated->scatterPoints.size() > 5, "MCP graph scatters real structures");
+        {
+            const auto forest = editor.world().generated;
+            bool readWhileBusy = false;
+            const auto listener = QObject::connect(&editor, &Editor::changed, &app, [&] {
+                if (editor.creationBusy() && !readWhileBusy) {
+                    readWhileBusy = true;
+                    (void)editor.creationState();
+                }
+            });
+            check(editor.setSeaLevel(100), "flood the forest");
+            QObject::disconnect(listener);
+            const auto summary = editor.worldInfo()["creation"].toObject();
+            check(readWhileBusy && editor.world().generated->scatterPoints.empty() &&
+                      summary["scatterCount"].toInt(-1) == 0 &&
+                      summary["generatedCells"].toInt(-1) == int(editor.world().generated->cells.size()),
+                  "MCP reports the completed generation after a mid-build UI read");
+            write("undo", {});
+            settle();
+            check(editor.worldInfo()["creation"].toObject()["scatterCount"].toInt(-1) ==
+                      int(forest->scatterPoints.size()), "undo restores the reported scatter count");
+        }
         write("creation", {{"action", "store_pcg_asset"}, {"id", volume.id}});
         check(editor.world().creation.pcgAssets.size() == 1, "PCG range stored as library asset through MCP");
         const auto pcgAssetId = editor.world().creation.pcgAssets.back().id;
@@ -1054,6 +1075,46 @@ int main(int argc, char **argv) {
             };
             QTest::mouseMove(window, QPoint(2, 2));
             QTest::qWait(50);
+            auto *assetHost = window->findChild<QQuickItem *>("assetHost");
+            auto *browser = window->findChild<QQuickItem *>("shelfHost");
+            auto *detach = findVisual(window->contentItem(),"shelfDetach");
+            check(assetHost && browser && detach, "workspace docking hosts");
+            auto clickButton = [&](QQuickWindow *owner,const QString &name) {
+                auto *button=findVisual(owner->contentItem(),name);
+                check(button && button->isVisible(),"docking command visible");
+                QTest::mouseClick(owner,Qt::LeftButton,Qt::NoModifier,point(button));
+                QTest::qWait(100);
+            };
+            const auto dock = [&](QQuickItem *item, QPoint target) {
+                const auto start=point(item);
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
+                QTest::mouseMove(window,start+QPoint(0,25),30);
+                QTest::mouseMove(window,target+QPoint(0,2),35);
+                QTest::mouseMove(window,target,35);
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,target);
+                QTest::qWait(200);
+            };
+            dock(label,assetHost->mapToScene({assetHost->width()-24,assetHost->height()/2}).toPoint());
+            check(assetHost->property("mode")=="right" && panel->isVisible() && viewport->isVisible() &&
+                  panel->width()<assetHost->width(),"drag tab to edge to split the graph and scene");
+            check(window->grabWindow().save(out+"/02-docked.png"),"split view capture");
+            clickButton(window,"assetHost-float");
+            check(panel->window()!=window && panel->window()->isVisible() && viewport->isVisible(),
+                  "asset floating window keeps scene visible");
+            clickButton(panel->window(),"assetHost-home");
+            window->requestActivate();
+            check(QTest::qWaitForWindowActive(window) && panel->window()==window &&
+                  !viewport->isVisible(),"return floating editor to original tab");
+            clickButton(window,"shelfDetach");
+            check(shelf->window()!=window && shelf->window()->isVisible() && shelfGrid->isVisible(),
+                  "independent browser presents the same live shelf");
+            clickButton(shelf->window(),"shelfHost-left");
+            check(shelf->window()==window && browser->property("mode")=="left","redock asset browser on left");
+            clickButton(window,"shelfHost-home");
+            window->requestActivate();
+            check(QTest::qWaitForWindowActive(window) && shelfGrid->isVisible(),"restore shelf layout");
+            QTest::mouseMove(window, QPoint(2, 2));
+            QTest::qWait(100);
             const auto resting = tab->property("color");
             QTest::mouseMove(window, point(label));
             check(QTest::qWaitFor([&] { return tab->property("color") != resting; }), "tab title highlights entire tab");
@@ -1088,6 +1149,20 @@ int main(int argc, char **argv) {
               "asset inspector meshes real blocks");
         auto *assetViewport = window->findChild<Viewport *>("assetPreviewViewport");
         check(assetViewport, "asset GPU viewport present");
+        {
+            auto *host = window->findChild<QQuickItem *>("assetHost");
+            check(host && QMetaObject::invokeMethod(host,"place",Q_ARG(QVariant,QVariant("float")),
+                                                    Q_ARG(QVariant,QVariant(false))),"float structure inspector");
+            check(QTest::qWaitFor([&] { return assetViewport->window() && assetViewport->window()!=window &&
+                         assetViewport->window()->isExposed() && viewport->isVisible(); }), "independent structure window");
+            QTest::qWait(450);
+            auto *detached = assetViewport->window();
+            check(detached->grabWindow().save(out+"/03-floating.png"),"floating GPU view capture");
+            detached->close();
+            window->requestActivate();
+            check(QTest::qWaitForWindowActive(window) && assetViewport->window()==window &&
+                  assetViewport->isVisible() && !viewport->isVisible(), "close floating titlebar restores live viewport");
+        }
         check(assetViewport->camera().y() < 0, "asset camera frames below-zero inspection origin");
         for (const auto &chunk : inspector->scene()->chunks)
             for (const auto &vertex : chunk->opaque)

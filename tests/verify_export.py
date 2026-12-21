@@ -77,6 +77,19 @@ def verify(base):
     assert level["GameType"] == 1
     assert set(level["WorldGenSettings"]["dimensions"]) == {"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"}
     assert block(level["SpawnX"], level["SpawnY"], level["SpawnZ"]) == 0
+    # Negative chunk, six biomes, non-power-of-two palette and vertical replication.
+    region = (base / "biomes/region/r.-1.-1.mca").read_bytes()
+    offset = int.from_bytes(region[4092:4095], "big") * 4096
+    length = int.from_bytes(region[offset:offset+4], "big")
+    chunk = Nbt(zlib.decompress(region[offset+5:offset+4+length])).root()
+    names = ["plains", "forest", "taiga", "birch_forest", "meadow", "swamp"]
+    assert len(chunk["sections"]) == 24
+    for section in chunk["sections"]:
+        biomes = section["biomes"]
+        indices = unpack(biomes["data"], 3, 64)
+        for i, value in enumerate(indices):
+            expected_name = names[(i % 4 + 2 * ((i // 4) % 4)) % len(names)]
+            assert biomes["palette"][value] == "minecraft:" + expected_name
     seen = set()
     compared = 0
     for path in (base / "minecraft/region").glob("*.mca"):

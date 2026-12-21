@@ -36,7 +36,7 @@ const std::vector<NodeSpec> specs{
     {"region", "地形区域权重", "", {}},
     {"invert", "反相", "value", {{"value",0}}},
     {"subtract", "相减", "a,b", {{"a",1},{"b",0}}},
-    {"snowline", "雪线蒙版", "", {{"altitude",128},{"feather",18},{"maxSlope",55},{"warp",10}}},
+    {"snowline", "雪线蒙版", "", {{"altitude",128},{"feather",18},{"maxSlope",55},{"warp",10},{"windDirection",0},{"windDrift",0},{"lee",0.25}}},
     {"cliff", "陡坡裸岩", "", {{"minSlope",28},{"feather",18}}},
     {"meadow", "谷地植被", "", {{"min",63},{"max",118},{"feather",12},{"maxSlope",36}}},
     {"slope", "坡度（度）", "", {}},
@@ -63,6 +63,7 @@ const std::vector<NodeSpec> specs{
       {"threshold", 0.5},
       {"probability", false},
       {"block", "minecraft:stone"},
+      {"biome", 0},
       {"under", "minecraft:dirt"},
       {"depth", 3},
       {"alternatives", QJsonArray{}}}},
@@ -123,7 +124,9 @@ QJsonArray pcgNodeCatalog() {
             return "运算";
         }();
         a.append(QJsonObject{{"type", s.type},{"category",category},
-                             {"description",type=="perlin"?"使用世界坐标生成连续的梯度噪波，适合打散材质边界或控制植被密度。":""},
+                             {"description",type=="snowline"?"风向为来风方向，0° 从西吹来，90° 从北吹来。风积深度控制迎风坡雪线向下延伸的格数，背风系数控制另一侧。0 格保持原雪线。":
+                                type=="output_surface"?"可同时指定群系。每 4×4 格按中心样本确定，预览影响草方块顶面，导出写入整列群系。":
+                                type=="perlin"?"使用世界坐标生成连续的梯度噪波，适合打散材质边界或控制植被密度。":""},
                              {"name", s.name},
                              {"inputs", ports},
                              {"output", "value"},
@@ -337,7 +340,14 @@ void PcgInstruction::decode() {
     case Op::Snowline:
     case Op::Meadow:
         args = {p("maxSlope"), std::max(.01,p("feather")), p("min"), p("max"), p("altitude")};
-        if (op == Op::Snowline) args[2] = p("warp");
+        if (op == Op::Snowline) {
+            args[2] = p("warp");
+            const double angle = std::remainder(p("windDirection"),360.) * 3.141592653589793 / 180.;
+            const double drift = std::clamp(p("windDrift"),0.,384.);
+            args[5] = std::cos(angle)*drift;
+            args[6] = std::sin(angle)*drift;
+            args[7] = std::clamp(p("lee",.25),0.,1.);
+        }
         break;
     case Op::Perlin:
     case Op::Noise:
@@ -408,9 +418,17 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values) co
         case Op::Subtract: r = a-b; break;
         case Op::Cliff: r = ease((s.slope-p[0])/p[1]); break;
         case Op::Meadow: r = ease((p[0]-s.slope)/12.)*ease((s.height-p[2])/p[1])*ease((p[3]-s.height)/p[1]); break;
-        case Op::Snowline:
-            r = ease((p[0]-s.slope)/12.)*ease(.5+(s.height-p[4]+p[2]*(2*noise(s.x/24,s.z/24,s.seed)-1))/p[1]);
+        case Op::Snowline: {
+            // Dot the uphill gradient with the wind. Normalize smoothly at flat summits.
+            double deposit = 0;
+            if (p[5] || p[6]) {
+                const double along = (s.gradientX*p[5] + s.gradientZ*p[6]) /
+                    std::sqrt(.36+s.gradientX*s.gradientX+s.gradientZ*s.gradientZ);
+                deposit = along >= 0 ? along : along*p[7];
+            }
+            r = ease((p[0]-s.slope)/12.)*ease(.5+(s.height-p[4]+p[2]*(2*noise(s.x/24,s.z/24,s.seed)-1)+deposit)/p[1]);
             break;
+        }
         case Op::Slope: r = s.slope; break;
         case Op::NormalY: r = std::cos(s.slope * 3.141592653589793 / 180); break;
         case Op::Mask: r = s.mask; break;

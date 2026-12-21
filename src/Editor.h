@@ -517,6 +517,7 @@ class Editor : public QObject {
     std::vector<wb::CaveMarker> m_caveMarkers;
     double m_placementGenerationMs = 0;
     mutable uint64_t m_creationSummaryRevision = 0;
+    mutable std::weak_ptr<const wb::GeneratedCreation> m_creationSummaryGeneration;
     mutable QVariantMap m_creationSummary;
     bool m_libraryNeedsSetup = false;
     mutable uint64_t m_libraryRevision = 0;

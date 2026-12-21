@@ -1,5 +1,5 @@
 #pragma once
-#include <QCryptographicHash>
+#include "ProjectDigest.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -28,12 +28,11 @@ class ProjectSession {
     static bool stamp(const QString &path, QByteArray &value, QString &error) {
         QFile file(path);
         if (!file.exists()) { value = "missing"; return true; }
-        QCryptographicHash hash(QCryptographicHash::Sha256);
-        if (!file.open(QIODevice::ReadOnly) || file.size() > (5ll << 30) || !hash.addData(&file)) {
+        if (!file.open(QIODevice::ReadOnly) || file.size() > (5ll << 30) ||
+            (value = projectDigest(file)).isEmpty()) {
             error = "无法检查磁盘工程，未覆盖原文件：" + path;
             return false;
         }
-        value = hash.result();
         return true;
     }
     explicit ProjectSession(const QString &path) : m_path(canonicalPath(path)), m_lock(m_path + ".lock") {

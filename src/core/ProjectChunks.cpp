@@ -1,5 +1,5 @@
 #include "ProjectFormat.h"
-#include <QCryptographicHash>
+#include "ProjectDigest.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -8,6 +8,11 @@
 #include <QtEndian>
 #include <cmath>
 #include <set>
+#include <deque>
+#include <future>
+#include <QThreadPool>
+#include <QThread>
+#include <algorithm>
 
 namespace wb {
 namespace {
@@ -18,7 +23,7 @@ bool integer(QJsonValue value, qint64 low, qint64 high) {
     return value.isDouble() && std::isfinite(n) && n == std::floor(n) && n >= low && n <= high;
 }
 QByteArray digest(const QByteArray &bytes) {
-    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    return projectDigest(bytes);
 }
 bool backupLegacy(const QString &path, QString &error, bool instanceFormat) {
     QFile original(path);
@@ -83,20 +88,42 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
             return fail(file.errorString());
         QJsonArray blocks;
         uint64_t totalRaw = 0;
-        auto write = [&](QJsonObject entry, const QByteArray &raw) {
-            totalRaw += raw.size();
-            if (raw.isEmpty() || raw.size() > MaxBlock || totalRaw > MaxFile || blocks.size() >= MaxRecords)
-                return fail("工程分块数据超过当前5 GiB/200000块预算，未覆盖原文件");
-            const auto compressed = qCompress(raw, 1);
-            if (file.pos() + compressed.size() > MaxFile)
-                return fail("工程超过5 GiB文件预算");
+        // Compress independent tiles concurrently, but keep offsets, manifest order
+        // and all device access on the writer. Bound both queued input and results.
+        struct Packed { QByteArray bytes, sha; };
+        auto pack = [](const QByteArray &raw) { return Packed{qCompress(raw, 1), digest(raw)}; };
+        struct Pending { QJsonObject entry; std::future<Packed> data; };
+        QThreadPool workers;
+        workers.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 2, 1, 8));
+        std::deque<Pending> pending;
+        auto flushOne = [&]() {
+            auto &item = pending.front();
+            auto packed = item.data.get();
+            auto &entry = item.entry;
+            if (packed.bytes.isEmpty() || file.pos() + packed.bytes.size() > MaxFile)
+                return fail("工程分块压缩失败或超过 5 GiB 文件预算");
             entry["offset"] = double(file.pos());
-            entry["stored"] = compressed.size();
-            entry["raw"] = raw.size();
-            entry["sha256"] = QString::fromLatin1(digest(raw).toHex());
-            if (file.write(compressed) != compressed.size())
+            entry["stored"] = packed.bytes.size();
+            entry["sha256"] = QString::fromLatin1(packed.sha.toHex());
+            if (file.write(packed.bytes) != packed.bytes.size())
                 return fail(file.errorString());
             blocks.append(entry);
+            pending.pop_front();
+            return true;
+        };
+        auto write = [&](QJsonObject entry, const QByteArray &raw) {
+            totalRaw += raw.size();
+            if (raw.isEmpty() || raw.size() > MaxBlock || totalRaw > MaxFile || blocks.size() + pending.size() >= MaxRecords)
+                return fail("工程分块数据超过当前5 GiB/200000块预算，未覆盖原文件");
+            entry["raw"] = raw.size();
+            std::packaged_task<Packed()> job([raw, pack] { return pack(raw); });
+            pending.push_back({entry,job.get_future()});
+            if (raw.size() < 32768 || workers.maxThreadCount()==1)
+                job();
+            else
+                workers.start([job=std::move(job)]() mutable { job(); });
+            if (pending.size() >= size_t(workers.maxThreadCount()*2) && !flushOne())
+                return false;
             return true;
         };
         auto writeGrid = [&](const auto &values, int width, int depth, QJsonObject base) {
@@ -221,6 +248,7 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
             if (!write({{"kind", "creation"}, {"part", creationParts++}}, creationBytes.mid(at, MaxBlock)))
                 return false;
         }
+        while (!pending.empty()) if (!flushOne()) return false;
         const QJsonObject manifest{{"world", metadata},
                                    {"creationParts", creationParts},
                                    {"blocks", blocks},

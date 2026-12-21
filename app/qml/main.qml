@@ -28,9 +28,22 @@ ApplicationWindow {
     property var catalog: editor.libraryAssets
     readonly property var activeAsset: activeId === "@road" ? {id:"@road",kind:"road",name:"道路网络"} :
                                                catalog.find(a => a.id === activeId) || {}
+    property var editorSplit
+    property var browserSplit
+    readonly property bool alongside: !!activeId && !!editorSplit && editorSplit.mode!=="home"
+    readonly property bool sceneVisible: inScene || (alongside && !projectHubOpen)
+    readonly property bool sceneInput: inScene || (sceneVisible && !editorSplit.panelFocused)
+    function arrange(id,edge) {
+        if(id) activate(id)
+        if(editorSplit && activeId) editorSplit.place(edge)
+    }
     property bool restoreSceneDock: true
     function activate(id) {
-        if (activeId === id) return
+        if (!id && editorSplit && editorSplit.mode!=="home") editorSplit.place("home")
+        if (activeId === id) {
+            if (id && editorSplit && editorSplit.floating) editorSplit.place("float")
+            return
+        }
         if (inScene && id) restoreSceneDock = worldDock.isOpen
         activeId = id
         if (activeAsset.kind === "terrain") editor.selectedNode = id
@@ -84,7 +97,7 @@ ApplicationWindow {
             if(editor.modified)unsaved.open();else win.finishAction()
         }
     }
-    readonly property bool inBuilder:!!activeId && (activeAsset.kind==="open"||activeAsset.kind==="closed")
+    readonly property bool inBuilder:!!activeId && !sceneInput && (activeAsset.kind==="open"||activeAsset.kind==="closed")
     property string browserScope:editor.libraryScope
     onBrowserScopeChanged:{win.activate("");openTabs.clear()}
     onCatalogChanged: if (openTabs.count) syncTabs()
@@ -137,7 +150,7 @@ ApplicationWindow {
         const item = activeFocusItem
         return item && (typeof item.selectAll === "function" || typeof item.inputMethodComposing === "boolean")
     }
-    readonly property bool canEditObjects: (inScene || inBuilder) && !projectHubOpen &&
+    readonly property bool canEditObjects: (sceneInput || inBuilder) && !projectHubOpen &&
         !editor.commandBusy && !editor.exportBusy && !editor.shortcutRecording && !saveSelection.visible
     function objectClipboard(action) {
         if (!canEditObjects) return
@@ -159,10 +172,10 @@ ApplicationWindow {
             onActivated: win.objectClipboard(modelData)
         }
     }
-    Shortcut {sequence:win.shortcut("clearSelection");enabled:win.inScene&&!win.editingText()&&!editor.commandBusy;onActivated:if(!editor.commandBusy)editor.clearSelection()}
+    Shortcut {sequence:win.shortcut("clearSelection");enabled:win.sceneInput&&!win.editingText()&&!editor.commandBusy;onActivated:if(!editor.commandBusy)editor.clearSelection()}
     Shortcut {
         sequence: win.shortcut("deleteTerrain")
-        enabled: win.inScene && !win.editingText() && !editor.commandBusy && !editor.exportBusy &&
+        enabled: win.sceneInput && !win.editingText() && !editor.commandBusy && !editor.exportBusy &&
                  editor.selectedNodes.length === 1 && (editor.terrainDetails.valid || editor.creationDetails.valid ||
                  (editor.layerDetails.id === editor.selectedNode && editor.layerDetails.removable))
         onActivated: editor.deleteSceneNode()
@@ -350,6 +363,10 @@ ApplicationWindow {
         WorkbenchMenu {
             title: "视图"
             Action {icon.name:"expand"; text: "全图高精度渲染…"; enabled: win.inScene && !editor.commandBusy && !editor.fullRender.busy; onTriggered: fullRenderDialog.open() }
+            Action {text:"资产浏览器独立窗口";onTriggered:win.browserSplit.place("float")}
+            Action {text:"与场景左右分屏";enabled:!!win.activeId;onTriggered:win.arrange(win.activeId,"right")}
+            Action {text:"当前资产独立窗口";enabled:!!win.activeId;onTriggered:win.arrange(win.activeId,"float")}
+            Action {text:"还原工作区";onTriggered:{win.browserSplit.place("home");win.editorSplit.place("home")}}
             Action { text: "场景大纲 / 详细信息"; onTriggered: { win.activate(""); worldDock.open(); win.restoreSceneDock=true } }
             Action { text: "跳转至坐标…"; onTriggered: jumpDialog.open() }
             Action {icon.name:"选区"; text: "矩形选区"; onTriggered: editor.tool=6 }
@@ -386,7 +403,7 @@ ApplicationWindow {
                 orientation:ListView.Horizontal;clip:true;model:openTabs
                 delegate:Rectangle {
                     id:tab;required property string assetId;required property string caption
-                    width:Math.min(235,Math.max(130,label.implicitWidth+52));height:tabStrip.height
+                    width:Math.min(235,Math.max(130,label.implicitWidth+76));height:tabStrip.height
                     color:label.hovered || closeButton.hovered ? Theme.hover : win.activeId===assetId ? Theme.raised : Theme.window
                     RowLayout {
                         anchors.fill:parent;spacing:0
@@ -394,6 +411,21 @@ ApplicationWindow {
                             id:label;objectName:"openTab-"+tab.assetId;text:(editor.structureEditor.anyModified&&editor.structureEditor.isModified(tab.assetId)?"● ":"")+tab.caption;background:Item{}
                             flat:true;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true
                             onClicked:win.activate(tab.assetId)
+                            DragHandler {
+                                id:tabDrag;target:null
+                                onActiveChanged:{
+                                    if(active)win.activate(tab.assetId)
+                                    else if(win.editorSplit)win.editorSplit.drop()
+                                }
+                                onActiveTranslationChanged:if(active && win.editorSplit)win.editorSplit.drag(label,centroid.position)
+                                onCanceled:if(win.editorSplit)win.editorSplit.cancelDrag()
+                            }
+                        }
+                        ViewportIconButton {
+                            objectName:"splitTab-"+tab.assetId
+                            glyph:"dock_right";hint:"与场景分屏 · 拖动标签可独立或吸附"
+                            Layout.preferredWidth:26;visible:win.activeId===tab.assetId
+                            onClicked:win.arrange(tab.assetId,win.alongside?"home":"right")
                         }
                         WorkbenchButton {
                             id:closeButton;objectName:"closeTab-"+tab.assetId;text:"×";flat:true;background:Item{}
@@ -492,12 +524,12 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent; spacing: 0
         visible: !win.projectHubOpen
-        ToolRail { visible:win.inScene; Layout.preferredWidth: 46; Layout.fillHeight: true }
+        ToolRail { visible:win.sceneVisible; Layout.preferredWidth: 46; Layout.fillHeight: true }
         Pane {
             objectName: "leftBrushSettings"
             id:toolSettings
             readonly property bool water:editor.placementAsset==="@water"
-            visible: win.inScene && (editor.tool >= 0 || water)
+            visible: win.sceneVisible && (editor.tool >= 0 || water)
             Layout.preferredWidth: 256; Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
             WorkbenchScrollView {
@@ -558,7 +590,7 @@ ApplicationWindow {
                                     onCanceled:dragging=false
                                     onReleased:mouse=>{
                                         const view=editor.cameraController
-                                        const drop=dragging && view && view.visible && toolSettings.water && win.inScene
+                                        const drop=dragging && view && view.visible && toolSettings.water && win.sceneVisible
                                         dragging=false
                                         if(!drop)return
                                         const p=mapToItem(view,mouse.x,mouse.y)
@@ -583,23 +615,32 @@ ApplicationWindow {
             id: workspace; Layout.fillWidth: true; Layout.fillHeight: true
             uniqueName: "WorldbenchWorkspace"
             options: KDDW.KDDockWidgets.MainWindowOption_HasCentralWidget
-            persistentCentralItemComponent: Item {
-                anchors.fill:parent
-                Item {
-                    anchors { top:parent.top; left:parent.left; right:parent.right; bottom:assetShelf.top }
-                    clip:true
-                    ViewportPane {id:sceneViewport;visible:win.inScene}
-                    CreationPanel {
-                        anchors.fill:parent;visible:!win.inScene;asset:win.activeAsset
+            persistentCentralItemComponent: PanelSplit {
+                id:shelfHost;objectName:"shelfHost";anchors.fill:parent
+                browser:true;title:"资产浏览器";shortcutRevision:win.shortcutRevision
+                homeHeight:assetShelf.expanded?Math.min(260,Math.round(height*.36)):30
+                onPlacing:edge=>{if(edge!=="home")assetShelf.expanded=true}
+                onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
+                Component.onCompleted:win.browserSplit=shelfHost
+                primary: PanelSplit {
+                    id:assetHost;objectName:"assetHost";anchors.fill:parent
+                    canEditParts:win.inBuilder && win.canEditObjects
+                    shortcutRevision:win.shortcutRevision
+                    onClipboardRequested:action=>win.objectClipboard(action)
+                    building:win.inBuilder;title:win.activeAsset.name||"资产编辑器";opened:!!win.activeId&&!win.projectHubOpen
+                    onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
+                    Component.onCompleted:win.editorSplit=assetHost
+                    primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible}
+                    content: CreationPanel {
+                        anchors.fill:parent;asset:win.activeAsset
                         onPlaceRequested:win.activate("")
                         onAssetRequested:id=>win.openAsset(id)
                     }
                 }
-                AssetShelf {
-                    id:assetShelf;objectName:"assetShelf"
-                    anchors { left:parent.left; right:parent.right; bottom:parent.bottom }
-                    height:expanded ? Math.min(260, Math.round(parent.height * 0.36)) : 30
-                    viewport:win.inScene ? sceneViewport.sceneView : null
+                content: AssetShelf {
+                    id:assetShelf;objectName:"assetShelf";anchors.fill:parent
+                    docking:shelfHost
+                    viewport:win.sceneVisible ? sceneViewport.sceneView : null
                     onEditorRequested:id=>win.openAsset(id)
                     onImportRequested:win.importAsset(assetShelf.folder)
                     onGraphRequested:material=>win.newGraph(material,assetShelf.folder)
@@ -609,7 +650,12 @@ ApplicationWindow {
                     enabled:!win.projectHubOpen && !win.editingText() && !editor.shortcutRecording
                     onActivated:assetShelf.expanded=!assetShelf.expanded
                 }
-                Connections {target:win;function onInSceneChanged(){if(win.inScene)Qt.callLater(function(){sceneViewport.focusViewport()})}}
+                Connections {
+                    target:win
+                    function onInSceneChanged(){if(win.inScene)Qt.callLater(function(){sceneViewport.focusViewport()})}
+                    function onProjectHubOpenChanged(){if(win.projectHubOpen)shelfHost.place("home")}
+                }
+                Connections {target:editor;function onWorldReset(){shelfHost.place("home")}}
             }
             KDDW.DockWidget { id: worldDock; uniqueName: "world-info"; source: "qrc:/WorldPanel.qml" }
             Component.onCompleted: {

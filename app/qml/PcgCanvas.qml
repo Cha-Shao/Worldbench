@@ -16,6 +16,16 @@ Rectangle {
     readonly property int rowStep: 26
     property real zoom: 1
     property point pan: Qt.point(0, 0)
+    property real lastWidth: 0
+    property real lastHeight: 0
+    onWidthChanged: if (width>0) {
+        if(lastWidth>0) pan=Qt.point(pan.x+(width-lastWidth)/2,pan.y)
+        lastWidth=width
+    }
+    onHeightChanged: if (height>0) {
+        if(lastHeight>0) pan=Qt.point(pan.x,pan.y+(height-lastHeight)/2)
+        lastHeight=height
+    }
     property point cursor: Qt.point(0, 0)
     property point start: Qt.point(0, 0)
     property point oldPan

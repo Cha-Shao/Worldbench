@@ -132,7 +132,11 @@ bool loadIndexedGraph(wb::CreationState &state, const QJsonObject &manifest, con
 } // namespace
 QVariantMap Editor::creationState() const {
     const bool cacheable = !m_creationStart && !m_creationPending;
-    if (cacheable && m_creationSummaryRevision == m_revision)
+    // During terrain generation the UI can read the new revision with the old
+    // scatter counts. The worker then publishes a new generation at that same revision.
+    if (cacheable && m_creationSummaryRevision == m_revision &&
+        !m_creationSummaryGeneration.owner_before(m_world.generated) &&
+        !m_world.generated.owner_before(m_creationSummaryGeneration))
         return m_creationSummary;
     QJsonObject data;
     QJsonArray graphs, volumes, presets, nodes, edges, markers;
@@ -177,6 +181,7 @@ QVariantMap Editor::creationState() const {
     auto summary = data.toVariantMap();
     if (cacheable) {
         m_creationSummary = summary;
+        m_creationSummaryGeneration = m_world.generated;
         m_creationSummaryRevision = m_revision;
     }
     return summary;
@@ -1951,16 +1956,15 @@ static QString renderField(const wb::World &m_world, const QString &graphId, con
             if (bound && volume.contributionOnly)
                 mask *=
                     std::clamp(double(std::abs(int(m_world.heights[column]) - int(without[column]))), 0., 1.);
-            double slope =
-                std::atan(std::hypot((terrainHeight(wx + 1, wz) - terrainHeight(wx - 1, wz)) * .5,
-                                     (terrainHeight(wx, wz + 1) - terrainHeight(wx, wz - 1)) * .5)) *
-                180 / 3.141592653589793;
+            const double dx=(terrainHeight(wx+1,wz)-terrainHeight(wx-1,wz))*.5;
+            const double dz=(terrainHeight(wx,wz+1)-terrainHeight(wx,wz-1))*.5;
+            const double slope=std::atan(std::hypot(dx,dz))*180/3.141592653589793;
             double v =
                 plan.evaluateValues({double(wx), double(wz), double(h), double(m_world.heights.base(column)),
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, &volume.overrides,
                                      wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId),
-                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId)})[index];
+                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),dx,dz})[index];
             int c = int(std::clamp(v, 0., 1.) * 255);
             image.setPixel(x, z, qRgb(c, c, c));
         }

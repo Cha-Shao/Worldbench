@@ -66,6 +66,35 @@ int main(int argc, char **argv) {
     try {
         QString error;
         QTemporaryDir dir;
+        {
+            PcgGraph snow;
+            snow.id = "wind";
+            snow.nodes = {{"snow","snowline",{{"altitude",165},{"maxSlope",76},{"feather",12},
+                                               {"warp",0},{"windDirection",0},{"windDrift",42}}}};
+            PcgPlan plan;
+            check(compileGraph(snow,plan,error),"wind snowline compiles");
+            PcgSample sample;
+            sample.height=140; sample.slope=45; sample.gradientX=1;
+            check(plan.evaluate(sample)>.99,"windward snow extends down slopes");
+            sample.gradientX=-1;
+            check(plan.evaluate(sample)==0,"leeward side stays bare below snowline");
+            snow.nodes.front().parameters.remove("windDrift");
+            sample.gradientX=1;
+            check(compileGraph(snow,plan,error)&&plan.evaluate(sample)==0,"legacy snowline remains height-based");
+            auto biome=surface();
+            biome.nodes.back().parameters["block"]="minecraft:grass_block";
+            biome.nodes.back().parameters["biome"]=2;
+            auto w=World::create(WorldOptions{128,42,-60,24,0,true});
+            PcgVolume v;
+            v.id="tint";v.graphId=biome.id;v.min={-64,-63,-64};v.max={0,100,64};v.transition=0;
+            w.creation.graphs={biome};w.creation.volumes={v};
+            check(w.rebuildCreation(error)&&w.biomeAt(-1,0)==2&&w.biomeAt(0,0)==0&&
+                  w.block(-1,24,0)==Grass,"biome in negative quart keeps actual grass block");
+            const auto path=dir.filePath("tint.wbench");
+            World loaded;
+            check(saveProject(path,w,error)&&loadProject(path,loaded,error)&&loadProject(path,loaded,error)&&
+                  loaded.biomeAt(-4,3)==2&&loaded.biomeAt(0,3)==0,"cached paint retains biome boundary");
+        }
         auto graph = surface();
         {
             CreationState original;
@@ -890,6 +919,33 @@ int main(int argc, char **argv) {
                   w.generated->sampledScatterColumns < 30 && w.generated->evaluatedSurfaceColumns <= 16384,
                   "small ground edit resamples only local candidates");
             verify(w);
+            {
+                auto moved = w;
+                TerrainInstance hill;
+                hill.id = "mesa"; hill.x = -127; hill.z = -63;
+                hill.width = 64; hill.depth = 64; hill.low = 24; hill.high = 50; hill.feather = 0;
+                auto image = std::make_shared<HeightmapData>();
+                image->width = image->depth = 2;
+                image->values = {65535,65535,65535,65535};
+                hill.image = image;
+                moved.heights.instances = {hill};
+                check(moved.rebuildCreation(error), "terrain instance before moving");
+                Command move;
+                move.terrainBefore = std::make_shared<const std::vector<TerrainInstance>>(moved.heights.instances);
+                hill.x += 137;
+                move.terrainAfter = std::make_shared<const std::vector<TerrainInstance>>(1, hill);
+                for (bool forward : {true, false}) {
+                    moved.apply(move, forward);
+                    const auto area = terrainChangeArea(moved, move);
+                    check(area.contains(-127,-63) && area.contains(73,0) &&
+                          moved.rebuildCreation(error, {}, false, false, area) &&
+                          moved.generated->evaluatedSurfaceColumns < 100000,
+                          "move and undo repaint old and new footprints including the final column");
+                    verify(moved);
+                }
+                moved.creation.volumes.front().sourceId = hill.id;
+                check(terrainChangeArea(moved, move).isEmpty(), "bound PCG retains full regeneration");
+            }
             // A new obstruction invalidates the old winner and requires ordered replay.
             w.setBlock(x,28,z,Stone);
             check(w.rebuildCreation(error,{},false,false,QRect(x,z,1,1)) &&
