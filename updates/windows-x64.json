@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.54",
+      "tag_name": "v1.1.0-pre.55",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.54",
-      "body": "本版合并了快速飞行、实例图标和 Windows 窗口贴靠的改动，并优化了大地形绘制。保存工程后可从「帮助 → 检查更新」直接升级到 1.1.0-pre.54。\n\n- 连续绘制时只刷新当前落点附近的地形，减少重复界面刷新。保留整笔撤销和原有预览精度。\n- 飞行时按帧同步相机和图标，减少快速转向时图标跳动。\n- 主窗口支持 Windows 原生标题栏拖动、边缘贴靠及最大化按钮布局入口，窄窗可继续使用视口和工具栏。\n\n在 3072×3072 工程副本上，实例材质绘制的观测帧间隔 P95 从 36.8 降到 26.1 毫秒。含程序化内容的场景仍可能有长帧，抬升松手后画面完全稳定约需 3.5 秒。请分别反馈拖动时和松手后的表现。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.54/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.55",
+      "body": "保存工程后，从「帮助 → 检查更新」升级到 1.1.0-pre.55。\n\n- 含程序化植被的地形可以连续绘制。先显示地形，后台合并更新相关区域，完成后各笔可分别撤销。保存、导出和撤销需等更新完成。\n- 移动水体节点或改变水位时按变化范围更新地表。在水体工具里把「排除海水」拖进低于海平面且四周封闭的盆地，可单独移除自动海水。河湖、手绘水、导入水保留，连通地图边缘的低地不排水。\n- 修正草片重叠闪烁和阴影采样，保留远景露天熔岩及常见发光方块自身亮度。暂未模拟向邻块传播的光照。\n- 环境预览的天光面板新增白天与夜晚。默认天空增加云层、日光、星空和月光，已有自定义天空图继续保留。\n- 资产浏览器后台生成缩略图。修复 Windows 最大化与还原按钮，保留系统贴靠入口，同时修复浮窗停靠后可能出现的撤销快捷键冲突。\n\n在 3072×3072 的含植被工程副本中，单次抬升松手处理由约 3.2 秒降至约 8 毫秒，画面完整更新由约 3.54 秒降至约 1.75 秒。结果随工程和笔划而异。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.55/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.54-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.54/Worldbench-1.1.0-pre.54-setup.exe",
-          "size": 48901448,
-          "digest": "sha256:f8b85c091e617ca708976669c9d36b006fc2ebe1d09c11df1999bf021ec8f1e7"
+          "name": "Worldbench-1.1.0-pre.55-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.55/Worldbench-1.1.0-pre.55-setup.exe",
+          "size": 48930688,
+          "digest": "sha256:483042a70cf763564331bd4f68eb23f463afeb3b1c4f4afaf64a01e14ccbaba7"
         },
         {
-          "name": "Worldbench-1.1.0-pre.54-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.54/Worldbench-1.1.0-pre.54-win-x64.zip",
-          "size": 63138879,
-          "digest": "sha256:c32fbcd6fee86009037b95ad53df06a7eda1d4e9f76253d8df60b5406748aedd"
+          "name": "Worldbench-1.1.0-pre.55-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.55/Worldbench-1.1.0-pre.55-win-x64.zip",
+          "size": 63173103,
+          "digest": "sha256:d8c276a083ea7ecfb3dbe788bb4f67a1e8e380d6cbc42b09e4df93d9a1b1f0f1"
         }
       ]
     }
