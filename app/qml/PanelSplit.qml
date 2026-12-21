@@ -29,7 +29,10 @@ Item {
     readonly property real span: side ? width : height
     readonly property real extent: split ? Math.round(Math.max(0,Math.min(span-170,
         Math.max(Math.min(span*.65, side ? (browser?390:640) : (browser?185:330)),span*fraction)))) : 0
-    readonly property bool panelFocused: floating ? popup.active : frame.activeFocus
+    // Qt can keep a hidden transient window active after it docks. Its
+    // shortcuts would then compete with the main window for the same key.
+    readonly property bool floatingActive: floating && popup.visible && popup.active
+    readonly property bool panelFocused: floating ? floatingActive : frame.activeFocus
     signal placing(string edge)
     signal saveRequested()
     function cancelDrag() {candidate=""}
@@ -78,20 +81,20 @@ Item {
         width:host.browser?825:1060;height:host.browser?420:715
         color:Theme.panel
         onClosing:function(close){close.accepted=false;host.place("home")}
-        Shortcut {sequence:host.shortcut("undo");enabled:popup.active&&!host.browser&&!editor.commandBusy&&!host.typing
+        Shortcut {sequence:host.shortcut("undo");enabled:host.floatingActive&&!host.browser&&!editor.commandBusy&&!host.typing
             onActivated:host.building?editor.structureEditor.undo():editor.undo()}
-        Shortcut {sequences:[host.shortcut("redo"),host.shortcut("redoAlternate")];enabled:popup.active&&!host.browser&&!editor.commandBusy&&!host.typing
+        Shortcut {sequences:[host.shortcut("redo"),host.shortcut("redoAlternate")];enabled:host.floatingActive&&!host.browser&&!editor.commandBusy&&!host.typing
             onActivated:host.building?editor.structureEditor.redo():editor.redo()}
         Instantiator {
             model: ["copyObjects","cutObjects","pasteObjects"]
             delegate: Shortcut {
                 required property string modelData
                 sequence: host.shortcut(modelData)
-                enabled: popup.active && host.canEditParts && !host.typing
+                enabled: host.floatingActive && host.canEditParts && !host.typing
                 onActivated: host.clipboardRequested(modelData)
             }
         }
-        Shortcut {sequence:host.shortcut("save");enabled:popup.active;onActivated:host.saveRequested()}
+        Shortcut {sequence:host.shortcut("save");enabled:host.floatingActive;onActivated:host.saveRequested()}
     }
     FocusScope {
         id:frame
