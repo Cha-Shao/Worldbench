@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.49",
+      "tag_name": "v1.1.0-pre.50",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.49",
-      "body": "- 场景与结构工具标题统一图标、字号和间距。工具说明、部件帮助、地形和 PCG 节点用法改为悬停 ⓘ 查看。\n- 偏好设置、材质、环境、路网与河道截面收起长说明，保留数值、诊断和警告。修正普通雕刻层类型和数字控件的增减状态。\n- 正常启动后在后台检查更新。发现新版时，最小化按钮左侧会出现绿色下载图标，点击打开更新窗口。可随时从帮助菜单检查更新。\n- 本次为预发布版。请保存工作后再安装，欢迎按测试单反馈。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.49/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.50",
+      "body": "- 将资产标签或资产浏览器标题拖到边缘即可分屏，也可以拖出为独立窗口。双击浮窗内的标题或用「视图 → 还原工作区」复位。\n- 大型工程和资产分块并行保存，加快文件完整性检查。地形实例改名跳过地表重算，局部移动复用未受影响的着色结果。\n- 雪线蒙版增加来风角度、迎风积雪下延和背风减雪。地表输出可选生物群系，草方块支持分区预览和 Java 版群系导出。旧图默认维持原效果。\n- 这是预发布版。更新前请先保存工作，建议用工程副本测试。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.50/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.49-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.49/Worldbench-1.1.0-pre.49-setup.exe",
-          "size": 48863056,
-          "digest": "sha256:942f02aeb39cfb940e7eb54b65601885d93508b4ad8305f726957a3e0712545f"
+          "name": "Worldbench-1.1.0-pre.50-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.50/Worldbench-1.1.0-pre.50-setup.exe",
+          "size": 48865400,
+          "digest": "sha256:3a11a466f528c4013e9a7575debc2c9c99d58f524c8761165a0fbdcaafee2599"
         },
         {
-          "name": "Worldbench-1.1.0-pre.49-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.49/Worldbench-1.1.0-pre.49-win-x64.zip",
-          "size": 63072247,
-          "digest": "sha256:3754380305e13b4738581a6677ef2071316dca0eede2862e48279d91c5fb037e"
+          "name": "Worldbench-1.1.0-pre.50-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.50/Worldbench-1.1.0-pre.50-win-x64.zip",
+          "size": 63085459,
+          "digest": "sha256:48e1c79f0929f8a1dc0b530717f781b1fc5b5317007f7d0816329e0bb9764ea3"
         }
       ]
     }
