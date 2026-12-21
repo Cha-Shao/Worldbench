@@ -1,4 +1,5 @@
 #include "WindowsStartup.h"
+#include "WindowsFrame.h"
 #include "Editor.h"
 #include "Viewport.h"
 #include "UpdateService.h"
@@ -182,6 +183,7 @@ int main(int argc, char **argv) {
         return 1;
 #ifdef Q_OS_WIN
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
+        new wb::WindowsFrame(window);
         // Let the compositor draw outside our opaque, frameless Qt client area.
         const auto shadow = [window] {
             const auto hwnd = reinterpret_cast<HWND>(window->winId());

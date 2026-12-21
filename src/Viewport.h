@@ -328,6 +328,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     double m_strokeTravel = 0;
     void stopInput();
     void tick();
+    void advanceNavigation();
+    QMetaObject::Connection m_navigationFrame;
     void changedCamera();
     void updatePreviewDetail();
     uint64_t m_detailRevision = ~uint64_t(0);

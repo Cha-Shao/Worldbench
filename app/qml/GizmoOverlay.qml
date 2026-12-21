@@ -3,20 +3,30 @@ Item {
  id:root
  property var viewport
  property var overlay:viewport.gizmoOverlay
- property bool hydro:false
+ clip:true
+ // Grow only as needed. A marker crossing the frustum must not recreate
+ // every other delegate while turning.
+ property int markerCapacity:0
+ readonly property int markerCount:overlay.markers?.length||0
+ onMarkerCountChanged: {
+  if (markerCount>markerCapacity || markerCount+64<markerCapacity)
+   markerCapacity=markerCount
+ }
  // Reuse the marker items while navigating. Only the small axis widget
  // needs rasterization, not an entire high-DPI framebuffer per mouse move.
  Repeater {
-  model:root.hydro?(root.overlay.markers?.length||0):0
+  model:root.markerCapacity
   delegate:Rectangle {
    required property int index
+   objectName:"instanceBadge"+index
+   visible:index<root.markerCount
    readonly property var badge:root.overlay.markers?.[index]||({x:-60,y:-60})
    x:badge.x-12;y:badge.y-12;width:24;height:24;radius:12
    color:badge.selected?"#27586c":"#202c3b"
    border.color:badge.enabled?"#82cfdd":"#74818d";border.width:badge.selected?2:1
    WorkbenchGlyph {
     anchors.centerIn:parent;implicitWidth:16;implicitHeight:16
-    kind:parent.badge.kind==="water"?"river":parent.badge.kind==="asset"?"open":parent.badge.kind||"terrain"
+    kind:parent.badge.kind==="water"?"river":parent.badge.kind==="asset"||parent.badge.kind==="volume"?"open":parent.badge.kind||"terrain"
     ink:"#82cfdd"
    }
    Text {visible:!!parent.badge.selected;x:29;y:5;text:parent.badge.name||"";font.pixelSize:12;color:"#e0f5ff"}
@@ -25,10 +35,11 @@ Item {
  onOverlayChanged:if(drawing.visible)drawing.requestPaint()
  Canvas {
   id:drawing;objectName:"sceneTransformOverlay"
-  x:root.hydro?Math.round((root.overlay.cx||0)-144):0
-  y:root.hydro?Math.round((root.overlay.cy||0)-144):0
-  width:root.hydro?288:root.width;height:root.hydro?288:root.height
-  visible:!!root.overlay.active || !root.hydro && !!root.overlay.markers?.length
+  // Keep the transform canvas local to the handle, including during flight.
+  x:Math.round((root.overlay.cx||0)-width/2)
+  y:Math.round((root.overlay.cy||0)-height/2)
+  width:288;height:288
+  visible:!!root.overlay.active
   onVisibleChanged:if(visible)requestPaint()
   onWidthChanged:requestPaint();onHeightChanged:requestPaint()
   onPaint:{
@@ -55,25 +66,6 @@ Item {
      else {c.beginPath();c.moveTo(end.x+ux*5,end.y+uy*5);c.lineTo(end.x-ux*10-uy*5,end.y-uy*10+ux*5);c.lineTo(end.x-ux*10+uy*5,end.y-uy*10-ux*5);c.closePath();c.fill()}
      c.font="bold 13px sans-serif";c.fillText(["X","Y","Z"][a.axis],end.x+(ux<-.3?-17:9),end.y+(uy>.4?16:-7))
     }
-   }
-   var icons=root.hydro?[]:o.markers||[]
-   for(var n=0;n<icons.length;n++){
-    var m=icons[n],x=m.x,y=m.y;c.fillStyle=m.selected?"#27586c":"#202c3b";c.strokeStyle=m.enabled?"#82cfdd":"#74818d";c.lineWidth=m.selected?2:1
-    c.beginPath();c.arc(x,y,12,0,Math.PI*2);c.fill();c.stroke();c.beginPath();
-    if(m.kind==="volume"){c.rect(x-6,y-5,12,10);c.moveTo(x-3,y-8);c.lineTo(x+7,y-8);c.lineTo(x+7,y+2)}
-    else if(m.kind==="asset"){c.moveTo(x-6,y);c.lineTo(x,y-6);c.lineTo(x+6,y);c.lineTo(x+6,y+6);c.lineTo(x-6,y+6);c.closePath()}
-    else if(m.kind==="water"){
-     c.moveTo(x-5,y-7);c.bezierCurveTo(x+6,y-1,x-12,y+2,x-2,y+7)
-     c.moveTo(x+2,y-7);c.bezierCurveTo(x+12,y-1,x-6,y+2,x+5,y+7)
-    }
-    else if(m.kind==="lake"){
-     c.moveTo(x-7,y-2);c.lineTo(x-3,y-6);c.lineTo(x+1,y-2);c.lineTo(x+4,y-5);c.lineTo(x+7,y-2)
-     for(let dy of [2,6]){c.moveTo(x-7,y+dy);c.lineTo(x-3.5,y+dy-2);c.lineTo(x,y+dy);c.lineTo(x+3.5,y+dy-2);c.lineTo(x+7,y+dy)}
-    }
-    else if(m.kind==="road"){c.moveTo(x-5,y+6);c.lineTo(x-2,y-6);c.moveTo(x+3,y+6);c.lineTo(x+6,y-6)}
-    else {c.moveTo(x-7,y+5);c.lineTo(x-1,y-5);c.lineTo(x+2,y);c.lineTo(x+5,y-3);c.lineTo(x+8,y+5)}
-    c.stroke()
-    if(m.selected){c.font="12px sans-serif";c.fillStyle="#e0f5ff";c.fillText(m.name,x+17,y+4)}
    }
    // Paint the center last so the instance badge cannot cover the draggable handle.
    if(o.active&&o.mode!==1){c.fillStyle=(o.dragging?o.axis===3:o.hover===3)?"#ffe283":"#dbe9f1";c.fillRect(o.cx-5,o.cy-5,10,10);c.strokeStyle="#172635";c.lineWidth=1;c.strokeRect(o.cx-5,o.cy-5,10,10)}

@@ -7,7 +7,7 @@ import com.kdab.dockwidgets 2.0 as KDDW
 
 ApplicationWindow {
     id: win
-    width: 1440; height: 900; minimumWidth: 1100; minimumHeight: 680
+    width: 1440; height: 900; minimumWidth: 500; minimumHeight: 420
     visible: true
     readonly property string productLabel: ("Worldbench " + Qt.application.version).trim()
     title: projectHubOpen ? productLabel : (editor.modified ? "● " : "") + editor.projectName + " — " + productLabel
@@ -38,17 +38,32 @@ ApplicationWindow {
         if(editorSplit && activeId) editorSplit.place(edge)
     }
     property bool restoreSceneDock: true
+    readonly property bool compactScene: width < (toolSettings.visible ? 950 : 750)
+    property bool autoClosedDock: false
+    onCompactSceneChanged: {
+        if (!worldDock || !worldDock.dockWidget) return
+        if (compactScene && worldDock.isOpen && !worldDock.isFloating) {
+            autoClosedDock = true
+            worldDock.close()
+        } else if (!compactScene && autoClosedDock && !activeId) {
+            autoClosedDock = false
+            worldDock.open()
+        }
+    }
     function activate(id) {
         if (!id && editorSplit && editorSplit.mode!=="home") editorSplit.place("home")
         if (activeId === id) {
             if (id && editorSplit && editorSplit.floating) editorSplit.place("float")
             return
         }
-        if (inScene && id) restoreSceneDock = worldDock.isOpen
+        if (inScene && id) restoreSceneDock = autoClosedDock || worldDock.isOpen
         activeId = id
         if (activeAsset.kind === "terrain") editor.selectedNode = id
         if (id && worldDock.isOpen) worldDock.close()
-        else if (!id && restoreSceneDock) worldDock.open()
+        else if (!id && restoreSceneDock) {
+            autoClosedDock = compactScene
+            if (!compactScene) worldDock.open()
+        }
     }
     function openAsset(id) {
         const asset = id === "@road" ? {id:id,name:"道路网络"} : editor.libraryAssets.find(a => a.id === id)
@@ -559,7 +574,7 @@ ApplicationWindow {
             id:toolSettings
             readonly property bool water:editor.placementAsset==="@water"
             visible: win.sceneVisible && (editor.tool >= 0 || water)
-            Layout.preferredWidth: 256; Layout.fillHeight: true; padding: 0
+            Layout.preferredWidth: Math.min(256, win.width * .36); Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
             WorkbenchScrollView {
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth

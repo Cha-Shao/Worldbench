@@ -15,32 +15,43 @@ Rectangle {
         anchors.fill:parent;spacing:1
         Rectangle {
             Layout.fillWidth:true;Layout.preferredHeight:34;color:Theme.panel
-            RowLayout {
-                anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:8;spacing:3
-                Label{text:"透视";color:Theme.text;font.pixelSize:12}
-                Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.leftMargin:8;Layout.rightMargin:8}
-                Label{text:editor.layerDetails.width+" × "+editor.layerDetails.depth;color:Theme.muted;font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
-                Repeater {
-                    model:[{glyph:"move",hint:"位移 · W"},{glyph:"rotate",hint:"旋转 · E"},{glyph:"scale",hint:"局部轴缩放 · R"}]
-                    ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.terrainDetails.valid||(editor.creationDetails.valid && editor.creationDetails.kind!=="waterSystems" && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind)));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
+            Flickable {
+                id:viewportTools
+                anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:8
+                clip:true
+                contentWidth:Math.max(width, toolRow.implicitWidth)
+                contentHeight:height
+                boundsBehavior:Flickable.StopAtBounds
+                flickableDirection:Flickable.HorizontalFlick
+                ScrollBar.horizontal: ScrollBar {height:4;policy:ScrollBar.AsNeeded}
+                RowLayout {
+                    id:toolRow
+                    width:viewportTools.contentWidth;height:viewportTools.height;spacing:3
+                    Label{text:"透视";color:Theme.text;font.pixelSize:12}
+                    Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.leftMargin:8;Layout.rightMargin:8}
+                    Label{text:editor.layerDetails.width+" × "+editor.layerDetails.depth;color:Theme.muted;font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
+                    Repeater {
+                        model:[{glyph:"move",hint:"位移 · W"},{glyph:"rotate",hint:"旋转 · E"},{glyph:"scale",hint:"局部轴缩放 · R"}]
+                        ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.terrainDetails.valid||(editor.creationDetails.valid && editor.creationDetails.kind!=="waterSystems" && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind)));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
+                    }
+                    ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:"变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）";checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
+                    Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
+                    ViewportIconButton {objectName:"instanceIconsToggle";glyph:"eye";hint:"显示 / 隐藏全部实例图标与名称";checkable:true;checked:viewport.showInstanceIcons;onClicked:viewport.showInstanceIcons=!viewport.showInstanceIcons}
+                    ViewportIconButton {objectName:"blockGridToggle";glyph:"grid";hint:"显示 / 隐藏方块网格线";checkable:true;checked:viewport.blockGrid;onClicked:viewport.blockGrid=!viewport.blockGrid}
+                    ViewportIconButton {
+                        objectName:"transparentWaterToggle"
+                        glyph:"transparentWater"
+                        hint:"透明水体 · 查看水底，仅影响视口预览"
+                        checkable:true
+                        checked:viewport.transparentWater
+                        onClicked:{viewport.transparentWater=!viewport.transparentWater;viewport.forceActiveFocus()}
+                    }
+                    ViewportIconButton {objectName:"environmentToggle";glyph:"sun";hint:"环境光照预览 · 参数见环境组件";checkable:true;checked:editor.environmentDetails.enabled;onClicked:editor.setEnvironment({enabled:!editor.environmentDetails.enabled})}
+                    ViewportIconButton {objectName:"frameWorld";glyph:"map";hint:"显示全图 · 双击远处地表进入精确编辑";onClicked:{viewport.frameWorld();viewport.forceActiveFocus()}}
+                    ViewportIconButton {glyph:"focus";hint:"聚焦 · F";onClicked:{viewport.focusTarget();viewport.forceActiveFocus()}}
+                    ViewportIconButton {glyph:"reset";hint:"重置视角";onClicked:{viewport.resetCamera();viewport.forceActiveFocus()}}
+                    ViewportIconButton {objectName:"viewportStatsToggle";glyph:"stats";hint:"显示 / 隐藏渲染统计";checkable:true;checked:diagnostics.visible;onClicked:diagnostics.visible=!diagnostics.visible}
                 }
-                ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:"变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）";checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
-                Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
-                ViewportIconButton {objectName:"instanceIconsToggle";glyph:"eye";hint:"显示 / 隐藏全部实例图标与名称";checkable:true;checked:viewport.showInstanceIcons;onClicked:viewport.showInstanceIcons=!viewport.showInstanceIcons}
-                ViewportIconButton {objectName:"blockGridToggle";glyph:"grid";hint:"显示 / 隐藏方块网格线";checkable:true;checked:viewport.blockGrid;onClicked:viewport.blockGrid=!viewport.blockGrid}
-                ViewportIconButton {
-                    objectName:"transparentWaterToggle"
-                    glyph:"transparentWater"
-                    hint:"透明水体 · 查看水底，仅影响视口预览"
-                    checkable:true
-                    checked:viewport.transparentWater
-                    onClicked:{viewport.transparentWater=!viewport.transparentWater;viewport.forceActiveFocus()}
-                }
-                ViewportIconButton {objectName:"environmentToggle";glyph:"sun";hint:"环境光照预览 · 参数见环境组件";checkable:true;checked:editor.environmentDetails.enabled;onClicked:editor.setEnvironment({enabled:!editor.environmentDetails.enabled})}
-                ViewportIconButton {objectName:"frameWorld";glyph:"map";hint:"显示全图 · 双击远处地表进入精确编辑";onClicked:{viewport.frameWorld();viewport.forceActiveFocus()}}
-                ViewportIconButton {glyph:"focus";hint:"聚焦 · F";onClicked:{viewport.focusTarget();viewport.forceActiveFocus()}}
-                ViewportIconButton {glyph:"reset";hint:"重置视角";onClicked:{viewport.resetCamera();viewport.forceActiveFocus()}}
-                ViewportIconButton {objectName:"viewportStatsToggle";glyph:"stats";hint:"显示 / 隐藏渲染统计";checkable:true;checked:diagnostics.visible;onClicked:diagnostics.visible=!diagnostics.visible}
             }
         }
         Item {
@@ -53,7 +64,7 @@ Rectangle {
                 }
             }
             CreationBoundsOverlay {anchors.fill:parent;viewport:viewport}
-            GizmoOverlay {anchors.fill:parent;viewport:viewport;hydro:editor.placementAsset==="@water" && !overlay.mode}
+            GizmoOverlay {anchors.fill:parent;viewport:viewport}
             WorkbenchButton {
                 objectName:"retryTerrainUpload";visible:viewport.uploadFailed
                 anchors.top:parent.top;anchors.horizontalCenter:parent.horizontalCenter;anchors.topMargin:10

@@ -1,6 +1,7 @@
 #include "Editor.h"
 #include "UpdateService.h"
 #include "Viewport.h"
+#include "WindowsFrame.h"
 #include "core/Project.h"
 #include <QBuffer>
 #include <QClipboard>
@@ -208,6 +209,52 @@ int main(int argc, char **argv) {
         check(win, "native Qt window");
         win->requestActivate();
         check(QTest::qWaitForWindowExposed(win), "window exposed");
+#ifdef Q_OS_WIN
+        if (app.arguments().contains("--window-frame")) {
+            new wb::WindowsFrame(win);
+            const auto hwnd = reinterpret_cast<HWND>(win->winId());
+            auto nativeHit = [&](const char *name) {
+                auto *item = win->findChild<QQuickItem *>(name);
+                check(item && item->isVisible(), name);
+                auto pos = item->mapToScene(item->boundingRect().center()) * win->devicePixelRatio();
+                POINT pt{qRound(pos.x()), qRound(pos.y())};
+                ClientToScreen(hwnd, &pt);
+                return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y));
+            };
+            check((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW,
+                  "native resizable window styles");
+            check(nativeHit("windowTitleDrag") == HTCAPTION && nativeHit("windowMaximize") == HTMAXBUTTON,
+                  "system drag and Snap layout targets");
+            check(nativeHit("windowMinimize") == HTCLIENT && nativeHit("windowClose") == HTCLIENT,
+                  "QML buttons remain clickable");
+            SendMessageW(hwnd, WM_NCLBUTTONDBLCLK, HTCAPTION, 0);
+            check(QTest::qWaitFor([&] { return win->visibility() == QWindow::Maximized; }),
+                  "native caption double click maximizes");
+            check(nativeHit("windowTitleDrag") == HTCAPTION, "maximized title still draggable");
+            SendMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);
+            check(QTest::qWaitFor([&] { return win->visibility() == QWindow::Windowed; }),
+                  "native restore");
+            editor.setTool(-1);
+            win->resize(640, 520);
+            auto *scene = win->findChild<Viewport *>("voxelViewport");
+            check(QTest::qWaitFor([&] {
+                return win->width() == 640 && scene && scene->width() > 500 &&
+                       scene->width() < win->width() && nativeHit("windowMaximize") == HTMAXBUTTON;
+            }), "compact navigation and snap target follow the new layout");
+            editor.setTool(0);
+            check(QTest::qWaitFor([&] {
+                return scene->width() > 300 && scene->width() < 450;
+            }), "brush panel and viewport both fit the compact window");
+            editor.setTool(-1);
+            check((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW,
+                  "native maximize and resize styles survive restore");
+            win->resize(1440, 900);
+            check(QTest::qWaitFor([&] { return scene->width() < 1300 && scene->width() > 800; }),
+                  "scene panel returns after expanding");
+            std::cout << "PASS " << checks << " window checks\n";
+            return 0;
+        }
+#endif
         if (app.arguments().contains("--terrain-performance")) {
             const int at = app.arguments().indexOf("--terrain-performance");
             terrainPerformance(editor, win, app.arguments().value(at + 1), app.arguments().value(at + 2));
@@ -2259,6 +2306,28 @@ int main(int argc, char **argv) {
         auto overlay = v->gizmoOverlay();
         check(overlay["active"].toBool() && overlay["markers"].toList().size() == 2,
               "projected instance markers and gizmo visible");
+        const auto originalCamera = v->cameraState();
+        const QPoint turn = v->mapToScene(v->boundingRect().center()).toPoint();
+        QTest::mousePress(win, Qt::RightButton, Qt::NoModifier, turn);
+        int projectedFrames = 0;
+        bool aligned = true;
+        auto sync = QObject::connect(win, &QQuickWindow::afterAnimating, win, [&] {
+            const auto markers = v->gizmoOverlay().value("markers").toList();
+            if (markers.isEmpty()) return;
+            ++projectedFrames;
+            auto *badge = visualItem(v->parentItem(), "instanceBadge0");
+            const auto current = markers.front().toMap();
+            const QPointF center(current["x"].toDouble(), current["y"].toDouble());
+            aligned &= badge && badge->isVisible() &&
+                       QLineF(center, badge->mapToItem(v, badge->boundingRect().center())).length() < .1;
+        });
+        for (int i=0; i<12; ++i)
+            QTest::mouseMove(win, turn + QPoint(i%2 ? -9 : 9, 0), 10);
+        QTest::qWait(70);
+        QObject::disconnect(sync);
+        QTest::mouseRelease(win, Qt::RightButton, Qt::NoModifier, turn);
+        check(projectedFrames >= 2 && aligned, "badges follow the current camera before render sync");
+        v->applyCamera(originalCamera);
         auto marker = overlay["markers"].toList().last().toMap();
         editor.setSelectedNode("terrain-base-1");
         auto iconPoint = v->mapToScene({marker["x"].toDouble(), marker["y"].toDouble()}).toPoint();

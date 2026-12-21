@@ -182,9 +182,13 @@ QVariantMap Viewport::gizmoOverlay() const {
             center = position;
         }
     }
-    // Badges share the same size, hit target and center handle for every object.
-    for (auto entry : creationOverlay()) {
+    // Keep offscreen road and water endpoints available to their line overlay,
+    // but do not create badge items for them.
+    if (m_showInstanceIcons && !m_builder) for (auto entry : creationOverlay()) {
         const auto o = entry.toMap();
+        const double x = o["x"].toDouble(), y = o["y"].toDouble();
+        if (x < -12 || y < -12 || x > width()+12 || y > height()+12)
+            continue;
         markers.append(QVariantMap{{"id", o["id"]},
                                    {"name", o["name"]},
                                    {"x", o["x"]},

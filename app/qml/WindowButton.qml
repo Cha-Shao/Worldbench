@@ -4,6 +4,7 @@ import "Theme.js" as Theme
 
 Button {
     id: control
+    property bool nativeHover: false
     property string symbol: "minimize"
     // Chrome clicks must not retain an editing/keyboard focus ring.
     focusPolicy: Qt.NoFocus
@@ -13,7 +14,7 @@ Button {
     background: Rectangle {
         radius: 3
         color: control.down ? (control.symbol === "close" ? "#963542" : Theme.selection)
-                            : control.hovered ? (control.symbol === "close" ? "#b33b4a" : Theme.hover) : "transparent"
+                            : control.hovered || control.nativeHover ? (control.symbol === "close" ? "#b33b4a" : Theme.hover) : "transparent"
     }
     contentItem: Canvas {
         id: icon

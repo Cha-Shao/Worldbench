@@ -50,6 +50,10 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     connect(this, &QQuickItem::widthChanged, this, &Viewport::updateRenderSize);
     connect(this, &QQuickItem::heightChanged, this, &Viewport::updateRenderSize);
     connect(this, &QQuickItem::windowChanged, this, [this] {
+        QObject::disconnect(m_navigationFrame);
+        if (window())
+            m_navigationFrame = connect(window(), &QQuickWindow::afterAnimating,
+                                        this, &Viewport::advanceNavigation);
         if (window())
             connect(window(), &QWindow::screenChanged, this, &Viewport::updateRenderSize,
                     Qt::UniqueConnection);
@@ -1119,7 +1123,10 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         return;
     }
     if (m_buttons.testFlag(Qt::RightButton) && !m_altNav) {
+        if (m_keys.isEmpty() && m_velocity.isNull())
+            m_elapsed.restart();
         m_keys.insert(e->key());
+        update();
         e->accept();
         return;
     }
@@ -1183,28 +1190,19 @@ void Viewport::mouseUngrabEvent() {
         return; // Normal release must not synchronously flush the remaining queue.
     stopInput();
 }
-void Viewport::tick() {
-    if (m_orbitFramePending) {
-        m_orbitFramePending=false;
-        pick(m_pointer);
-    }
-    if (m_ghostUntilRevision && m_metrics->renderedSourceRevision.load() >= m_ghostUntilRevision)
-        clearAssetPreview();
-    const float dt = std::min(.05f, float(m_elapsed.restart()) * .001f);
-    // Animate shader normals without dirtying the world or rebuilding geometry.
-    if (m_editor && isVisible() && window() && window()->isVisible() &&
-        window()->visibility() != QWindow::Minimized && m_editor->scene()->waterVertices &&
-        m_metrics->visibleWater && m_editor->world().environment.water &&
-        m_editor->world().environment.waterWaves && m_editor->world().environment.waveStrength > 0)
-        update();
+// Run on the GUI thread just before Qt Quick synchronizes the scene graph.
+// Integrate once per displayed frame and publish one projection for all mouse
+// packets and keyboard movement, even on screens faster than the brush timer.
+void Viewport::advanceNavigation() {
+    if (!m_orbitFramePending && m_keys.isEmpty() && m_velocity.isNull())
+        return;
     if (!hasActiveFocus() || !window() || !window()->isActive()) {
-        if (m_buttons != Qt::NoButton)
-            stopInput();
+        stopInput();
         return;
     }
-    if (!m_strokeMode.isEmpty() && m_sculptClock.elapsed() / SculptInterval > m_sculptPulse)
-        sampleSculpt(m_sculptPointer);
     if (m_buttons.testFlag(Qt::RightButton) && !m_altNav) {
+        const float dt = std::min(.05f, float(m_elapsed.nsecsElapsed()) * 1e-9f);
+        m_elapsed.restart();
         QVector3D move;
         if (m_keys.contains(Qt::Key_W))
             move += forward();
@@ -1235,14 +1233,37 @@ void Viewport::tick() {
         if (!displacement.isNull()) {
             m_focusedPlacement.clear();
             m_camera += displacement;
-            // Flight is already frame paced and needs streaming while held.
             m_orbitSettle.stop();
-            m_orbitFramePending=false;
             updatePreviewDetail();
-            pick(m_pointer);
+            m_orbitFramePending = true;
         }
     } else
         m_velocity = {};
+    if (m_orbitFramePending) {
+        m_orbitFramePending = false;
+        pick(m_pointer);
+    }
+    // Keep the next frame scheduled while flying or braking on a static scene.
+    if (!m_velocity.isNull())
+        window()->update();
+}
+
+void Viewport::tick() {
+    if (m_ghostUntilRevision && m_metrics->renderedSourceRevision.load() >= m_ghostUntilRevision)
+        clearAssetPreview();
+    // Animate shader normals without dirtying the world or rebuilding geometry.
+    if (m_editor && isVisible() && window() && window()->isVisible() &&
+        window()->visibility() != QWindow::Minimized && m_editor->scene()->waterVertices &&
+        m_metrics->visibleWater && m_editor->world().environment.water &&
+        m_editor->world().environment.waterWaves && m_editor->world().environment.waveStrength > 0)
+        update();
+    if (!hasActiveFocus() || !window() || !window()->isActive()) {
+        if (m_buttons != Qt::NoButton)
+            stopInput();
+        return;
+    }
+    if (!m_strokeMode.isEmpty() && m_sculptClock.elapsed() / SculptInterval > m_sculptPulse)
+        sampleSculpt(m_sculptPointer);
     drainPaint();
     if (m_sculpting && !m_releasePending && m_paintQueue.empty() && m_editor &&
         m_stampClock.elapsed() > 100) {

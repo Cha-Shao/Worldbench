@@ -145,6 +145,8 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::shared_ptr<RenderMetrics> m_metrics;
     std::shared_ptr<const wb::MeshScene> m_scene, m_shadowScene, m_reflectedScene;
     std::shared_ptr<const wb::MeshScene> m_requestedScene, m_stagingScene, m_failedScene;
+    std::weak_ptr<const wb::MeshScene> m_residentScene;
+    std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_sceneMeshes;
     std::vector<wb::MeshPtr> m_stageMeshes;
     size_t m_stageCursor = 0;
     std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_uploadedThisFrame;
@@ -496,7 +498,12 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_selectedId = v->editor()->selectedNode();
             m_selectedIds = v->editor()->selectedNodes();
             m_proxy = v->selectionProxy();
-            m_creation = v->editor()->renderCreation();
+            // Only these three collections are read by the render thread.
+            // Copying the entire PCG graph and water network stalls GUI sync.
+            const auto &creation = v->editor()->renderCreation();
+            m_creation.presets = creation.presets;
+            m_creation.volumes = creation.volumes;
+            m_creation.assets = creation.assets;
             m_duplicateOffset = v->duplicateOffset();
             updateBounds(*v);
             m_environment = v->editor()->world().environment;
@@ -992,19 +999,30 @@ class Renderer final : public QQuickRhiItemRenderer {
                     continue;
                 const auto &object = m_scene->objects[i];
                 QMatrix4x4 transform = objectTransform(object);
+                // The common case is a pure mesh offset. Test before adding
+                // the offset so QMatrix4x4 can use its identity flag.
+                const bool translated = transform.isIdentity();
                 transform.translate(object.meshOffset);
                 auto mesh = object.mesh;
-                // Use the closest point on each transformed section, including tilted instances.
-                QVector3D lo(1e9f, 1e9f, 1e9f), hi = -lo;
-                for (float x : {mesh->lower.x(), mesh->upper.x()})
-                    for (float y : {mesh->lower.y(), mesh->upper.y()})
-                        for (float z : {mesh->lower.z(), mesh->upper.z()}) {
-                            const auto corner = transform.map(QVector3D(x, y, z));
-                            for (int axis = 0; axis < 3; ++axis) {
-                                lo[axis] = std::min(lo[axis], corner[axis]);
-                                hi[axis] = std::max(hi[axis], corner[axis]);
+                QVector3D lo, hi;
+                if (translated) {
+                    const auto &offset = object.meshOffset;
+                    lo = mesh->lower + offset;
+                    hi = mesh->upper + offset;
+                } else {
+                    // Use the closest point on each transformed section, including tilted instances.
+                    lo = QVector3D(1e9f, 1e9f, 1e9f);
+                    hi = -lo;
+                    for (float x : {mesh->lower.x(), mesh->upper.x()})
+                        for (float y : {mesh->lower.y(), mesh->upper.y()})
+                            for (float z : {mesh->lower.z(), mesh->upper.z()}) {
+                                const auto corner = transform.map(QVector3D(x, y, z));
+                                for (int axis = 0; axis < 3; ++axis) {
+                                    lo[axis] = std::min(lo[axis], corner[axis]);
+                                    hi[axis] = std::max(hi[axis], corner[axis]);
+                                }
                             }
-                        }
+                }
                 QVector3D nearest;
                 for (int axis = 0; axis < 3; ++axis)
                     nearest[axis] = std::clamp(m_camera[axis], lo[axis], hi[axis]);
@@ -1014,7 +1032,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 const bool exact =
                     m_inspection || (!m_scene->exactArea.isEmpty() &&
                                      (footprint.intersects(QRectF(m_scene->exactArea)) || distance < 32.f));
-                const float scaling = std::max({transform.column(0).toVector3D().length(),
+                const float scaling = translated ? 1.f : std::max({transform.column(0).toVector3D().length(),
                                                 transform.column(1).toVector3D().length(),
                                                 transform.column(2).toVector3D().length()});
                 if (!exact && !object.lods.empty()) {
@@ -1160,6 +1178,20 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_reflectionSample = textureMatrix(reflectedView);
             m_reflectionReady = true;
         }
+        // A scene owns each LOD until it is replaced. Deduplicate once, not
+        // once per frame for every tree and every LOD.
+        if (m_residentScene.lock() != m_scene) {
+            m_residentScene = m_scene;
+            m_sceneMeshes.clear();
+            if (m_scene) {
+                for (const auto &object : m_scene->objects) {
+                    m_sceneMeshes.insert(object.mesh);
+                    m_sceneMeshes.insert(object.lods.begin(), object.lods.end());
+                }
+                for (const auto &cluster : m_scene->clusters)
+                    m_sceneMeshes.insert(cluster.mesh);
+            }
+        }
         std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> retained;
         std::vector<wb::MeshPtr> visible, reflected;
         std::array<std::vector<wb::MeshPtr>, 2> casters;
@@ -1298,18 +1330,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         retained.insert(m_stageMeshes.begin(), m_stageMeshes.end());
         retained.insert(m_uploadedThisFrame.begin(), m_uploadedThisFrame.end());
-        // Staging prepares every LOD for an atomic scene switch. Keep those
-        // immutable buffers for the lifetime of the scene: otherwise the next
-        // terrain-only edit reuploads all the LODs that weren't drawn this frame.
-        if (m_scene) {
-            for (const auto &object : m_scene->objects) {
-                retained.insert(object.mesh);
-                retained.insert(object.lods.begin(), object.lods.end());
-            }
-            for (const auto &cluster : m_scene->clusters)
-                retained.insert(cluster.mesh);
-        }
-        std::erase_if(m_chunks, [&](const auto &pair) { return !retained.contains(pair.first); });
+        std::erase_if(m_chunks, [&](const auto &pair) {
+            return !retained.contains(pair.first) && !m_sceneMeshes.contains(pair.first);
+        });
         rebuildPipelines();
         auto main = sceneUniform(m_matrix, m_camera, false, shadows, shadowViews);
         if (!reflection)
