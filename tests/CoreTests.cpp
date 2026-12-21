@@ -1,6 +1,7 @@
 #include "ReferenceMesh.h"
 #include "core/Mesh.h"
 #include "core/MinecraftExport.h"
+#include "core/MinecraftImport.h"
 #include "core/Project.h"
 #include "core/ProjectFormat.h"
 #include "core/Search.h"
@@ -438,6 +439,25 @@ int main(int argc, char **argv) {
             colors->paint.emplace(0, tile);
             mixed.generated = colors;
             check(exportMinecraft(mixed, base + "/biomes").ok, "mixed biome export");
+            World loaded;
+            check(importMinecraft(base + "/biomes",loaded,error), "modern Anvil import");
+            check(loaded.originX==-16 && loaded.originZ==-16 && loaded.imported->report["modern"]==4 &&
+                  loaded.biomeAt(-12,-16)==1 && loaded.biomeAt(-8,-16)==2, "world coordinates and biome samples");
+            for (int z=-16;z<16;++z)
+                for (int x=-16;x<16;++x)
+                    for (int y=World::MinY;y<World::MaxY;++y)
+                        if (loaded.palette[loaded.block(x,y,z)]!=fixture.palette[fixture.block(x,y,z)])
+                            check(false,"Anvil round trip preserves underground air, fluids and overhangs");
+            loaded.setBlock(-1,9,-1,Air);
+            check(saveProject(base+"/anvil.wbench",loaded,error) &&
+                  loadProject(base+"/anvil.wbench",loaded,error) && loaded.block(-1,9,-1)==Air &&
+                  loaded.block(-2,0,-2)==Air && loaded.block(0,10,0)==Glass &&
+                  loaded.biomeAt(-8,-16)==2,"imported content and overrides persist");
+            check(!importMinecraft(base+"/missing",loaded,error) && loaded.block(0,10,0)==Glass,
+                  "failed conversion leaves current world intact");
+            check(importMinecraft(base+"/minecraft",loaded,error,{},QRect(-1,-1,1,1)) &&
+                  loaded.imported->report["chunks"]==1 && loaded.block(-1,9,-1)==Slab &&
+                  loaded.block(0,10,0)==Air,"negative chunk range excludes unselected chunks");
         }
         std::atomic_bool cancel = true;
         check(!exportMinecraft(fixture, base + "/cancelled", &cancel).ok &&

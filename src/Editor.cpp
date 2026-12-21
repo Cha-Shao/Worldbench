@@ -4,6 +4,11 @@
 #include <QKeySequence>
 #include "McpServer.h"
 #include "core/Project.h"
+#include "core/MinecraftImport.h"
+#include "core/SharedLibrary.h"
+#include <QTemporaryDir>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include "core/RenderSupport.h"
 #include "core/TerrainSurface.h"
 #include <QBuffer>
@@ -1136,6 +1141,111 @@ struct Editor::ProjectRead {
         error = QString::fromUtf8(e.what());
     }
 };
+
+QVariantMap Editor::minecraftReport() const {
+    return m_world.imported ? m_world.imported->report.toVariantMap() : QVariantMap{};
+}
+void Editor::cancelMinecraftImport() {
+    if (m_mapCancel) m_mapCancel->store(true);
+}
+
+bool Editor::importMinecraft(const QUrl &folder,const QUrl &parent,const QString &name,const QVariantMap &options) {
+    if (!folder.isLocalFile() || !parent.isLocalFile() || !wb::SharedLibrary::validName(name) ||
+        !QFileInfo(folder.toLocalFile()).isDir() || !QDir::isAbsolutePath(parent.toLocalFile()) ||
+        commandBusy() || exportBusy() || (m_structureEditor && m_structureEditor->anyModified())) {
+        emit failure("请选择有效的存档目录和新项目位置，并先处理未保存的资产");
+        return false;
+    }
+    const auto source=QFileInfo(folder.toLocalFile()).canonicalFilePath();
+    const auto base=QDir::cleanPath(parent.toLocalFile());
+    const auto target=QDir(base).filePath(name);
+    if (source.isEmpty() || QFileInfo::exists(target) ||
+        (base+"/").startsWith(source+"/",Qt::CaseInsensitive) || !QDir().mkpath(base) ||
+        (QFileInfo(base).canonicalFilePath()+"/").startsWith(source+"/",Qt::CaseInsensitive)) {
+        emit failure("目标项目已存在，或保存位置在原存档内，请选择其他目录");
+        return false;
+    }
+    QRect area;
+    if (options.value("crop").toBool()) {
+        auto value=[&](const char *key,int limit,bool positive) {
+            bool valid=false;
+            double n=options.value(key).toDouble(&valid);
+            if (!valid || !std::isfinite(n) || n!=std::floor(n) || n<(positive?1:-limit) || n>limit)
+                throw std::invalid_argument("局部导入范围无效，长宽使用区块数");
+            return int(n);
+        };
+        try {
+            area=QRect(value("x",1875000,false),value("z",1875000,false),
+                       value("width",1024,true),value("depth",1024,true));
+        } catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return false; }
+    }
+    cancelFullRender();
+    auto read=std::make_shared<ProjectRead>();
+    auto cancel=std::make_shared<std::atomic_bool>(false);
+    m_mapCancel=cancel;
+    m_readingProject=true;
+    const auto revision=m_revision;
+    const bool substituteUnknown=options.value("substituteUnknown").toBool();
+    const auto resources=m_world.resourceVersion=="1.20.1" && !m_world.resourcePaths.isEmpty() ?
+                         m_world.resourcePaths : defaultResourceSources();
+    emit projectOpening("导入 Minecraft · "+name);
+    emit changed();
+    auto *watcher=new QFutureWatcher<void>(this);
+    auto temporary=std::make_shared<QTemporaryDir>(QDir(base).filePath(".worldbench-import-XXXXXX"));
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,revision,read,cancel,temporary,name,target]{
+        watcher->deleteLater();
+        m_readingProject=false;
+        m_mapCancel.reset();
+        if (cancel->load()) read->error="已取消，原存档和当前工程均未替换";
+        if (revision!=m_revision) read->error="转换期间当前工程有变更，未替换";
+        if (read->error.isEmpty()) {
+            if (QFileInfo::exists(target) || !QDir().rename(temporary->path(),target))
+                read->error="无法创建项目目录，请检查目标是否已存在";
+            else {
+                temporary->setAutoRemove(false);
+                read->path=QDir(target).filePath(name+".wbench");
+                read->session=std::make_unique<wb::ProjectSession>(read->path);
+                if (read->session->acquire(read->error)) read->stamp=read->session->baseline();
+            }
+        }
+        bool ok=finishOpen(*read);
+        emit changed();
+        emit projectReadFinished(ok);
+    });
+    // The job owns its staging directory, never the source save. A destroyed
+    // editor disconnects the watcher, leaving only the temporary result.
+    QPointer<Editor> owner(this);
+    watcher->setFuture(QtConcurrent::run([owner,source,area,temporary,read,cancel,resources,name,substituteUnknown]{
+        try {
+            if (!temporary->isValid()) { read->error="无法创建临时项目目录";return; }
+            int previous=-1;
+            auto progress=[&](int percent,QString stage){
+                if (cancel->load()) throw std::runtime_error("已取消导入");
+                if (percent==previous) return;
+                previous=percent;
+                QMetaObject::invokeMethod(qApp,[owner,percent,stage,cancel]{
+                    if (owner && owner->m_mapCancel==cancel) emit owner->projectStage(5+percent*3/10,stage);
+                },Qt::QueuedConnection);
+            };
+            if (!wb::importMinecraft(source,read->next,read->error,progress,area,substituteUnknown)) return;
+            read->next.resourcePaths=resources;
+            read->next.resourceVersion="1.20.1";
+            const auto path=temporary->filePath(name+".wbench");
+            QDir dir(temporary->path());
+            if (!dir.mkdir("Content") || !dir.mkdir("Saved")) {read->error="无法创建项目子目录";return;}
+            progress(94,"写入独立工程");
+            if (!wb::saveProject(path,read->next,read->error,[&](QString &message){
+                if (cancel->load()) {message="已取消导入";return false;}return true;
+            })) return;
+            const auto data=QJsonDocument(QJsonObject{{"schema",1},{"project",name+".wbench"}}).toJson();
+            QSaveFile marker(dir.filePath(".worldbench-project.json"));
+            if (!marker.open(QIODevice::WriteOnly) || marker.write(data)!=data.size() || !marker.commit())
+                read->error="无法写入导入工程入口";
+            progress(100,"校验工程目录");
+        } catch (const std::exception &e) { read->error=QString::fromUtf8(e.what()); }
+    }));
+    return true;
+}
 
 bool Editor::open(const QUrl &url) { return beginOpen(url, false); }
 bool Editor::openInteractive(const QUrl &url) { return beginOpen(url, true); }

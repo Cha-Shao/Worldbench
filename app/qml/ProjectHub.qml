@@ -6,6 +6,7 @@ Rectangle {
     id:hub;objectName:"projectHub";color:Theme.window
     signal newRequested()
     signal openRequested()
+    signal minecraftRequested()
     signal projectRequested(string path)
     signal returnRequested()
     signal updatesRequested()
@@ -20,6 +21,7 @@ Rectangle {
             Item{Layout.preferredHeight:20}
             WorkbenchButton{objectName:"hubNewProject";text:"＋ 新建项目";Layout.fillWidth:true;implicitHeight:44;onClicked:hub.newRequested()}
             WorkbenchButton{objectName:"hubOpenProject";text:"打开已有项目…";Layout.fillWidth:true;implicitHeight:40;onClicked:hub.openRequested()}
+            WorkbenchButton{objectName:"hubImportMinecraft";text:"导入 Minecraft 存档…";Layout.fillWidth:true;implicitHeight:40;onClicked:hub.minecraftRequested()}
             WorkbenchButton{text:"返回当前工程";visible:!!editor.projectPath;Layout.fillWidth:true;onClicked:hub.returnRequested()}
             Item{Layout.fillHeight:true}
             WorkbenchButton { text: "检查更新…"; flat: true; enabled: !updater.downloading; onClicked: hub.updatesRequested() }

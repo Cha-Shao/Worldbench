@@ -231,6 +231,7 @@ TerrainStroke::TerrainStroke(World &w, const QString &id) : world(w), target(id)
     local.assets = w.assets;
     local.theme = w.theme;
     if (foundation) {
+        local.imported = w.imported;
         local.heights = w.heights;
         local.heights.instances.clear();
         local.heights.foundation.reset();

@@ -175,19 +175,32 @@ Block World::brushBlock(int x,int y,int z,int h) const {
     return terrainBlock(x,y,z,h);
 }
 uint8_t World::biomeAt(int x, int z) const {
-    if (!generated || generated->paint.empty() || !contains(x,0,z)) return 0;
+    if (!contains(x,0,z)) return 0;
     x=std::clamp(floorDiv(x,4)*4+2-originX,0,width-1);
     z=std::clamp(floorDiv(z,4)*4+2-originZ,0,depth-1);
-    auto it=generated->paint.find(GeneratedCreation::tileKey(x,z));
-    if (it==generated->paint.end()) return 0;
-    return it->second->biomes[((z&63)>>2)*16+((x&63)>>2)];
+    if (generated && !generated->paint.empty()) {
+        auto it=generated->paint.find(GeneratedCreation::tileKey(x,z));
+        if (it!=generated->paint.end()) {
+            auto id=it->second->biomes[((z&63)>>2)*16+((x&63)>>2)];
+            if (id) return id;
+        }
+    }
+    return imported ? imported->columns[z*width+x].biome : 0;
+}
+int World::columnTop(int x,int z,int h) const {
+    if (!imported || !heights.dense || !contains(x,0,z)) return h;
+    const auto i=column(x,z);
+    return std::clamp(h+imported->columns[i].top-(*heights.dense)[i],h,MaxY-1);
 }
 QVector4D World::grassColor(QVector4D color,int x,int z) const {
     // Relative to the default atlas tint. Resource packs retain texture detail.
     static const QVector4D tint[]={{1,1,1,1},{.83f,.99f,.98f,1},{.85f,.92f,1.34f,1},
                                     {.91f,.98f,1.14f,1},{.83f,1.04f,1.18f,1},{.72f,.79f,.83f,1}};
-    static_assert(std::size(tint)==std::size(Biomes));
-    return color*tint[biomeAt(x,z)];
+    const auto id=biomeAt(x,z);
+    if (id < std::size(tint)) return color*tint[id];
+    if (id==16 || id==35 || id==39) return color*QVector4D(.64f,1.12f,.81f,1);
+    if (id==7 || id==23 || id==24) return color*QVector4D(1.13f,.93f,.88f,1);
+    return color*tint[id==20?1:id==21 || id==12 || id==13?2:0];
 }
 int World::height(int x, int z) const {
     if (!contains(x, 0, z))
@@ -225,7 +238,7 @@ Block World::baseBlock(int x, int y, int z) const {
     if (!contains(x, y, z))
         return Air;
     if (y == MinY)
-        return Bedrock;
+        return imported ? imported->at(column(x,z),y) : Bedrock;
     if (generated) {
         if (const auto *cell = generated->cells.get(key(x, y, z)))
             return *cell;
@@ -239,7 +252,7 @@ Block World::block(int x, int y, int z) const {
     if (!contains(x, y, z))
         return Air;
     if (y == MinY)
-        return Bedrock;
+        return imported ? imported->at(column(x,z),y) : Bedrock;
     if (!bedPreview.isEmpty()) return blockAtHeight(x,y,z,height(x,z));
     const auto k = key(x, y, z);
     auto edit = overrides.find(k);
@@ -263,7 +276,7 @@ Block World::blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *
     if (!contains(x, y, z))
         return Air;
     if (y == MinY)
-        return Bedrock;
+        return imported ? imported->at(column(x,z),y) : Bedrock;
     if (!bedPreview.isEmpty() && layer==generated.get()) {
         const auto it=bedPreview.constFind(column(x,z));
         if (it!=bedPreview.cend()) {
@@ -289,13 +302,25 @@ Block World::terrainBlock(int x, int y, int z, int h) const {
     if (!contains(x, y, z))
         return Air;
     if (y == MinY)
-        return Bedrock;
+        return imported ? imported->at(column(x,z),y) : Bedrock;
     auto edit = overrides.find(key(x, y, z));
     if (edit != overrides.end()) return edit->second;
     if (const auto *cell = layerCells.get(key(x, y, z))) return *cell;
     return naturalBlock(x, y, z, h);
 }
 Block World::naturalBlock(int x, int y, int z, int h) const {
+    if (imported && heights.dense && contains(x,y,z)) {
+        const int i=column(x,z);
+        const int original=(*heights.dense)[i];
+        const int sourceY=y-h+original;
+        const auto b=imported->at(i,sourceY);
+        if (h!=original && y<=h && sourceY<MinY) return Stone;
+        if (b==Water && y>h && imported->columns[i].top==seaLevel)
+            return y<=seaLevel ? Water : Air;
+        if (b==Air && y>h && y<=seaLevel && h!=original &&
+            imported->columns[i].top==seaLevel && imported->at(i,seaLevel)==Water) return Water;
+        return b;
+    }
     if (y > h)
         return y <= seaLevel ? Water : Air;
     if (theme.enabled)

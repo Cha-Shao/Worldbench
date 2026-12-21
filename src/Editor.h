@@ -404,6 +404,11 @@ class Editor : public QObject {
     Q_INVOKABLE bool save(const QUrl &url = QUrl());
     Q_INVOKABLE bool open(const QUrl &url);
     Q_INVOKABLE bool openInteractive(const QUrl &url);
+    Q_INVOKABLE bool importMinecraft(const QUrl &folder, const QUrl &parent, const QString &name,
+                                     const QVariantMap &options);
+    Q_INVOKABLE QVariantMap minecraftReport() const;
+    Q_INVOKABLE void cancelMinecraftImport();
+    std::shared_ptr<std::atomic_bool> m_mapCancel;
     Q_INVOKABLE bool projectFrameReady() const;
     Q_INVOKABLE int projectMeshProgress() const;
     Q_INVOKABLE void exportWorld(const QUrl &parent, const QString &name, bool selectedArea = false);

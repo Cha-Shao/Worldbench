@@ -567,6 +567,7 @@ QJsonObject Editor::worldInfo() const {
                            m_world.originZ + m_world.depth - 1}},
         {"protected_y", wb::World::MinY},
         {"modified", modified()},
+        {"minecraft_import",QJsonObject::fromVariantMap(minecraftReport())},
         {"resource_version", m_world.resourceVersion},
         {"resource_cache_hit", m_world.assets && m_world.assets->restoredFromDiskCache},
         {"palette_states", int(m_world.palette.size())},
@@ -818,7 +819,12 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
             ok = copyLibraryAsset(args["id"].toString(), args["kind"].toString());
         else if (action == "library_delete")
             ok = removeLibraryAsset(args["id"].toString());
-        else if (action == "project_copy")
+        else if (action == "import_minecraft") {
+            if (modified()) throw std::runtime_error("请先保存当前工程再导入地图");
+            auto data=args["data"].toObject();
+            ok=importMinecraft(QUrl::fromLocalFile(args["path"].toString()),
+                               QUrl::fromLocalFile(data["parent"].toString()),args["name"].toString(),data.toVariantMap());
+        } else if (action == "project_copy")
             ok = copyProject(QUrl::fromLocalFile(args["path"].toString()), args["name"].toString());
         else if (action == "project_open")
             ok = open(QUrl::fromLocalFile(args["path"].toString()));

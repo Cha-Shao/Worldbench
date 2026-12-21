@@ -1242,7 +1242,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 const auto &p = plan.instructions[o.index].parameters;
                                 Paint m{p["probability"].toBool(), p["threshold"].toDouble(.5),
                                         std::clamp(p["depth"].toInt(3),1,64),
-                                        std::clamp(p["biome"].toInt(),0,int(std::size(World::Biomes))-1),
+                                        std::clamp(p["biome"].toInt(),0,5),
                                         {p["under"].toString("minecraft:dirt")},
                                         {{p["block"].toString("minecraft:stone")}}};
                                 for (const auto &alt : p["alternatives"].toArray()) {

@@ -147,8 +147,27 @@ struct BrushOptions {
     bool isolatedTarget = false;
 };
 
+// Immutable Anvil columns. Edits and undo snapshots share the source data.
+struct ImportedMap {
+    struct Run { int16_t top; uint16_t block; };
+    struct Column { uint32_t start; uint16_t count; int16_t top; uint8_t biome; };
+    std::vector<Column> columns;
+    std::vector<Run> runs;
+    QJsonObject report;
+    static constexpr size_t MaxColumns = 4096ull * 4096;
+    static constexpr size_t MaxRuns = 256ull * 1024 * 1024;
+    Block at(int index, int y) const {
+        const auto &c = columns[index];
+        if (y > c.top || y < -64 || !c.count) return Air;
+        const auto begin = runs.data() + c.start;
+        return std::lower_bound(begin, begin+c.count, y,
+            [](Run r, int h) { return r.top < h; })->block;
+    }
+};
 class World {
   public:
+    std::shared_ptr<const ImportedMap> imported;
+    int columnTop(int x, int z, int h) const;
     World();
     static constexpr int MinY = -64, MaxY = 320, ChunkSize = 16;
     int width = 128, depth = 128, originX = -64, originZ = -64, seed = 2026, seaLevel = 12;
@@ -186,7 +205,20 @@ class World {
     uint8_t biomeAt(int x, int z) const;
     QVector4D grassColor(QVector4D color, int x, int z) const;
     static constexpr const char *Biomes[] = {"minecraft:plains", "minecraft:forest",
-        "minecraft:taiga", "minecraft:birch_forest", "minecraft:meadow", "minecraft:swamp"};
+        "minecraft:taiga", "minecraft:birch_forest", "minecraft:meadow", "minecraft:swamp",
+        "minecraft:ocean","minecraft:desert","minecraft:windswept_hills","minecraft:river",
+        "minecraft:frozen_ocean","minecraft:frozen_river","minecraft:snowy_plains","minecraft:snowy_slopes",
+        "minecraft:mushroom_fields","minecraft:beach","minecraft:jungle","minecraft:deep_ocean",
+        "minecraft:stony_shore","minecraft:snowy_beach","minecraft:dark_forest","minecraft:snowy_taiga",
+        "minecraft:old_growth_pine_taiga","minecraft:savanna","minecraft:badlands",
+        "minecraft:sunflower_plains","minecraft:windswept_gravelly_hills","minecraft:old_growth_birch_forest",
+        "minecraft:ice_spikes","minecraft:stony_peaks","minecraft:jagged_peaks","minecraft:frozen_peaks",
+        "minecraft:grove","minecraft:mangrove_swamp","minecraft:cherry_grove","minecraft:sparse_jungle",
+        "minecraft:wooded_badlands","minecraft:eroded_badlands","minecraft:flower_forest","minecraft:bamboo_jungle",
+        "minecraft:old_growth_spruce_taiga","minecraft:windswept_forest","minecraft:windswept_savanna",
+        "minecraft:savanna_plateau","minecraft:deep_frozen_ocean","minecraft:cold_ocean","minecraft:deep_cold_ocean",
+        "minecraft:lukewarm_ocean","minecraft:deep_lukewarm_ocean","minecraft:warm_ocean","minecraft:the_end",
+        "minecraft:nether_wastes","minecraft:deep_dark","minecraft:dripstone_caves","minecraft:lush_caves"};
     // Transient stroke overlay. Render snapshots share it until the next stamp.
     QHash<int, WaterColumn> bedPreview;
     const WaterColumn *channel(int index) const;

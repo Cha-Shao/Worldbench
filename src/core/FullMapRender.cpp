@@ -167,7 +167,7 @@ struct Renderer {
         int top = world.environment.water ? world.seaLevel : World::MinY;
         for (int z = z0; z < std::min(z0 + 16, world.originZ + world.depth); ++z)
             for (int x = x0; x < std::min(x0 + 16, world.originX + world.width); ++x)
-                top = std::max(top, world.height(x, z));
+                top = std::max(top, world.columnTop(x,z,world.height(x, z)));
         auto include = [&](const auto &store) {
             if (const auto *page = store.page(id))
                 for (const auto &[key, block] : *page) {

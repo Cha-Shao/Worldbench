@@ -75,7 +75,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
     };
     // Interior columns are provably invisible only for opaque, cullable base materials.
     // Custom resource models without those guarantees retain the general voxel path.
-    bool buriedCull = true;
+    bool buriedCull = !w.imported;
     std::set<Block> baseMaterials{Grass, Dirt, Stone, Sand, Bedrock};
     if (w.theme.enabled)
         for (const auto &band : w.theme.bands) {
@@ -130,7 +130,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
             }
     for (int z = cz * 16; z < cz * 16 + 16; ++z)
         for (int x = cx * 16; x < cx * 16 + 16; ++x)
-            maxY = std::max(maxY, heights[z - cz * 16 + 1][x - cx * 16 + 1] + 1);
+            maxY = std::max(maxY, w.columnTop(x,z,heights[z - cz * 16 + 1][x - cx * 16 + 1]) + 1);
     for (int z = cz * 16; z < cz * 16 + 16; ++z)
         for (int x = cx * 16; x < cx * 16 + 16; ++x) {
             if (!w.contains(x, 0, z))

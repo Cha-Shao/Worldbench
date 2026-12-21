@@ -39,7 +39,7 @@ Item {
         if(p.x<0 || p.y<0 || p.x>width || p.y>height) {candidate="float";return}
         const d=[p.x,width-p.x,p.y,height-p.y]
         const m=Math.min(...d)
-        candidate=m<Math.min(128,Math.min(width,height)*.24) ? ["left","right","top","bottom"][d.indexOf(m)] : "float"
+        candidate=m<Math.min(128,Math.min(width,height)*.24) ? ["left","right","top","bottom"][d.indexOf(m)] : (mode==="home"?"float":"home")
     }
     function drop() {
         if (!candidate) return
@@ -105,28 +105,24 @@ Item {
         clip:true
         Rectangle {anchors.fill:parent;color:Theme.panel}
         RowLayout {
-            id:strip;visible:host.mode!=="home";height:visible?32:0;spacing:1
+            id:strip;visible:!host.browser && host.mode!=="home";height:visible?28:0;spacing:1
             anchors {left:parent.left;right:parent.right;top:parent.top}
             Label {
                 id:grip;objectName:host.objectName+"-grip"
                 Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0
-                leftPadding:10;text:"⠿   "+host.title;color:Theme.text
+                leftPadding:10;text:host.title;color:Theme.text
                 elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
                 MouseArea {
                     anchors.fill:parent;cursorShape:Qt.SizeAllCursor;preventStealing:true
-                    onPositionChanged:mouse=>{if(pressed)host.drag(grip,mouse)}
+                    property point start
+                    onPressed:mouse=>{start=Qt.point(mouse.x,mouse.y)}
+                    onPositionChanged:mouse=>{
+                        if(pressed && (host.candidate || Math.hypot(mouse.x-start.x,mouse.y-start.y)>6))
+                            host.drag(grip,mouse)
+                    }
                     onReleased:host.drop()
                     onCanceled:host.cancelDrag()
                     onDoubleClicked:host.place("home")
-                }
-            }
-            Repeater {
-                model:[["left","靠左"],["right","靠右"],["top","靠上"],["bottom","靠下"],["float","独立窗口"],["home","还原到主窗口"]]
-                ViewportIconButton {
-                    required property var modelData
-                    objectName:host.objectName+"-"+modelData[0]
-                    glyph:"dock_"+modelData[0];hint:modelData[1];checked:host.mode===modelData[0]
-                    onClicked:host.place(modelData[0])
                 }
             }
         }
@@ -160,6 +156,6 @@ Item {
         width:parent.width*(["left","right"].includes(host.candidate)? .5:1)
         height:parent.height*(["top","bottom"].includes(host.candidate)? .5:1)
         color:"#334d96e8";border.color:Theme.accent;border.width:2
-        Label {anchors.centerIn:parent;text:host.candidate==="float"?"松开以创建独立窗口":"松开以分屏";color:"white";padding:9;background:Rectangle{color:Theme.selection;radius:4}}
+        Label {anchors.centerIn:parent;text:host.candidate==="float"?"松开以创建独立窗口":host.candidate==="home"?"松开以还原":"松开以分屏";color:"white";padding:9;background:Rectangle{color:Theme.selection;radius:4}}
     }
 }

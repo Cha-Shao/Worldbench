@@ -99,6 +99,10 @@ Popup {
         RowLayout {
             Label { Layout.fillWidth: true; text: loading.stage; color: Theme.secondary; elide: Text.ElideRight }
             Label { text: loading.progress + "%"; color: Theme.accent }
+            WorkbenchButton {
+                visible: loading.reading && loading.project.startsWith("导入 Minecraft · ")
+                text:"取消";onClicked:editor.cancelMinecraftImport()
+            }
         }
         BlueProgressBar { Layout.fillWidth: true; to: 100; value: loading.progress }
         Rectangle {

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import sys
 
 parser = argparse.ArgumentParser()
 parser.add_argument("executable", type=Path)
@@ -450,6 +451,29 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             mutate("creation", {"action": "project_open", "path": str(project_path)})
             check(ready(mesh=True)["library_scope"] == "project" and renamed.is_file(),
                   "project survives shared source deletion and reopen")
+            sys.dont_write_bytecode = True
+            from minecraft_fixture import write_map
+            for kind in ("legacy", "packed", "padded", "modern"):
+                folder = base / ("java-" + kind)
+                write_map(folder, kind)
+                mutate("creation", {"action": "import_minecraft", "path": str(folder),
+                                    "name": "Converted-" + kind, "data": {"parent": str(base)}})
+                imported = ready(mesh=True)
+                summary = imported["minecraft_import"]
+                key = "flattened" if kind in ("packed", "padded") else kind
+                check(summary[key] == 1 and summary["chunks"] == 1 and summary["sourceX"] == -16 and
+                      Path(imported["project_path"]).is_file(), "isolated Java world import " + kind)
+                check((folder / "level.dat").exists() and not list(folder.glob("*.wbench")), "source preserved")
+                y = -16 if kind == "modern" else 0
+                at = lambda i: [-16 + i % 16, y, i // 16]
+                for i in (1, 12, 16):
+                    cell = bridge.call("read_region", {"min": at(i), "max": at(i)})
+                    name = cell["palette"][cell["blocks"][0]].split("[")[0]
+                    expected = ("granite" if i % 2 else "stone") if kind == "legacy" else {
+                        1: "granite", 12: "glass", 16: "grass" if kind == "modern" else "snow_block"}[i]
+                    check(name == "minecraft:" + expected, "decoded block at packing boundary " + kind)
+                mutate("creation", {"action":"project_open", "path":imported["project_path"]})
+                check(ready(mesh=True)["minecraft_import"]==summary, "import survives reopen " + kind)
             report = {"executable": str(args.executable.resolve()), "passed": True, "checks": len(checks),
                       "discovered_tools": [t["name"] for t in tools], "tool_calls": calls,
                       "read_only_error_cases": ["terrain_instance: missing id", "unknown_tool"],

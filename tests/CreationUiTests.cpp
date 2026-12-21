@@ -1077,40 +1077,39 @@ int main(int argc, char **argv) {
             QTest::qWait(50);
             auto *assetHost = window->findChild<QQuickItem *>("assetHost");
             auto *browser = window->findChild<QQuickItem *>("shelfHost");
-            auto *detach = findVisual(window->contentItem(),"shelfDetach");
-            check(assetHost && browser && detach, "workspace docking hosts");
-            auto clickButton = [&](QQuickWindow *owner,const QString &name) {
-                auto *button=findVisual(owner->contentItem(),name);
-                check(button && button->isVisible(),"docking command visible");
-                QTest::mouseClick(owner,Qt::LeftButton,Qt::NoModifier,point(button));
-                QTest::qWait(100);
-            };
+            auto *toggle = findVisual(window->contentItem(),"assetShelfToggle");
+            check(assetHost && browser && toggle && !findVisual(window->contentItem(),"shelfDetach"),
+                  "workspace drag sources without detach buttons");
             const auto dock = [&](QQuickItem *item, QPoint target) {
+                auto *owner=item->window();
                 const auto start=point(item);
-                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
-                QTest::mouseMove(window,start+QPoint(0,25),30);
-                QTest::mouseMove(window,target+QPoint(0,2),35);
-                QTest::mouseMove(window,target,35);
-                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,target);
+                QTest::mousePress(owner,Qt::LeftButton,Qt::NoModifier,start);
+                QTest::mouseMove(owner,start+QPoint(0,25),30);
+                QTest::mouseMove(owner,target+QPoint(0,2),35);
+                QTest::mouseMove(owner,target,35);
+                QTest::mouseRelease(owner,Qt::LeftButton,Qt::NoModifier,target);
                 QTest::qWait(200);
             };
             dock(label,assetHost->mapToScene({assetHost->width()-24,assetHost->height()/2}).toPoint());
             check(assetHost->property("mode")=="right" && panel->isVisible() && viewport->isVisible() &&
                   panel->width()<assetHost->width(),"drag tab to edge to split the graph and scene");
             check(window->grabWindow().save(out+"/02-docked.png"),"split view capture");
-            clickButton(window,"assetHost-float");
+            auto *grip = findVisual(window->contentItem(),"assetHost-grip");
+            check(grip && !findVisual(window->contentItem(),"assetHost-float"),"minimal drag strip");
+            dock(grip,QPoint(int(window->width())+45,320));
             check(panel->window()!=window && panel->window()->isVisible() && viewport->isVisible(),
                   "asset floating window keeps scene visible");
-            clickButton(panel->window(),"assetHost-home");
+            dock(grip,grip->window()->mapFromGlobal(window->mapToGlobal(point(assetHost))));
             window->requestActivate();
             check(QTest::qWaitForWindowActive(window) && panel->window()==window &&
                   !viewport->isVisible(),"return floating editor to original tab");
-            clickButton(window,"shelfDetach");
+            dock(toggle,point(browser));
             check(shelf->window()!=window && shelf->window()->isVisible() && shelfGrid->isVisible(),
                   "independent browser presents the same live shelf");
-            clickButton(shelf->window(),"shelfHost-left");
+            dock(toggle,toggle->window()->mapFromGlobal(window->mapToGlobal(
+                browser->mapToScene({24,browser->height()/2}).toPoint())));
             check(shelf->window()==window && browser->property("mode")=="left","redock asset browser on left");
-            clickButton(window,"shelfHost-home");
+            dock(toggle,point(browser));
             window->requestActivate();
             check(QTest::qWaitForWindowActive(window) && shelfGrid->isVisible(),"restore shelf layout");
             QTest::mouseMove(window, QPoint(2, 2));

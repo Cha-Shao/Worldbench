@@ -359,6 +359,21 @@ std::vector<FarTile> planSurfaceTiles(const World &w, int patchSize) {
         }
     return result;
 }
+// Keep ground elevation for sculpting and water. The overview should still show
+// tree crowns, snow layers and roofs above it, just like the near voxel mesh.
+static Block overviewMaterial(const World &w,int x,int z,int h) {
+    if (w.imported && w.contains(x,0,z)) {
+        const int top=w.columnTop(x,z,h);
+        if (top>h) {
+            const auto b=w.blockAtHeight(x,top,z,h);
+            if (b!=Air && b!=Water && w.palette[b].name!="minecraft:water" &&
+                w.palette[b].name!="minecraft:grass" && w.palette[b].name!="minecraft:fern")
+                return b;
+        }
+    }
+    return w.blockAtHeight(x,h,z,h);
+}
+
 MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMaterials &in,
                                     uint64_t revision, const std::atomic_bool *cancelled, int stride) {
     if (stride < 2 || stride > 32)
@@ -385,7 +400,7 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
             return uint32_t(id);
         const int wx = r.x() + x, wz = r.y() + z;
         const int h = heights[w.column(wx, wz)];
-        const auto block = w.blockAtHeight(wx,h,wz,h);
+        const auto block = overviewMaterial(w,wx,wz,h);
         auto color = in.colors.at(block);
         if (block == Grass) color = w.grassColor(color,wx,wz);
         const float px = wx + .5f + (x == 0 && left ? -.5f : x == r.width() && right ? .5f : 0.f);
@@ -533,7 +548,7 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
                 const bool interior = tx >= r.left() && tx <= r.right() + 1 &&
                                       tz >= r.top() && tz <= r.bottom() + 1;
                 const int h = interior && (!w.generated || w.generated->heights.empty()) ? w.heights[column] : w.height(x, z);
-                const auto block = w.blockAtHeight(x,h,z,h);
+                const auto block = overviewMaterial(w,x,z,h);
                 auto c = materials.colors.at(block);
                 if (block == Grass) c = w.grassColor(c,x,z);
                 const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f),
@@ -586,7 +601,7 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
             const int h = x >= 0 && x <= r.width() && z >= 0 && z <= r.height()
                               ? (grid ? int(grid->heights[z * (tile.step + 1) + x]) - 1 : w.height(wx,wz))
                               : w.height(wx, wz);
-            const auto block = w.blockAtHeight(wx, h, wz, h);
+            const auto block = overviewMaterial(w,wx,wz,h);
             auto c = in.colors.at(block);
             if (block == Grass) c = w.grassColor(c,wx,wz);
             // Holes/non-heightfield geometry remain a separately labelled R2

@@ -44,6 +44,7 @@
 <file alias="WorkbenchMenu.qml">qml/WorkbenchMenu.qml</file>
 <file alias="WorkbenchComboBox.qml">qml/WorkbenchComboBox.qml</file>
 <file alias="ProjectHub.qml">qml/ProjectHub.qml</file>
+<file alias="MinecraftImportDialog.qml">qml/MinecraftImportDialog.qml</file>
 <file alias="NewWorldDialog.qml">qml/NewWorldDialog.qml</file>
 <file alias="CreationPanel.qml">qml/CreationPanel.qml</file>
 <file alias="GraphMacros.qml">qml/GraphMacros.qml</file>

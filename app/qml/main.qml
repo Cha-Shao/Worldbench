@@ -302,6 +302,7 @@ ApplicationWindow {
             Action {icon.name:"folder";text:"项目启动界面";onTriggered:win.requestAction("hub")}
             Action {icon.name:"save";text:"另存为目录项目…";enabled:!editor.commandBusy;onTriggered:win.requestAction("copyProject")}
             Action {icon.name:"new"; text: "新建工程     Ctrl+N"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("new") }
+            Action {icon.name:"import";text:"导入 Minecraft 存档…";enabled:!editor.assetBusy && !editor.exportBusy;onTriggered:win.requestAction("minecraft")}
             Action {icon.name:"folder"; text: "打开工程…    Ctrl+O"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("open") }
             Action {icon.name:"save"; text: "保存全部…    Ctrl+S"; enabled: !editor.commandBusy && !editor.exportBusy; onTriggered: saveSelection.showChanges() }
             Action {icon.name:"save"; text: "另存为…"; enabled: !editor.assetBusy; onTriggered: win.chooseSave() }
@@ -403,7 +404,7 @@ ApplicationWindow {
                 orientation:ListView.Horizontal;clip:true;model:openTabs
                 delegate:Rectangle {
                     id:tab;required property string assetId;required property string caption
-                    width:Math.min(235,Math.max(130,label.implicitWidth+76));height:tabStrip.height
+                    width:Math.min(235,Math.max(130,label.implicitWidth+48));height:tabStrip.height
                     color:label.hovered || closeButton.hovered ? Theme.hover : win.activeId===assetId ? Theme.raised : Theme.window
                     RowLayout {
                         anchors.fill:parent;spacing:0
@@ -420,12 +421,6 @@ ApplicationWindow {
                                 onActiveTranslationChanged:if(active && win.editorSplit)win.editorSplit.drag(label,centroid.position)
                                 onCanceled:if(win.editorSplit)win.editorSplit.cancelDrag()
                             }
-                        }
-                        ViewportIconButton {
-                            objectName:"splitTab-"+tab.assetId
-                            glyph:"dock_right";hint:"与场景分屏 · 拖动标签可独立或吸附"
-                            Layout.preferredWidth:26;visible:win.activeId===tab.assetId
-                            onClicked:win.arrange(tab.assetId,win.alongside?"home":"right")
                         }
                         WorkbenchButton {
                             id:closeButton;objectName:"closeTab-"+tab.assetId;text:"×";flat:true;background:Item{}
@@ -444,7 +439,40 @@ ApplicationWindow {
     function openProject(url) { return editor.openInteractive(url) }
     ProjectLoading {
         id: loading
-        onEnterScene: win.projectHubOpen = false
+        onEnterScene: {
+            win.projectHubOpen = false
+            if (loading.project.startsWith("导入 Minecraft · ") && minecraftDialog.requested) importReport.details=editor.minecraftReport()
+            minecraftDialog.requested=false
+        }
+        onClosed: {
+            minecraftDialog.requested=false
+            if(importReport.details && importReport.details.chunks) importReport.open()
+        }
+    }
+    Dialog {
+        id:importReport;title:"Minecraft 导入完成";modal:true;anchors.centerIn:parent;width:470
+        property var details:null
+        standardButtons:Dialog.Ok
+        onClosed:details=null
+        contentItem:ColumnLayout {
+            spacing:10
+            Label {
+                Layout.fillWidth:true;color:Theme.text;wrapMode:Text.WordWrap
+                text:importReport.details ? importReport.details.width+" × "+importReport.details.depth+" 格   ·   "+
+                    importReport.details.chunks+" 个区块   ·   数据版本 "+(importReport.details.version||"未标记") : ""
+            }
+            Label {
+                Layout.fillWidth:true;color:Theme.secondary;wrapMode:Text.WordWrap
+                text:importReport.details ? "已转换到 Java 1.20.1，水面参考高度 "+importReport.details.seaLevel+
+                    "。未迁移实体和 "+importReport.details.blockEntities+" 个方块实体的附加数据。" : ""
+            }
+            Label {
+                Layout.fillWidth:true;color:Theme.secondary;wrapMode:Text.WordWrap;textFormat:Text.PlainText
+                text:importReport.details ? "调整状态 "+importReport.details.adjustedStates+" 种，未匹配群系 "+
+                    importReport.details.unknownBiomes+" 种，转为石头 "+importReport.details.substitutions.length+
+                    " 种。"+importReport.details.substitutions.slice(0,5).join("、") : ""
+            }
+        }
     }
     function requestAction(action) {
         if (editor.exportBusy || editor.assetBusy) { errorBox.text = editor.regionBusy ? "请等待区域操作完成，或点击底栏的取消区域操作。" : "请等待当前资源处理或导出完成，导出可从底栏取消。"; errorBox.open(); return }
@@ -454,6 +482,7 @@ ApplicationWindow {
     function finishAction() {
         const action = pendingAction; pendingAction = ""
         if (action === "new") {newWorldDialog.projectCopy=false;newWorldDialog.open()}
+        else if(action==="minecraft") minecraftDialog.open()
         else if(action==="hub") {win.activate("");openTabs.clear();win.projectHubOpen=true}
         else if(action==="copyProject") {newWorldDialog.projectCopy=true;newWorldDialog.open()}
         else if (action === "open") { openDialog.currentFolder=editor.dialogFolder("openProject"); openDialog.open() }
@@ -700,7 +729,8 @@ ApplicationWindow {
         onRejected: editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",currentFolder,true)
     }
     NewWorldDialog { id:newWorldDialog;anchors.centerIn:parent;onProjectCreated:win.projectHubOpen=false }
-    ProjectHub {onUpdatesRequested:win.checkUpdates();anchors.fill:parent;z:900;visible:win.projectHubOpen;onNewRequested:win.requestAction("new");onOpenRequested:win.requestAction("open");onProjectRequested:function(path){win.pendingProject="file:///"+encodeURI(path.replace(/\\/g,"/")).replace(/#/g,"%23");win.requestAction("drop")};onReturnRequested:win.projectHubOpen=false}
+    MinecraftImportDialog { id:minecraftDialog; anchors.centerIn:parent }
+    ProjectHub {onMinecraftRequested:win.requestAction("minecraft");onUpdatesRequested:win.checkUpdates();anchors.fill:parent;z:900;visible:win.projectHubOpen;onNewRequested:win.requestAction("new");onOpenRequested:win.requestAction("open");onProjectRequested:function(path){win.pendingProject="file:///"+encodeURI(path.replace(/\\/g,"/")).replace(/#/g,"%23");win.requestAction("drop")};onReturnRequested:win.projectHubOpen=false}
     Dialog {
         id:resourceSetup;title:"设置默认 Minecraft 资源";modal:true;width:520;anchors.centerIn:parent
         standardButtons:Dialog.Close

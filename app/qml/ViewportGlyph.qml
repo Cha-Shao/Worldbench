@@ -12,19 +12,7 @@ Canvas {
   onVisibleChanged:if(visible)requestPaint()
   onPaint:{
    var c=getContext("2d");c.reset();c.translate(width/2-12,height/2-12);c.strokeStyle=root.ink;c.fillStyle=c.strokeStyle;c.lineWidth=1.6;c.lineCap="round";c.lineJoin="round";c.beginPath()
-   if(root.glyph.indexOf("dock_")===0){
-    c.rect(3,4,18,16)
-    if(root.glyph==="dock_float"){
-     c.reset();c.translate(width/2-12,height/2-12);c.strokeStyle=root.ink;c.lineWidth=1.6
-     c.beginPath();c.moveTo(18,14);c.lineTo(18,20);c.lineTo(3,20);c.lineTo(3,7);c.lineTo(10,7)
-     c.moveTo(10,14);c.lineTo(21,3);c.lineTo(13,3);c.moveTo(21,3);c.lineTo(21,11)
-    }else if(root.glyph==="dock_left") c.fillRect(5,6,6,12)
-    else if(root.glyph==="dock_right") c.fillRect(13,6,6,12)
-    else if(root.glyph==="dock_bottom") c.fillRect(5,13,14,5)
-    else if(root.glyph==="dock_top") c.fillRect(5,6,14,5)
-    else {c.moveTo(3,9);c.lineTo(21,9)}
-    c.stroke()
-   }else if(root.glyph.indexOf("tip_")===0){
+   if(root.glyph.indexOf("tip_")===0){
     if(root.glyph==="tip_box") c.rect(4,4,16,16)
     else c.arc(12,12,8.5,0,Math.PI*2)
     c.stroke()

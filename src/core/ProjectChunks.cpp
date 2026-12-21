@@ -238,6 +238,30 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
         };
         if (!writeEdits("terrain-foundation", world.heights.foundation)) return false;
         for (const auto &i : world.heights.instances) if (!writeEdits(i.id, i.edits)) return false;
+        // Column groups are self-contained, always written in X/Z scan order.
+        if (world.imported) {
+            const auto &map=*world.imported;
+            if (!world.heights.dense || map.columns.size()!=world.heights.size() ||
+                map.columns.size()>ImportedMap::MaxColumns || map.runs.size()>ImportedMap::MaxRuns)
+                return fail("导入地图基底大小无效");
+            metadata["minecraftSource"]=map.report;
+            QByteArray buf;
+            auto number=[&](uint16_t v) {
+                char b[2]; qToLittleEndian<uint16_t>(v,b); buf.append(b,2);
+            };
+            for (auto c:map.columns) {
+                if (buf.size()+4+c.count*4>MaxBlock) {
+                    if (!write({{"kind","anvilColumns"}},buf)) return false;
+                    buf.clear();
+                }
+                number(c.count); number(c.biome);
+                for (unsigned j=0;j<c.count;++j) {
+                    auto r=map.runs[c.start+j];
+                    number(uint16_t(r.top+64)); number(r.block);
+                }
+            }
+            if (!buf.isEmpty() && !write({{"kind","anvilColumns"}},buf)) return false;
+        }
         const auto creationBytes =
             QJsonDocument(metadata["creation"].toObject()).toJson(QJsonDocument::Compact);
         if (creationBytes.size() > 256ll * 1024 * 1024)
@@ -380,6 +404,14 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
         std::vector<std::set<int>> tiles(images.size() + 1), groups(payload.deltas.size());
         QByteArray creationBytes;
         int creationParts = 0;
+        if (metadata.contains("minecraftSource")) {
+            if (!dense || !metadata["minecraftSource"].isObject() || dense->size()>ImportedMap::MaxColumns)
+                return fail("导入地图元数据或尺寸错误");
+            payload.imported=std::make_shared<ImportedMap>();
+            payload.imported->report=metadata["minecraftSource"].toObject();
+            payload.imported->columns.reserve(dense->size());
+        }
+        const auto paletteSize=metadata["palette"].toArray().size();
         uint64_t expectedOffset = HeaderSize, totalRaw = 0, deltaBytes = 0;
         for (const auto &value : manifest["blocks"].toArray()) {
             const auto entry = value.toObject();
@@ -400,7 +432,28 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
                 entry["sha256"].toString() != QString::fromLatin1(digest(bytes).toHex()))
                 return fail("分块校验失败，当前工程未替换");
             const auto kind = entry["kind"].toString();
-            if (kind == "image" || kind == "dense") {
+            if (kind == "anvilColumns") {
+                if (!payload.imported || rawSize%4) return fail("导入地图分块无效");
+                auto &map=*payload.imported;
+                int pos=0;
+                auto get=[&] { pos+=2;return qFromLittleEndian<uint16_t>(bytes.constData()+pos-2); };
+                while (pos<rawSize) {
+                    auto count=get(), biome=get();
+                    if (count>384 || biome>=std::size(World::Biomes) || count*4>rawSize-pos ||
+                        map.columns.size()>=dense->size() || map.runs.size()+count>ImportedMap::MaxRuns)
+                        return fail("导入地图列数据错误");
+                    ImportedMap::Column c{uint32_t(map.runs.size()),count,-65,uint8_t(biome)};
+                    for (int j=0;j<count;++j) {
+                        int top=int(get())-64;
+                        auto block=get();
+                        if (top<=c.top || top>=World::MaxY || block>=paletteSize)
+                            return fail("导入地图高度或材质越界");
+                        map.runs.push_back({int16_t(top),block});
+                        c.top=int16_t(top);
+                    }
+                    map.columns.push_back(c);
+                }
+            } else if (kind == "image" || kind == "dense") {
                 int id = int(images.size()), w = width, h = depth;
                 if (kind == "image") {
                     if (!integer(entry["asset"], 0, qint64(images.size()) - 1))
@@ -513,6 +566,8 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
             } else
                 return fail("不支持的工程分块类型");
         }
+        if (payload.imported && payload.imported->columns.size()!=dense->size())
+            return fail("导入地图列缺失");
         if (expectedOffset != offset)
             return fail("分块数据缺失或含未索引字节");
         for (size_t id = 0; id < images.size(); ++id) {

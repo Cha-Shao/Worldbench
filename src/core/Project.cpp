@@ -282,6 +282,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
                 if (h < -63 || h > 318)
                     return fail("分块高度基底越界");
             w.heights.dense = payload->dense;
+            w.imported = payload->imported;
         }
     }
     if (format >= 4 && !loadTerrain(o["terrainInstances"].toObject(), w.heights.instances, error,

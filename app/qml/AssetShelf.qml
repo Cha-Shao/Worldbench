@@ -230,11 +230,6 @@ Rectangle {
                         onCanceled:if(root.docking)root.docking.cancelDrag()
                     }
                 }
-                ViewportIconButton {
-                    objectName:"shelfDetach";visible:!!root.docking && root.docking.mode==="home"
-                    glyph:"dock_float";hint:"独立窗口 · 也可拖动资产浏览器标题停靠到视口边缘"
-                    onClicked:root.docking.place("float")
-                }
                 WorkbenchComboBox {
                     objectName:"libraryScope";visible:root.expanded;implicitWidth:root.width<620?105:125
                     model:editor.projectContentPath?["项目资产","共享素材库"]:["共享素材库"]
