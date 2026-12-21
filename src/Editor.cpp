@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include <unordered_set>
 #include "Viewport.h"
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -323,7 +324,8 @@ Editor::Editor(QObject *parent)
             m_meshTimer.start();
         else if (m_status.startsWith("正在构建") || m_status == "正在准备地形…")
             m_status = "就绪 · 右键 + WASD 漫游，左键雕刻";
-        emit changed();
+        if (m_stroke) emit placementChanged();
+        else emit changed();
     });
     connect(&m_exportWatcher, &QFutureWatcherBase::finished, this, [this] {
         m_exportActive = false;
@@ -812,10 +814,17 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
         if (!m_stroke->stamp(hit, m_tool, m_radius, m_strength, wb::Block(m_material), reverse, options)) return;
     } catch (const std::exception &e) { endStroke(); emit failure(QString::fromUtf8(e.what())); return; }
     refreshTerrainSolo();
+    const bool notify = !m_strokeChanged || !meshBusy();
     m_strokeChanged = true;
     m_farDirty = true;
-    m_farRegions.emplace_back(hit.x - m_radius - 2, hit.z - m_radius - 2, m_radius * 2 + 5, m_radius * 2 + 5);
-    if (m_stroke->changedArea().isValid()) invalidateTerrainBounds(m_stroke->changedArea());
+    // Queue every stamp, but never rebuild the whole path for each new sample.
+    // The complete projected area is still used at commit, undo and redo.
+    const QRect brush(hit.x - m_radius - 2, hit.z - m_radius - 2, m_radius * 2 + 5, m_radius * 2 + 5);
+    const QRect projected = m_stroke->lastStampArea();
+    if (projected.isValid())
+        invalidateTerrainBounds(projected);
+    if (!projected.isValid() || !projected.adjusted(-1, -1, 1, 1).contains(brush))
+        m_farRegions.push_back(brush);
     ++m_revision;
     const int n = m_world.chunksX();
     for (int z = wb::floorDiv(hit.z - m_radius - 2 - m_world.originZ, 16);
@@ -826,7 +835,9 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
                 m_dirty.insert(z * n + x);
     if (!m_meshTimer.isActive())
         m_meshTimer.start();
-    emit changed();
+    // Only the busy/modified indicators change during a stroke. Publishing
+    // every stamp to the asset library and inspector stalls pointer input.
+    if (notify) emit placementChanged();
 }
 void Editor::endStroke() {
     if (!m_stroke || m_finishingStroke)
@@ -1793,11 +1804,18 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
         pages = before->placementPages;
         pages.insert(after->placementPages.begin(), after->placementPages.end());
     }
+    // A procedural rebuild can produce identical pages with new allocations.
+    // Compare their contents once, skipping both walks for unchanged pages.
+    std::unordered_set<int> equalPages;
+    auto equalPage = [](const auto *a, const auto *b) {
+        return a == b || (a && b && *a == *b);
+    };
     auto compare = [&](const auto &a, const auto &b) {
         if (!a)
             return;
         auto checkCell = [&](uint64_t key, wb::Block value) {
-            if (b && b->cells.contains(key) && b->cells.at(key) == value &&
+            const auto *peer = b ? b->cells.get(key) : nullptr;
+            if (peer && *peer == value &&
                 a->objectCells.contains(key) == b->objectCells.contains(key) &&
                 a->caveAir.contains(key) == b->caveAir.contains(key))
                 return;
@@ -1857,8 +1875,16 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
             return;
         }
         for (const auto &[id, page] : a->cells.pages()) {
-            if (b && b->cells.page(id) == page.get() && b->objectCells.page(id) == a->objectCells.page(id) &&
-                b->caveAir.page(id) == a->caveAir.page(id)) continue;
+            if (a == before && b) {
+                if (equalPage(page.get(), b->cells.page(id)) &&
+                    equalPage(a->objectCells.page(id), b->objectCells.page(id)) &&
+                    equalPage(a->caveAir.page(id), b->caveAir.page(id))) {
+                    equalPages.insert(id);
+                    continue;
+                }
+            } else if (equalPages.contains(id)) {
+                continue;
+            }
             for (const auto &[key, value] : *page)
                 checkCell(key, value);
         }
@@ -2335,7 +2361,8 @@ void Editor::startMesh() {
             return next;
         }
     }));
-    emit changed();
+    if (m_stroke) emit placementChanged();
+    else emit changed();
 }
 void Editor::exportWorld(const QUrl &parent, const QString &name, bool selectedArea) {
     if (exportBusy() || assetBusy())

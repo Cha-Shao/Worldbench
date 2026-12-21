@@ -26,6 +26,23 @@ static void terrainLayerChecks() {
               "scaled instance region is one reversible edit");
     }
     wb::Hit point{true, 0, 24, 0, {0, 24, 0}, {0, 1, 0}, wb::Grass};
+    {
+        auto w = pristine;
+        wb::TerrainStroke path(w, instance.id);
+        auto left = point, right = point;
+        left.x = -10;
+        right.x = 10;
+        check(path.stamp(left, 0, 2, 4, wb::Stone, false) &&
+              path.stamp(right, 0, 2, 4, wb::Stone, false), "two distant stamps change terrain");
+        check(path.lastStampArea().contains(10, 0) && !path.lastStampArea().contains(-10, 0),
+              "preview excludes previous stamp");
+        const auto cmd = path.finish("path");
+        check(cmd.heightArea.contains(-10, 0) && cmd.heightArea.contains(10, 0),
+              "commit covers both ends of the path");
+        w.apply(cmd, false);
+        check(w.heights == pristine.heights && w.layerCells == pristine.layerCells,
+              "one undo restores the entire path");
+    }
     for (int tool : {0, 1, 2, 3, 4, 5}) {
         auto w = pristine;
         if (tool == 5) { auto e = std::make_shared<wb::TerrainEdits>(33,33); e->heights.set(16 * 33 + 16, 12); e->updateBounds(); w.heights.instances[0].edits = e; }

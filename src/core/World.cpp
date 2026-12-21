@@ -763,7 +763,9 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                     if (o.shape != 1 &&
                         (QVector3D(x + .5f, y + .5f, z + .5f) - center).length() > radius + .05f)
                         continue;
-                    if (!allows(x, y, z))
+                    // A bed only has one paintable surface per column. Preserve
+                    // traversal order because adjacent channels share curtains.
+                    if (bed && (tool != 4 || y != height(x, z)))
                         continue;
                     // Stable density per stamp for paint/volume tools; full
                     // strength preserves the previous solid stamp behavior.
@@ -776,13 +778,17 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                         if (int(hash & 3) >= strength)
                             continue;
                     }
+                    // Project into scene coordinates only for samples that can land.
+                    if (!allows(x, y, z))
+                        continue;
+                    const int h = height(x, z);
                     if (bed) {
-                        if (tool==4 && y==height(x,z)) updateBed(world.column(x,z),y,true);
+                        updateBed(world.column(x, z), y, true);
                     } else if (tool == 4) {
-                        if (!world.isAir(world.terrainBlock(x, y, z, height(x, z))))
-                            changeCell(x, y, z, mat, height(x, z));
+                        if (!world.isAir(world.terrainBlock(x, y, z, h)))
+                            changeCell(x, y, z, mat, h);
                     } else
-                        changeCell(x, y, z, add ? mat : Air, height(x, z));
+                        changeCell(x, y, z, add ? mat : Air, h);
                 }
     }
     return changes != serial;

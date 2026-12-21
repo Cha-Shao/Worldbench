@@ -271,6 +271,7 @@ class TerrainStroke {
     bool stamp(const Hit &, int tool, int radius, int strength, Block, bool reverse, const BrushOptions & = {});
     Command finish(const QString &label);
     const QRect &changedArea() const { return area; }
+    const QRect &lastStampArea() const { return lastArea; }
   private:
     World &world;
     QString target;
@@ -281,7 +282,7 @@ class TerrainStroke {
     TerrainInstance instance;
     QMatrix4x4 matrix, inverse;
     bool foundation = false, legacy = false, changed = false;
-    QRect area;
+    QRect area, lastArea;
 };
 std::set<int> affectedChunks(const World &world, const Command &command);
 QRect terrainChangeArea(const World &world, const Command &command);

@@ -266,6 +266,7 @@ TerrainStroke::TerrainStroke(World &w, const QString &id) : world(w), target(id)
 }
 bool TerrainStroke::stamp(const Hit &hit, int tool, int radius, int strength, Block material, bool reverse,
                           const BrushOptions &options) {
+    lastArea = {};
     if (options.isolatedTarget || !world.generated || !world.generated->channels ||
         (tool!=0 && tool!=1 && tool!=4 && tool!=5))
         return stampGround(hit,tool,radius,strength,material,reverse,options);
@@ -284,7 +285,10 @@ bool TerrainStroke::stamp(const Hit &hit, int tool, int radius, int strength, Bl
     };
     if (!bedStroke) bedStroke=std::make_unique<Stroke>(world,true);
     const bool waterChanged=bedStroke->stamp(hit,tool,radius,strength,material,reverse,wet);
-    if (waterChanged) area |= QRect(hit.x-radius-2,hit.z-radius-2,2*radius+5,2*radius+5);
+    if (waterChanged) {
+        lastArea = QRect(hit.x-radius-2,hit.z-radius-2,2*radius+5,2*radius+5);
+        area |= lastArea;
+    }
     return stampGround(hit,tool,radius,strength,material,reverse,dry) || waterChanged;
 }
 bool TerrainStroke::stampGround(const Hit &hit, int tool, int radius, int strength, Block material, bool reverse,
@@ -349,7 +353,8 @@ bool TerrainStroke::stampGround(const Hit &hit, int tool, int radius, int streng
         local.terrainOverrideKeys = previousLocalKeys;
         throw;
     }
-    area = area.isEmpty() ? affected : area.united(affected);
+    lastArea |= affected;
+    area |= affected;
     if (!foundation)
         instance.edits = next;
     changed = true;

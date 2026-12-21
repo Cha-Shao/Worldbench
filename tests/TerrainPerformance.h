@@ -121,6 +121,9 @@ static void terrainPerformance(Editor &editor, QQuickWindow *window, const QStri
             inputs.push_back(input.nsecsElapsed() / 1e6);
             QTest::qWait(16);
         }
+        // A release can run a nested event loop for procedural generation.
+        // Keep the drag samples independent of any frames observed there.
+        const auto dragGaps = gaps;
         const double released = ms();
         if (native) QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, lastPoint);
         else editor.endStroke();
@@ -144,6 +147,7 @@ static void terrainPerformance(Editor &editor, QQuickWindow *window, const QStri
                                 {"updated_exact_chunks", editor.scene()->updatedChunks},
                                 {"geometry_gpu_peak_mib", resident / 1024.},
                                 {"effects_gpu_peak_mib", effects / 1024.},
+                                {"drag_frame_gaps", dragGaps.empty() ? QJsonObject{} : stats(dragGaps)},
                                 {"observed_frame_gaps", gaps.empty() ? QJsonObject{} : stats(gaps)},
                                 {"changed", editor.revision() != initial}});
         QFile partial(out + "/brush-measurements.json");
