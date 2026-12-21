@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 
 REQUIRED_TESTS = {
@@ -24,6 +25,18 @@ REQUIRED_TESTS = {
 def digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+def executable_version(executable):
+    # The startup probe exits before loading user settings or opening the editor.
+    with tempfile.TemporaryDirectory(prefix="Worldbench-version-") as directory:
+        report = Path(directory) / "startup.json"
+        try:
+            subprocess.run([str(executable.resolve()), "--startup-check", str(report)],
+                           timeout=15, check=True)
+        except subprocess.SubprocessError as error:
+            raise ValueError(f"Worldbench startup check failed: {error}") from error
+        result = json.loads(report.read_text(encoding="utf-8"))
+        return result.get("version") if isinstance(result, dict) else None
 
 def validate(dist, version, source_commit, source_clean):
     dist = Path(dist)
@@ -52,6 +65,9 @@ def validate(dist, version, source_commit, source_clean):
         any(case.find(tag) is not None for tag in ("failure", "error", "skipped")) for case in cases
     ):
         raise ValueError("A release test failed, was skipped or was not run")
+    actual = executable_version(dist / "Worldbench.exe")
+    if actual != version:
+        raise ValueError(f"Worldbench.exe reports {actual!r}, expected {version!r}. Reconfigure with scripts/build.ps1.")
     return info
 
 if __name__ == "__main__":

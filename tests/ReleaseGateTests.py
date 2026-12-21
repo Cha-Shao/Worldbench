@@ -5,12 +5,14 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location("verify_build", Path(__file__).resolve().parents[1] / "scripts/verify-build.py")
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary:
+with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary, \
+     patch.object(gate, "executable_version", return_value="1.0.0-pre.1") as runtime_version:
     dist = Path(temporary)
     for name in ("Worldbench.exe", "WorldbenchMcp.exe"):
         (dist / name).write_bytes(name.encode())
@@ -29,6 +31,11 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary
         except ValueError: return
         raise AssertionError("invalid release build accepted")
     assert run(valid)["tests_passed"]
+    # All package metadata and file hashes match, but the binary can still be wrong.
+    for reported in ("1", "1.0.0-pre.2", None):
+        runtime_version.return_value = reported
+        reject(valid)
+    runtime_version.return_value = valid["version"]
     (dist / "WorldbenchLibrary").mkdir()
     reject(valid)
     (dist / "WorldbenchLibrary").rmdir()
@@ -50,4 +57,4 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary
     report.remove(report[0])
     ET.ElementTree(report).write(dist / "release-tests.xml")
     reject({**valid, "test_report_sha256": gate.digest(dist / "release-tests.xml"), "test_count": len(report)})
-print("PASS 15 release gate checks")
+print("PASS release gate checks")

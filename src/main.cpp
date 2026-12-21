@@ -9,6 +9,8 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMutex>
 #ifdef Q_OS_WIN
 #include <shlobj.h>
@@ -53,20 +55,22 @@ int main(int argc, char **argv) {
     }
 #endif
     QGuiApplication app(argc, argv);
+    app.setApplicationVersion(QStringLiteral(WORLDBENCH_APP_VERSION));
 #ifdef Q_OS_WIN
     const auto startupContext = wb::startup::context(GetCurrentProcess());
     const int probe = app.arguments().indexOf("--startup-check");
     if (probe >= 0) {
         QFile report(app.arguments().value(probe + 1));
         if (!report.open(QIODevice::WriteOnly)) return 2;
-        report.write(QByteArray("{\"elevated\":") + (startupContext.elevated ? "true" : "false") +
-            ",\"integrity\":" + QByteArray::number(startupContext.integrity) + "}");
-        return 0;
+        const QJsonObject result{{"elevated", startupContext.elevated},
+                                 {"integrity", qint64(startupContext.integrity)},
+                                 {"version", app.applicationVersion()}};
+        const auto data = QJsonDocument(result).toJson(QJsonDocument::Compact);
+        return report.write(data) == data.size() && report.flush() ? 0 : 2;
     }
 #endif
     app.setOrganizationName("Worldbench");
     app.setApplicationName("Worldbench");
-    app.setApplicationVersion(QStringLiteral(WORLDBENCH_APP_VERSION));
     // Keep user-editable settings and diagnostics together in Documents so a
     // normal uninstall can leave the creator's preferences and resource
     // choices intact. Migrate the old native settings store once.
