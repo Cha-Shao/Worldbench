@@ -845,6 +845,22 @@ int main(int argc, char **argv) {
             check(local.rebuildCreation(error,{},false,false,change.heightArea)&&full.rebuildCreation(error)&&
                 local.generated->cells==full.generated->cells&&local.generated->scatterPoints==full.generated->scatterPoints,
                 "cached regeneration undo matches independent full rebuild");
+            // A connected fill can extend far beyond the seed. Changes to the
+            // far bank must still be included even with a tiny seed dirty hint.
+            for (int z=-3;z<=3;++z) for (int x=-45;x<46;++x)
+                local.heights.set(local.column(x,z),18);
+            WaterNode lake{"lake","Lake",{-44,20,0}};
+            lake.basin=true;
+            local.creation.waterNodes.push_back(lake);
+            check(local.rebuildCreation(error),"lake and PCG fixture");
+            local.creation.waterNodes.front().position.setY(17);
+            full=local;
+            check(local.rebuildCreation(error,{},false,false,QRect(-46,-2,5,5)) && full.rebuildCreation(error) &&
+                  local.generated->evaluatedSurfaceColumns<5000 &&
+                  local.generated->cells==full.generated->cells && local.generated->heights==full.generated->heights &&
+                  local.generated->scatterPoints==full.generated->scatterPoints &&
+                  local.generated->objectCells==full.generated->objectCells,
+                  "draining a long lake updates distant bank and matches full PCG without a full repaint");
         }
         {
             auto terrain = World::create(WorldOptions{512, 42, -60, 24, 0, true});
@@ -949,9 +965,19 @@ int main(int argc, char **argv) {
             // A new obstruction invalidates the old winner and requires ordered replay.
             w.setBlock(x,28,z,Stone);
             check(w.rebuildCreation(error,{},false,false,QRect(x,z,1,1)) &&
-                  w.generated->scatterPoints.size()+1 == old->scatterPoints.size(),
+                  w.generated->scatterPoints.size()+1 == old->scatterPoints.size() &&
+                  w.generated->reusedScatterObjects > 100,
                   "collision removes an entire tree, not just the obstructed block");
             verify(w);
+            // Restore the missing winner and remap subsequent owners back to
+            // cold-build order. Pages retained by the previous state stay immutable.
+            const auto obstructed = w;
+            w.overrides.erase(w.key(x,28,z));
+            check(w.rebuildCreation(error,{},false,false,QRect(x,z,1,1)) &&
+                  w.generated->scatterPoints.size() == old->scatterPoints.size() &&
+                  w.generated->reusedScatterObjects > 100, "removed obstruction admits the rejected tree");
+            verify(w);
+            verify(obstructed);
         }
         std::cout << "Creation tests passed: " << checks << "\n";
         return 0;

@@ -62,9 +62,13 @@ class Renderer final : public QQuickRhiItemRenderer {
     int m_textureAnisotropy = 8;
     bool m_blockGrid = false, m_transparentWater = false;
     QRhi *m_rhi = nullptr;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_mainPass;
+    int m_mainSamples = 0;
     std::unique_ptr<QRhiBuffer> m_uniform, m_reflectionUniform;
     std::array<std::unique_ptr<QRhiBuffer>, 2> m_shadowUniform;
     std::unique_ptr<QRhiTexture> m_atlas, m_white, m_skyTexture;
+    std::unique_ptr<QRhiTexture> m_seaMask;
+    std::shared_ptr<const wb::SeaExclusion> m_uploadedSeaMask;
     std::unique_ptr<QRhiSampler> m_atlasSampler, m_nearest, m_surfaceSampler, m_linear, m_skySampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_mainBindings, m_reflectionBindings, m_skyBindings,
         m_reflectionSkyBindings, m_waterBindings, m_boundsBindings;
@@ -209,7 +213,9 @@ class Renderer final : public QQuickRhiItemRenderer {
              QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
                                                        m_shadows[1].color.get(), m_nearest.get()),
              QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
-                                                       m_reflection.color.get(), m_surfaceSampler.get())});
+                                                       m_reflection.color.get(), m_surfaceSampler.get()),
+             QRhiShaderResourceBinding::sampledTexture(6, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_seaMask ? m_seaMask.get() : m_white.get(), m_nearest.get())});
         if (!result->create())
             qFatal("Unable to bind water effects");
         return result;
@@ -229,6 +235,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 list.push_back(
                     QRhiShaderResourceBinding::sampledTexture(2 + i, QRhiShaderResourceBinding::FragmentStage,
                                                               m_shadows[i].color.get(), m_nearest.get()));
+        if (shadows)
+            list.push_back(QRhiShaderResourceBinding::sampledTexture(6, QRhiShaderResourceBinding::FragmentStage,
+                m_seaMask ? m_seaMask.get() : m_white.get(), m_nearest.get()));
         b->setBindings(list.begin(), list.end());
         if (!b->create()) {
             if (required)
@@ -269,6 +278,44 @@ class Renderer final : public QQuickRhiItemRenderer {
         for (int i = 0; i < 2; ++i)
             m_shadowBindings[i] =
                 bindings(m_shadowUniform[i].get(), m_atlas.get(), m_atlasSampler.get(), false);
+    }
+    void uploadSeaMask(QRhiResourceUpdateBatch *updates) {
+        const auto mask=m_scene && m_scene->generated ? m_scene->generated->excludedSea : nullptr;
+        if (mask==m_uploadedSeaMask) return;
+        const QSize size=mask ? QSize(mask->stride,mask->depth) : QSize();
+        if (!m_seaMask || !mask || m_seaMask->pixelSize()!=size) {
+            // Keep all resident geometry when a project first enables a mask.
+            // Only the texture bindings need replacement. The 1x1 white texture
+            // is never sampled when there is no mask.
+            std::unique_ptr<QRhiTexture> replacement;
+            if (mask) {
+                replacement.reset(rhi()->newTexture(QRhiTexture::R8,size));
+                if (!replacement->create()) {
+                    m_uploadedSeaMask.reset();
+                    return;
+                }
+            }
+            replacement.swap(m_seaMask);
+            m_mainBindings=bindings(m_uniform.get(),m_atlas.get(),m_atlasSampler.get());
+            m_reflectionBindings=bindings(m_reflectionUniform.get(),m_atlas.get(),m_atlasSampler.get());
+            bindWater();
+            for (auto &[mesh,c]:m_chunks) {
+                if (c.colors) {
+                    c.mainBindings=bindings(m_uniform.get(),c.colors.get(),m_surfaceSampler.get());
+                    c.reflectionBindings=bindings(m_reflectionUniform.get(),c.colors.get(),m_surfaceSampler.get());
+                }
+                if (c.objectUniform) {
+                    c.objectBindings=bindings(c.objectUniform.get(),m_atlas.get(),m_atlasSampler.get());
+                    c.objectReflectionBindings=bindings(c.objectReflectionUniform.get(),m_atlas.get(),m_atlasSampler.get());
+                }
+            }
+        }
+        if (mask) {
+            updates->uploadTexture(m_seaMask.get(),QRhiTextureUploadDescription({QRhiTextureUploadEntry(
+                0,0,QRhiTextureSubresourceUploadDescription(mask->bits))}));
+            m_uploadBytes+=mask->bits.size();
+        }
+        m_uploadedSeaMask=mask;
     }
     void rebuildPipelines() {
         if (!m_rhi || !m_mainBindings || !m_skyBindings || !m_waterBindings || !m_reflection.target)
@@ -333,7 +380,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         p->setTargetBlends({blend});
         p->setSampleCount(rt->sampleCount());
         p->setShaderResourceBindings(srb);
-        p->setRenderPassDescriptor(rt->renderPassDescriptor());
+        p->setRenderPassDescriptor(rt == renderTarget() ? m_mainPass.get() : rt->renderPassDescriptor());
         if (!p->create())
             qFatal("Unable to create terrain/effect graphics pipeline");
         return p;
@@ -398,12 +445,20 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_shadowSurfaceBindings[i] =
                     bindings(m_shadowUniform[i].get(), m_white.get(), m_nearest.get(), false);
         }
-        m_outlinePipe.reset(); // Main target sample count may have changed.
-        m_opaque.reset();
-        m_boundsPipe.reset();
-        m_alpha.reset();
-        m_sky.reset();
-        m_water.reset();
+        // Expanding the asset drawer changes the viewport dimensions. Keep a
+        // compatible pass of our own so graphics pipelines can survive the Qt
+        // target's lifetime. A format or MSAA change still rebuilds them.
+        const auto *pass = renderTarget()->renderPassDescriptor();
+        if (!m_mainPass || m_mainSamples != renderTarget()->sampleCount() || !m_mainPass->isCompatible(pass)) {
+            m_outlinePipe.reset();
+            m_opaque.reset();
+            m_boundsPipe.reset();
+            m_alpha.reset();
+            m_sky.reset();
+            m_water.reset();
+            m_mainPass.reset(pass->newCompatibleRenderPassDescriptor());
+            m_mainSamples = renderTarget()->sampleCount();
+        }
         const QSize viewSize = renderTarget()->pixelSize();
         const float scale = std::min(.5f, 1024.f / std::max(viewSize.width(), viewSize.height()));
         const QSize reflectSize(std::max(64, int(viewSize.width() * scale)),
@@ -411,6 +466,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!m_reflection.target || m_reflection.color->pixelSize() != reflectSize) {
             m_reflectOpaque.reset();
             m_reflectSky.reset();
+            m_water.reset();
             m_waterBindings.reset();
             m_reflection.create(rhi(), reflectSize, QRhiTexture::RGBA8, true);
             m_reflectionReady = false;
@@ -506,7 +562,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_creation.assets = creation.assets;
             m_duplicateOffset = v->duplicateOffset();
             updateBounds(*v);
-            m_environment = v->editor()->world().environment;
+            m_environment = v->editor()->world().environment.lighting();
             m_desiredSea = float(v->editor()->seaLevel() + 1);
             m_seaEditing = v->editor()->seaLevelEditing();
             m_blockGrid = v->blockGrid();
@@ -609,7 +665,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         color(48, m_environment.sunColor, m_environment.enabled ? 1.f : 0.f);
         color(52, m_environment.horizonColor, m_environment.atmosphere ? m_environment.haze / 100.f : 0);
         u[56] = m_environment.sky;
-        u[57] = m_environment.sun;
+        // sky.frag uses bit 0 for the disc and bit 1 for night.
+        u[57] = (m_environment.sun ? 1.f : 0.f) + (m_environment.night ? 2.f : 0.f);
         u[58] = m_environment.atmosphere;
         u[59] = rhi()->clipSpaceCorrMatrix()(1, 1);
         const auto inverse = view.inverted();
@@ -648,6 +705,13 @@ class Renderer final : public QQuickRhiItemRenderer {
         color(152, m_environment.waterSurfaceColor, 1);
         color(156, m_environment.waterReflectionColor, 1);
         color(160, m_environment.waterFoamColor, 1);
+        if (m_uploadedSeaMask) {
+            u[19]=1;
+            u[151]=float(m_uploadedSeaMask->originX);
+            u[155]=float(m_uploadedSeaMask->originZ);
+            u[159]=m_uploadedSeaMask->contains(int(std::floor(camera.x())),int(std::floor(camera.z())));
+            u[163]=bool(m_seaPreview);
+        }
         u[166] = float(m_atlas->pixelSize().width());
         u[167] = m_blockGrid;
         u[164] = 1.f / m_shadowSizes[1];
@@ -913,6 +977,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     bindings(m_shadowUniform[i].get(), m_white.get(), m_nearest.get(), false);
         }
         stageScene(updates);
+        uploadSeaMask(updates);
         if (m_buildingCommit && m_scene && m_scene->sourceRevision >= m_buildingCommit)
             m_buildingMesh.reset();
         if (m_ghostCommit && m_scene && m_scene->sourceRevision >= m_ghostCommit)

@@ -79,6 +79,11 @@ QVariantList Editor::sceneNodes() const {
     for (const auto &n:m_world.creation.waterNodes) water.insert(n.id,&n);
     const auto groups=wb::waterSystems(m_world.creation);
     for (const auto &n:m_world.creation.waterNodes) {
+        if (n.excludeSea) {
+            nodes << QVariantMap{{"id",n.id},{"name",n.name},{"kind","water-node"},
+                                 {"excludeSea",true},{"visible",n.enabled}};
+            continue;
+        }
         auto group=groups.constFind(n.id);
         if (group==groups.cend()) continue;
         const QString parent="water-system:"+n.id;
@@ -688,6 +693,8 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         return {{"blocks", blocks}, {"matches", total}, {"truncated", total > limit}};
     }
     if (name == "read_region") {
+        if (!m_pendingStrokes.empty())
+            throw std::runtime_error("上一笔的程序化内容仍在更新，请等待 world_info.busy=false");
         auto a = coord(args["min"], false), b = coord(args["max"], false);
         int64_t count = 1;
         for (int i = 0; i < 3; ++i) {

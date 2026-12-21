@@ -22,11 +22,13 @@ struct ModelFace {
     QVector3D normal;
     QVector4D color{1, 1, 1, 1};
     int cull = -1;
+    bool doubleSided = false, unshaded = false;
 };
 struct BlockModel {
     std::vector<ModelFace> faces;
     bool full = false, translucent = false, fallback = false;
     bool leafCube = false;
+    float emission = 0; // Relative self-illumination, independent of face orientation.
     bool hidesFace(const BlockModel &neighbor, bool sameState) const {
         return (neighbor.full && !neighbor.translucent) || (leafCube && neighbor.leafCube) ||
                (sameState && translucent);
@@ -67,7 +69,7 @@ class AssetLibrary {
     static std::shared_ptr<AssetLibrary> readCache(const QString &file, const QByteArray &key);
     bool writeCache(const QString &file, const QByteArray &key) const;
 };
-std::shared_ptr<const BlockModel> fallbackModel(int builtin);
+std::shared_ptr<const BlockModel> fallbackModel(int builtin, const BlockState &state = {});
 QString bundledBlockTitle(const QString &id);
 QImage whiteAtlas();
 } // namespace wb

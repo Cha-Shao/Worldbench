@@ -130,7 +130,7 @@ struct Contact {
     bool valid = false, water = false;
     float distance = 1e30f;
     QVector3D point, normal, color;
-    float alpha = 1;
+    float alpha = 1, emission = 0;
 };
 struct Renderer {
     const World &world;
@@ -138,6 +138,7 @@ struct Renderer {
     std::atomic_bool &cancel;
     const std::vector<QImage> &mips;
     const QImage &skyImage;
+    const Environment lighting;
     uint64_t cacheLimit, cacheBytes = 0, peak = 0, serial = 0, built = 0, rays = 0;
     float overhang = 0;
     std::unordered_map<int, std::unique_ptr<Geometry>> geometry;
@@ -147,10 +148,10 @@ struct Renderer {
     QVector3D skyColor, groundColor, horizonColor, sunColor, sun;
     Renderer(const World &w, const FullMapRenderOptions &o, std::atomic_bool &c, const std::vector<QImage> &m,
              const QImage &sky, uint64_t limit)
-        : world(w), options(o), cancel(c), mips(m), skyImage(sky), cacheLimit(limit),
-          skyColor(rgb(w.environment.skyColor)), groundColor(rgb(w.environment.groundColor)),
-          horizonColor(rgb(w.environment.horizonColor)), sunColor(rgb(w.environment.sunColor)),
-          sun(w.environment.sunDirection()) {
+        : world(w), options(o), cancel(c), mips(m), skyImage(sky), lighting(w.environment.lighting()), cacheLimit(limit),
+          skyColor(rgb(lighting.skyColor)), groundColor(rgb(lighting.groundColor)),
+          horizonColor(rgb(lighting.horizonColor)), sunColor(rgb(lighting.sunColor)),
+          sun(lighting.sunDirection()) {
         for (const auto &model : w.models)
             for (const auto &f : model->faces)
                 for (const auto &p : f.points)
@@ -297,8 +298,9 @@ struct Renderer {
                 const float w = 1 - u - v;
                 const auto tex = texture(t.a->u * w + t.b->u * u + t.c->u * v,
                                          t.a->v * w + t.b->v * u + t.c->v * v, distance);
-                const float alpha = tex.w() * (t.a->a * w + t.b->a * u + t.c->a * v);
-                if (!t.water && alpha < .05f)
+                const float material = t.a->a * w + t.b->a * u + t.c->a * v;
+                const float alpha = tex.w() * std::min(1.f, std::abs(material));
+                if (!t.water && alpha < (material < 0 ? .35f : .05f))
                     continue;
                 hit.valid = true;
                 hit.distance = distance;
@@ -311,7 +313,8 @@ struct Renderer {
                 hit.color = mul(tex.toVector3D(),
                                 {t.a->r * w + t.b->r * u + t.c->r * v, t.a->g * w + t.b->g * u + t.c->g * v,
                                  t.a->b * w + t.b->b * u + t.c->b * v});
-                hit.alpha = alpha;
+                hit.alpha = material < 0 ? 1.f : alpha;
+                hit.emission = std::clamp(std::abs(material) - 1.f, 0.f, 1.f);
             }
         }
     }
@@ -367,51 +370,65 @@ struct Renderer {
         return hit;
     }
     QVector3D sky(QVector3D ray) const {
-        const auto &e = world.environment;
+        const auto &e = lighting;
         if (!e.enabled)
             return rgb("#1f2c39");
         const float longitude = std::atan2(ray.z(), ray.x()) / (2 * Pi) + .5f,
                     latitude = .5f - std::asin(std::clamp(ray.y(), -1.f, 1.f)) / Pi;
-        QVector3D color = e.sky ? mix(horizonColor, skyColor, std::pow(std::clamp(ray.y(), 0.f, 1.f), .45f))
+        const auto zenith = mul(skyColor, e.night ? QVector3D(.55f,.6f,.72f) : QVector3D(.84f,.96f,1.04f));
+        const auto horizon = horizonColor * (e.night ? .86f : 1.33f);
+        QVector3D color = e.sky ? mix(horizon, zenith, std::pow(std::clamp(ray.y(), 0.f, 1.f), .58f))
                                 : QVector3D(.06f, .08f, .11f);
         if (ray.y() < 0 && e.sky)
-            color = mix(horizonColor, groundColor, std::clamp(-ray.y() * 3, 0.f, 1.f));
+            color = mix(horizon, groundColor, std::clamp(-ray.y() * 1.65f, 0.f, 1.f));
+        const float alignment = std::max(0.f, QVector3D::dotProduct(ray, sun));
         if (e.atmosphere) {
             const float haze = e.haze / 100.f;
-            float h = std::exp(-std::abs(ray.y()) * std::lerp(8.f, 1.5f, haze)) * haze;
-            color = mix(color, horizonColor, h) +
-                    sunColor * (std::pow(std::max(0.f, QVector3D::dotProduct(ray, sun)), 16.f) *
-                                (e.sun ? e.sunIntensity / 100.f : 0) * .22f * haze);
+            color = mix(color, horizon, std::exp(-std::abs(ray.y()) * std::lerp(8.f, 1.5f, haze)) * haze);
         }
-        if (e.sun)
-            color += sunColor *
-                     (smooth(.99965f, .99985f, QVector3D::dotProduct(ray, sun)) * e.sunIntensity / 100.f * 2);
+        if (e.night && e.sky && ray.y() > 0) {
+            const auto scale = 360.f / (1 + ray.y());
+            const float x = ray.x()*scale, y = ray.z()*scale;
+            const float seed = cloudHash(std::floor(x), std::floor(y));
+            color += QVector3D(.93f,.96f,1) * smooth(.979f,1,seed) *
+                     (1-smooth(.04f,.30f,std::hypot(fract(x)-.5f,fract(y)-.5f))) * smooth(.02f,.32f,ray.y());
+        }
+        if (e.sun) {
+            const float halo = std::pow(alignment,10.f)*.15f + std::pow(alignment,95.f)*.64f +
+                               std::pow(alignment,640.f)*1.2f;
+            color += sunColor * (e.sunIntensity / 100.f) *
+                     (halo + smooth(.99965f,.99985f,alignment)*(e.night ? 8.f : 2.f));
+        }
         if (!skyImage.isNull() && e.sky) {
             const auto c =
                 skyImage.pixelColor(std::clamp(int(longitude * skyImage.width()), 0, skyImage.width() - 1),
                                     std::clamp(int(latitude * skyImage.height()), 0, skyImage.height() - 1));
             color = {c.redF(), c.greenF(), c.blueF()};
+            if (e.night) color = mul(color, {.018f, .038f, .095f});
             color *= std::exp2(e.exposure / 10.f);
             return {std::pow(color.x() / (1 + color.x()), 1 / 2.2f),
                     std::pow(color.y() / (1 + color.y()), 1 / 2.2f),
                     std::pow(color.z() / (1 + color.z()), 1 / 2.2f)};
         }
-        if (e.clouds && ray.y() > -.02f) {
-            const float speed = std::lerp(.35f, 1.f, e.cloudSpeed / 100.f);
-            const float x = longitude * 3 + float(options.time) * .00045f * speed,
-                        y = latitude * 6 - float(options.time) * .00027f * speed;
-            const float field = noise(x, y) * .62f + noise(x * 2.07f + 17.2f, y * 2.07f - 8.4f) * .28f +
-                                noise(x * 4.13f - 4.7f, y * 4.13f + 23.1f) * .10f;
-            const float density = e.cloudDensity / 100.f,
-                        coverage = smooth(.52f - density * .24f, .72f - density * .12f, field) *
-                                   smooth(-.02f, .22f, ray.y());
-            color =
-                mix(color, mix({.46f, .52f, .61f}, {1, 1, 1}, smooth(.45f, .82f, field)), coverage * .72f);
+        if (e.clouds && e.sky && ray.y() > 0) {
+            const float drift = float(options.time) * std::lerp(.35f, 1.f, e.cloudSpeed / 100.f);
+            const float scale = 3.3f / (ray.y()+.135f);
+            const float x = ray.x()*scale+drift*.003f+11.7f, y = ray.z()*scale-drift*.0018f+7.4f;
+            const float field = noise(x,y)*.62f + noise(x*2.07f+17.2f,y*2.07f-8.4f)*.28f +
+                                noise(x*4.13f-4.7f,y*4.13f+23.1f)*.10f + .045f*(noise(x*9.6f,y*9.6f)-.5f);
+            const float density = e.cloudDensity / 100.f;
+            const float cover = smooth(.72f-.31f*density,.86f-.31f*density,field);
+            const float veil = smooth(.36f,.78f,noise(x*.28f+7.2f,y*1.4f+7.2f))*.23f;
+            const float opacity = std::clamp((cover+veil)*smooth(0,.08f,ray.y())*std::min(1.f,density*4),0.f,1.f);
+            const float edge = std::clamp((field-noise(x+sun.x()*.14f,y+sun.z()*.14f))*.8f+.55f,0.f,1.f);
+            const auto tint = e.night ? mix(zenith,horizon,edge)
+                                      : mix({.77f,.87f,1.03f},{1.62f,1.62f,1.62f},edge+alignment*.15f);
+            color = mix(color,tint,opacity);
         }
         return tone(color * std::exp2(e.exposure / 10.f));
     }
     QVector3D color(QVector3D origin, QVector3D direction, int bounce = 0) {
-        const auto &e = world.environment;
+        const auto &e = lighting;
         QVector3D accumulated;
         float transmission = 1;
         for (int layer = 0; layer < 64 && transmission > .005f; ++layer) {
@@ -469,7 +486,8 @@ struct Renderer {
                             throw std::runtime_error("阴影穿过超过64层透明面，未输出不完整图片");
                     }
                 }
-                shaded = mul(hit.color, ambient + sunColor * light) * exposure;
+                shaded = (mul(hit.color, ambient + sunColor * light) +
+                          hit.color * (1.45f * hit.emission)) * exposure;
                 if (e.atmosphere) {
                     const float haze = e.haze / 100.f, density = (haze + 63 * std::pow(haze, 4.f)) / 16000;
                     const float fog = 1 - std::exp(-(hit.point - options.camera).length() * density);
@@ -480,7 +498,7 @@ struct Renderer {
                 shaded = tone(shaded);
             } else
                 shaded = hit.color *
-                         (.52f + .48f * std::max(0.f, QVector3D::dotProduct(
+                         (.52f + .48f * hit.emission + .48f * std::max(0.f, QVector3D::dotProduct(
                                                           n, QVector3D(-.45f, .85f, .3f).normalized())));
             accumulated += shaded * (transmission * hit.alpha);
             transmission *= 1 - hit.alpha;

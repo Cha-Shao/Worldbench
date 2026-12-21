@@ -8,9 +8,21 @@ QVector3D Environment::sunDirection() const {
     const auto a = qDegreesToRadians(double(azimuth)), e = qDegreesToRadians(double(elevation));
     return {float(std::sin(a) * std::cos(e)), float(std::sin(e)), float(std::cos(a) * std::cos(e))};
 }
+Environment Environment::lighting() const {
+    auto effective = *this;
+    if (night) {
+        effective.skyColor = "#182b50";
+        effective.horizonColor = "#445574";
+        effective.groundColor = "#151b30";
+        effective.sunColor = "#b8d5ff";
+        effective.sunIntensity = int(std::lround(sunIntensity * .20));
+    }
+    return effective;
+}
 QJsonObject saveEnvironment(const Environment &e) {
     return {{"enabled", e.enabled},
             {"sky", e.sky},
+            {"night", e.night},
             {"sun", e.sun},
             {"atmosphere", e.atmosphere},
             {"clouds", e.clouds},
@@ -80,7 +92,8 @@ bool loadEnvironment(const QJsonObject &o, Environment &e, QString &error) {
     };
     // These preview-only fields were added within project v9. Older files keep
     // their strict original validation and receive the new effect defaults.
-    for (auto [name, target] : {std::pair{"water", &next.water},
+    for (auto [name, target] : {std::pair{"night", &next.night},
+                                {"water", &next.water},
                                 {"waterWaves", &next.waterWaves},
                                 {"waterReflections", &next.waterReflections},
                                 {"shadows", &next.shadows}}) {

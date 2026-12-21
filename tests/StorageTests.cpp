@@ -128,6 +128,15 @@ int main(int argc, char **argv) {
         world.setBlock(1, 1, 1, wb::Air);
         world.environment.enabled = true;
         world.environment.haze = 67;
+        world.environment.night = true;
+        auto oldEnvironment = wb::saveEnvironment(world.environment);
+        oldEnvironment.remove("night");
+        wb::Environment day;
+        QString envError;
+        check(wb::loadEnvironment(oldEnvironment, day, envError) && !day.night &&
+              day.lighting().sunIntensity > world.environment.lighting().sunIntensity,
+              "legacy sky is daylight and night derives weaker moonlight");
+        check(!wb::patchEnvironment(day, {{"night", 2}}, day, envError), "night requires a boolean");
         QElapsedTimer timer;
         timer.start();
         const auto path = output + "/large-indexed.wbench";

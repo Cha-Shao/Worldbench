@@ -144,6 +144,14 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             def water_edit(kind, changes):
                 return mutate("creation", {"action":"edit", "operation":"add",
                               "data":{"kind":kind, "changes":changes}})
+            water_edit("waterNodes", {"id":"dry","name":"Dry basin","position":[0,20,0],"excludeSea":True})
+            marker=bridge.call("creation",{"action":"inspect"})["creation"]["waterNodes"][-1]
+            check(marker["excludeSea"] and not marker["basin"],"MCP creates independent sea exclusion")
+            mutate("creation", {"action":"edit","operation":"patch",
+                                "data":{"kind":"waterNodes","id":"dry","changes":{"excludeSea":False}}}, error=True)
+            mutate("undo")
+            check(not bridge.call("creation",{"action":"inspect"})["creation"]["waterNodes"],
+                  "undo removes sea exclusion over stdio")
             mutate("creation", {"action":"set_sea_level","y":-60})
             column=bridge.call("read_region", {"min":[-5,-63,0],"max":[-5,319,0]})
             top=max(y-63 for y,i in enumerate(column["blocks"]) if column["palette"][i]!="minecraft:air")
@@ -194,6 +202,10 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 job = bridge.call("region_job", {"job_id": job["job_id"], "action": "status"})
             check(job["state"] == "completed", "asynchronous height job completes")
             mutate("environment", {"changes": {"skyIntensity": 110}})
+            mutate("environment", {"changes": {"night": True}})
+            check(ready()["environment"]["night"], "night mode available over stdio")
+            mutate("undo")
+            check(not ready()["environment"]["night"], "undo restores daylight")
             mutate("terrain_instance", {"id": "missing-instance", "changes": {"x": 1}}, error=True)
             created = mutate("creation", {"action": "new_graph", "name": "MCP release test", "surface_material": True})
             graph_id = created["creation"]["graphs"][-1]["id"]

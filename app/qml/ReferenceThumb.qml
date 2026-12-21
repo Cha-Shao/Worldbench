@@ -14,14 +14,14 @@ Rectangle {
         if(!visible)return ""
         if(material)return entry.thumbnail||""
         if(!assetId||entry.sceneNode)return ""
-        return completed||editor.requestStructureThumbnail(assetId,key)
+        return completed||editor.requestAssetThumbnail(assetId,key)
     }
     onKeyChanged:completed=""
     onAssetIdChanged:completed=""
     radius:3;color:material?(entry.color||Theme.field):Theme.field
     Connections {
         target:editor
-        function onStructureThumbnailReady(id,version,data) {
+        function onAssetThumbnailReady(id,version,data) {
             if(id===thumb.assetId && version===thumb.key)thumb.completed=data
         }
     }

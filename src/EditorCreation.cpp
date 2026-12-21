@@ -209,6 +209,7 @@ QVariantMap Editor::creationDetails() const {
         for (auto it=systems.cbegin();it!=systems.cend();++it)
             if (it.value().contains(n.id)) {row["systemId"]="water-system:"+it.key();break;}
         row["level"]=wb::waterLevel(m_world,n);
+        row["seaExcluded"]=m_world.seaExcluded(qRound(n.position.x()),qRound(n.position.z()));
         if (n.basin && n.enabled) {
             const auto *c=m_world.channel(m_world.column(qRound(n.position.x()),qRound(n.position.z())));
             row["dry"]=!c || c->owner!=n.id || c->curtain<=c->bed;
@@ -352,6 +353,7 @@ QVariantList Editor::libraryAssets() const {
         for (auto it=shared.begin();it!=shared.end();++it) {
             auto row=it.value().toObject();
             row.remove("thumbnail");
+            row["previewKey"] = libraryThumbnailKey(row);
             const auto data=row.toVariantMap();
             rows.append(data);
             if (!loaded.contains(it.key())) m_referenceRows.append(data);
@@ -706,7 +708,7 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             if (shared.isEmpty()) return false;
         } else {
             auto it=std::find_if(next.waterNodes.begin(),next.waterNodes.end(),[&](const auto &n){return n.id==id;});
-            if (it==next.waterNodes.end()) return false;
+            if (it==next.waterNodes.end() || it->excludeSea) return false;
             if (changes.contains("individual")) {
                 if (!changes["individual"].isBool() || it->individual==changes["individual"].toBool()) return false;
                 const auto current=it->style();
@@ -777,7 +779,8 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             if (action == "add" && !obj.contains("id"))
                 obj["id"] = fresh("object");
             if constexpr (std::is_same_v<T, wb::WaterNode>) {
-                if (action=="patch" && changes.contains("basin") && changes["basin"].toBool()!=it->basin) {
+                if (action=="patch" && ((changes.contains("basin") && changes["basin"].toBool()!=it->basin) ||
+                    (changes.contains("excludeSea") && changes["excludeSea"].toBool()!=it->excludeSea))) {
                     error="请从水体设置拖入对应类型的节点";
                     return false;
                 }
@@ -1550,25 +1553,49 @@ QVariantList Editor::waterEdges() const {
     for(const auto &e:m_world.creation.waterEdges)result.append(e.toJson().toVariantMap());
     return result;
 }
-bool Editor::placeWater(int x,int y,int z,bool lake,const QString &profileId) {
-    if(commandBusy() || !m_world.contains(x,y,z))return false;
+bool Editor::placeWater(int x,int y,int z,bool lake,const QString &profileId,bool excludeSea) {
+    if(commandBusy() || !m_world.contains(x,y,z) || (excludeSea && (lake || !profileId.isEmpty()))) return false;
     auto next=m_world.creation;
     wb::WaterNode n;
     n.id=fresh("water-node");
-    n.name=QString(lake?"湖泊 · %1":"河道 · %1").arg(next.waterNodes.size()+1);
+    n.excludeSea=excludeSea;
+    n.name=QString(excludeSea?"排除海水 · %1":lake?"湖泊 · %1":"河道 · %1").arg(next.waterNodes.size()+1);
     if (!m_world.assets || !m_world.assets->catalog.contains(n.bed)) n.bed="minecraft:stone";
     n.basin=lake;
     if (!lake && !profileId.isEmpty()) {n.profileId=profileId;n.useProfile=true;}
-    if (lake) y=wb::basinLevel(m_world,x,z);
+    if (lake) {
+        // The spill saddle may be far from the cursor. Keep the UI responsive
+        // while walking the terrain, with the same revision guard as generation.
+        const auto revision=m_revision;
+        m_creationBusy=true;
+        emit changed();
+        QFutureWatcher<int> watcher;
+        QEventLoop loop;
+        connect(&watcher,&QFutureWatcherBase::finished,&loop,&QEventLoop::quit);
+        watcher.setFuture(QtConcurrent::run([world=m_world,x,z] {
+            try { return wb::basinLevel(world,x,z); }
+            catch (const std::exception &) { return wb::World::MinY; }
+        }));
+        loop.exec();
+        y=watcher.result();
+        m_creationBusy=false;
+        emit changed();
+        if (revision!=m_revision || y==wb::World::MinY) {
+            emit failure("湖泊水位计算失败或工程已变化，本次放置已取消");
+            return false;
+        }
+    }
     n.position=QVector3D(x,std::clamp(y,wb::World::MinY+2,wb::World::MaxY-2),z);
     next.waterNodes.push_back(n);
-    if(!commitCreation(std::move(next),lake?"放置湖泊":"放置水源"))return false;
+    if(!commitCreation(std::move(next),excludeSea?"排除海水":lake?"放置湖泊":"放置水源"))return false;
     setSelectedNode(n.id);
     return true;
 }
 bool Editor::connectWater(const QString &from,const QString &to,const QString &mode) {
     if(commandBusy() || from==to)return false;
     auto next=m_world.creation;
+    for (const auto &n:next.waterNodes)
+        if (n.excludeSea && (n.id==from || n.id==to)) return false;
     // Extend the established network when attaching a new node in either
     // direction. When joining peers the source system supplies the defaults.
     const auto systems=wb::waterSystems(next);
@@ -1819,7 +1846,7 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
             for(int axis=0;axis<3;++axis)
                 if(axis!=1 || n.basin)
                     n.position[axis]+=float(std::round(changes.value(positions[axis],0).toDouble()));
-            if (!n.basin) n.position.setY(wb::waterLevel(m_world,n));
+            if (!n.basin && !n.excludeSea) n.position.setY(wb::waterLevel(m_world,n));
         }
     for (auto &n : next.roadNodes)
         if (n.id == m_selectedNode) {

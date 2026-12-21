@@ -237,6 +237,7 @@ struct WaterNode {
     // When individual, holds the inherited style. Otherwise holds the
     // suspended override. Position, level, identity and visibility stay local.
     QJsonObject alternate;
+    bool excludeSea=false; // Independent seed, never connected to a channel.
     QJsonObject style() const;
     bool applyStyle(const QJsonObject &,QString &error);
     bool operator==(const WaterNode &) const = default;
@@ -382,6 +383,19 @@ bool checkMacro(const QJsonObject &,QString &error);
 bool validateCreation(const CreationState &state, QString &error);
 bool validAssetTransform(const AssetPreset &preset);
 class World;
+// A row is padded to 32 columns. One bit per column is shared by CPU
+// queries and the viewport instead of materializing an air voxel per depth.
+struct SeaExclusion {
+    int originX=0, originZ=0, width=0, depth=0, stride=0;
+    QByteArray bits;
+    QRect bounds;
+    bool contains(int x,int z) const {
+        x-=originX; z-=originZ;
+        return x>=0 && x<width && z>=0 && z<depth &&
+               (uint8_t(bits[z*stride+(x>>3)]) & (1<<(x&7)));
+    }
+};
+std::shared_ptr<const SeaExclusion> closedSeaBasins(const World &,const std::function<void()> &checkpoint);
 struct GeneratedCreation {
     explicit GeneratedCreation(int width, int depth)
         : objectCells(width, depth), cells(width, depth), geometryCells(width, depth), caveAir(width, depth) {
@@ -447,6 +461,7 @@ struct GeneratedCreation {
     using ScatterSamples = std::unordered_map<int, PcgSample>;
     QHash<QString, std::shared_ptr<const ScatterSamples>> scatterSamples;
     uint64_t evaluatedSurfaceColumns = 0, sampledScatterColumns = 0;
+    size_t reusedScatterObjects = 0;
     std::vector<Object> objects;
     // Ownership is derived only. Export still uses the complete cells map.
     VoxelPages<size_t> objectCells;
@@ -462,6 +477,7 @@ struct GeneratedCreation {
         std::vector<int> levels;
     };
     std::shared_ptr<const Channels> channels;
+    std::shared_ptr<const SeaExclusion> excludedSea;
     std::vector<QVector3D> scatterPoints;
     QStringList diagnostics;
     std::set<int> geometryChunks;

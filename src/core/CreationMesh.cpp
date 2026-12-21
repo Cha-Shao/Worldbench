@@ -40,11 +40,12 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
             if (nb != Air && model.hidesFace(other, nb == b))
                 continue;
         }
+        const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
+        const float material = Vertex::material(model, face);
         for (int t : triangles) {
             const auto &p = face.points[t];
-            const auto &n = face.normal;
             const auto &c = face.color;
-            out.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(), c.y(), c.z(), c.w(),
+            out.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(), c.y(), c.z(), material,
                            face.uv[t].x(), face.uv[t].y()});
         }
     }
@@ -87,13 +88,15 @@ void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> 
             v[i].g *= color.y();
             v[i].b *= color.z();
             v[i].u = v[i].v = -1;
+            v[i].a = std::abs(v[i].a); // Reduced LOD no longer samples cutout textures.
         }
     }
     // Distant colors are averaged at welded positions. Keeping every atlas
     // color boundary as a topology seam would lock most voxel edges.
     std::vector<unsigned> remap(v.size()), indices(v.size());
-    meshopt_Stream streams[] = {{&v[0].x, 12, sizeof(Vertex)}};
-    size_t unique = meshopt_generateVertexRemapMulti(remap.data(), nullptr, v.size(), v.size(), streams, 1);
+    // Keep emissive boundaries when welding, so lamps cannot light an entire wall.
+    meshopt_Stream streams[] = {{&v[0].x, 12, sizeof(Vertex)}, {&v[0].a, sizeof(float), sizeof(Vertex)}};
+    size_t unique = meshopt_generateVertexRemapMulti(remap.data(), nullptr, v.size(), v.size(), streams, 2);
     std::vector<Vertex> welded(unique);
     meshopt_remapVertexBuffer(welded.data(), v.data(), v.size(), sizeof(Vertex), remap.data());
     meshopt_remapIndexBuffer(indices.data(), nullptr, v.size(), remap.data());

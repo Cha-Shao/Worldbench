@@ -57,6 +57,14 @@ struct Tree {
     }
 };
 
+// The editable ground below imported lava stays unchanged. Only the visible
+// surface (including the transition to exact voxels) follows the molten top.
+static int visibleHeight(const World &w, int x, int z, int h) {
+    if (!w.imported) return h;
+    const int top = w.columnTop(x, z, h);
+    return top > h && w.palette[w.blockAtHeight(x, top, z, h)].name == "minecraft:lava" ? top : h;
+}
+
 // Subtract the READY exact rectangle from the continuous surface. Each clipped
 // boundary segment is joined to the adjacent voxel's actual terrain top, rather
 // than drawing a world-depth skirt or letting the heightfield cover a cave.
@@ -138,7 +146,7 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
                     const float next = std::min(stop, float(column + 1));
                     const int x = side < 2 ? (side == 0 ? area.left() : area.right()) : column;
                     const int z = side >= 2 ? (side == 2 ? area.top() : area.bottom()) : column;
-                    const float height = float(w.height(x, z) + 1);
+                    const float height = float(visibleHeight(w, x, z, w.height(x, z)) + 1);
                     auto p0 = interpolate(a, b, (cursor - start) / (end - start));
                     auto p1 = interpolate(a, b, (next - start) / (end - start));
                     auto p2 = p1, p3 = p0;
@@ -192,7 +200,8 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
         auto visibleTop = [&](int x,int z) -> int {
             if (!channels.bounds.contains(x,z)) return World::MinY;
             const auto it = channels.top.find(w.column(x,z));
-            if (it == channels.top.end() || it->second <= w.seaLevel) return World::MinY;
+            if (it == channels.top.end() || it->second == w.seaLevel ||
+                (it->second < w.seaLevel && !w.seaExcluded(x,z))) return World::MinY;
             const int level = it->second;
             const auto above = w.block(x,level+1,z);
             return w.block(x,level,z)==Water && (above==Air || (above!=Water && w.models[above]->translucent))
@@ -230,7 +239,8 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                         for (QPoint delta : {QPoint(1,0),QPoint(-1,0),QPoint(0,1),QPoint(0,-1)}) {
                             const int i=x+delta.x(), j=z+delta.y();
                             if (!w.contains(i,0,j)) continue;
-                            const int low=std::max({bed,w.seaLevel,visibleTop(i,j),w.height(i,j)});
+                            const int sea=w.seaExcluded(i,j) ? World::MinY : w.seaLevel;
+                            const int low=std::max({bed,sea,visibleTop(i,j),w.height(i,j)});
                             if (low>=top) continue;
                             const QVector3D n(float(delta.x()),0,float(delta.y()));
                             const QVector3D mid=QVector3D(x+.5f,float(top+1),z+.5f)+.5f*n;
@@ -374,6 +384,15 @@ static Block overviewMaterial(const World &w,int x,int z,int h) {
     return w.blockAtHeight(x,h,z,h);
 }
 
+// The page never blends into the background. Preserve the unused alpha
+// range for emission and dry exposed lava, including recolored tiles.
+static float surfaceAlpha(const World &w, Block block, int x, int z, int h) {
+    const auto light = w.models[block]->emission;
+    if (w.imported && light == 1 && w.palette[block].name == "minecraft:lava" &&
+        w.isAir(w.blockAtHeight(x, w.columnTop(x, z, h) + 1, z, h))) return 0;
+    return 1.f - .8f * light;
+}
+
 MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMaterials &in,
                                     uint64_t revision, const std::atomic_bool *cancelled, int stride) {
     if (stride < 2 || stride > 32)
@@ -406,7 +425,9 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
         const float px = wx + .5f + (x == 0 && left ? -.5f : x == r.width() && right ? .5f : 0.f);
         const float pz = wz + .5f + (z == 0 && top ? -.5f : z == r.height() && bottom ? .5f : 0.f);
         id = int32_t(mesh->opaque.size());
-        mesh->opaque.push_back({px, float(h + 1), pz, 0, 0, 0, color.x(), color.y(), color.z(), 1, -1, -1});
+        const float top = float(visibleHeight(w, wx, wz, h) + 1);
+        const float tag = surfaceAlpha(w, block, wx, wz, h) == 0 ? Vertex::ExposedLava : 1 + w.models[block]->emission;
+        mesh->opaque.push_back({px, top, pz, 0, 0, 0, color.x(), color.y(), color.z(), tag, -1, -1});
         ++mesh->sampleCount;
         return uint32_t(id);
     };
@@ -457,6 +478,19 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
             bool wet = false;
             for (size_t i = 0; i < rimCount; ++i)
                 wet |= mesh->opaque[rim[i]].y <= w.seaLevel + 1;
+            if (wet && w.imported) {
+                // An imported ocean is made of actual water blocks. Do not
+                // flood sub-sea lava or dry pits while the exact tile streams.
+                const int wx = r.x() + (x + x1) / 2, wz = r.y() + (z + z1) / 2;
+                wet = w.block(wx, w.seaLevel, wz) == Water;
+            }
+            if (wet && w.generated && w.generated->excludedSea &&
+                w.generated->excludedSea->bounds.intersects(QRect(r.x()+x,r.y()+z,x1-x,z1-z))) {
+                // The coarse navigation placeholder must not span a dry basin.
+                for (int dz=z;dz<z1 && wet;++dz)
+                    for (int dx=x;dx<x1;++dx)
+                        if (w.seaExcluded(r.x()+dx,r.y()+dz)) {wet=false;break;}
+            }
             if (wet) {
                 const auto c = in.colors.at(Water);
                 auto v = [&](uint32_t k) {
@@ -553,7 +587,7 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
                 if (block == Grass) c = w.grassColor(c,x,z);
                 const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f),
                                                     std::clamp(c.y(), 0.f, 1.f),
-                                                    std::clamp(c.z(), 0.f, 1.f), 1.f);
+                                                    std::clamp(c.z(), 0.f, 1.f), surfaceAlpha(w, block, x, z, h));
                 if (mesh->surfaceColors.width() == 1) {
                     const auto initial = mesh->surfaceColors.pixelColor(0, 0);
                     if (initial == color)
@@ -581,7 +615,8 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
     return mesh;
 }
 static QImage surfaceColorPage(const World &w, const FarTile &tile, const SurfaceMaterials &in,
-                               const SurfaceGrid *grid, const std::atomic_bool *cancelled) {
+                               const SurfaceGrid *grid, const std::atomic_bool *cancelled,
+                               SurfaceGrid *molten = nullptr) {
     const auto r = tile.area;
     QImage colors;
     // Color is independent of adaptive topology: a one-column painted feature
@@ -602,12 +637,26 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
                               ? (grid ? int(grid->heights[z * (tile.step + 1) + x]) - 1 : w.height(wx,wz))
                               : w.height(wx, wz);
             const auto block = overviewMaterial(w,wx,wz,h);
+            if (molten && grid && w.imported && x >= 0 && x <= r.width() && z >= 0 && z <= r.height() &&
+                w.palette[block].name == "minecraft:lava") {
+                const int top = visibleHeight(w, wx, wz, h);
+                if (top != h) {
+                    // Allocate a second grid only for tiles that contain exposed lava.
+                    if (molten->heights.empty()) *molten = *grid;
+                    // The padded strip repeats the real edge samples.
+                    const int lastX = x == r.width() ? tile.step : x;
+                    const int lastZ = z == r.height() ? tile.step : z;
+                    for (int zz = z; zz <= lastZ; ++zz)
+                        for (int xx = x; xx <= lastX; ++xx)
+                            molten->heights[zz * (tile.step + 1) + xx] = float(top + 1);
+                }
+            }
             auto c = in.colors.at(block);
             if (block == Grass) c = w.grassColor(c,wx,wz);
             // Holes/non-heightfield geometry remain a separately labelled R2
             // task. Do not make whole triangles disappear because one texel is air.
             const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f), std::clamp(c.y(), 0.f, 1.f),
-                                                std::clamp(c.z(), 0.f, 1.f), 1.f);
+                                                std::clamp(c.z(), 0.f, 1.f), surfaceAlpha(w, block, wx, wz, h));
             if (x == -1 && z == -1)
                 firstColor = color;
             uniformColor = uniformColor && color == firstColor;
@@ -641,9 +690,9 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
     grid.clipWidth = r.width();
     grid.clipDepth = r.height();
     auto sourceHeight = [&](int x, int z) {
-        return float(w.height(std::clamp(x, w.originX, w.originX + w.width - 1),
-                              std::clamp(z, w.originZ, w.originZ + w.depth - 1)) +
-                     1);
+        x = std::clamp(x, w.originX, w.originX + w.width - 1);
+        z = std::clamp(z, w.originZ, w.originZ + w.depth - 1);
+        return float(visibleHeight(w, x, z, w.height(x, z)) + 1);
     };
     // Discard nonintersecting instances in this worker's immutable copy, without
     // changing their ordering or the authoritative world. This is a bound test,
@@ -668,10 +717,14 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             grid.heights[size_t(z) * side + x] = float(heights[column] + 1);
         }
     }
-    const auto topology = triangulateSurface(grid, tolerance);
+    auto mesh = std::make_shared<ChunkMesh>();
+    SurfaceGrid molten;
+    mesh->surfaceColors = surfaceColorPage(w, tile, in, &grid, cancelled, &molten);
+    if (mesh->surfaceColors.isNull()) return {};
+    const auto &display = molten.heights.empty() ? grid : molten;
+    const auto topology = triangulateSurface(display, tolerance);
     if (cancelled && cancelled->load())
         return {};
-    auto mesh = std::make_shared<ChunkMesh>();
     mesh->revision = revision;
     const int chunksWide = (r.width() + 15) / 16;
     mesh->terrainRanges.resize(chunksWide * ((r.height() + 15) / 16));
@@ -680,15 +733,13 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             auto &range = mesh->terrainRanges[(z / 16) * chunksWide + x / 16];
             const auto y = short(grid.heights[z * side + x]);
             range.low = std::min(range.low, y);
-            range.high = std::max(range.high, y);
+            range.high = std::max(range.high, short(display.heights[z * side + x]));
         }
     mesh->provisional = tolerance > 1.f;
     mesh->surfaceError = topology.certifiedError;
     mesh->sampleCount = uint64_t(r.width() + 1) * (r.height() + 1);
     const int colorWidth = r.width() + 3, colorHeight = r.height() + 3;
     mesh->surfaceGeometry = std::make_shared<const char>(0);
-    mesh->surfaceColors = surfaceColorPage(w, tile, in, &grid, cancelled);
-    if (mesh->surfaceColors.isNull()) return {};
     std::vector<int32_t> ids(grid.heights.size(), -1);
     auto vertex = [&](int x, int z) -> uint32_t {
         x = std::min(x, r.width());
@@ -699,14 +750,14 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             return uint32_t(id);
         id = int32_t(mesh->opaque.size());
         const int wx = r.x() + x, wz = r.y() + z;
-        const float h = grid.heights[index];
+        const float h = display.heights[index];
         auto at = [&](int xx, int zz) {
             if (xx >= 0 && zz >= 0 && xx <= r.width() && zz <= r.height())
-                return grid.heights[zz * side + xx];
+                return display.heights[zz * side + xx];
             return sourceHeight(r.x() + xx, r.y() + zz);
         };
         auto normal = QVector3D(at(x - 1, z) - at(x + 1, z), 2, at(x, z - 1) - at(x, z + 1)).normalized();
-        mesh->opaque.push_back({wx + .5f, h, wz + .5f, normal.x(), normal.y(), normal.z(), 1, 1, 1, 1,
+        mesh->opaque.push_back({wx + .5f, h, wz + .5f, normal.x(), normal.y(), normal.z(), 1, 1, 1, Vertex::SurfacePage,
                                 (x + 1.5f) / colorWidth, (z + 1.5f) / colorHeight});
         return uint32_t(id);
     };

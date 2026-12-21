@@ -21,6 +21,7 @@ class WindowsFrame final : public QObject {
     QPointer<QQuickItem> title, maximize;
     QQuickWindow *window;
     HWND hwnd;
+    bool maximizePressed = false;
     static constexpr UINT_PTR Id = 1;
 
     LRESULT hitTest(POINT pt) const {
@@ -46,6 +47,24 @@ class WindowsFrame final : public QObject {
         return over(title) ? HTCAPTION : HTCLIENT;
     }
 
+    void setMaximizeHover(bool hover) {
+        if (!maximize) return;
+        if (hover != maximize->property("nativeHover").toBool()) {
+            maximize->setProperty("nativeHover", hover);
+            if (hover && !maximizePressed) {
+                TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE | TME_NONCLIENT, hwnd, 0};
+                TrackMouseEvent(&tracking);
+            }
+        }
+        maximize->setProperty("nativePressed", maximizePressed && hover);
+    }
+
+    void cancelMaximize() {
+        maximizePressed = false;
+        setMaximizeHover(false);
+        if (GetCapture() == hwnd) ReleaseCapture();
+    }
+
     static LRESULT CALLBACK handle(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto *self = reinterpret_cast<WindowsFrame *>(data);
         switch (msg) {
@@ -65,21 +84,41 @@ class WindowsFrame final : public QObject {
             return self->hitTest({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
         case WM_NCMOUSEMOVE:
         case WM_NCMOUSELEAVE:
-            if (self->maximize) {
-                const bool hover = msg == WM_NCMOUSEMOVE && w == HTMAXBUTTON;
-                if (hover != self->maximize->property("nativeHover").toBool()) {
-                    self->maximize->setProperty("nativeHover", hover);
-                    if (hover) {
-                        TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE | TME_NONCLIENT, h, 0};
-                        TrackMouseEvent(&tracking);
-                    }
-                }
-            }
-            break;
+            if (!self->maximizePressed) self->setMaximizeHover(msg == WM_NCMOUSEMOVE && w == HTMAXBUTTON);
+            break; // Keep native hover delivery for the Snap layout flyout.
         case WM_NCLBUTTONDOWN:
         case WM_NCLBUTTONDBLCLK:
-            if (w == HTCAPTION || w == HTMAXBUTTON || (w >= HTLEFT && w <= HTBOTTOMRIGHT))
+            if (w == HTMAXBUTTON) {
+                // HTMAXBUTTON removes the QML button from client input. Windows
+                // cannot track this custom button against a standard caption.
+                SetCapture(h);
+                self->maximizePressed = GetCapture() == h;
+                self->setMaximizeHover(true);
+                return 0;
+            }
+            if (w == HTCAPTION || (w >= HTLEFT && w <= HTBOTTOMRIGHT))
                 return DefWindowProcW(h, msg, w, l);
+            break;
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONUP:
+        case WM_NCLBUTTONUP:
+            if (self->maximizePressed) {
+                POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+                if (msg != WM_NCLBUTTONUP) ClientToScreen(h, &pt);
+                const bool over = self->hitTest(pt) == HTMAXBUTTON;
+                if (msg == WM_MOUSEMOVE) {
+                    self->setMaximizeHover(over);
+                } else {
+                    self->cancelMaximize();
+                    if (over)
+                        SendMessageW(h, WM_SYSCOMMAND, IsZoomed(h) ? SC_RESTORE : SC_MAXIMIZE, 0);
+                }
+                return 0;
+            }
+            break;
+        case WM_CANCELMODE:
+        case WM_CAPTURECHANGED:
+            if (self->maximizePressed) self->cancelMaximize();
             break;
         case WM_NCDESTROY:
             RemoveWindowSubclass(h, handle, Id);

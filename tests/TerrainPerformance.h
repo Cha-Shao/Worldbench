@@ -141,6 +141,8 @@ static void terrainPerformance(Editor &editor, QQuickWindow *window, const QStri
                                 {"first_rendered_revision_ms", first},
                                 {"release_to_gpu_settled_ms", total - released},
                                 {"end_stroke_ms", endTime},
+                                {"reused_scatter", double(editor.world().generated ? editor.world().generated->reusedScatterObjects : 0)},
+                                {"scatter_count", double(editor.world().generated ? editor.world().generated->scatterPoints.size() : 0)},
                                 {"last_cpu_build_ms", editor.scene()->buildMilliseconds},
                                 {"last_far_build_ms", editor.scene()->farMilliseconds},
                                 {"updated_tiles", editor.scene()->updatedFarTiles},
@@ -160,6 +162,42 @@ static void terrainPerformance(Editor &editor, QQuickWindow *window, const QStri
             check(editor.world().heights == heights && editor.world().layerCells == cells,
                   "real MCP undo restores complete performance stroke");
         }
+    }
+    if (native && QCoreApplication::arguments().contains("--overlap-strokes")) {
+        editor.setTool(0);
+        editor.setRadius(12);
+        editor.setStrength(3);
+        settle();
+        const auto initial = editor.world().heights;
+        auto paint = [&](int x) {
+            const auto point = screen(x,centerZ);
+            QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, point);
+            QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point);
+        };
+        paint(centerX - 12);
+        const auto first = editor.world().heights;
+        check(editor.assetBusy() && !editor.paintBlocked() && !(first == initial),
+              "first stroke is pending and accepts another stroke");
+        paint(centerX + 12);
+        const auto second = editor.world().heights;
+        check(!(second == first) && editor.assetBusy(), "second stroke registers during generation");
+        settle();
+        check(editor.world().heights == second, "no older result overwrites the second stroke");
+        auto complete = editor.world();
+        QString generationError;
+        check(complete.rebuildCreation(generationError) &&
+              complete.generated->cells == editor.world().generated->cells &&
+              complete.generated->objectCells == editor.world().generated->objectCells &&
+              complete.generated->geometryCells == editor.world().generated->geometryCells &&
+              complete.generated->heights == editor.world().generated->heights &&
+              complete.generated->scatterPoints == editor.world().generated->scatterPoints,
+              "coalesced result agrees with full regeneration");
+        for (const auto *expected : {&first, &initial}) {
+            bridge.call("undo", {{"expected_revision", double(editor.revision())}});
+            settle();
+            check(editor.world().heights == *expected, "each queued stroke has one undo entry");
+        }
+        std::cout << "PASS overlapping terrain strokes, full regeneration and two MCP undos" << std::endl;
     }
     if (QCoreApplication::arguments().contains("--brush-performance-only")) {
         check(digest(source) == originalHash, "original project hash is unchanged");

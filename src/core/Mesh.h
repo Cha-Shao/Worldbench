@@ -8,6 +8,16 @@ namespace wb {
 struct SurfaceMaterials;
 struct Vertex {
     float x, y, z, nx, ny, nz, r, g, b, a, u, v;
+    // Keep the existing 48-byte vertex layout. Opaque atlas faces can carry
+    // emission above 1; a negative sign marks two-sided alpha-tested sheets.
+    // Terrain page alpha encodes 1 - 0.8 * emission. Zero is reserved for
+    // open lava, whose top can be below sea level with no water above it.
+    static constexpr float SurfacePage = 3.f, ExposedLava = 4.f;
+    static float material(const BlockModel &model, const ModelFace &face) {
+        if (model.translucent) return face.color.w();
+        const float value = face.color.w() + model.emission;
+        return face.doubleSided ? -value : value;
+    }
 };
 struct ChunkMesh {
     struct SurfaceBase {

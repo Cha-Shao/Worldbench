@@ -374,7 +374,7 @@ ApplicationWindow {
             Action {icon.name:"road"; text:"新建路网资产";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
             Action {icon.name:"road"; text:"道路网络"; onTriggered:win.openAsset("@road") }
             MenuSeparator {}
-            Action {icon.name:"water";text:"水体 · 河道与湖泊";onTriggered:{win.activate("");editor.beginPlacement("@water")}}
+            Action {icon.name:"water";text:"水体 · 河道、湖泊与排除海水";onTriggered:{win.activate("");editor.beginPlacement("@water")}}
         }
         WorkbenchMenu {
             title: "视图"
@@ -599,7 +599,8 @@ ApplicationWindow {
                         visible:toolSettings.water
                         width:parent.width;spacing:10
                         Repeater {
-                            model:[["water","河道","river","拖到地面，连接节点开挖河道"],["lake","湖泊","lake","拖到洼地，按水位填水"]]
+                            model:[["water","河道","river","拖到地面，连接节点开挖河道"],["lake","湖泊","lake","拖到洼地，按水位填水"],
+                                   ["excludeSea","排除海水","excludeSea","拖到海平面以下的封闭盆地，仅排除自动海水，保留河道和湖泊"]]
                             delegate:Rectangle {
                                 id:waterCard
                                 required property var modelData
@@ -640,7 +641,7 @@ ApplicationWindow {
                                         const p=mapToItem(view,mouse.x,mouse.y)
                                         if(p.x>=0 && p.y>=0 && p.x<view.width && p.y<view.height){
                                             view.forceActiveFocus()
-                                            view.dropWater(waterCard.modelData[0]==="lake",p.x,p.y)
+                                            view.dropWater(waterCard.modelData[0]==="lake",p.x,p.y,waterCard.modelData[0]==="excludeSea")
                                         }
                                     }
                                 }

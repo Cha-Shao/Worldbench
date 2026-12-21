@@ -230,7 +230,11 @@ class World {
     int chunksZ() const { return (depth + 15) / 16; }
     Block baseBlock(int x, int y, int z) const;
     Block block(int x, int y, int z) const;
+    bool seaExcluded(int x,int z) const {
+        return generated && generated->excludedSea && generated->excludedSea->contains(x,z);
+    }
     Block naturalBlock(int x, int y, int z, int h) const;
+    Block naturalBlock(int x, int y, int z, int h,const GeneratedCreation *layer) const;
     Block terrainBlock(int x, int y, int z, int h) const;
     Block blockAtHeight(int x, int y, int z, int height) const;
     Block blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *layer) const;

@@ -141,6 +141,66 @@ int main(int argc, char **argv) {
             options.width=options.depth=128;options.flat=true;options.baseHeight=26;options.seaLevel=-60;
             auto w=wb::World::create(options);
             {
+                auto basin=w;
+                basin.seaLevel=24;
+                for (int x=-12;x<=12;++x) for (int z=-10;z<=10;++z)
+                    basin.heights.set(basin.column(x,z),x<-5?15:20);
+                basin.heights.set(basin.column(0,0),25);
+                basin.heights.set(basin.column(14,0),18);
+                wb::WaterNode dry{"dry","Exclude",{1,20,0}};
+                dry.excludeSea=true;
+                basin.creation.waterNodes={dry};
+                check(basin.rebuildCreation(error) && basin.seaExcluded(1,0) && !basin.seaExcluded(0,0) &&
+                      basin.block(2,24,0)==wb::Air && basin.block(14,24,0)==wb::Water &&
+                      basin.blockAtHeight(-12,16,0,15)==wb::Air && basin.height(2,0)==20,
+                      "exclude only the connected basin below sea, preserve ground, island and second basin");
+                check(wb::waterSystems(basin.creation).empty(),"sea exclusion is not a river endpoint");
+                const auto dryLayer=basin.generated;
+                const auto tile=wb::planSurfaceTiles(basin).front();
+                const auto materials=wb::surfaceMaterials(basin);
+                const auto distant=wb::buildSurfaceMesh(basin,tile,materials,1);
+                check(!distant->water.empty() && std::none_of(distant->water.begin(),distant->water.end(),
+                      [](const auto &v){return v.x<14;}),"only the separate pond retains distant sea geometry");
+                check(wb::buildChunkMesh(basin,-1,0,1)->water.empty(),"near mesh has no automatic water");
+                {
+                    auto edited=basin;
+                    edited.setBlock(2,22,2,wb::Stone);
+                    std::set<int> overlays;
+                    check(wb::editedTerrainChunks(edited,&overlays).empty() && overlays.size()==1 &&
+                          !wb::buildChunkMesh(edited,0,0,1,false,false,true,true)->opaque.empty(),
+                          "far overlay preserves an added block below sea in a dry basin");
+                }
+                basin.setBlock(1,23,0,wb::Water);
+                wb::WaterNode lake{"lake","Lake",{-9,18,0}};
+                lake.basin=true;
+                basin.creation.waterNodes.push_back(lake);
+                basin.creation.waterNodes.push_back({"river","River",{6,20,0},3,2});
+                check(basin.rebuildCreation(error) && basin.block(-9,18,0)==wb::Water &&
+                      basin.block(-9,19,0)==wb::Air && basin.block(6,20,0)==wb::Water &&
+                      basin.block(6,21,0)==wb::Air && basin.block(1,23,0)==wb::Water,
+                      "exclusion keeps lake, river and explicit water at authored levels");
+                const auto low=wb::buildSurfaceMesh(basin,tile,wb::surfaceMaterials(basin),2);
+                check(std::any_of(low->water.begin(),low->water.end(),[](auto v){return v.ny>.5f && v.y==19;}) &&
+                      std::any_of(low->water.begin(),low->water.end(),[](auto v){return v.ny>.5f && v.y==21;}),
+                      "far water retains authored levels below the excluded sea");
+                wb::CreationState copy;
+                check(wb::loadCreation(wb::saveCreation(basin.creation),copy,error) && copy==basin.creation,
+                      "exclude sea survives project creation state round-trip");
+                copy.waterEdges.push_back({"bad","dry","lake"});
+                check(!wb::validateWater(copy,error),"exclusion cannot join a river network");
+                basin.creation.waterNodes.front().enabled=false;
+                check(basin.rebuildCreation(error) && basin.block(2,24,0)==wb::Water &&
+                      basin.blockAtHeight(2,24,0,20,dryLayer.get())==wb::Air,
+                      "hiding exclusion restores sea while previous snapshot stays dry");
+                basin.creation.waterNodes.front().enabled=true;
+                for(int x=13;x<64;++x) basin.heights.set(basin.column(x,0),20);
+                check(basin.rebuildCreation(error) && !basin.seaExcluded(1,0) && basin.block(1,24,0)==wb::Water,
+                      "opening basin to map edge restores ocean without deleting marker");
+                basin.heights.set(basin.column(13,0),24);
+                check(basin.rebuildCreation(error) && basin.seaExcluded(1,0) && !basin.seaExcluded(14,0),
+                      "sea-level sill closes basin again");
+            }
+            {
                 auto lake=w;
                 lake.creation.waterNodes={{"source","Lake",{0,26,0},9,4,true,"minecraft:stone"}};
                 check(lake.rebuildCreation(error),"build brush lake");

@@ -13,6 +13,7 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <private/qzipreader_p.h>
 
 // Explicit initialization keeps the resource object linked from the static core library.
@@ -104,11 +105,47 @@ QImage whiteAtlas() {
     i.fill(Qt::white);
     return i;
 }
-std::shared_ptr<const BlockModel> fallbackModel(int b) {
+// Blockstate JSON describes geometry, not the game's light level. Resolve
+// state-dependent lights once per palette entry, never inside the voxel loop.
+static float emissionFor(const BlockState &state) {
+    if (!state.name.startsWith("minecraft:"))
+        return 0;
+    const auto id = QStringView(state.name).mid(10);
+    const auto &p = state.properties;
+    if (id == u"lava" || id == u"lava_cauldron" || id == u"glowstone" || id == u"sea_lantern" ||
+        id == u"lantern" || id == u"shroomlight" || id == u"jack_o_lantern" || id == u"fire" ||
+        id == u"end_gateway" || id == u"end_portal" || id.endsWith(u"_froglight"))
+        return 1.f;
+    if (id == u"torch" || id == u"wall_torch" || id == u"end_rod") return 14.f / 15;
+    if (id == u"soul_lantern" || id == u"soul_torch" || id == u"soul_wall_torch" ||
+        id == u"soul_fire" || id == u"nether_portal") return 10.f / 15;
+    if (id == u"magma_block") return 3.f / 15;
+    if (id == u"glow_lichen") return 7.f / 15;
+    if (id == u"amethyst_cluster") return 5.f / 15;
+    if (id == u"cave_vines" || id == u"cave_vines_plant") return p.value("berries") == "true" ? 14.f / 15 : 0;
+    if (id == u"sea_pickle" && p.value("waterlogged") == "true")
+        return (3 * std::clamp(p.value("pickles").toInt(), 1, 4) + 3) / 15.f;
+    if (id == u"respawn_anchor") {
+        const int charges = std::clamp(p.value("charges").toInt(), 0, 4);
+        return int(charges * 15 / 4) / 15.f;
+    }
+    if (id == u"redstone_torch" || id == u"redstone_wall_torch")
+        return p.value("lit") == "false" ? 0 : 7.f / 15;
+    if (p.value("lit") != "true") return 0;
+    if (id == u"redstone_lamp" || id == u"campfire") return 1.f;
+    if (id == u"soul_campfire") return 10.f / 15;
+    if (id == u"furnace" || id == u"blast_furnace" || id == u"smoker") return 13.f / 15;
+    if (id == u"redstone_ore" || id == u"deepslate_redstone_ore") return 9.f / 15;
+    if (id == u"candle" || id.endsWith(u"_candle") || id.endsWith(u"candle_cake"))
+        return std::clamp(p.value("candles").toInt(), 1, 4) * .2f;
+    return 0;
+}
+std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) {
     auto m = std::make_shared<BlockModel>();
     if (b == Air)
         return m;
     const auto &c = info(Block(b));
+    m->emission = emissionFor(state);
     m->full = b != Slab;
     m->translucent = b == Glass || b == Water;
     m->fallback = b >= BlockCount;
@@ -117,6 +154,8 @@ std::shared_ptr<const BlockModel> fallbackModel(int b) {
         face.normal = normals[f];
         face.cull = (b == Slab && f == 2) ? -1 : f;
         face.color = b < BlockCount ? QVector4D(c.r, c.g, c.b, c.a) : QVector4D(1, 0.1f, 0.8f, 1);
+        if (state.name == "minecraft:lava")
+            face.color = {.85f, .41f, .1f, 1};
         for (int p = 0; p < 4; ++p) {
             face.points[p] = {corners[f][p][0], corners[f][p][1] * (b == Slab ? .5f : 1.f), corners[f][p][2]};
             face.uv[p] = {0, 0};
@@ -292,7 +331,31 @@ std::shared_ptr<AssetLibrary> AssetLibrary::load(const QStringList &paths, QStri
         lib->m_uv[it.key()] = QRectF((x + .01) / side, (y + .01) / side, 31.98 / side, 31.98 / side);
     }
     painter.end();
-    lib->thumbnails = images;
+    // QRhi mip generation averages straight RGBA channels independently.
+    // Give transparent texels the tile's visible color instead of letting
+    // black or white transparent pixels darken/bleach distant grass.
+    for (const auto &rect : std::as_const(lib->m_uv)) {
+        const int x0 = int(rect.x() * side), y0 = int(rect.y() * side);
+        int sum[3]{}, weight = 0;
+        for (int y = y0; y < y0 + 32; ++y) {
+            auto p = lib->atlas.constScanLine(y) + x0 * 4;
+            for (int x = 0; x < 32; ++x, p += 4) {
+                weight += p[3];
+                for (int i = 0; i < 3; ++i) sum[i] += p[i] * p[3];
+            }
+        }
+        if (!weight || weight == 255 * 32 * 32) continue;
+        for (int i = 0; i < 3; ++i) sum[i] /= weight;
+        for (int y = y0; y < y0 + 32; ++y) {
+            auto p = lib->atlas.scanLine(y) + x0 * 4;
+            for (int x = 0; x < 32; ++x, p += 4)
+                if (!p[3])
+                    for (int i = 0; i < 3; ++i) p[i] = uchar(sum[i]);
+        }
+    }
+    // Match the warm-cache path, including RGB under fully transparent pixels.
+    for (auto it = lib->m_uv.cbegin(); it != lib->m_uv.cend(); ++it)
+        lib->thumbnails[it.key()] = lib->atlas.copy(int(it->x() * side), int(it->y() * side), 32, 32);
     for (auto it = lib->catalog.begin(); it != lib->catalog.end(); ++it) {
         auto &b = it.value();
         b.defaults.name = it.key();
@@ -391,6 +454,7 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
     if (state.name == "minecraft:air" || state.name.endsWith(":cave_air") || state.name.endsWith(":void_air"))
         return std::make_shared<BlockModel>();
     auto m = std::make_shared<BlockModel>();
+    m->emission = emissionFor(state);
     const auto bs = m_states.value(state.name);
     QList<QJsonObject> applied;
     auto props = catalog.value(state.name).defaults.properties;
@@ -445,7 +509,7 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
     }
     const bool water = state.name == "minecraft:water" || state.name == "minecraft:lava";
     if (water) {
-        auto f = std::make_shared<BlockModel>(*fallbackModel(state.name.endsWith(":water") ? Water : Stone));
+        auto f = std::make_shared<BlockModel>(*fallbackModel(state.name.endsWith(":water") ? Water : Stone, state));
         auto tex = state.name.endsWith(":water") ? QString("minecraft:block/water_still")
                                                  : QString("minecraft:block/lava_still");
         auto rect = m_uv.value(tex);
@@ -509,7 +573,16 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
                 if (!faces.contains(directions[f]))
                     continue;
                 const auto face = faces[directions[f]].toObject();
+                // QRhi and the CPU renderer already draw both sides. Opposite
+                // copies of a zero-thickness plant fight in depth and mirror
+                // the cutout. Preserve intentionally different front/back art.
+                const bool paired = lo[f / 2] == hi[f / 2] && !face.contains("cullface") &&
+                                    faces.value(directions[f ^ 1]) == QJsonValue(face);
+                if (paired && (f & 1))
+                    continue;
                 ModelFace out;
+                out.doubleSided = paired;
+                out.unshaded = paired && !e.value("shade").toBool(true);
                 auto tex = resolve(face["texture"].toString());
                 auto rect = m_uv.value(tex);
                 if (m->thumbnail.isEmpty() && !rect.isEmpty())
@@ -620,7 +693,7 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
         }
     }
     if (m->faces.empty()) {
-        auto fallback = std::make_shared<BlockModel>(*fallbackModel(BlockCount));
+        auto fallback = std::make_shared<BlockModel>(*fallbackModel(BlockCount, state));
         fallback->thumbnail = m->thumbnail;
         return fallback;
     }

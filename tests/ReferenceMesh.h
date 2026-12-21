@@ -46,8 +46,10 @@ inline MeshPtr referenceChunkMesh(const World &w, int cx, int cz, uint64_t rev) 
                     }
                     for (int t : tri) {
                         const auto &p = face.points[t];
-                        const auto &n = face.normal;
-                        const auto &c = face.color;
+                        const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
+                        auto c = face.color;
+                        if (!m.translucent)
+                            c.setW((face.doubleSided ? -1.f : 1.f) * (c.w() + m.emission));
                         vertices.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(),
                                             c.y(), c.z(), c.w(), face.uv[t].x(), face.uv[t].y()});
                     }

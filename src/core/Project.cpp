@@ -368,7 +368,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
             if (i < BlockCount && !(s == defaults[i]))
                 return fail("基础方块调色板不匹配");
             w.palette.push_back(s);
-            w.models.push_back(fallbackModel(i));
+            w.models.push_back(fallbackModel(i, s));
         }
         auto paths = o["resources"].toArray();
         if (paths.size() > 8)

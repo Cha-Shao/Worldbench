@@ -287,6 +287,50 @@ int main(int argc, char **argv) {
         for (const auto &v : afterColor->opaque)
             check(v.u >= 0 && v.u <= 1 && v.v >= 0 && v.v <= 1 && v.r == 1 && v.g == 1 && v.b == 1,
                   "surface page coordinates cover geometry without applying tint twice");
+        {
+            auto imported = wb::World::create({32, 7, 30, 24, 0, true, 32});
+            imported.heights.assign(std::vector<int16_t>(32 * 32, 24));
+            const auto lava = imported.intern({"minecraft:lava", {{"level", "0"}}});
+            const auto off = imported.intern({"minecraft:redstone_lamp", {{"lit", "false"}}});
+            const auto on = imported.intern({"minecraft:redstone_lamp", {{"lit", "true"}}});
+            check(!imported.models[off]->emission && imported.models[on]->emission == 1,
+                  "light depends on the actual block state");
+            auto map = std::make_shared<wb::ImportedMap>();
+            map->runs = {{24, wb::Stone}, {29, uint16_t(lava)}};
+            map->columns.resize(32 * 32, {0, 1, 24, 0});
+            for (int z = -4; z <= 4; ++z)
+                for (int x = -4; x <= 4; ++x)
+                    map->columns[imported.column(x, z)] = {0, 2, 29, 0};
+            imported.imported = map;
+            auto page = wb::planSurfaceTiles(imported).front();
+            const auto palette = wb::surfaceMaterials(imported);
+            page.mesh = wb::buildSurfaceMesh(imported, page, palette, 1);
+            const auto molten = page.mesh->surfaceColors.pixelColor(17, 17);
+            check(molten.red() > molten.green() && molten.alpha() == 0 &&
+                      page.mesh->surfaceColors.pixelColor(2, 2).alpha() == 255,
+                  "far color page retains emission independently from terrain opacity");
+            check(page.mesh->upper.y() == 30 && page.mesh->water.empty() && imported.height(0, 0) == 24,
+                  "exposed lava rises above the bed without changing the sea or editable terrain");
+            check(wb::recolorSurface(imported, page, palette, 2) == page.mesh,
+                  "recolor agrees with original lava projection");
+            const auto preview = wb::buildInteractiveSurfaceMesh(imported, page, palette, 3);
+            check(preview->water.empty(), "provisional sea does not cover an imported lava pool");
+            const auto exact = wb::buildChunkMesh(imported, 0, 0, 4);
+            for (const auto &mesh : {preview, exact})
+                check(std::any_of(mesh->opaque.begin(), mesh->opaque.end(),
+                                  [](const auto &v) { return v.y == 30 && v.a == wb::Vertex::ExposedLava; }),
+                      "preview and exact mesh retain the elevated emitting lava surface");
+            // A submerged light is still emissive, but must not disable the water fog.
+            map->runs.push_back({30, wb::Water});
+            map->columns[imported.column(0, 0)] = {0, 3, 30, 0};
+            map->runs.push_back({24, uint16_t(on)});
+            map->runs.push_back({30, wb::Water});
+            map->columns[imported.column(1, 0)] = {3, 2, 30, 0};
+            const auto underwater = wb::buildSurfaceMesh(imported, page, palette, 5);
+            check(!underwater->water.empty() && underwater->surfaceColors.pixelColor(17, 17).alpha() != 0 &&
+                      underwater->surfaceColors.pixelColor(18, 17).alpha() == 51,
+                  "a submerged lamp and lava leave water rendering active");
+        }
         // Independently count sea-level cell coverage across odd rectangular
         // patch boundaries and the exact-region cutout. No cell may be repeated.
         auto lake = wb::World::create({97, 42, 12, 0, 0, true, 65});

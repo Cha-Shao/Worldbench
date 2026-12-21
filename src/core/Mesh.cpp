@@ -145,9 +145,11 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                     continue;
                 if (y > World::MinY && y < surface && !exceptions[lz][lx].test(y - World::MinY))
                     continue;
-                if (overlayOnly && (y <= std::max(heights[lz + 1][lx + 1], w.seaLevel) ||
-                                    (!w.overrides.contains(w.key(x, y, z)) &&
-                                     !w.layerCells.contains(w.key(x, y, z)))))
+                // Match editedTerrainChunks: dry basins and imported air can
+                // have visible overlay cells below the global sea level.
+                if (overlayOnly && ((!w.overrides.contains(w.key(x, y, z)) &&
+                                     !w.layerCells.contains(w.key(x, y, z))) ||
+                                    w.naturalBlock(x,y,z,heights[lz + 1][lx + 1]) != Air))
                     continue;
                 const Block b = blockAt(x, y, z);
                 if (b == Air)
@@ -165,6 +167,9 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                     !w.generated->heights.contains(w.column(x, z)))
                     continue;
                 const auto &m = *w.models[b];
+                const bool molten = w.imported && m.emission == 1 && w.palette[b].name == "minecraft:lava" &&
+                                    y == w.columnTop(x, z, heights[lz + 1][lx + 1]) &&
+                                    w.isAir(blockAt(x, y + 1, z));
                 auto &vertices = b == Water ? mesh->water : m.translucent ? mesh->transparent : mesh->opaque;
                 const bool generatedSolid =
                     distantPatch && w.generated->geometryCells.contains(w.key(x, y, z)) &&
@@ -212,17 +217,18 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                     }
                     if (b == Grass && face.normal.y() > .5f)
                         color = w.grassColor(color,x,z);
+                    if (b != Water)
+                        color.setW(molten ? Vertex::ExposedLava : Vertex::material(m, face));
+                    const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
                     for (int t : tri) {
                         const auto &p = face.points[t];
-                        const auto &n = face.normal;
                         auto c = color;
                         if (b == Water) {
                             // Encode the column's water depth in the alpha lane.
                             // The water shader turns this into depth-dependent
-                            // absorption and shoreline foam; opaque materials
-                            // keep their original face alpha unchanged.
+                            // absorption and shoreline foam.
                             const int columnHeight = heights[lz + 1][lx + 1];
-                            c.setW(std::clamp(float(std::max(y, w.seaLevel) - columnHeight) / 64.f, 0.f, 1.f));
+                            c.setW(std::clamp(float((w.seaExcluded(x,z) ? y : std::max(y,w.seaLevel)) - columnHeight) / 64.f, 0.f, 1.f));
                         }
                         vertices.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(),
                                             c.y(), c.z(), c.w(), distantPatch ? -1.f : face.uv[t].x(),

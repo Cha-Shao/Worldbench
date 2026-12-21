@@ -99,7 +99,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int shadowQuality() const { return m_shadowQuality; }
     void setRenderScale(int value);
     void setShadowQuality(int value);
-    Q_INVOKABLE bool dropWater(bool lake,double x,double y);
+    Q_INVOKABLE bool dropWater(bool lake,double x,double y,bool excludeSea=false);
     Q_INVOKABLE void previewAsset(const QString &id, double x, double y);
     Q_INVOKABLE void clearAssetPreview();
     wb::MeshPtr selectionProxy() const { return m_selectionProxy; }

@@ -66,6 +66,8 @@ Canvas {
             line([3,6,10,6]);line([6.5,2.5,6.5,9.5]);line([14,6,21,6]);line([4,14,10,20]);line([10,14,4,20]);line([14,15,21,15]);line([14,19,21,19]);break
         case "water":case "water-node":
             c.moveTo(12,2);c.bezierCurveTo(9,7,5,11,5,15);c.arc(12,15,7,Math.PI,0,true);c.bezierCurveTo(19,11,15,7,12,2);line([8,15,9,17,11,18]);break
+        case "excludeSea":
+            line([2,10,7,8,12,10,17,8,22,10]);line([2,16,7,14,12,16,17,14,22,16]);line([4,3,20,21]);break
         case "lake":
             line([2,15,7,13,12,15,17,13,22,15]);line([3,20,7,18,12,20,17,18,21,20]);line([2,10,8,4,13,10,17,6,22,10]);break
         case "falls":

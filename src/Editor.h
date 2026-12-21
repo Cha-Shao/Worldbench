@@ -105,8 +105,7 @@ class Editor : public QObject {
     QVariantList referenceAssets() const;
     Q_INVOKABLE QVariantMap materialReference(const QString &state) const;
     Q_INVOKABLE QVariantMap fieldGraph(const QString &id) const;
-    Q_INVOKABLE QString assetThumbnail(const QString &id, const QString &key) const;
-    Q_INVOKABLE QString requestStructureThumbnail(const QString &id, const QString &key);
+    Q_INVOKABLE QString requestAssetThumbnail(const QString &id, const QString &key);
     Q_PROPERTY(QStringList libraryFolders READ libraryFolders NOTIFY changed)
     QStringList libraryFolders() const;
     Q_PROPERTY(QString libraryPath READ libraryPath NOTIFY changed)
@@ -161,7 +160,10 @@ class Editor : public QObject {
     void setStrength(int v);
     int material() const { return m_material; }
     void setMaterial(int v);
-    bool assetBusy() const {
+    // Brush previews may overlap their own background rebuild, but no other
+    // command can consume a half-generated world.
+    bool assetBusy() const { return !m_pendingStrokes.empty() || paintBlocked(); }
+    bool paintBlocked() const {
         return m_readingProject || m_creationBusy || m_assetsLoading || m_heightmapLoading || m_regionLoading;
     }
     bool regionBusy() const { return m_regionLoading; }
@@ -315,7 +317,7 @@ class Editor : public QObject {
     QVariantList assetPresets() const;
     QVariantList waterNodes() const;
     QVariantList waterEdges() const;
-    Q_INVOKABLE bool placeWater(int x,int y,int z,bool lake=false,const QString &profileId={});
+    Q_INVOKABLE bool placeWater(int x,int y,int z,bool lake=false,const QString &profileId={},bool excludeSea=false);
     Q_INVOKABLE bool connectWater(const QString &from,const QString &to,const QString &mode="auto");
     Q_INVOKABLE QVariantMap createGraphMacro(const QVariantMap &request);
     Q_INVOKABLE QVariantList graphMacros(bool terrain) const;
@@ -370,13 +372,13 @@ class Editor : public QObject {
     Q_INVOKABLE void removeResource(int index);
     Q_INVOKABLE void copyMcpConfiguration();
     bool modified() const {
-        return m_strokeChanged || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
+        return !m_pendingStrokes.empty() || m_strokeChanged || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
                !m_savedTerrainDrafts.isEmpty() || m_state != m_savedState || m_resourceRevision != m_savedResourceRevision;
     }
     bool canUndo() const { return m_cursor > 0; }
     bool canRedo() const { return m_cursor < int(m_history.size()); }
     bool meshBusy() const {
-        return m_meshActive || !m_dirty.empty() || m_farDirty || m_interactiveMesh ||
+        return !m_pendingStrokes.empty() || m_meshActive || !m_dirty.empty() || m_farDirty || m_interactiveMesh ||
                (m_scene && m_scene->provisional);
     }
     QString terrainUpdateStatus() const;
@@ -395,7 +397,7 @@ class Editor : public QObject {
     std::shared_ptr<const wb::MeshScene> scene() const { return m_scene; }
     void beginStroke();
     void stamp(const wb::Hit &hit, bool reverse);
-    void endStroke();
+    void endStroke(bool interactive = false);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void newWorld();
@@ -423,7 +425,7 @@ class Editor : public QObject {
     void generationChanged();
     void terrainBuildProgress(int percent,QString message);
     void terrainBuildFinished(bool success,QString message);
-    void structureThumbnailReady(const QString &id, const QString &key, const QString &url);
+    void assetThumbnailReady(const QString &id, const QString &key, const QString &url);
     void changed();
     void placementChanged();
     void shortcutsChanged();
@@ -466,7 +468,8 @@ class Editor : public QObject {
     bool startHeightRegion(const QRect &area, int offset, QString &error);
     QJsonObject regionJobInfo() const;
     void dirtyAll();
-    void dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before);
+    void dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before,
+                       const std::set<int> *knownEqual = nullptr);
     void invalidateTerrainBounds(QRectF bounds);
     bool dirtyCommand(const wb::Command &command, bool forward = true, bool publishLibrary = false,
                       uint64_t previousState = 0);
@@ -508,12 +511,13 @@ class Editor : public QObject {
     bool publishLibraryChanges(const wb::World &before, const wb::World &after, QString &error, bool migrate = false);
     bool writeLibraryMetadata(const QString &id, const QString &key, const QString &value);
     static wb::World libraryPayload(const wb::World &world, const QString &id);
+    QString libraryThumbnailKey(const QJsonObject &row) const;
     static QString renderLibraryThumbnail(const wb::World &world, const QString &id);
     static QJsonObject libraryRow(const wb::World &world, const QString &id);
     void displayRelief(wb::TerrainInstance terrain);
     std::shared_ptr<std::atomic_bool> m_reliefStop;
     QString m_inspectionId;
-    mutable QCache<QString, QString> m_thumbnailCache{256};
+    QCache<QString, QString> m_thumbnailCache{256};
     QSet<QString> m_pendingThumbnails;
     quint64 m_thumbnailGeneration = 0;
     std::shared_ptr<const wb::CaveAnalysis> cachedCaveAnalysis(const QString &id, bool retryCancelled = false);
@@ -556,6 +560,19 @@ class Editor : public QObject {
     wb::World m_world;
     std::shared_ptr<const wb::MeshScene> m_scene;
     std::unique_ptr<wb::TerrainStroke> m_stroke;
+    struct StrokeResult {
+        std::shared_ptr<wb::World> world;
+        QString error;
+        uint64_t revision;
+        size_t basePaletteSize;
+        std::set<int> equalPages;
+    };
+    std::vector<wb::Command> m_pendingStrokes;
+    QTimer m_strokeTimer;
+    QFutureWatcher<StrokeResult> m_strokeWatcher;
+    std::shared_ptr<std::atomic_bool> m_strokeCancel;
+    void startStrokeGeneration();
+    void finishStrokeGeneration();
     bool m_terrainSolo = false;
     std::shared_ptr<const wb::World> m_soloWorld;
     struct Entry {

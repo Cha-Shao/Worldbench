@@ -366,7 +366,7 @@ bool RiverProfile::fromJson(const QJsonObject &o,RiverProfile &r,QString &error)
 }
 QJsonObject WaterNode::style() const {
     auto o=toJson();
-    for (auto k:{"id","name","position","enabled","basin","individual","alternate"}) o.remove(k);
+    for (auto k:{"id","name","position","enabled","basin","excludeSea","individual","alternate"}) o.remove(k);
     return o;
 }
 bool WaterNode::applyStyle(const QJsonObject &patch,QString &error) {
@@ -383,6 +383,7 @@ QJsonObject WaterNode::toJson() const {
     QJsonObject data{{"id",id},{"name",name},{"position",vec3(position)},{"enabled",enabled},
                      {"bed",bed},{"bank",bank},{"basin",basin},{"shore",shore},
                      {"bedGraph",bedGraph},{"shoreGraph",shoreGraph}};
+    if (excludeSea) data["excludeSea"]=true;
     if (individual) data["individual"]=true;
     if (!alternate.isEmpty()) data["alternate"]=alternate;
     if (!basin) {
@@ -402,6 +403,7 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
         (o.contains("bank") && !readInteger(o["bank"],n.bank,0,24)) ||
         (o.contains("bed") && !o["bed"].isString()) ||
         (o.contains("basin") && !o["basin"].isBool()) ||
+        (o.contains("excludeSea") && !o["excludeSea"].isBool()) ||
         (o.contains("profileId") && !o["profileId"].isString()) ||
         (o.contains("individual") && !o["individual"].isBool()) ||
         (o.contains("alternate") && !o["alternate"].isObject()) ||
@@ -420,6 +422,7 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
     }
     n.bed=o["bed"].toString("minecraft:gravel");
     // Early lake placements had no discriminator, just the generated name.
+    n.excludeSea=o["excludeSea"].toBool();
     n.basin=o.contains("basin") ? o["basin"].toBool() : n.name.startsWith("湖泊 · ");
     if (n.basin) { n.width=9; n.depth=3; }
     n.shore=o["shore"].toString();

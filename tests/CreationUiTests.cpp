@@ -629,7 +629,7 @@ int main(int argc, char **argv) {
                     previewKey = item.toMap()["previewKey"].toString();
             QString uri;
             check(!previewKey.isEmpty() && QTest::qWaitFor([&] {
-                uri = editor.requestStructureThumbnail(log.id, previewKey);
+                uri = editor.requestAssetThumbnail(log.id, previewKey);
                 return !uri.isEmpty();
             }, 10000), "background structure thumbnail enters cache");
             const auto thumbnail = QImage::fromData(QByteArray::fromBase64(uri.section(',', 1).toLatin1()));

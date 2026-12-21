@@ -97,10 +97,10 @@ bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect
 // Only the old and new footprints need fresh ground paint. Road generation
 // still runs before scatter so vegetation cannot survive on a new road.
 QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
-    // A basin may extend far beyond the placement handle.
-    for (const auto *state:{&a,&b}) for (const auto &n:state->waterNodes)
-        if (n.enabled && n.basin) return {};
-    const bool changedWater=a.waterNodes!=b.waterNodes || a.waterEdges!=b.waterEdges;
+    // generateCreation expands this hint to the actual changed ground after
+    // both lake fills and river carving. A distant lake no longer forces a full repaint.
+    const bool changedWater=a.waterNodes!=b.waterNodes || a.waterEdges!=b.waterEdges ||
+                            a.riverProfiles!=b.riverProfiles || a.bedEdits!=b.bedEdits;
     if ((!changedWater && a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
         a.volumes!=b.volumes || a.graphs!=b.graphs || a.presets!=b.presets ||
         a.assets!=b.assets || a.caveMarkers!=b.caveMarkers) return {};
@@ -212,6 +212,10 @@ Editor::Editor(QObject *parent)
     initializeSharedLibrary();
     initializeTerrainImporter();
     initializeFullRender();
+    m_strokeTimer.setSingleShot(true);
+    m_strokeTimer.setInterval(65);
+    connect(&m_strokeTimer, &QTimer::timeout, this, &Editor::startStrokeGeneration);
+    connect(&m_strokeWatcher, &QFutureWatcherBase::finished, this, &Editor::finishStrokeGeneration);
     m_regionTimer.setInterval(50);
     connect(&m_regionTimer, &QTimer::timeout, this, &Editor::regionProgressChanged);
     connect(&m_regionWatcher, &QFutureWatcherBase::finished, this, [this] {
@@ -664,6 +668,9 @@ bool Editor::eventFilter(QObject *object, QEvent *event) {
     return QObject::eventFilter(object, event);
 }
 Editor::~Editor() {
+    m_strokeTimer.stop();
+    if (m_strokeCancel) m_strokeCancel->store(true);
+    m_strokeWatcher.waitForFinished();
     flushPositions();
     cancelFullRender();
     m_fullRenderWatcher.waitForFinished();
@@ -790,14 +797,14 @@ QString Editor::sceneStats() const {
         .arg(m_scene->farTiles.size());
 }
 void Editor::beginStroke() {
-    if (!m_stroke && !assetBusy()) {
+    if (!m_stroke && !paintBlocked()) {
         try { m_stroke = std::make_unique<wb::TerrainStroke>(m_world, m_world.heights.activeTarget); }
         catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return; }
         m_strokeChanged = false;
     }
 }
 void Editor::stamp(const wb::Hit &hit, bool reverse) {
-    if (!hit.valid || m_tool < 0 || m_tool > 5 || assetBusy())
+    if (!hit.valid || m_tool < 0 || m_tool > 5 || paintBlocked())
         return;
     // Height brushes edit authoritative columns at any distance. Residency
     // follows camera navigation, never the brush: keep the far surface stable.
@@ -814,6 +821,7 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
         if (!m_stroke->stamp(hit, m_tool, m_radius, m_strength, wb::Block(m_material), reverse, options)) return;
     } catch (const std::exception &e) { endStroke(); emit failure(QString::fromUtf8(e.what())); return; }
     refreshTerrainSolo();
+    if (m_strokeCancel) m_strokeCancel->store(true);
     const bool notify = !m_strokeChanged || !meshBusy();
     m_strokeChanged = true;
     m_farDirty = true;
@@ -839,7 +847,7 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
     // every stamp to the asset library and inspector stalls pointer input.
     if (notify) emit placementChanged();
 }
-void Editor::endStroke() {
+void Editor::endStroke(bool interactive) {
     if (!m_stroke || m_finishingStroke)
         return;
     m_finishingStroke = true;
@@ -848,12 +856,113 @@ void Editor::endStroke() {
     m_stroke.reset();
     m_finishingStroke = false;
     m_strokeChanged = false;
-    if ((!c.cells.empty() || !c.heights.empty() || c.editsAfter || c.creationAfter) &&
+    const bool edited = !c.cells.empty() || !c.heights.empty() || c.editsAfter || c.creationAfter;
+    if (!m_pendingStrokes.empty() ||
+        (interactive && edited && !c.creationAfter && wb::creationAffectedByTerrain(m_world, c))) {
+        if (edited) m_pendingStrokes.push_back(std::move(c));
+        m_strokeTimer.start();
+        m_status = "正在后台更新创作内容 · 可继续绘制";
+        emit changed();
+        return;
+    }
+    if (edited &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
          !m_world.creation.roadEdges.empty() || !m_world.creation.waterNodes.empty()) &&
         !dirtyCommand(c))
         return;
     pushCommand(std::move(c));
+}
+namespace {
+// A removed tree renumbers later owners. Terrain mesh invalidation only needs
+// cell values and whether a key belongs to any object, never the owner index.
+bool sameGeneratedPage(const wb::GeneratedCreation &before, const wb::GeneratedCreation &after, int id) {
+    auto equal = [](const auto *a, const auto *b) {
+        return a == b || (a && b && *a == *b);
+    };
+    const auto *cells = before.cells.page(id);
+    if (!equal(cells, after.cells.page(id)) ||
+        !equal(before.caveAir.page(id), after.caveAir.page(id))) return false;
+    const auto *a = before.objectCells.page(id), *b = after.objectCells.page(id);
+    if (a == b) return true;
+    if (!a || !b || a->size() != b->size()) return false;
+    // Both key sets are subsets of the generated cell page.
+    if (cells && a->size() == cells->size()) return true;
+    return std::all_of(a->begin(), a->end(), [b](const auto &v){return b->contains(v.first);});
+}
+} // namespace
+// Keep at most one outstanding snapshot. New samples cancel it cooperatively;
+// the next job covers every uncommitted stroke, including cancelled work.
+void Editor::startStrokeGeneration() {
+    if (m_pendingStrokes.empty() || m_stroke || m_strokeCancel) return;
+    QRect area;
+    for (const auto &command : m_pendingStrokes) {
+        const auto next = wb::terrainChangeArea(m_world, command);
+        if (!next.isValid()) { area = {}; break; }
+        area |= next;
+    }
+    auto snapshot = std::make_shared<wb::World>(m_world);
+    auto stop = m_strokeCancel = std::make_shared<std::atomic_bool>(false);
+    m_strokeWatcher.setFuture(QtConcurrent::run([snapshot, area, stop, revision = m_revision] {
+        StrokeResult result{snapshot, {}, revision, snapshot->palette.size(), {}};
+        try {
+            const auto before = snapshot->generated;
+            if (!snapshot->rebuildCreation(result.error, [stop](int, const QString &) {
+                    return !stop->load();
+                }, false, false, area)) {
+                if (result.error.isEmpty()) result.error = "无法更新地形关联的创作内容";
+                return result;
+            }
+            const auto &after = snapshot->generated;
+            // Large PCG results can be regenerated into different allocations.
+            // Compare their sparse pages here, not during the next mouse event.
+            if (before && after && before->geometryIdentity != after->geometryIdentity &&
+                (!before->procedural || before->procedural != after->procedural)) {
+                for (const auto &[id, page] : before->cells.pages()) {
+                    if (stop->load()) break;
+                    if (sameGeneratedPage(*before, *after, id))
+                        result.equalPages.insert(id);
+                }
+            }
+        } catch (const std::exception &e) {
+            result.error = QString::fromUtf8(e.what());
+        }
+        return result;
+    }));
+}
+void Editor::finishStrokeGeneration() {
+    auto result = m_strokeWatcher.future().takeResult();
+    // Tool changes may intern a new material without incrementing the revision.
+    const bool stale = m_strokeCancel->load() || result.revision != m_revision || m_stroke ||
+                       m_world.palette.size() != result.basePaletteSize;
+    m_strokeCancel.reset();
+    if (stale) {
+        QThreadPool::globalInstance()->start([discard = std::move(result)] {});
+        if (!m_stroke && !m_strokeTimer.isActive()) m_strokeTimer.start();
+        return;
+    }
+    auto commands = std::exchange(m_pendingStrokes, {});
+    if (!result.error.isEmpty()) {
+        for (auto it = commands.rbegin(); it != commands.rend(); ++it)
+            m_world.apply(*it, false);
+        ++m_revision;
+        refreshTerrainSolo();
+        m_rejectStaleMeshes = true;
+        dirtyAll();
+        emit changed();
+        emit failure(result.error + QString("；已回滚等待生成的 %1 笔，之前的操作仍保留").arg(commands.size()));
+        return;
+    }
+    const auto previous = m_world.generated;
+    rememberGeneration(m_state, previous, false);
+    // Only generated data and palette entries are written by rebuildCreation.
+    // Preserve live tool selection, camera, and the authoritative brush edits.
+    m_world.generated = std::move(result.world->generated);
+    m_world.palette = std::move(result.world->palette);
+    m_world.models = std::move(result.world->models);
+    ++m_revision;
+    dirtyCreation(previous, &result.equalPages);
+    for (auto &command : commands) pushCommand(std::move(command), false);
+    emit changed();
 }
 void Editor::pushCommand(wb::Command c, bool notify) {
     if (!c.cells.empty() || !c.heights.empty() || c.editsAfter || c.terrainAfter || c.layersAfter || c.themeAfter ||
@@ -1395,6 +1504,7 @@ void Editor::rememberGeneration(uint64_t state, const std::shared_ptr<const wb::
     const uint64_t budget = std::min<uint64_t>(terrainMemoryBytes()/8, 2ull << 30);
     uint64_t cost = g->cells.size()*256ull + g->objects.size()*1024ull + g->heights.size()*96ull +
                     g->scatterFootprints.size()*64ull + g->reservationWitnesses.size()*32ull;
+    if (g->excludedSea) cost += g->excludedSea->bits.size();
     if (g->channels) cost += g->channels->surface.size() * (sizeof(wb::WaterColumn)+48ull);
     for (const auto &[id, page] : g->paint)
         cost += sizeof(*page) + page->layers.capacity()*sizeof(wb::GeneratedCreation::PaintTile::Layer);
@@ -1631,6 +1741,7 @@ QString Editor::meshUpdateSummary() const {
         .arg(m_scene->colorBytes / 1048576., 0, 'f', 1);
 }
 QString Editor::terrainUpdateStatus() const {
+    if (!m_pendingStrokes.empty()) return "正在后台更新创作内容 · 可继续绘制";
     if (m_seaStart) return "海平面实时预览 · 松手后更新水体、岸边材质与散布";
     if (m_creationStart)
         return "创作变换预览 · 松手后校验地基 / 地表规则与散布";
@@ -1759,12 +1870,18 @@ bool refreshPlacementScene(wb::MeshScene &scene, const wb::World &w, const std::
     return scene.bufferBytes + scene.colorBytes <= budget;
 }
 } // namespace
-void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before) {
+void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before,
+                           const std::set<int> *knownEqual) {
     std::set<int> changed, columns;
     bool waterChanged = false;
+    // A tall water column can contain hundreds of changed cells. Expand
+    // each affected 16x16 page into its neighbours only once.
+    std::unordered_set<int> invalidated;
     auto add = [&](uint64_t key) {
         int x, y, z;
         m_world.decode(key, x, y, z);
+        const int page=(z-m_world.originZ)/16*m_world.chunksX()+(x-m_world.originX)/16;
+        if (!invalidated.insert(page).second) return;
         for (int dz = -1; dz <= 1; ++dz)
             for (int dx = -1; dx <= 1; ++dx) {
                 const int cx = (x - m_world.originX) / 16 + dx, cz = (z - m_world.originZ) / 16 + dz;
@@ -1774,6 +1891,13 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     };
     std::unordered_map<int, int> surfaceHeights;
     const auto &after = m_world.generated;
+    const auto oldSea=before ? before->excludedSea : nullptr;
+    const auto newSea=after ? after->excludedSea : nullptr;
+    if (oldSea!=newSea) {
+        if (oldSea) invalidateTerrainBounds(oldSea->bounds);
+        if (newSea) invalidateTerrainBounds(newSea->bounds);
+        waterChanged=true;
+    }
     const bool local = before && after && before->procedural && before->procedural == after->procedural;
     const bool sameGeometry = before && after && before->geometryIdentity == after->geometryIdentity;
     // Dense material pages are not in cells. Invalidate additions, changes AND
@@ -1807,9 +1931,6 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     // A procedural rebuild can produce identical pages with new allocations.
     // Compare their contents once, skipping both walks for unchanged pages.
     std::unordered_set<int> equalPages;
-    auto equalPage = [](const auto *a, const auto *b) {
-        return a == b || (a && b && *a == *b);
-    };
     auto compare = [&](const auto &a, const auto &b) {
         if (!a)
             return;
@@ -1875,10 +1996,10 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
             return;
         }
         for (const auto &[id, page] : a->cells.pages()) {
-            if (a == before && b) {
-                if (equalPage(page.get(), b->cells.page(id)) &&
-                    equalPage(a->objectCells.page(id), b->objectCells.page(id)) &&
-                    equalPage(a->caveAir.page(id), b->caveAir.page(id))) {
+            if (knownEqual) {
+                if (knownEqual->contains(id)) continue;
+            } else if (a == before && b) {
+                if (sameGeneratedPage(*a, *b, id)) {
                     equalPages.insert(id);
                     continue;
                 }

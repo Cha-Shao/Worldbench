@@ -97,6 +97,47 @@ int main(int argc, char **argv) {
               "multipart absent connection default");
         fence.properties["north"] = "true";
         check(lib->model(fence)->faces.size() == 12, "multipart added connection");
+        {
+            const auto plants = tmp.filePath("cutouts.jar");
+            QZipWriter z(plants);
+            z.addFile("assets/test/textures/block/blade.png", png);
+            z.addFile("assets/test/blockstates/plant.json", R"({"variants":{"":{"model":"test:block/plant"}}})");
+            z.addFile("assets/test/models/block/plant.json", R"({
+                "textures":{"sheet":"test:block/blade"},
+                "elements":[
+                    {"from":[0,0,8],"to":[16,16,8],"shade":false,
+                     "faces":{"north":{"texture":"#sheet"},"south":{"texture":"#sheet"}}},
+                    {"from":[8,0,0],"to":[8,16,16],"shade":false,
+                     "faces":{"west":{"texture":"#sheet"},"east":{"texture":"#sheet"}}}
+                ]})");
+            z.close();
+            auto pack = wb::AssetLibrary::load({plants}, error);
+            check(bool(pack), "synthetic cross model loads");
+            const auto blade = pack->model({"test:plant", {}});
+            check(blade->faces.size() == 2 && blade->faces[0].doubleSided && blade->faces[1].doubleSided,
+                  "a two-sided cross has exactly two planes");
+            check(blade->faces[0].unshaded && blade->faces[1].unshaded &&
+                      std::abs(QVector3D::dotProduct(blade->faces[0].normal, blade->faces[1].normal)) < .001f,
+                  "lighting flags preserve the two geometric picking normals");
+            const auto empty = pack->thumbnails["test:block/blade"].pixelColor(0, 0);
+            check(!empty.alpha() && empty.red() > 250 && !empty.green(), "transparent texels retain blade color for mips");
+            auto garden = wb::World::create({32, 1, -60, 8, 0, true, 32});
+            garden.setAssets(pack);
+            const auto id = garden.intern({"test:plant", {}});
+            garden.setBlock(0, 9, 0, id);
+            const auto mesh = wb::buildChunkMesh(garden, 0, 0, 1);
+            int vertices = 0;
+            for (const auto &v : mesh->opaque)
+                if (v.a < 0) {
+                    ++vertices;
+                    check(v.ny == 1, "cross does not alternate lit and dark faces");
+                }
+            check(vertices == 12, "exact cutout contains no coincident backfaces");
+            for (float sign : {-1.f, 1.f}) {
+                const auto hit = garden.raycast({.5f + sign * 2, 9.5f, .25f}, {-sign, 0, 0}, 5);
+                check(hit.valid && hit.block == id && hit.normal.x() == sign, "two-sided plant picks face incoming ray");
+            }
+        }
         const auto cacheDirectory = tmp.filePath("cache");
         auto cold = wb::AssetLibrary::loadCached({base}, error, {}, cacheDirectory);
         auto warm = wb::AssetLibrary::loadCached({base}, error, {}, cacheDirectory);
@@ -265,6 +306,13 @@ int main(int argc, char **argv) {
             check(bool(real), qPrintable(error));
             check(real->version == "1.20.1" && real->catalog.size() > 1000,
                   "official client complete asset catalog");
+            const auto grass = real->model({"minecraft:grass", {}});
+            check(grass->faces.size() == 2 && grass->faces[0].unshaded && grass->faces[1].unshaded,
+                  "real tinted_cross contains one face per sheet");
+            check(real->model({"minecraft:lava", {{"level", "0"}}})->emission == 1 &&
+                      real->model({"minecraft:glowstone", {}})->emission == 1 &&
+                      real->model({"minecraft:torch", {}})->emission > .8f,
+                  "lava and typical light sources carry emission");
             for (const auto &name :
                  QStringList{"anvil", "oak_door", "oak_fence", "lantern", "oak_slab", "oak_stairs"}) {
                 auto s = real->catalog["minecraft:" + name].defaults;

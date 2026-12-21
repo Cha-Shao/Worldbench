@@ -9,6 +9,15 @@ layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 par
 
 layout(binding=2) uniform sampler2D shadowNear;
 layout(binding=3) uniform sampler2D shadowFar;
+layout(binding=6) uniform sampler2D drySea;
+bool seaExcluded(vec2 xz) {
+    if(u.camera.w<.5) return false;
+    ivec2 column=ivec2(floor(xz-vec2(u.waterFogColor.w,u.waterTint.w)));
+    ivec2 texel=ivec2(column.x>>3,column.y);
+    if(any(lessThan(texel,ivec2(0))) || any(greaterThanEqual(texel,textureSize(drySea,0)))) return false;
+    int bits=int(round(texelFetch(drySea,texel,0).r*255.0));
+    return (bits & (1<<(column.x & 7)))!=0;
+}
 float pcf(sampler2D map, vec3 p, float bias, float texel) {
     // Compare the receiver plane at each sampled texel centre. A fixed depth
     // bias alone causes stripes on slopes when PCF taps cross different depths.
@@ -137,7 +146,8 @@ void main(){
         fogColor=fogColor/(vec3(1)+fogColor*.35);
         col=mix(col,fogColor,fog);
     }
-    if(u.waterFog.z>.5 && u.camera.y<u.water.w){
+    if(u.camera.w>.5 && u.waterFoamColor.w>.5 && seaExcluded(worldPos.xz)) discard;
+    if(u.waterFog.z>.5 && u.camera.y<u.water.w && !(u.camera.w>.5 && u.waterReflectionTint.w>.5)){
         float fog=1.0-exp(-u.waterFog.x*max(0.0,distance(worldPos,u.camera.xyz)-u.waterFog.y));
         col=mix(col,u.waterFogColor.rgb,fog);
     }
@@ -156,8 +166,8 @@ void main(){
     }
 
     // The sea gets submerged fog in the terrain pass. Compose the same
-    // transmission here for higher water, using its local depth.
-    float inland=step(u.water.w+.1,worldPos.y);
+    // transmission here for inland water, including lakes in a dry basin.
+    float inland=seaExcluded(worldPos.xz)?1.0:step(u.water.w+.1,worldPos.y);
     float alpha=clamp(mix(.18,.92,fresnel)+foam*.18,0.,1.);
     if(inland>.5 && faceNormal.y>.5 && u.waterFog.z>.5){
         float segment=depth*64./max(.10,abs(view.y));

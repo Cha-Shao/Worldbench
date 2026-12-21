@@ -26,6 +26,8 @@ std::vector<WaterNode> resolvedWaterNodes(const CreationState &s) {
 
 int waterLevel(const World &w,const WaterNode &n) {
     const int x=qRound(n.position.x()),z=qRound(n.position.z());
+    if (n.excludeSea && w.contains(x,0,z))
+        return w.seaExcluded(x,z) ? w.height(x,z) : std::max(w.seaLevel,w.height(x,z));
     const int y=!n.basin && w.contains(x,0,z) ? int(w.heights[w.column(x,z)]) : qRound(n.position.y());
     return std::clamp(y,World::MinY+2,World::MaxY-2);
 }
@@ -85,6 +87,12 @@ bool validateWater(const CreationState &state,QString &error) {
                 const auto *g=libraryGraph(state,id);
                 if (!g || !g->surfaceMaterial) return fail("未启用的水系设置引用了无效的地表着色资产");
             }
+        }
+        if (n.excludeSea) {
+            if (n.basin || n.individual || n.useProfile || !n.profileId.isEmpty() ||
+                !n.bedGraph.isEmpty() || !n.shoreGraph.isEmpty() || !n.alternate.isEmpty())
+                return fail("排除海水实例不接受河湖样式或水道连接");
+            continue;
         }
         points.insert(n.id,n.position);
     }
@@ -313,7 +321,7 @@ QMap<QString,QStringList> waterSystems(const CreationState &state) {
     QSet<QString> seen;
     QMap<QString,QStringList> groups;
     for (const auto &n:state.waterNodes) {
-        if (seen.contains(n.id)) continue;
+        if (n.excludeSea || seen.contains(n.id)) continue;
         auto &members=groups[n.id];
         members.append(n.id);
         seen.insert(n.id);
@@ -326,6 +334,69 @@ QMap<QString,QStringList> waterSystems(const CreationState &state) {
         }
     }
     return groups;
+}
+
+std::shared_ptr<const SeaExclusion> closedSeaBasins(const World &w,const std::function<void()> &checkpoint) {
+    std::shared_ptr<SeaExclusion> result;
+    QByteArray seen;
+    std::vector<int> queue;
+    size_t visited=0;
+    for (const auto &n:w.creation.waterNodes) {
+        if (!n.enabled || !n.excludeSea) continue;
+        const int x=qRound(n.position.x()),z=qRound(n.position.z());
+        if (!w.contains(x,0,z)) throw std::runtime_error("排除海水实例须在工程范围内");
+        const int seed=w.column(x,z);
+        if (w.heights[seed]>=w.seaLevel) continue;
+        if (!result) {
+            result=std::make_shared<SeaExclusion>();
+            result->originX=w.originX; result->originZ=w.originZ;
+            result->width=w.width; result->depth=w.depth;
+            result->stride=((w.width+31)/32)*4;
+            result->bits=QByteArray(result->stride*w.depth,0);
+            seen=QByteArray((w.width*w.depth+3)/4,0);
+        }
+        auto state=[&](int i) {return (uint8_t(seen.at(i>>2))>>((i&3)*2))&3;};
+        auto mark=[&](int i,int value) {seen[i>>2]|=char(value<<((i&3)*2));};
+        if (state(seed)) continue;
+        // Search the terrain before river cuts. An authored reach through
+        // the rim must not drain a lake or reconnect the basin to the sea.
+        queue.clear();
+        queue.push_back(seed);
+        mark(seed,1);
+        bool open=false;
+        for (size_t j=0;j<queue.size() && !open;++j) {
+            if (!(++visited%4096)) checkpoint();
+            const int i=queue[j];
+            if (i%w.width==0 || i%w.width==w.width-1 || i<w.width || i>=(w.depth-1)*w.width) {
+                open=true;
+                break;
+            }
+            for (int k:{i-1,i+1,i-w.width,i+w.width}) {
+                if (state(k)==3) { open=true; break; }
+                if (state(k)) continue;
+                mark(k,1);
+                if (w.heights[k]<w.seaLevel) queue.push_back(k);
+            }
+            if (visited>16000000 || queue.size()>4194304)
+                throw std::runtime_error("排除海水搜索范围过大，请检查盆地边界或缩小范围");
+        }
+        for (int i:queue) {
+            if (open) {
+                mark(i,2); // 1 | 2 = 3. A later seed joining this component is open too.
+                continue;
+            }
+            const int dx=i%w.width,dz=i/w.width;
+            result->bits[dz*result->stride+(dx>>3)]|=char(1<<(dx&7));
+            result->bounds|=QRect(w.originX+dx,w.originZ+dz,1,1);
+        }
+    }
+    if (!result || result->bounds.isEmpty()) return {};
+    if (w.generated && w.generated->excludedSea) {
+        const auto &old=w.generated->excludedSea;
+        if (old->originX==w.originX && old->originZ==w.originZ && old->width==w.width &&
+            old->depth==w.depth && old->bits==result->bits) return old;
+    }
+    return result;
 }
 
 // A minimax path to the map edge finds the lowest spill saddle. Count
@@ -463,6 +534,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     for(const auto &node:resolved)if(node.enabled) {
         const auto &p=node.position;
         if(!w.contains(qRound(p.x()),0,qRound(p.z())))throw std::runtime_error("水源中心须在工程范围内");
+        if (node.excludeSea) continue;
         nodes.insert(node.id,&node);
         const int y=waterLevel(w,node);
         if (node.basin) {

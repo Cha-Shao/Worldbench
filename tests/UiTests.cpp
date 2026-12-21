@@ -213,12 +213,16 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--window-frame")) {
             new wb::WindowsFrame(win);
             const auto hwnd = reinterpret_cast<HWND>(win->winId());
-            auto nativeHit = [&](const char *name) {
+            auto nativeCenter = [&](const char *name) {
                 auto *item = win->findChild<QQuickItem *>(name);
                 check(item && item->isVisible(), name);
                 auto pos = item->mapToScene(item->boundingRect().center()) * win->devicePixelRatio();
                 POINT pt{qRound(pos.x()), qRound(pos.y())};
                 ClientToScreen(hwnd, &pt);
+                return pt;
+            };
+            auto nativeHit = [&](const char *name) {
+                const auto pt = nativeCenter(name);
                 return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y));
             };
             check((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW,
@@ -227,6 +231,28 @@ int main(int argc, char **argv) {
                   "system drag and Snap layout targets");
             check(nativeHit("windowMinimize") == HTCLIENT && nativeHit("windowClose") == HTCLIENT,
                   "QML buttons remain clickable");
+            auto pressMaximize = [&] {
+                auto pt = nativeCenter("windowMaximize");
+                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTMAXBUTTON, MAKELPARAM(pt.x, pt.y));
+                check(GetCapture() == hwnd, "native maximize button captures the press");
+                ScreenToClient(hwnd, &pt);
+                return MAKELPARAM(pt.x, pt.y);
+            };
+            pressMaximize();
+            SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(50, 60));
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(50, 60));
+            check(GetCapture() != hwnd && !IsZoomed(hwnd), "releasing outside cancels native maximize");
+            const auto cancelled = pressMaximize();
+            SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, cancelled);
+            check(GetCapture() != hwnd && !IsZoomed(hwnd), "lost capture cancels native maximize");
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, pressMaximize());
+            check(QTest::qWaitFor([&] { return IsZoomed(hwnd) && win->visibility() == QWindow::Maximized; }),
+                  "clicking the custom maximize button maximizes");
+            check(nativeHit("windowMaximize") == HTMAXBUTTON, "restore button remains a Snap target");
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, pressMaximize());
+            check(QTest::qWaitFor([&] { return !IsZoomed(hwnd) && win->visibility() == QWindow::Windowed; }),
+                  "clicking the same button restores");
             SendMessageW(hwnd, WM_NCLBUTTONDBLCLK, HTCAPTION, 0);
             check(QTest::qWaitFor([&] { return win->visibility() == QWindow::Maximized; }),
                   "native caption double click maximizes");
@@ -255,6 +281,11 @@ int main(int argc, char **argv) {
             return 0;
         }
 #endif
+        if (app.arguments().contains("--asset-shelf-performance")) {
+            const int at = app.arguments().indexOf("--asset-shelf-performance");
+            assetShelfPerformance(editor, win, app.arguments().value(at + 1), settingsRoot);
+            return 0;
+        }
         if (app.arguments().contains("--terrain-performance")) {
             const int at = app.arguments().indexOf("--terrain-performance");
             terrainPerformance(editor, win, app.arguments().value(at + 1), app.arguments().value(at + 2));
@@ -397,6 +428,43 @@ int main(int argc, char **argv) {
             QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,sourcePoint);
             dropNode("lake",QPoint(30,350));
             check(editor.world().creation.waterNodes.empty(),"click and off-view drop do not place water");
+            dropNode("excludeSea",sourcePoint);
+            check(editor.world().creation.waterNodes.size()==1 && editor.world().creation.waterNodes.front().excludeSea &&
+                  !named("waterSocket_"+editor.selectedNode()),"exclude sea card creates a standalone marker without ports");
+            editor.undo(); wait();
+            check(editor.world().creation.waterNodes.empty(),"undo removes exclusion");
+            editor.redo(); wait();
+            check(editor.world().creation.waterNodes.size()==1 && editor.world().creation.waterNodes.front().excludeSea,
+                  "redo restores exclusion");
+            editor.undo(); wait();
+            {
+                // Exercise a real mask upload and removal, including an unaffected pool.
+                auto &basin=const_cast<wb::World &>(editor.world());
+                const auto originalHeights=basin.heights;
+                for(int z=-17;z<=17;++z) for(int x=-17;x<=32;++x)
+                    basin.heights.set(basin.column(x,z),std::abs(z)<17 &&
+                                      (std::abs(x)<17 || (x>20 && x<32)) ? -4 : 10);
+                check(editor.setSeaLevel(0),"flood two enclosed basins");
+                wait();
+                check(basin.block(0,0,0)==wb::Water && basin.block(25,0,0)==wb::Water,"both basins initially submerged");
+                check(editor.placeWater(0,0,0,false,{},true),"place exclusion inside first basin");
+                wait();
+                auto rendered=[&] {
+                    return editor.scene() && editor.scene()->generated &&
+                           v->renderMetrics()->renderedMeshRevision.load()==editor.scene()->revision;
+                };
+                check(QTest::qWaitFor(rendered,15000) && editor.scene()->generated->excludedSea &&
+                      editor.scene()->generated->excludedSea->contains(0,0) &&
+                      basin.block(0,0,0)==wb::Air && basin.block(25,0,0)==wb::Water,
+                      "render dry basin alongside untouched sea");
+                check(win->grabWindow().save(folder+"/water-exclusion.png"),"capture rendered exclusion");
+                editor.undo(); wait();
+                check(QTest::qWaitFor(rendered,15000) && !editor.scene()->generated->excludedSea &&
+                      basin.block(0,0,0)==wb::Water,"undo removes rendered exclusion and restores sea");
+                basin.heights=originalHeights;
+                check(editor.setSeaLevel(-60),"restore water fixture");
+                wait();
+            }
             dropNode("water",sourcePoint);
             check(editor.world().creation.waterNodes.size()==1,"river card creates source");
             const auto first=editor.selectedNode();

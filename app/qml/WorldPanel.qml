@@ -42,7 +42,7 @@ Pane {
       const n=nodes[i]
       let found=-1
       for(let j=i;j<sceneModel.count;++j)if(sceneModel.get(j).nodeId===n.id){found=j;break}
-      const row={nodeId:String(n.id),nodeName:String(n.name),nodeKind:String(n.kind),nodeVisible:!!n.visible,nodeActive:!!n.active,nodeBasin:!!n.basin}
+      const row={nodeId:String(n.id),nodeName:String(n.name),nodeKind:String(n.kind),nodeVisible:!!n.visible,nodeActive:!!n.active,nodeBasin:!!n.basin,nodeExcludeSea:!!n.excludeSea}
       if(found<0)sceneModel.insert(i,row)
       else{
        if(found!==i)sceneModel.move(found,i,1)
@@ -58,8 +58,9 @@ Pane {
      required property bool nodeVisible
      required property bool nodeActive
      required property bool nodeBasin
+     required property bool nodeExcludeSea
      readonly property bool group:nodeKind==="water-system"
-     leftPadding:nodeKind==="water-node"?28:8
+     leftPadding:nodeKind==="water-node"&&!nodeExcludeSea?28:8
      id:node;objectName:"outline_"+nodeId
      enabled:!editor.regionBusy
      width:sceneList.rowWidth;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNodes.includes(nodeId)
@@ -68,7 +69,7 @@ Pane {
       spacing:8
       Text {visible:node.group;text:sceneList.collapsed[node.nodeId]?"▸":"▾";color:Theme.secondary}
       WorkbenchGlyph {
-       visible:node.group||node.nodeKind==="water-node"||node.nodeKind==="road-node";kind:node.group?"river":node.nodeKind==="water-node"?(node.nodeBasin?"lake":"river"):"road"
+       visible:node.group||node.nodeKind==="water-node"||node.nodeKind==="road-node";kind:node.group?"river":node.nodeKind==="water-node"?(node.nodeExcludeSea?"excludeSea":node.nodeBasin?"lake":"river"):"road"
        ink:node.nodeVisible?"#89cde5":Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16
       }
       Canvas {

@@ -35,7 +35,7 @@ QJsonArray toolList() {
         "Coordinates are Minecraft XYZ; Y is up.",
         {}, {}, true);
     add("creation",
-        "Inspect or edit the shared PCG/asset/road/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], rivers ignore y and cut into terrain, width, depth, bed, bedLayers 1-16, side, sideWidth 0-32, bank, shore, bedGraph, shoreGraph, basin=true fills an enclosed depression to position Y) and waterEdges (from, to, mode auto/river/falls, fallAt, meander). River profiles use riverProfiles, profileId and useProfile. For shared style use edit operation waterStyle with data.id water-system:<first node id>, basin and changes. For local settings use node id with changes.individual=true first. Use edit operation splitWater with data.id of a reach to insert a bend node. "
+        "Inspect or edit the shared PCG/asset/road/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], rivers ignore y and cut into terrain, width, depth, bed, bedLayers 1-16, side, sideWidth 0-32, bank, shore, bedGraph, shoreGraph, basin=true fills an enclosed depression to position Y, excludeSea=true instead removes automatic sea water in a closed depression below sea level while preserving rivers and lakes, no edges allowed) and waterEdges (from, to, mode auto/river/falls, fallAt, meander). River profiles use riverProfiles, profileId and useProfile. For shared style use edit operation waterStyle with data.id water-system:<first node id>, basin and changes. For local settings use node id with changes.individual=true first. Use edit operation splitWater with data.id of a reach to insert a bend node. "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/road_node/"
         "edit/file/"
         "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem "
@@ -172,7 +172,7 @@ QJsonArray toolList() {
         {{"action", str}, {"id", str}, {"name", str}, {"enabled", boolean}, {"expected_revision", revision}},
         {"action", "expected_revision"}, false);
     add("environment",
-        "Change viewport environment only (water, waterWaves, waterReflections, shadows, clouds: bool; "
+        "Change viewport environment only (water, waterWaves, waterReflections, shadows, clouds, night: bool; "
         "waveStrength/waveDensity/waveSpeed/waterFoamStrength/cloudDensity/cloudSpeed: "
         "integer 0..100; "
         "waterFogDensity: 0..200 (percent extinction per metre), waterFogStart: 0..128 metres; "

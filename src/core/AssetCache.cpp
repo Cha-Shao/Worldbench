@@ -14,7 +14,7 @@
 namespace wb {
 namespace {
 // Bump when atlas packing, parsing, bundled translations, or model semantics change.
-constexpr int CacheSchema = 1;
+constexpr int CacheSchema = 2;
 constexpr qint64 MaxMetadata = 32 * 1024 * 1024;
 constexpr qint64 MaxAtlas = 4096ll * 4096 * 4;
 constexpr qint64 HeaderBytes = 8 + 12 + 32;

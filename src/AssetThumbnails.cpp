@@ -51,7 +51,7 @@ QImage blockSprite(const wb::AssetLibrary *lib, const QString &name) {
     const QVector3D eye(1, .9f, 1);
     std::vector<const wb::ModelFace *> faces;
     for (const auto &face : model->faces)
-        if (QVector3D::dotProduct(face.normal, eye) > 0)
+        if (face.doubleSided || QVector3D::dotProduct(face.normal, eye) > 0)
             faces.push_back(&face);
     std::stable_sort(faces.begin(), faces.end(), [&](const auto *a, const auto *b) {
         return QVector3D::dotProduct(a->points[0] + a->points[2], eye) <
@@ -231,7 +231,14 @@ void drawGraph(QPainter &p, const wb::PcgGraph &graph, const wb::PcgVolume &volu
         }
 }
 } // namespace
-QString Editor::requestStructureThumbnail(const QString &id, const QString &key) {
+QString Editor::libraryThumbnailKey(const QJsonObject &row) const {
+    // A copied project can have identical records to the one being closed.
+    // Rebind live delegates after a reset and on resource pack changes. Legacy
+    // catalogs also have a record digest, but may have no stored previewKey.
+    return row.value("record").toString() + "/" +
+           QString::number(qHashMulti(0, m_thumbnailGeneration, m_resourceRevision, quintptr(m_world.assets.get())));
+}
+QString Editor::requestAssetThumbnail(const QString &id, const QString &key) {
     if (id.isEmpty()) return {};
     const QString cacheKey = "detail/" + id + "/" + key;
     if (auto cached = m_thumbnailCache.object(cacheKey)) return *cached;
@@ -240,10 +247,18 @@ QString Editor::requestStructureThumbnail(const QString &id, const QString &key)
     const auto catalog = m_sharedCatalog;
     const auto path = m_sharedLibraryPath;
     const auto lib = m_world.assets;
-    const bool shared = !m_inspectionOnly && catalog["entries"].toObject().contains(id) &&
-                        catalog["entries"].toObject()[id].toObject()["record"].toString() == key;
-    wb::World payload;
+    const auto row = catalog["entries"].toObject().value(id).toObject();
+    const bool shared = !m_inspectionOnly && !row.isEmpty() && libraryThumbnailKey(row) == key;
+    // Data already stored in the catalog needs no disk access. Keep detailed
+    // structure previews tied to the active block textures.
+    if (shared && row["collection"] != "assets") {
+        const auto embedded = row["thumbnail"].toString();
+        if (!embedded.isEmpty()) return embedded;
+    }
+    std::unique_ptr<wb::World> local;
     if (!shared) {
+        local = std::make_unique<wb::World>();
+        auto &payload = *local;
         // Only snapshot the requested project asset. The worker never reads
         // mutable editor state or a similarly named shared library entry.
         for (const auto &a : m_world.creation.assets)
@@ -257,9 +272,11 @@ QString Editor::requestStructureThumbnail(const QString &id, const QString &key)
         for (const auto &style : m_world.creation.roadStyles)
             if (style.id == id) {payload.creation.roadStyles.push_back(style); break;}
         if (payload.creation.assets.empty() && payload.creation.roadStyles.empty() && payload.creation.riverProfiles.empty()) {
-            if (const auto *graph = wb::libraryGraph(m_world.creation, id))
+            if (const auto *graph = wb::libraryGraph(m_world.creation, id)) {
                 payload.creation.graphs.push_back(*graph);
-            else
+                for (const auto &preset : m_world.creation.pcgAssets)
+                    if (preset.id == id) { payload.creation.pcgAssets.push_back(preset); break; }
+            } else
                 for (const auto &t : m_world.heights.instances)
                     if (t.id == id) { payload.heights.instances.push_back(t); break; }
         }
@@ -273,42 +290,26 @@ QString Editor::requestStructureThumbnail(const QString &id, const QString &key)
         if (generation != m_thumbnailGeneration) return;
         m_pendingThumbnails.remove(cacheKey);
         const auto url = watcher->result();
-        m_thumbnailCache.insert(cacheKey, new QString(url));
-        emit structureThumbnailReady(id, key, url);
+        if (!url.isEmpty()) m_thumbnailCache.insert(cacheKey, new QString(url));
+        emit assetThumbnailReady(id, key, url);
     });
     static QThreadPool pool;
     pool.setMaxThreadCount(2);
-    watcher->setFuture(QtConcurrent::run(&pool, [snapshot = std::move(payload), shared, lib, catalog, path, id]() mutable {
+    watcher->setFuture(QtConcurrent::run(&pool, [snapshot = std::move(local), lib, catalog, path, id]() mutable {
         try {
-            if (shared) {
+            if (!snapshot) {
+                snapshot = std::make_unique<wb::World>();
                 wb::SharedLibrary store(path);
                 store.catalog = catalog;
                 QString error;
-                if (!store.load(id, snapshot, error))
+                if (!store.load(id, *snapshot, error))
                     return catalog["entries"].toObject()[id].toObject()["thumbnail"].toString();
             }
-            snapshot.assets = lib;
-            return Editor::renderLibraryThumbnail(snapshot, id);
+            snapshot->assets = lib;
+            return Editor::renderLibraryThumbnail(*snapshot, id);
         } catch (...) { return QString{}; }
     }));
     return {};
-}
-
-QString Editor::assetThumbnail(const QString &id, const QString &key) const {
-    const QString cacheKey = id + "/" + key;
-    if (auto cached = m_thumbnailCache.object(cacheKey))
-        return *cached;
-    wb::World payload;
-    const wb::World *source = &m_world;
-    const auto row = m_sharedCatalog["entries"].toObject()[id].toObject();
-    if (!m_inspectionOnly && !row.isEmpty() && row["thumbnail"].toString().isEmpty()) {
-        wb::SharedLibrary store(m_sharedLibraryPath); QString error; store.catalog = m_sharedCatalog;
-        if (store.load(id, payload, error)) source = &payload;
-    }
-    auto url = row["thumbnail"].toString();
-    if (url.isEmpty()) url = renderLibraryThumbnail(*source, id);
-    m_thumbnailCache.insert(cacheKey, new QString(url));
-    return url;
 }
 
 QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id) {

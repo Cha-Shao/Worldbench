@@ -30,8 +30,8 @@ ColumnLayout {
  }
  PanelHeading {
   Layout.leftMargin:12;Layout.rightMargin:8
-  title:root.objectKind==="waterSystems"?"水系 · "+root.detailsData.count+" 个节点":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.basin?"湖泊":"河道节点"):"道路对象"
-  glyph:root.objectKind==="waterSystems"?"water":root.objectKind==="waterNodes"?(root.detailsData.basin?"lake":"river"):root.objectKind==="presets"?"open":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"material":"graph"):"road"
+  title:root.objectKind==="waterSystems"?"水系 · "+root.detailsData.count+" 个节点":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"地表材质范围":"PCG 范围"):root.objectKind==="presets"?"结构实例":root.objectKind==="waterNodes"?(root.detailsData.excludeSea?"排除海水":root.detailsData.basin?"湖泊":"河道节点"):"道路对象"
+  glyph:root.objectKind==="waterSystems"?"water":root.objectKind==="waterNodes"?(root.detailsData.excludeSea?"excludeSea":root.detailsData.basin?"lake":"river"):root.objectKind==="presets"?"open":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"material":"graph"):"road"
   hint:root.objectKind==="volumes"?"资产保留节点图、依赖、尺寸、过渡和参数。跨工程时解除地貌绑定，从资产库拖入后可重新绑定。":
        root.objectKind==="roadNodes"?"拖动视口中节点旁的 ＋ 到另一节点，或在下方选择终点。":""
  }

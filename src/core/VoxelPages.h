@@ -3,6 +3,7 @@
 #include <memory>
 #include <iterator>
 #include <utility>
+#include <stdexcept>
 #include <unordered_map>
 
 // Immutable snapshots share 16x16 horizontal pages. A write detaches only its page.
@@ -32,6 +33,19 @@ template <class T> class VoxelPages {
     const Page *page(int id) const {
         auto it = pages_.find(id);
         return it == pages_.end() ? nullptr : it->second.get();
+    }
+    // Borrow only entire, previously empty pages. The next write to either
+    // snapshot detaches it through writable().
+    bool sharePage(int id, const VoxelPages &source) {
+        if (width_ != source.width_ || depth_ != source.depth_) return false;
+        const auto it = source.pages_.find(id);
+        if (it == source.pages_.end() || !pages_.emplace(id, it->second).second) return false;
+        count_ += it->second->size();
+        return true;
+    }
+    template<class Map> void transformPage(int id, const VoxelPages &source, Map transform) {
+        if (!sharePage(id, source)) throw std::logic_error("invalid voxel page remap");
+        for (auto &[key, value] : writable(pages_.at(id))) value = transform(value);
     }
     size_t size() const { return count_; }
     bool empty() const { return !count_; }

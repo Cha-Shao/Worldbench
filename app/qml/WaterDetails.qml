@@ -7,6 +7,7 @@ ColumnLayout {
     id:root
     required property var source
     readonly property bool group:source.kind==="waterSystems"
+    readonly property bool excludeSea:!!source.excludeSea
     property bool lakes:false
     readonly property bool basin:group?(!source.river || lakes && !!source.lake):!!source.basin
     readonly property var style:group?(basin?source.lake:source.river)||{}:source
@@ -65,14 +66,22 @@ ColumnLayout {
             }
         }
     }
+    Label {
+        visible:root.excludeSea
+        text:!root.source.enabled?"实例已隐藏。":root.source.seaExcluded?
+            "已排除封闭盆地内的自动海水，保留河道、湖泊和显式水方块。":
+            "请移至海平面以下的盆地。地形与地图边缘相通时不排水。"
+        Layout.fillWidth:true;wrapMode:Text.WordWrap
+        color:root.source.enabled && !root.source.seaExcluded?Theme.warning:Theme.secondary
+    }
     NumberRow {title:"水位 Y";visible:!root.group && root.source.basin;keyName:"level";lo:-62;hi:318;current:root.source.level||0;onApply:v=>root.setPosition(1,v)}
     Label {
-        visible:!root.group && (root.source.level<editor.seaLevel || (!root.source.basin && root.source.level-root.style.depth < -63))
-        text:root.source.level<editor.seaLevel?"水源低于海平面，水面将被海水覆盖至 Y "+editor.seaLevel+"。":"河床已接近世界底部，实际水深会减小。"
+        visible:!root.group && !root.excludeSea && ((!root.source.seaExcluded && root.source.level<editor.seaLevel) || (!root.source.basin && root.source.level-root.style.depth < -63))
+        text:!root.source.seaExcluded && root.source.level<editor.seaLevel?"水源低于海平面，水面将被海水覆盖至 Y "+editor.seaLevel+"。":"河床已接近世界底部，实际水深会减小。"
         Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.warning
     }
     RowLayout {
-        visible:!root.group;Layout.fillWidth:true
+        visible:!root.group && !root.excludeSea;Layout.fillWidth:true
         WorkbenchCheckBox {
             objectName:"waterIndividual";text:"单独调整";Layout.fillWidth:true
             checked:!!root.source.individual
@@ -95,7 +104,7 @@ ColumnLayout {
         WorkbenchButton {objectName:"waterLakeTab";text:"湖泊";checked:root.basin;Layout.fillWidth:true;onClicked:root.lakes=true}
     }
     ColumnLayout {
-        visible:root.group || !!root.source.individual
+        visible:!root.excludeSea && (root.group || !!root.source.individual)
         Layout.fillWidth:true;spacing:8
         RowLayout {
             visible:!root.basin;Layout.fillWidth:true

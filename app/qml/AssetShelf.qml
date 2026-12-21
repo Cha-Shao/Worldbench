@@ -353,6 +353,11 @@ Rectangle {
                                 Rectangle{x:2;y:2;width:24;height:12;radius:3;color:Theme.accent}
                                 Rectangle{x:2;y:10;width:54;height:32;radius:3;color:Theme.accent}
                             }
+                            WorkbenchGlyph {
+                                anchors.centerIn: parent; width: 24; height: 24
+                                visible: !card.modelData.isFolder && thumbnail.status !== Image.Ready
+                                kind: card.modelData.kind || "open"; ink: Theme.muted
+                            }
                             Image {
                                 anchors.fill:parent;fillMode:Image.PreserveAspectFit
                                 id: thumbnail
@@ -362,15 +367,13 @@ Rectangle {
                                 asynchronous: true
                                 readonly property string assetId: card.modelData.id || ""
                                 readonly property string version: card.modelData.previewKey || ""
-                                readonly property bool structure: card.modelData.collection === "assets"
                                 property string completed: ""
                                 onAssetIdChanged: completed = ""
                                 onVersionChanged: completed = ""
-                                source: !visible ? "" : structure ? (completed || editor.requestStructureThumbnail(assetId, version))
-                                                                 : editor.assetThumbnail(assetId, version)
+                                source: !visible || !assetId || !version ? "" : completed || editor.requestAssetThumbnail(assetId, version)
                                 Connections {
                                     target: editor
-                                    function onStructureThumbnailReady(id, key, url) {
+                                    function onAssetThumbnailReady(id, key, url) {
                                         if (thumbnail.assetId === id && thumbnail.version === key)
                                             thumbnail.completed = url
                                     }

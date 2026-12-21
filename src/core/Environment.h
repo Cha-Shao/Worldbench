@@ -6,6 +6,7 @@
 namespace wb {
 struct Environment {
     bool enabled = false, sky = true, sun = true, atmosphere = true, clouds = true;
+    bool night = false;
     bool water = true, waterWaves = true, waterReflections = true, shadows = true;
     int waveStrength = 35, waveDensity = 45, waveSpeed = 35;
     int waterDepthFade = 55; // Legacy v9 input, migrated to fog density when new fields are absent.
@@ -22,6 +23,7 @@ struct Environment {
     QString skyColor = "#90bcf2", horizonColor = "#d7e4f2", groundColor = "#52616f", sunColor = "#fff0d6";
     bool operator==(const Environment &) const = default;
     QVector3D sunDirection() const;
+    Environment lighting() const; // Derived lighting, never overwrite user daytime settings.
 };
 QJsonObject saveEnvironment(const Environment &environment);
 bool loadEnvironment(const QJsonObject &object, Environment &environment, QString &error);

@@ -1,4 +1,77 @@
 #pragma once
+static void assetShelfPerformance(Editor &editor, QQuickWindow *window, const QString &source,
+                                  const QTemporaryDir &files) {
+    auto *shelf = window->findChild<QQuickItem *>("assetShelf");
+    auto *grid = window->findChild<QQuickItem *>("assetShelfGrid");
+    auto *view = window->findChild<Viewport *>("voxelViewport");
+    check(files.isValid() && view && shelf && grid, "asset browser measurement fixture");
+    auto settle = [&] {
+        check(QTest::qWaitFor([&] {
+            return !editor.meshBusy() && !editor.commandBusy() && editor.scene() &&
+                   view->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;
+        }, 180000), "asset browser measurement scene ready");
+    };
+    settle();
+    if (!source.isEmpty()) {
+        const QFileInfo project(source);
+        const auto dir = project.dir();
+        const auto copy = files.filePath(project.fileName());
+        check(QFile::copy(source, copy), "copy project for asset browser measurements");
+        if (dir.exists("Content")) {
+            QFile marker(files.filePath(".worldbench-project.json"));
+            const auto metadata = QJsonDocument(QJsonObject{{"schema", 1}, {"project", project.fileName()}}).toJson();
+            check(marker.open(QIODevice::WriteOnly) && marker.write(metadata) == metadata.size() &&
+                      QDir().mkpath(files.filePath("Content")), "mark fixture as isolated directory project");
+            marker.close();
+            QDirIterator it(dir.filePath("Content"), {"*.wbasset"}, QDir::Files | QDir::NoSymLinks,
+                            QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const auto path = it.next();
+                const auto dest = files.filePath(dir.relativeFilePath(path));
+                check(QDir().mkpath(QFileInfo(dest).absolutePath()) && QFile::copy(path, dest),
+                      "copy native asset for browser measurements");
+            }
+        }
+        check(editor.open(QUrl::fromLocalFile(copy)), "open isolated browser project");
+        settle();
+    }
+    const int count = int(editor.libraryAssets().size());
+    shelf->setProperty("folder", QVariant::fromValue(nullptr));
+    for (int pass = 0; pass < 3; ++pass) {
+        shelf->setProperty("expanded", false);
+        QTest::qWait(250);
+        const int height = view->renderMetrics()->pixelHeight.load();
+        QElapsedTimer clock;
+        clock.start();
+        auto ms = [&] { return clock.nsecsElapsed() / 1e6; };
+        shelf->setProperty("expanded", true);
+        const double setter = ms();
+        check(QTest::qWaitFor([&] {
+            return grid->height() > 0 && view->renderMetrics()->pixelHeight.load() < height;
+        }, 30000), "first resized frame rendered");
+        const double resized = ms();
+        int visible = 0;
+        check(QTest::qWaitFor([&] {
+            visible = 0;
+            for (int i = 0; i < count; ++i) {
+                QQuickItem *card = nullptr;
+                QMetaObject::invokeMethod(grid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, card), Q_ARG(int, i));
+                if (!card || card->mapToItem(grid, {0, 0}).y() >= grid->height()) break;
+                ++visible;
+                bool ready = false;
+                for (auto *child : card->findChildren<QQuickItem *>())
+                    if (child->property("status").toInt() == 1 && !child->property("source").toUrl().isEmpty())
+                        ready = true;
+                if (!ready) return false;
+            }
+            return !count || visible > 0;
+        }, 60000), "first visible browser previews ready");
+        std::cout << "Asset shelf pass=" << pass << " assets=" << count << " visible=" << visible
+                  << " setter_ms=" << setter << " resized_frame_ms=" << resized
+                  << " previews_ms=" << ms() << std::endl;
+    }
+}
+
 static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     QTemporaryDir files;
     check(files.isValid(), "project test directory");
@@ -21,6 +94,29 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(QFileInfo::exists(shared + "/mountain.wbasset") &&
               wb::SharedLibrary::isNativeAsset(shared + "/mountain.wbasset"),
           "shared named native file");
+    {
+        // A legacy card missing its embedded PNG must not decode a terrain or
+        // rasterize its mesh in the QML property binding on first expansion.
+        QString error;
+        QJsonObject header;
+        wb::World terrain;
+        const auto path = shared + "/mountain.wbasset";
+        check(wb::SharedLibrary::readAsset(path, header, &terrain, error), "read native terrain card");
+        header.remove("thumbnail");
+        check(wb::SharedLibrary::saveAsset(path, header, terrain, error) && editor.refreshLibrary(),
+              "uncached terrain card fixture");
+        const auto key = editor.libraryAssets().front().toMap()["previewKey"].toString();
+        QSignalSpy completed(&editor, &Editor::assetThumbnailReady);
+        check(!key.isEmpty() && editor.requestAssetThumbnail(id, key).isEmpty() &&
+                  editor.requestAssetThumbnail(id, key).isEmpty(),
+              "two cold terrain requests are deferred without waiting on rendering");
+        check(QTest::qWaitFor([&] { return !editor.requestAssetThumbnail(id, key).isEmpty(); }, 10000),
+              "background terrain preview enters cache");
+        const auto cached = editor.requestAssetThumbnail(id, key);
+        check(completed.size() == 1 && completed.first().at(0) == id && completed.first().at(1) == key &&
+                  completed.first().at(2) == cached && cached.startsWith("data:image/png;base64,"),
+              "one versioned completion serves both cold requests and later cache hits");
+    }
     check(editor.createAssetFolder("山地") && editor.moveLibraryAsset(id, "山地"),
           "actual folder and file move");
     check(QFileInfo::exists(shared + "/山地/mountain.wbasset") &&

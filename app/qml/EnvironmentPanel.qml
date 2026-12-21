@@ -30,16 +30,24 @@ ColumnLayout {
            "开启光照预览与大气后生效。0% 无雾，50% 时约 3606 格衰减至 37%，100% 时约 250 格。"
      }
     }
+   RowLayout {
+    visible:modelData.key==="sky"
+    Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:12
+    Label {text:"时段";Layout.fillWidth:true}
+    WorkbenchButton {objectName:"skyDay";text:"白天";enabled:!panel.env.enabled || panel.env.night || !panel.env.sky;onClicked:editor.setEnvironment({enabled:true,sky:true,night:false})}
+    WorkbenchButton {objectName:"skyNight";text:"夜晚";enabled:!panel.env.enabled || !panel.env.night || !panel.env.sky;onClicked:editor.setEnvironment({enabled:true,sky:true,night:true})}
+    HelpIcon {hint:"时段会同步调整天空、环境光、平行光和水面反射。夜晚保留白天的配色设置，自定义天空图会加上夜色。"}
+   }
    WorkbenchCheckBox {visible:modelData.key==="sky";text:"天空云层";checked:panel.env.clouds;Layout.leftMargin:16;onToggled:panel.change("clouds",checked)}
    RowLayout {visible:modelData.key==="sky";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
     Label{text:"天空盒 / 球";Layout.fillWidth:true;elide:Text.ElideMiddle}
     WorkbenchButton {objectName:"environment_skyTexture";Layout.preferredWidth:130;text:panel.env.skyTexturePath ? "更换文件" : "选择文件";onClicked:{skyFileDialog.currentFolder=editor.dialogFolder("skyTexture");skyFileDialog.open()}}
     WorkbenchButton {visible:!!panel.env.skyTexturePath;Layout.preferredWidth:70;text:"清除";onClicked:panel.change("skyTexturePath","")}
    }
-   Label {visible:modelData.key==="sky";text:panel.env.skyTexturePath ? panel.env.skyTexturePath : "程序化天空";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;elide:Text.ElideMiddle;color:Theme.secondary}
+   Label {visible:modelData.key==="sky";text:panel.env.skyTexturePath ? panel.env.skyTexturePath : (panel.env.night ? "星空与月光" : "蓝天与积云");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;elide:Text.ElideMiddle;color:Theme.secondary}
    WorkbenchCheckBox {objectName:"environment_shadows";visible:modelData.key==="sun";text:"太阳投影阴影";checked:panel.env.shadows;Layout.leftMargin:16;onToggled:panel.change("shadows",checked)}
    Repeater {
-    model:modelData.key==="sky" ? [{key:"skyIntensity",label:"天光强度 %",lo:0,hi:200},{key:"cloudDensity",label:"云层密度 %",lo:0,hi:100},{key:"cloudSpeed",label:"云层速度 %",lo:0,hi:100}] : modelData.key==="sun" ? [{key:"azimuth",label:"方位角 °",lo:-180,hi:180},{key:"elevation",label:"仰角 °",lo:0,hi:90},{key:"sunIntensity",label:"太阳强度 %",lo:0,hi:300}] : [{key:"haze",label:"大气浓度 %",lo:0,hi:100}]
+    model:modelData.key==="sky" ? [{key:"skyIntensity",label:"天光强度 %",lo:0,hi:200},{key:"cloudDensity",label:"云层密度 %",lo:0,hi:100},{key:"cloudSpeed",label:"云层速度 %",lo:0,hi:100}] : modelData.key==="sun" ? [{key:"azimuth",label:"方位角 °",lo:-180,hi:180},{key:"elevation",label:"仰角 °",lo:0,hi:90},{key:"sunIntensity",label:panel.env.night ? "月光强度 %" : "太阳强度 %",lo:0,hi:300}] : [{key:"haze",label:"大气浓度 %",lo:0,hi:100}]
     RowLayout {
      required property var modelData
      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12

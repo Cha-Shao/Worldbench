@@ -44,7 +44,7 @@ Block World::intern(const BlockState &state) {
     if (palette.size() >= 65536)
         throw std::runtime_error("工程方块状态数量超过 65536");
     palette.push_back(state);
-    models.push_back(assets ? assets->model(state) : fallbackModel(BlockCount));
+    models.push_back(assets ? assets->model(state) : fallbackModel(BlockCount, state));
     return Block(palette.size() - 1);
 }
 void World::setAssets(std::shared_ptr<const AssetLibrary> library) {
@@ -58,7 +58,7 @@ void World::setAssets(std::shared_ptr<const AssetLibrary> library) {
         resourceVersion.clear();
     }
     for (size_t i = 0; i < palette.size(); ++i)
-        models.push_back(assets ? assets->model(palette[i]) : fallbackModel(int(i)));
+        models.push_back(assets ? assets->model(palette[i]) : fallbackModel(int(i), palette[i]));
 }
 World World::create(int n, int randomSeed) {
     if (n < 32 || n > 256 || n % 32)
@@ -296,7 +296,7 @@ Block World::blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *
     }
     if (edit != overrides.end()) return edit->second;
     if (const auto *cell = layerCells.get(k)) return *cell;
-    return naturalBlock(x, y, z, h);
+    return naturalBlock(x, y, z, h, layer);
 }
 Block World::terrainBlock(int x, int y, int z, int h) const {
     if (!contains(x, y, z))
@@ -309,6 +309,13 @@ Block World::terrainBlock(int x, int y, int z, int h) const {
     return naturalBlock(x, y, z, h);
 }
 Block World::naturalBlock(int x, int y, int z, int h) const {
+    return naturalBlock(x,y,z,h,generated.get());
+}
+Block World::naturalBlock(int x,int y,int z,int h,const GeneratedCreation *layer) const {
+    // Overrides, channel water and explicit imported blocks have priority.
+    const auto sea = [&] {
+        return y<=seaLevel && !(layer && layer->excludedSea && layer->excludedSea->contains(x,z));
+    };
     if (imported && heights.dense && contains(x,y,z)) {
         const int i=column(x,z);
         const int original=(*heights.dense)[i];
@@ -318,11 +325,11 @@ Block World::naturalBlock(int x, int y, int z, int h) const {
         if (b==Water && y>h && imported->columns[i].top==seaLevel)
             return y<=seaLevel ? Water : Air;
         if (b==Air && y>h && y<=seaLevel && h!=original &&
-            imported->columns[i].top==seaLevel && imported->at(i,seaLevel)==Water) return Water;
+            imported->columns[i].top==seaLevel && imported->at(i,seaLevel)==Water && sea()) return Water;
         return b;
     }
     if (y > h)
-        return y <= seaLevel ? Water : Air;
+        return sea() ? Water : Air;
     if (theme.enabled)
         return theme.block(x, y, z, h, seaLevel);
     if (y == h)
@@ -438,7 +445,8 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
                     float t = inv * QVector3D::dotProduct(edge2, q);
                     if (t >= 0 && t < closest) {
                         closest = t;
-                        normal = face.normal;
+                        normal = face.doubleSided && QVector3D::dotProduct(d, face.normal) > 0
+                                     ? -face.normal : face.normal;
                     }
                 }
             }

@@ -109,6 +109,13 @@ int main(int argc, char **argv) {
         check(editor.scene() == waterScene, "water appearance controls do not rebuild terrain");
         editor.setEnvironment({{"clouds", true}, {"cloudDensity", 75}, {"cloudSpeed", 35}});
         const auto cloudy = capture("sky-clouds");
+        const auto day = editor.world().environment;
+        check(editor.setEnvironment({{"night",true}}), "switch to moonlight");
+        const auto night = capture("sky-night");
+        check(mean(cloudy,night,cloudy.rect()) > 8, "night visibly changes sky, surfaces and reflections");
+        editor.undo();
+        check(editor.world().environment == day && editor.scene() == waterScene,
+              "day settings and scene survive night preview undo");
         editor.setEnvironment({{"clouds", false}});
         const auto clearSky = capture("sky-without-clouds");
         check(mean(cloudy, clearSky, QRect(0, 0, cloudy.width(), cloudy.height() / 3)) > .15,

@@ -474,7 +474,7 @@ void Viewport::drainPaint(bool all) {
     if (!all && m_paintQueue.empty() && m_releasePending) {
         m_releasePending = false;
         m_sculpting = false;
-        m_editor->endStroke();
+        m_editor->endStroke(true);
     }
 }
 void Viewport::updatePreviewDetail() {
@@ -706,7 +706,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     const bool nav = m_altNav || m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton);
     if (nav) {
         if (m_sculpting && m_editor)
-            m_editor->endStroke();
+            m_editor->endStroke(true);
         m_sculpting = false;
         if (!m_focusedPlacement.isEmpty() && m_editor &&
             (m_editor->selectedNode() != m_focusedPlacement ||
@@ -734,9 +734,9 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_selectionStart = {m_hit.x, m_hit.z};
         m_editor->setSelection(m_hit.x, m_hit.z, m_hit.x, m_hit.z);
     } else if (e->button() == Qt::LeftButton && m_editor && m_hit.valid && m_editor->tool() >= 0 &&
-               m_editor->tool() <= 5 && !m_editor->assetBusy()) {
+               m_editor->tool() <= 5 && !m_editor->paintBlocked()) {
         if (m_releasePending)
-            m_editor->endStroke();
+            m_editor->endStroke(true);
         m_sculpting = true;
         m_strokeAnchor = m_hit;
         m_strokeTravel = 0;
@@ -1173,7 +1173,7 @@ void Viewport::stopInput() {
     m_altNav = false;
     m_selecting = false;
     if (m_sculpting && m_editor)
-        m_editor->endStroke();
+        m_editor->endStroke(true);
     m_sculpting = false;
     unsetCursor();
 }
@@ -1432,12 +1432,12 @@ void Viewport::jumpTo(int x, int z) {
     changedCamera();
 }
 
-bool Viewport::dropWater(bool lake,double x,double y) {
+bool Viewport::dropWater(bool lake,double x,double y,bool excludeSea) {
     if (!m_editor || m_builder || m_editor->inspectionOnly() || m_editor->placementAsset()!="@water" ||
         !std::isfinite(x) || !std::isfinite(y) || x<0 || x>=width() || y<0 || y>=height()) return false;
     const auto farPoint=viewProjection().inverted()*QVector4D(float(x/width()*2-1),float(1-y/height()*2),1,1);
     const auto bed=m_editor->world().raycast(m_camera,farPoint.toVector3DAffine()-m_camera,100000,true);
-    return bed.valid && m_editor->placeWater(bed.x,bed.y,bed.z,lake);
+    return bed.valid && m_editor->placeWater(bed.x,bed.y,bed.z,lake,{},excludeSea);
 }
 bool Viewport::dropAsset(const QString &id, double x, double y) {
     if (!m_editor)
@@ -1586,7 +1586,7 @@ QVariantList Viewport::creationOverlay() const {
         if (p.enabled)
             add(p.id, p.name, p.position, "asset");
     if (m_editor->placementAsset()=="@water") for(const auto &n:creation.waterNodes)if(n.enabled)
-        add(n.id,n.name,{n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f},n.basin?"lake":"water");
+        add(n.id,n.name,{n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f},n.excludeSea?"excludeSea":n.basin?"lake":"water");
     for (const auto &n : creation.roadNodes)
         if (n.enabled) {
             auto p=n.position;

@@ -272,6 +272,103 @@ CaveAnalysis analyzeAssetCave(const StructureAsset &a, const std::vector<CaveMar
     return r;
 }
 namespace {
+// Ordered replay still visits every candidate. Reuse only previous winners:
+// an unchanged winner can lose only to changed terrain or an earlier new
+// winner. Previously rejected candidates are always retested in order.
+struct ScatterReplay {
+    const GeneratedCreation *base = nullptr;
+    QRect dirty;
+    QHash<QString, int> owners;
+    std::vector<int> remap;
+    std::vector<QRect> bounds;
+    std::unordered_set<int> changedPages;
+    void prepare(const World &w, const QRect &area) {
+        const auto &old = *w.generated->procedural;
+        if (old.objects.empty() || old.objects.size() != old.scatterPoints.size() ||
+            !old.footprintsComplete || !old.entities.empty() || !old.blockEntities.empty() ||
+            !old.caveAir.empty() || !old.reservationWitnesses.empty()) return;
+        // Only plain scatter placements can be restored as a set of voxel
+        // pages. Caves, entity data, roads and manual placements use place().
+        for (const auto &graph : w.creation.graphs)
+            for (const auto &id : scatterReferences(graph)) {
+                auto asset = std::find_if(w.creation.assets.begin(), w.creation.assets.end(),
+                                          [&](const auto &a) { return a.id == id; });
+                if (asset == w.creation.assets.end() || asset->placement != "place" ||
+                    !asset->entities.empty() || std::any_of(asset->blocks.begin(), asset->blocks.end(),
+                        [](const auto &b) { return !b.nbt.isEmpty(); })) return;
+            }
+        remap.assign(old.objects.size(), -1);
+        bounds.resize(old.objects.size());
+        for (const auto &f : old.scatterFootprints)
+            if (f.owner >= 0) bounds[f.owner] = f.bounds;
+        for (size_t i = 0; i < old.objects.size(); ++i) {
+            if (bounds[i].isEmpty() || owners.contains(old.objects[i].id)) return;
+            owners.insert(old.objects[i].id, int(i));
+        }
+        base = &old;
+        dirty = area;
+    }
+    bool occupied(uint64_t key) const {
+        if (!base) return false;
+        const auto *id = base->objectCells.get(key);
+        return id && remap[*id] >= 0;
+    }
+    template<class Visitor> bool pages(const World &w, const QRect &area, Visitor visit) const {
+        const auto r = area.intersected({w.originX, w.originZ, w.width, w.depth});
+        if (r.isEmpty()) return false;
+        for (int z=(r.top()-w.originZ)/16; z<=(r.bottom()-w.originZ)/16; ++z)
+            for (int x=(r.left()-w.originX)/16; x<=(r.right()-w.originX)/16; ++x)
+                if (visit(z*w.chunksX()+x)) return true;
+        return false;
+    }
+    void changed(const World &w, const QRect &area) {
+        pages(w,area,[&](int id){changedPages.insert(id); return false;});
+    }
+    bool keep(const World &w, GeneratedCreation &out, const AssetPreset &p) {
+        if (!base || !out.footprintsComplete || out.scatterFootprints.size() >= 200000) return false;
+        const int i = owners.value(p.id, -1);
+        if (i < 0 || remap[i] >= 0 || base->objects[i].placement != p ||
+            bounds[i].intersects(dirty) ||
+            pages(w,bounds[i],[&](int id){return changedPages.contains(id);})) return false;
+        remap[i] = int(out.objects.size());
+        out.scatterFootprints.push_back({bounds[i],remap[i]});
+        out.objects.push_back(base->objects[i]);
+        ++out.reusedScatterObjects;
+        return true;
+    }
+    void restore(GeneratedCreation &out, const std::function<void()> &checkpoint) const {
+        if (!base) return;
+        size_t count = 0;
+        for (const auto &[id, page] : base->objectCells.pages()) {
+            if (!(++count % 128)) checkpoint();
+            bool same = true;
+            bool whole = !out.cells.page(id) && !out.geometryCells.page(id) &&
+                         base->cells.page(id)->size() == page->size() &&
+                         base->geometryCells.page(id)->size() == page->size();
+            if (whole)
+                for (const auto &[key, old] : *page) {
+                    if (remap[old] < 0) { whole = false; break; }
+                    same &= size_t(remap[old]) == old;
+                }
+            if (whole) {
+                out.cells.sharePage(id, base->cells);
+                out.geometryCells.sharePage(id, base->geometryCells);
+                if (same) out.objectCells.sharePage(id, base->objectCells);
+                else out.objectCells.transformPage(id, base->objectCells,
+                                                   [&](size_t old) { return size_t(remap[old]); });
+            } else {
+                for (const auto &[key, old] : *page) {
+                    if (remap[old] < 0) continue;
+                    out.cells[key] = base->cells.at(key);
+                    out.geometryCells[key] = 1;
+                    out.objectCells[key] = size_t(remap[old]);
+                }
+            }
+            if (out.cells.size() > 2000000)
+                throw std::runtime_error("生成结果超过200万方块预算，请缩小范围/降低密度");
+        }
+    }
+};
 struct ReservedBox {
     QVector3D min, max;
     bool contains(QVector3D v) const {
@@ -365,13 +462,6 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     if (std::any_of(w.creation.roadEdges.begin(), w.creation.roadEdges.end(),
                     [](const auto &e) { return e.enabled && !e.followTerrain; }))
         terrainDirty = {};
-    if (!terrainDirty.isEmpty() && !w.creation.waterNodes.empty()) {
-        terrainDirty |= waterFootprint(w.creation, terrainDirty);
-        for (const auto &n:w.creation.waterNodes) if (n.enabled && n.basin) terrainDirty={};
-    }
-    if (!terrainDirty.isEmpty()) terrainDirty.adjust(-1, -1, 1, 1); // Slope reads neighbours.
-    const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
-    const QRect scatterDirty = terrainDirty; // Painting may expand this to whole 64x64 pages below.
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
@@ -445,6 +535,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         size_t cachedStampCells = 0;
         // Palette states depend on the quarter turn and mirrors, not tree position.
         std::array<QHash<QString, Block>, 16> rotatedBlocks;
+        ScatterReplay replay;
         auto place = [&](const AssetPreset &p, bool scatter, int embed = 0, QString owner = {}) -> bool {
             auto a = assets.value(p.assetId);
             if (!a || a->placement == "ignore")
@@ -588,7 +679,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 for (auto &[v, b] : writes) {
                     int x = int(v.x()), y = int(v.y()), z = int(v.z());
                     if (!w.contains(x, y, z) || y == World::MinY ||
-                        out->geometryCells.contains(w.key(x, y, z)) ||
+                        out->geometryCells.contains(w.key(x, y, z)) || replay.occupied(w.key(x,y,z)) ||
                         out->heights.contains(w.column(x, z)) || w.explicitOverride(w.key(x, y, z)) ||
                         (y <= height(x, z) - embed && !w.isAir(b)))
                         return false;
@@ -687,6 +778,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             out->evaluatedSurfaceColumns = out->sampledScatterColumns = 0;
         } else {
             if (!w.creation.waterNodes.empty()) {
+                out->excludedSea=closedSeaBasins(w,[&]{checkpoint(10,"检查封闭盆地");});
                 auto channels = std::make_shared<GeneratedCreation::Channels>();
                 auto &columns=channels->surface;
                 columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides);
@@ -723,12 +815,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     if (!c.side && plan!=plans.cend() && (edit==w.creation.bedEdits.cend() ||
                         edit->owner!=c.owner || edit->material.isEmpty())) {
                         if (!(++shaded%2048)) checkpoint(15,"计算河床和岸边材质");
-                        const double slope=std::atan(.5*std::hypot(ground(x+1,z)-ground(x-1,z),
-                                                                ground(x,z+1)-ground(x,z-1)))*180/3.141592653589793;
+                        const double dx=(ground(x+1,z)-ground(x-1,z))*.5;
+                        const double dz=(ground(x,z+1)-ground(x,z-1))*.5;
+                        const double slope=std::atan(std::hypot(dx,dz))*180/3.141592653589793;
                         PcgSample sample{double(x),double(z),double(c.bed),double(w.heights.base(index)),
                             slope,x-double(source->position.x()),z-double(source->position.z()),1.,uint32_t(w.seed)};
-                        sample.gradientX=(ground(x+1,z)-ground(x-1,z))*.5;
-                        sample.gradientZ=(ground(x,z+1)-ground(x,z-1))*.5;
+                        sample.gradientX=dx;
+                        sample.gradientZ=dz;
                         sample.channels=terrainChannelsAt(w.heights.instances,x,z,{});
                         sample.channels[4]=wet?0.:1.;
                         sample.region=regionAt(w.heights.instances,x,z,{});
@@ -773,7 +866,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     }
                     if (c.curtain > c.bed) {
                         channels->top.emplace(index, short(c.curtain));
-                        if (c.curtain>w.seaLevel) ++waterAreas[c.curtain-World::MinY];
+                        if (c.curtain>w.seaLevel || (out->excludedSea && out->excludedSea->contains(x,z)))
+                            ++waterAreas[c.curtain-World::MinY];
                         const QRect column(x,z,1,1);
                         channels->bounds |= column;
                         const int page = (x-w.originX)/64 + (z-w.originZ)/64 * ((w.width+63)/64);
@@ -936,6 +1030,24 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             }
                     }
                 }
+            // A lake can grow, split or disappear far from its seed. Compare
+            // the resolved ground used by PCG, including removed columns and
+            // equal-height columns that now suppress a material/scatter layer.
+            if (!terrainDirty.isEmpty() && w.generated) {
+                const auto &old=w.generated->procedural ? *w.generated->procedural : *w.generated;
+                auto includeChanges=[&](const auto &a,const auto &b) {
+                    for (const auto &[index,h]:a) {
+                        const auto other=b.find(index);
+                        if (other==b.end() || other->second!=h)
+                            terrainDirty |= QRect(w.originX+index%w.width,w.originZ+index/w.width,1,1);
+                    }
+                };
+                includeChanges(old.heights,out->heights);
+                includeChanges(out->heights,old.heights);
+                terrainDirty.adjust(-1,-1,1,1); // Slope reads neighbouring columns.
+            }
+            const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
+            const QRect scatterDirty = terrainDirty; // Painting may expand this to whole 64x64 pages below.
             size_t columns=0,cachedSamples=0,scatterBudget=0,paintLayers=0;
             // Share untouched tiles. Recompute complete intersected tiles so
             // stale layers cannot survive a change to an output mask.
@@ -978,7 +1090,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
                                   w.generated->materialRuns && w.generated->materialRuns->empty() &&
-                                  w.creation.roadEdges.empty() && w.creation.waterNodes.empty();
+                                  w.creation.roadEdges.empty() && w.creation.waterNodes.empty() &&
+                                  !w.generated->excludedSea && !w.generated->channels &&
+                                  w.generated->procedural->heights.empty();
             bool probe = canShare && !repaintOnly && localMaterials && !reuseMaterials &&
                          int64_t(scatterDirty.width()) * scatterDirty.height() <= 16384 &&
                          w.generated->footprintsComplete && w.generated->surfaceHoles.empty();
@@ -1087,6 +1201,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             };
             for (int phase = 0; phase < 2; ++phase) {
                 if (phase == 1 && canShare && repaintOnly) break;
+                if (phase == 1 && !probe && localMaterials && !reuseMaterials && !repaintOnly &&
+                    w.generated->procedural && w.creation.presets.empty() && w.creation.roadEdges.empty() &&
+                    w.generated->materialRuns->empty() && out->materialRuns->empty() &&
+                    int64_t(scatterDirty.width()) * scatterDirty.height() <= 1048576)
+                    replay.prepare(w, scatterDirty);
                 for (auto &volume : w.creation.volumes)
                     if (volume.enabled && volume.visible) {
                         auto graph = std::find_if(w.creation.graphs.begin(), w.creation.graphs.end(),
@@ -1422,8 +1541,12 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             requests.push_back({std::move(instance), embed});
                                             continue;
                                         }
-                                        if (place(instance, true, embed, volume.id))
+                                        const bool retained = replay.keep(w, *out, instance);
+                                        if (retained || place(instance, true, embed, volume.id)) {
                                             out->scatterPoints.push_back(instance.position);
+                                            if (!retained && replay.base && out->footprintsComplete)
+                                                replay.changed(w, out->scatterFootprints.back().bounds);
+                                        }
                                     }
                                 }
                             }
@@ -1439,6 +1562,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     --phase;
                 }
             }
+            replay.restore(*out, [&]{checkpoint(85, "复用未受影响的植被");});
             if (canShare && (repaintOnly || probe)) {
                 auto old = w.generated;
                 auto replacePaint = [&](const auto &previous) {

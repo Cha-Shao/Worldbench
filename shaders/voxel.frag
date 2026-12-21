@@ -10,6 +10,15 @@ layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 par
 
 layout(binding=2) uniform sampler2D shadowNear;
 layout(binding=3) uniform sampler2D shadowFar;
+layout(binding=6) uniform sampler2D drySea;
+bool seaExcluded(vec2 xz) {
+    if(u.camera.w<.5) return false;
+    ivec2 column=ivec2(floor(xz-vec2(u.waterFogColor.w,u.waterTint.w)));
+    ivec2 texel=ivec2(column.x>>3,column.y);
+    if(any(lessThan(texel,ivec2(0))) || any(greaterThanEqual(texel,textureSize(drySea,0)))) return false;
+    int bits=int(round(texelFetch(drySea,texel,0).r*255.0));
+    return (bits & (1<<(column.x & 7)))!=0;
+}
 float pcf(sampler2D map, vec3 p, float bias, float texel) {
     // Compare the receiver plane at each sampled texel centre. A fixed depth
     // bias alone causes stripes on slopes when PCF taps cross different depths.
@@ -55,7 +64,7 @@ vec4 filteredTexture(){
     // Repeated texels at grazing angles need a wider low-pass footprint.
     // Fade to the tile average when an entire tile fits in one pixel.
     float lod=log2(minor)+0.45*smoothstep(1.0,3.0,major);
-    bool blockAtlas=all(equal(size,vec2(u.renderData.z)));
+    bool blockAtlas=abs(baseColor.a-3.0)>.5 && all(equal(size,vec2(u.renderData.z)));
     if(blockAtlas)lod=min(lod,5.0);
     vec2 tile=atlasTile;
     float border=.5*exp2(ceil(lod));
@@ -79,10 +88,19 @@ vec4 filteredTexture(){
 }
 void main(){
     if(u.effects.z>.5 && worldPos.y<u.water.w-.02)discard;
-    vec4 sampled = filteredTexture() * baseColor;
-    if(sampled.a<0.05)discard;
+    // Vertex::material uses the spare alpha range for light level. The
+    // opaque terrain page carries per-column emission through its mip chain.
+    vec4 sampled=filteredTexture();
+    bool page=atlasTile.x>=0.0 && abs(baseColor.a-3.0)<.5;
+    bool cutout=baseColor.a<0.0;
+    float emission=clamp(page ? (1.0-sampled.a)*1.25 : abs(baseColor.a)-1.0,0.0,1.0);
+    float dryLava=page ? 1.0-smoothstep(0.0,.2,sampled.a) : step(3.5,baseColor.a);
+    sampled.rgb*=baseColor.rgb;
+    sampled.a=page ? 1.0 : sampled.a*min(1.0,abs(baseColor.a));
+    if(sampled.a<(cutout ? .35 : .05))discard;
+    if(cutout)sampled.a=1.0;
     float light=0.52+0.48*max(0.0,dot(faceNormal,normalize(vec3(-0.45,0.85,0.3))));
-    vec3 col=sampled.rgb*light;
+    vec3 col=sampled.rgb*(light+.48*emission);
     vec2 uv=abs(faceNormal.y)>0.5?worldPos.xz:(abs(faceNormal.x)>0.5?worldPos.zy:worldPos.xy);
     vec2 cell=abs(fract(uv-0.5)-0.5)/max(fwidth(uv),vec2(0.0001));
     vec2 lines=(1.0-smoothstep(vec2(0.24),vec2(1.14),cell))*
@@ -92,7 +110,7 @@ void main(){
     if(u.sunColor.w>0.5){
         vec3 ambient=mix(u.groundColor.rgb,u.skyColor.rgb,faceNormal.y*.5+.5)*u.skyColor.w;
         vec3 direct=u.sunColor.rgb*max(0.0,dot(faceNormal,u.sunDirection.xyz))*u.sunDirection.w*shadowVisibility(worldPos,faceNormal);
-        col=sampled.rgb*(ambient+direct)*u.groundColor.w;
+        col=sampled.rgb*(ambient+direct+vec3(1.45*emission))*u.groundColor.w;
         if(u.envFlags.z>0.5){
             // Keep low settings useful over large maps; high settings also work
             // at editing distance (100% has a 250-block e-folding distance).
@@ -109,13 +127,18 @@ void main(){
         col*=1.0-edge*.32*(1.0-smoothstep(100.0,300.0,distance(worldPos,u.camera.xyz)));
     // Beer-Lambert extinction along the actual visible ray inside the water.
     // The terrain/structures below the surface are fogged, not the surface alpha.
-    if(u.waterFog.z>.5 && min(worldPos.y,u.camera.y)<u.water.w){
+    if(u.waterFog.z>.5 && min(worldPos.y,u.camera.y)<u.water.w &&
+       !seaExcluded(worldPos.xz+faceNormal.xz*.01) &&
+       !(u.camera.w>.5 && u.waterReflectionTint.w>.5 && worldPos.y>=u.water.w)){
         float segment=distance(u.camera.xyz,worldPos);
         if(u.camera.y>u.water.w)
             segment*=clamp((u.water.w-worldPos.y)/max(.001,u.camera.y-worldPos.y),0.0,1.0);
         else if(worldPos.y>u.water.w)
             segment*=clamp((u.water.w-u.camera.y)/max(.001,worldPos.y-u.camera.y),0.0,1.0);
         float transmission=exp(-u.waterFog.x*max(0.0,segment-u.waterFog.y));
+        // Imported lava lakes below sea level may have no seawater over
+        // them. The marker excludes only the visible top, never sea lanterns.
+        if(u.camera.y>=u.water.w)transmission=mix(transmission,1.0,dryLava);
         col=mix(u.waterFogColor.rgb,col,transmission);
     }
     if(u.params.x>0.5){
