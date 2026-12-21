@@ -273,7 +273,7 @@ class TerrainStroke {
   public:
     TerrainStroke(World &world, const QString &target);
     bool stamp(const Hit &, int tool, int radius, int strength, Block, bool reverse, const BrushOptions & = {});
-    Command finish(const QString &label);
+    Command finish(const QString &label, bool keepBedPreview = false);
     const QRect &changedArea() const { return area; }
     const QRect &lastStampArea() const { return lastArea; }
   private:
@@ -285,7 +285,7 @@ class TerrainStroke {
     std::shared_ptr<const TerrainEdits> before;
     TerrainInstance instance;
     QMatrix4x4 matrix, inverse;
-    bool foundation = false, legacy = false, changed = false;
+    bool foundation = false, legacy = false, changed = false, bedChanged = false;
     QRect area, lastArea;
 };
 std::set<int> affectedChunks(const World &world, const Command &command);

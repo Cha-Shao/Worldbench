@@ -852,7 +852,9 @@ void Editor::endStroke(bool interactive) {
         return;
     m_finishingStroke = true;
     emit strokeFinishing();
-    auto c = m_stroke->finish("雕刻笔划");
+    // A stroke crossing a channel while other edits are pending has to
+    // leave its latest bed height available to the next brush sample.
+    auto c = m_stroke->finish("雕刻笔划", !m_pendingStrokes.empty());
     m_stroke.reset();
     m_finishingStroke = false;
     m_strokeChanged = false;
@@ -901,6 +903,7 @@ void Editor::startStrokeGeneration() {
         area |= next;
     }
     auto snapshot = std::make_shared<wb::World>(m_world);
+    snapshot->bedPreview.clear(); // Rebuild channels from committed bed edits only.
     auto stop = m_strokeCancel = std::make_shared<std::atomic_bool>(false);
     m_strokeWatcher.setFuture(QtConcurrent::run([snapshot, area, stop, revision = m_revision] {
         StrokeResult result{snapshot, {}, revision, snapshot->palette.size(), {}};
@@ -941,6 +944,7 @@ void Editor::finishStrokeGeneration() {
         return;
     }
     auto commands = std::exchange(m_pendingStrokes, {});
+    m_world.bedPreview.clear();
     if (!result.error.isEmpty()) {
         for (auto it = commands.rbegin(); it != commands.rend(); ++it)
             m_world.apply(*it, false);

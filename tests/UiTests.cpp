@@ -769,6 +769,38 @@ int main(int argc, char **argv) {
             check(editor.save(project) && editor.open(project),"save and reopen brushed river");
             wait();
             check(editor.world().height(bed.x,bed.z)==dug,"edited bed survives reopening");
+            {
+                // No event processing between strokes: the two submerged samples
+                // must accumulate before the first terrain job can publish.
+                editor.setTool(0);
+                editor.setRadius(2);
+                editor.setStrength(1);
+                const auto &world = editor.world();
+                const int land = world.brushHeight(-40, -36);
+                auto lower = [&](int x, int z) {
+                    const int y = world.brushHeight(x, z);
+                    editor.beginStroke();
+                    editor.stamp({true, x, y, z, {float(x), float(y), float(z)}, {0, 1, 0}, wb::Stone}, true);
+                    editor.endStroke(true);
+                };
+                lower(-40, -36);
+                check(editor.assetBusy() && world.brushHeight(-40, -36) == land - 1,
+                      "land stroke waits for dependent lake generation");
+                lower(bed.x, bed.z);
+                lower(bed.x, bed.z);
+                wait();
+                check(world.bedPreview.isEmpty() && world.height(bed.x, bed.z) == dug - 2,
+                      "two queued strokes deepen the same river bed twice");
+                for (int expected : {dug - 1, dug}) {
+                    editor.undo();
+                    wait();
+                    check(world.height(bed.x, bed.z) == expected && world.brushHeight(-40, -36) == land - 1,
+                          "undo removes one queued bed edit and preserves the earlier land stroke");
+                }
+                editor.undo();
+                wait();
+                check(world.brushHeight(-40, -36) == land, "undo restores the queued land stroke");
+            }
             editor.setTool(-1);
             // Orbit from near terrain to overhead with the same pivot. An
             // active drag must not repeatedly publish new terrain cutouts.

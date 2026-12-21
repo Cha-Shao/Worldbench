@@ -286,6 +286,7 @@ bool TerrainStroke::stamp(const Hit &hit, int tool, int radius, int strength, Bl
     if (!bedStroke) bedStroke=std::make_unique<Stroke>(world,true);
     const bool waterChanged=bedStroke->stamp(hit,tool,radius,strength,material,reverse,wet);
     if (waterChanged) {
+        bedChanged = true;
         lastArea = QRect(hit.x-radius-2,hit.z-radius-2,2*radius+5,2*radius+5);
         area |= lastArea;
     }
@@ -360,7 +361,7 @@ bool TerrainStroke::stampGround(const Hit &hit, int tool, int radius, int streng
     changed = true;
     return true;
 }
-Command TerrainStroke::finish(const QString &label) {
+Command TerrainStroke::finish(const QString &label, bool keepBedPreview) {
     Command c=legacy ? stroke->finish(label) : Command{};
     c.label = label;
     if (changed) {
@@ -374,15 +375,18 @@ Command TerrainStroke::finish(const QString &label) {
             c=Command{};
         }
     }
-    if (bedStroke && !world.bedPreview.isEmpty()) {
+    // A previous queued stroke may already own preview columns. Only this
+    // stroke's actual bed changes should create a new water history entry.
+    if (bedChanged && !world.bedPreview.isEmpty()) {
         c.label=label;
         c.heightArea=area;
         c.creationBefore=std::make_shared<CreationState>(world.creation);
         for (auto it=world.bedPreview.cbegin();it!=world.bedPreview.cend();++it) {
             const int x=world.originX+it.key()%world.width, z=world.originZ+it.key()/world.width;
+            if (!area.contains(x,z)) continue;
             world.creation.bedEdits.insert({x,z},BedEdit{it->owner,it->bed,it->painted?it->material:QString{},it->reference});
         }
-        world.bedPreview.clear();
+        if (!keepBedPreview) world.bedPreview.clear();
         c.creationAfter=std::make_shared<CreationState>(world.creation);
     }
     return c;
