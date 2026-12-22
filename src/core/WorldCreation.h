@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -238,6 +239,13 @@ struct WaterNode {
     // suspended override. Position, level, identity and visibility stay local.
     QJsonObject alternate;
     bool excludeSea=false; // Independent seed, never connected to a channel.
+    // Fluid properties apply to an entire connected system independently
+    // of the inherited / per-node cross section.
+    bool lava=false;
+    int viscosity=40,speed=100,cooling=0,crust=0,accretion=0,glow=100,contact=0;
+    bool automatic=false,locked=false;
+    QJsonObject fluid() const;
+    bool setFluid(QJsonObject,QString &);
     QJsonObject style() const;
     bool applyStyle(const QJsonObject &,QString &error);
     bool operator==(const WaterNode &) const = default;
@@ -249,6 +257,8 @@ struct WaterEdge {
     QString mode="auto"; // auto, river, falls
     int meander=55, fallAt=50;
     bool enabled=true;
+    int maxCut=32;
+    bool automatic=false,locked=false;
     bool operator==(const WaterEdge &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, WaterEdge &, QString &error);
@@ -305,6 +315,9 @@ struct CreationState {
 class World;
 std::vector<WaterNode> resolvedWaterNodes(const CreationState &);
 int waterLevel(const World &, const WaterNode &);
+bool createWaterNetwork(const World &,CreationState &,double threshold,int streams,
+                        const std::atomic_bool &,QString &error,const QString &sourceId={},
+                        bool makeLakes=false,bool useWetness=false);
 int basinLevel(const World &,int x,int z);
 bool splitWater(const World &, CreationState &, const QString &edgeId, const QString &nodeId,
                 const QString &secondId, QString &error);
@@ -324,6 +337,9 @@ struct WaterColumn {
     bool side = false;
     bool painted = false;
     int band = -1;
+    uint32_t fluidBlock=0;
+    uint8_t glow=100;
+    float flowDistance=0;
     int brushedHeight(int y) const { return fallChannel ? std::min(y,level-1) : y; }
 };
 using WaterColumns=std::unordered_map<int,WaterColumn>;
@@ -332,7 +348,8 @@ struct WaterfallGuide {
     std::vector<QVector3D> lip;
 };
 using WaterfallGuides=QHash<QString,WaterfallGuide>;
-WaterColumns carveWater(const World &, const std::function<void()> &checkpoint,WaterfallGuides *guides=nullptr);
+WaterColumns carveWater(const World &, const std::function<void()> &checkpoint,WaterfallGuides *guides=nullptr,
+                        QHash<QString,int> *cuts=nullptr);
 const PcgGraph *libraryGraph(const CreationState &state, const QString &id);
 QStringList scatterReferences(const PcgGraph &graph);
 // Imports a legacy embedded graph or an expanded exchange manifest into a staged project.
@@ -485,9 +502,12 @@ struct GeneratedCreation {
         std::unordered_map<int, QRect> wetPages;
         WaterfallGuides guides;
         WaterColumns surface;
+        QRect lavaBounds;
+        QHash<QString,int> cuts;
         std::vector<int> levels;
     };
     std::shared_ptr<const Channels> channels;
+    bool hasMolten=false;
     std::shared_ptr<const SeaExclusion> excludedSea;
     std::vector<QVector3D> scatterPoints;
     QStringList diagnostics;

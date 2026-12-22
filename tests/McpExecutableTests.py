@@ -108,10 +108,13 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 check("result" in explicit.request("ping",{}),"legacy manual configuration stays compatible")
                 explicit.stop()
             finally:
-                second.terminate();second.wait(timeout=10)
+                # Termination can outlast startup while D3D releases resources.
+                # Keep the log alive until the child actually exits.
+                second.terminate()
+                second.wait(timeout=45)
             bridge = Bridge(selected)
             tools = bridge.request("tools/list", {})["result"]["tools"]
-            check(len(tools) == 18, "all 18 MCP tools discoverable")
+            check(len(tools) == 19, "all 19 MCP tools discoverable")
             environment_description = next(t["description"] for t in tools if t["name"] == "environment")
             check("DDS and KTX2 are not supported" in environment_description, "sky format description matches implementation")
             creation_description = next(t["description"] for t in tools if t["name"] == "creation")
@@ -127,6 +130,48 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             def mutate(name, values=None, error=False):
                 return bridge.call(name, {**(values or {}), "expected_revision": ready()["revision"]}, error)
             initial_info = ready(mesh=True)
+            catalog = bridge.call("terrain_graph", {"action": "inspect"})
+            check({"shapes", "shelf", "crystallize", "displace", "voronoi"} <=
+                  {node["type"] for node in catalog["node_types"]}, "terrain catalog over stdio")
+            def wait_job(job):
+                end = time.monotonic() + 45
+                while time.monotonic() < end:
+                    status = bridge.call("terrain_graph", {"action": "status", "job_id": job["job_id"]})
+                    if not status["busy"]:
+                        return status
+                    time.sleep(.02)
+                raise TimeoutError("terrain job did not settle")
+            mutate("terrain_graph", {"action":"create","preset":7,"edge":32768}, error=True)
+            created = mutate("terrain_graph", {"action":"create","preset":7,"edge":192})
+            check(wait_job(created)["state"] == "completed", "shelf preset builds asynchronously")
+            terrain_id = created["id"]
+            def inspect_graph():
+                return bridge.call("terrain_graph", {"action":"inspect", "id":terrain_id})
+            graph = inspect_graph()["graph"]
+            next(node for node in graph["nodes"] if node["type"]=="shelf")["parameters"]["shelfWidth"] = .15
+            stage = {"action":"stage","id":terrain_id,"graph":graph}
+            bridge.call("terrain_graph", {**stage, "expected_revision":initial_info["revision"]}, error=True)
+            check(mutate("terrain_graph", stage)["pending"], "stage shelf width without replacing raster")
+            mutate("undo")
+            check(not inspect_graph()["pending"], "terrain draft undo over stdio")
+            mutate("redo")
+            check(inspect_graph()["pending"], "terrain draft redo over stdio")
+            job = mutate("terrain_graph", {"action":"build","id":terrain_id,"edge":4096})
+            bridge.call("terrain_graph", {"action":"cancel","job_id":created["job_id"]}, error=True)
+            bridge.call("terrain_graph", {"action":"cancel","job_id":job["job_id"]})
+            check(wait_job(job)["state"]=="cancelled" and inspect_graph()["pending"],
+                  "cancel only the current build and retain draft")
+            job = mutate("terrain_graph", {"action":"build","id":terrain_id,"edge":256})
+            check(wait_job(job)["state"]=="completed" and not inspect_graph()["pending"],
+                  "apply draft to raster over stdio")
+            assets = bridge.call("terrain_graph", {"action":"inspect"})["assets"]
+            check(next(t["width"] for t in assets if t["id"]==terrain_id)==256, "built dimension reported")
+            for _ in range(3): mutate("undo")
+            check(bridge.call("terrain_graph", {"action":"inspect"})["assets"]==catalog["assets"],
+                  "undo returns to original terrain library")
+            mutate("redo")
+            check(not inspect_graph()["pending"], "redo creation restores original graph without stale draft")
+            mutate("undo")
             sea_before = initial_info["sea_level"]
             mutate("creation", {"action": "set_sea_level", "y": 65})
             check(ready(mesh=True)["sea_level"] == 65, "sea level commits through real stdio")
@@ -164,6 +209,12 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check([water["palette"][i] for i in water["blocks"]] ==
                   ["minecraft:stone"]+["minecraft:water[level=0]"]*4+["minecraft:air"],
                   "river ignores elevated node Y and cuts four source layers into the terrain")
+            mutate("creation", {"action":"edit","operation":"fluid",
+                                "data":{"id":"spring","changes":{"kind":"lava","glow":80}}})
+            ready()
+            lava = bridge.call("read_region", {"min":[-5,top,0], "max":[-5,top,0]})
+            check(lava["palette"][lava["blocks"][0]]=="minecraft:lava[level=0]", "lava river writes real blocks")
+            mutate("undo")
             mutate("creation", {"action":"edit","operation":"patch",
                                 "data":{"kind":"waterEdges","id":"falls","changes":{"mode":"falls"}}})
             mutate("creation", {"action":"edit","operation":"splitWater","data":{"id":"falls"}})
@@ -504,4 +555,4 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             if bridge: bridge.stop()
             if application.poll() is None:
                 application.terminate()
-                application.wait(timeout=10)
+                application.wait(timeout=45)

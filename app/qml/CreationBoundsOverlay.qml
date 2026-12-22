@@ -96,6 +96,22 @@ Item {
      }
     }
    }
+   WorkbenchCheckBox {
+    objectName:"lockWaterReach";visible:!!reachMenu.edge.automatic
+    text:"锁定此河段与端点";checked:!!reachMenu.edge.locked
+    onToggled:reachMenu.patch({locked:checked})
+   }
+   WorkbenchButton {
+    objectName:"waterMode_natural";text:"自然连线 · 顺山谷";checked:reachMenu.edge.mode==="natural"
+    Layout.fillWidth:true;onClicked:reachMenu.patch({mode:"natural"})
+   }
+   RowLayout {
+    Label {text:reachMenu.edge.mode==="natural"?"下切 "+(reachMenu.edge.cut??0)+" 格 · 上限":"自然连线下切上限";Layout.fillWidth:true}
+    WorkbenchSpinBox {from:0;to:384;value:reachMenu.edge.maxCut??32;Layout.preferredWidth:102
+     onValueModified:if(!scrubbing)reachMenu.patch({maxCut:value})
+     onScrubFinished:cancelled=>{if(!cancelled)reachMenu.patch({maxCut:value})}
+    }
+   }
    RowLayout {
     Label {text:"顺应地形 %";Layout.fillWidth:true}
     WorkbenchSpinBox {from:0;to:100;value:reachMenu.edge.meander??55;Layout.preferredWidth:110

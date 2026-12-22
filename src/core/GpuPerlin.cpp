@@ -20,7 +20,10 @@ cbuffer Params : register(b0) {
     float2 stepSize;
     float frequency, lacunarity;
     float persistence;
-    uint seed, octaves, padding;
+    uint seed, octaves, cellField;
+    float jitter;
+    uint metric;
+    uint2 padding;
 };
 RWStructuredBuffer<float> outputField : register(u0);
 float grad(int2 cell, float2 delta, uint key) {
@@ -39,13 +42,32 @@ float perlin(float2 p, uint key) {
     float b=lerp(grad(c+int2(0,1),f-float2(0,1),key),grad(c+int2(1,1),f-1,key),t.x);
     return saturate(.5+.70710678118*lerp(a,b,t.y));
 }
+float hashCell(int2 p,uint key) {
+    uint h=asuint(p.x)*0x8da6b343u ^ asuint(p.y)*0xd8163841u ^ key;
+    h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
+    return float(h)*(1.0/4294967296.0);
+}
+float cellNoise(float2 p,uint key) {
+    float first=100,second=100;
+    int2 center=int2(floor(p));
+    [loop] for(int z=-2;z<=2;++z) {
+        [loop] for(int x=-2;x<=2;++x) {
+            int2 b=center+int2(x,z);
+            float2 delta=abs(float2(b)+.5+(float2(hashCell(b,key),hashCell(b,key+443))-.5)*jitter-p);
+            float d=metric==1?delta.x+delta.y:metric==2?max(delta.x,delta.y):length(delta);
+            second=min(second,max(first,d));
+            first=min(first,d);
+        }
+    }
+    return cellField==1?first:cellField==2?second:second-first;
+}
 [numthreads(16,16,1)]
 void main(uint3 id : SV_DispatchThreadID) {
     if(any(id.xy>=size)) return;
     float2 p=float2(origin+int2(id.xy))*stepSize;
     float gain=1,total=0,sum=0,f=frequency;
     for(uint i=0;i<octaves;i++){
-        sum+=gain*perlin(p*f,seed+i*7919u);
+        sum+=gain*(cellField==0?perlin(p*f,seed+i*7919u):cellNoise(p*f,seed+i*7919u));
         total+=gain;
         gain*=persistence;
         f*=lacunarity;
@@ -68,7 +90,7 @@ struct Device {
         if (FAILED(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",
                               D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,nullptr))) return;
         D3D11_BUFFER_DESC cb{};
-        cb.ByteWidth=48;
+        cb.ByteWidth=64;
         cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         if (FAILED(device->CreateBuffer(&cb,nullptr,&constants))) return;
         device->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&kernel);
@@ -94,11 +116,16 @@ struct Device {
         capacity=count;
         return true;
     }
-    bool run(const wb::PerlinStrip &s, float *dst) {
+    bool run(const wb::PerlinStrip &s,float *dst,float jitter,uint32_t metric,uint32_t field) {
         const UINT count=UINT(s.width*s.rows);
         if (!kernel || !resize(count)) return false;
-        struct Params { wb::PerlinStrip strip; uint32_t padding; } args{s,0};
-        static_assert(sizeof(args)==48);
+        struct Params {
+            wb::PerlinStrip strip;
+            uint32_t field;
+            float jitter;
+            uint32_t metric,padding[2];
+        } args{s,field,jitter,metric,{}};
+        static_assert(sizeof(args)==64);
         context->UpdateSubresource(constants.Get(),0,nullptr,&args,0,0);
         context->CSSetConstantBuffers(0,1,constants.GetAddressOf());
         context->CSSetShader(kernel.Get(),nullptr,0);
@@ -121,7 +148,7 @@ struct Device {
 } // namespace
 #endif
 
-bool wb::computePerlin(const PerlinStrip &s, float *result) {
+static bool fieldStrip(const wb::PerlinStrip &s,float *result,float jitter,int metric,int field) {
 #ifdef _WIN32
     if (!result || s.width<=0 || s.rows<=0 || int64_t(s.width)*s.rows>1048576 ||
         !s.octaves || s.octaves>10 || !std::isfinite(s.frequency) || s.frequency<=0 ||
@@ -130,8 +157,16 @@ bool wb::computePerlin(const PerlinStrip &s, float *result) {
     static std::mutex mutex;
     std::lock_guard lock(mutex);
     static Device gpu;
-    return gpu.run(s,result);
+    return gpu.run(s,result,jitter,uint32_t(metric),uint32_t(field));
 #else
     return false;
 #endif
+}
+
+bool wb::computePerlin(const PerlinStrip &s,float *result) {
+    return fieldStrip(s,result,0,0,0);
+}
+bool wb::computeVoronoi(const PerlinStrip &s,float jitter,int metric,int field,float *result) {
+    if(!std::isfinite(jitter)||jitter<0||jitter>1||metric<0||metric>2||field<0||field>2)return false;
+    return fieldStrip(s,result,jitter,metric,field+1);
 }

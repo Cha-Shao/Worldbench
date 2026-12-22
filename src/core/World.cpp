@@ -190,6 +190,7 @@ uint8_t World::biomeAt(int x, int z) const {
     return imported ? imported->columns[z*width+x].biome : 0;
 }
 int World::columnTop(int x,int z,int h) const {
+    if(const auto *c=moltenColumn(x,z))return std::max(h,c->curtain);
     if (!imported || !heights.dense || !contains(x,0,z)) return h;
     const auto i=column(x,z);
     return std::clamp(h+imported->columns[i].top-(*heights.dense)[i],h,MaxY-1);
@@ -283,7 +284,7 @@ Block World::blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *
         const auto it=bedPreview.constFind(column(x,z));
         if (it!=bedPreview.cend()) {
             if (y==it->bed && it->block) return it->block;
-            if (y>it->bed && y<=it->curtain) return Water;
+            if (y>it->bed && y<=it->curtain) return it->fluidBlock?it->fluidBlock:Water;
             return terrainBlock(x,y,z,it->bed);
         }
     }
@@ -314,6 +315,13 @@ Block World::naturalBlock(int x, int y, int z, int h) const {
     return naturalBlock(x,y,z,h,generated.get());
 }
 Block World::naturalBlock(int x,int y,int z,int h,const GeneratedCreation *layer) const {
+    // Sea fill is suppressed only on the occupied columns. Layer may be a
+    // previous snapshot when comparing terrain changes.
+    if(y>h && layer && layer->hasMolten && layer->channels->lavaBounds.contains(x,z)) {
+        const auto &surface=layer->channels->surface;
+        const auto found=surface.find(column(x,z));
+        if(found!=surface.end() && found->second.fluidBlock)return Air;
+    }
     // Overrides, channel water and explicit imported blocks have priority.
     const auto sea = [&] {
         return y<=seaLevel && !(layer && layer->excludedSea && layer->excludedSea->contains(x,z));

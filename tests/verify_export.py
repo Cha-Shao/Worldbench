@@ -185,6 +185,8 @@ def verify_rectangle(base):
                 for j, value in enumerate(values):
                     actual = palette[value]["Name"]
                     assert actual == meta["ids"][expected[(sy + 4) * 4096 + j]]
+                    if actual == "minecraft:lava":
+                        assert palette[value]["Properties"] == {"level":"0"}
                     x, z = cx * 16 + j % 16, cz * 16 + (j // 16) % 16
                     bx0, bz0, bx1, bz1 = meta["bounds"]
                     if not (bx0 <= x <= bx1 and bz0 <= z <= bz1):
@@ -195,7 +197,8 @@ def verify_rectangle(base):
                 for j, value in enumerate(values):
                     height = next((y + 1 for y in range(383, -1, -1)
                                    if expected[y * 256 + j] != 0 and
-                                   (name != "OCEAN_FLOOR" or expected[y * 256 + j] != 5)), 0)
+                                   (name != "OCEAN_FLOOR" or meta["ids"][expected[y * 256 + j]]
+                                    not in ("minecraft:water", "minecraft:lava"))), 0)
                     assert value == height
     assert seen == set(wanted)
     print(f"PASS independent {base.name} export: {len(seen)} chunks, {compared:,} blocks, partial edges and spawn")
@@ -234,3 +237,4 @@ if __name__ == "__main__":
         verify_rectangle(base / "rectangle")
         verify_rectangle(base / "selected")
         verify_rectangle(base / "river")
+        verify_rectangle(base / "lava")

@@ -1,5 +1,6 @@
 #include "Editor.h"
 #include "Viewport.h"
+#include "core/TerrainColor.h"
 #include <QFileInfo>
 #include <QUuid>
 #include <QSaveFile>
@@ -145,7 +146,7 @@ QVariantMap Editor::terrainDetails() const {
             {"canDown", !i.libraryOnly && std::any_of(m_world.heights.instances.begin(),
                 m_world.heights.instances.begin() + index, [](const auto &t) { return !t.libraryOnly; })}};
 }
-void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label) {
+void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label, const QString &createdId) {
     if (assetBusy())
         return;
     endTerrainEdit();
@@ -160,6 +161,7 @@ void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString 
     endStroke();
     wb::Command command;
     command.label = label;
+    command.generatedTerrainId=createdId;
     command.terrainBefore =
         std::make_shared<const std::vector<wb::TerrainInstance>>(m_world.heights.instances);
     command.terrainAfter = std::make_shared<const std::vector<wb::TerrainInstance>>(std::move(next));
@@ -689,7 +691,18 @@ bool Editor::flushTerrainDrafts() {
     }
     return true;
 }
-void Editor::cancelTerrainGeneration() { if (m_generationStop) m_generationStop->store(true); }
+std::shared_ptr<std::atomic_bool> Editor::startTerrainJob(const QString &kind,const QString &id) {
+    m_terrainJob={{"job_id",QUuid::createUuid().toString(QUuid::Id128)},{"kind",kind},{"id",id},
+                  {"source_revision",double(m_revision)},{"state","running"},{"progress",0},
+                  {"busy",true},{"cancel_requested",false}};
+    return m_generationStop=std::make_shared<std::atomic_bool>(false);
+}
+void Editor::cancelTerrainGeneration() {
+    if(m_generationStop && m_terrainJob["progress"].toInt()<97) {
+        m_generationStop->store(true);
+        m_terrainJob["cancel_requested"]=true;
+    }
+}
 void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int style,int edge) {
     if (commandBusy() || generatingTerrain()) return;
     wb::TerrainInstance source;
@@ -704,6 +717,11 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
             source.inverted=style==6;
             source.feather=0;
         }
+        if (style>=7 && style<=10) {
+            source.name=QStringList{"大陆架","破碎群岛","玄武岩台地","熔岩裂谷"}.at(style-7);
+            source.low=std::clamp(m_world.seaLevel-48,-63,220);
+            source.high=std::clamp(m_world.seaLevel+96,source.low+1,318);
+        }
         source.sourceName="Worldbench";
         source.libraryOnly=true;
         source.width=source.depth=512;
@@ -715,7 +733,7 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
     }
     auto recipe=style?wb::terrainRecipe(source,style):QJsonObject::fromVariantMap(graph);
     const auto revision=m_revision;
-    auto stop=m_generationStop=std::make_shared<std::atomic_bool>(false);
+    auto stop=startTerrainJob("terrain",source.id);
     if(m_reliefStop)m_reliefStop->store(true);
     emit generationChanged();
     emit terrainBuildProgress(0,"检查地形图与输入");
@@ -750,7 +768,7 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
                 copy.coverage=result.first.coverage;
             }
         }
-        commitTerrain(std::move(next),"地形生成完成");
+        commitTerrain(std::move(next),"地形生成完成",id.isEmpty()?source.id:QString{});
         for (auto &t:m_world.heights.instances) if (t.id==source.id && t.recipe==result.first.recipe &&
             t.draft.isEmpty() && t.image && *t.image==*result.first.image) {
             finish(true,QString("构建完成 · %1 × %2").arg(t.image->width).arg(t.image->depth));
@@ -764,10 +782,10 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
             if(owner && owner->m_generationStop==stop && !stop->load())emit owner->terrainBuildProgress(percent,text);
         },Qt::QueuedConnection);
     };
-    job->setFuture(QtConcurrent::run([source,recipe,stop,edge,report]() mutable -> Result {
+    job->setFuture(QtConcurrent::run([source,recipe,stop,edge,report,sea=m_world.seaLevel,limit=terrainMemoryBytes()]() mutable -> Result {
         QString error;
         try {
-            if (!wb::bakeTerrain(source,recipe,error,*stop,edge,report) && error.isEmpty()) error="生成已中止";
+            if (!wb::bakeTerrain(source,recipe,error,*stop,edge,report,sea,limit) && error.isEmpty()) error="生成已中止";
         } catch (const std::exception &e) {error=QString::fromUtf8(e.what());}
         return {source,error};
     }));
@@ -783,4 +801,69 @@ bool Editor::exportTerrainImage(const QString &id,const QUrl &url) {
         if (file.open(QIODevice::WriteOnly) && image.save(&file,"PNG") && file.commit()) return true;
     }
     emit failure("高度图导出失败");return false;
+}
+
+void Editor::chooseTerrainBitmap(const QString &id,const QString &node,const QUrl &file) {
+    if(commandBusy()||generatingTerrain()||!file.isLocalFile())return;
+    auto graph=terrainGraph(id);
+    const auto revision=m_revision;
+    using Result=std::pair<QString,QString>;
+    auto *watch=new QFutureWatcher<Result>(this);
+    connect(watch,&QFutureWatcherBase::finished,this,[this,watch,id,node,graph,revision]{
+        watch->deleteLater();
+        const auto [token,error]=watch->result();
+        if(token.isEmpty()){emit failure(error);return;}
+        if(revision!=m_revision||graph!=terrainGraph(id)) {emit failure("地形图已变化，请重新选择图片");return;}
+        auto g=QJsonObject::fromVariantMap(graph);
+        auto nodes=g["nodes"].toArray();
+        for(int i=0;i<nodes.size();++i) {
+            auto n=nodes.at(i).toObject();
+            if(n["id"]!=node||n["type"]!="image_input")continue;
+            auto params=n["parameters"].toObject();
+            params["bitmap"]=token;
+            n["parameters"]=params;nodes[i]=n;g["nodes"]=nodes;
+            stageTerrain(id,g.toVariantMap());
+            return;
+        }
+    });
+    watch->setFuture(QtConcurrent::run([path=file.toLocalFile()]() -> Result {
+        try {
+            QString error;
+            auto token=wb::terrain::bindBitmap(path,error);
+            return {token,error};
+        } catch(const std::exception &e){return {{},QString::fromUtf8(e.what())};}
+    }));
+}
+void Editor::exportTerrainBitmap(const QString &id,const QString &node,const QUrl &file,int mode) {
+    if(generatingTerrain()||!file.isLocalFile())return;
+    for(auto &t:m_world.heights.instances)if(t.id==id && t.image) {
+        auto stop=startTerrainJob("bitmap",id);
+        emit generationChanged();
+        emit terrainBuildProgress(0,"正在导出节点位图");
+        auto *watch=new QFutureWatcher<QString>(this);
+        connect(watch,&QFutureWatcherBase::finished,this,[this,watch,stop]{
+            watch->deleteLater();
+            if(stop!=m_generationStop)return;
+            m_generationStop.reset();
+            emit generationChanged();
+            const auto error=watch->result();
+            emit terrainBuildFinished(error.isEmpty(),error.isEmpty()?"位图已导出":error);
+        });
+        watch->setFuture(QtConcurrent::run([source=t,node,mode,path=file.toLocalFile(),stop,sea=m_world.seaLevel]() -> QString {
+            try {
+                QString error;
+                auto g=source.draft.isEmpty()?wb::terrainRecipe(source):source.draft;
+                auto image=wb::terrainBitmap(source,g,node,sea,*stop,error,mode);
+                if(!error.isEmpty())return error;
+                if(stop->load())return "已取消导出";
+                QSaveFile output(path);
+                if(image.isNull()||!output.open(QIODevice::WriteOnly)||!image.save(&output,"PNG"))
+                    return "导出 PNG 失败，请检查节点与保存位置";
+                if(stop->load())return "已取消导出";
+                if(!output.commit())return output.errorString();
+                return {};
+            } catch(const std::exception &e){return QString::fromUtf8(e.what());}
+        }));
+        return;
+    }
 }

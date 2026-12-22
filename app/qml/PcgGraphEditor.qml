@@ -119,7 +119,17 @@ Rectangle {
      return ok
  }
  function patchParam(key,value,preview){if(detailId!==selected)return;let g=clone();for(let n of g.nodes)if(n.id===selected)n.parameters[key]=value;if(preview&&terrainMode)pendingTerrain=g;else if(preview)editor.previewCreationParameter("graph",g);else save(g)}
- function paramName(k){return ({radiusX:"横向半径 · 0–1",radiusZ:"纵向半径 · 0–1",extend:"区间外延伸",linear:"线性过渡",rawGradient:"原始高度差",inset:"边界内缩比例",mode:"合成方式",strength:"强度",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",windDirection:"来风角度 · 0° 西 / 90° 北",windDrift:"迎风积雪下延（格）",lee:"背风减雪 · 0–1",biome:"群系染色 · 整列",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材质",assets:"加权结构",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
+ function paramName(k){return ({
+    colors:"配色",colorA:"颜色 A",colorB:"颜色 B",component:"通道",rgb:"RGB 颜色混合",
+    seaOffset:"海平面偏移（格）",shelfWidth:"浅海宽度 · 图幅比",shelfDepth:"架缘水深（格）",slopeWidth:"大陆坡宽度 · 图幅比",
+    oceanDepth:"深海水深（格）",landWidth:"内陆过渡 · 图幅比",landRise:"陆地高出海面（格）",
+    field:"输出字段",vectorMode:"位移方式",boundary:"边界处理",bipolar:"双向偏移",cellSize:"晶格宽度",grid:"格型",variation:"高度变化",
+    gap:"格缝",bevel:"倒角",cut:"下切深度",jitter:"单元抖动",metric:"距离度量",persistence:"振幅衰减",lacunarity:"频率倍率",midpoint:"中值",
+    repeat:"重复次数",profile:"渐变剖面",ring:"环心比",mouth:"火山口占比",rim:"边沿高度",skew:"峰值位置",rift:"双侧裂谷",
+    bias:"偏置",gain:"增益",interpolation:"插值方式",axis:"翻转方式",period:"周期",translateX:"平移 X",translateZ:"平移 Z",
+    zoomX:"缩放 X",zoomZ:"缩放 Z",elevation:"法线仰角（度）",tolerance:"容差",relative:"相对海面",tilt:"地层倾斜",
+    snowLine:"雪线",thickness:"厚度",drift:"风力",depositRate:"沉积比例",transport:"搬运比例",area:"汇水面积比",blurMode:"平滑模式",
+    width:"海岸带宽度",range:"保边阈值",plateau:"平台宽度调整",stepHeight:"级高 · 0 按级数",radiusX:"横向半径 · 0–1",radiusZ:"纵向半径 · 0–1",extend:"区间外延伸",linear:"线性过渡",rawGradient:"原始高度差",inset:"边界内缩比例",mode:"合成方式",strength:"强度",iterations:"迭代次数 1–32",talus:"滑坡阈值",direction:"方向（度）",distance:"位移距离",seed:"随机种子",centerX:"中心 X · 0–1",centerZ:"中心 Z · 0–1",warp:"扰动幅度",steps:"阶地级数",softness:"柔和度",probability:"按权重渐变铺设",altitude:"雪线高度",windDirection:"来风角度 · 0° 西 / 90° 北",windDrift:"迎风积雪下延（格）",lee:"背风减雪 · 0–1",biome:"群系染色 · 整列",minSlope:"起始坡度",maxSlope:"最大坡度",a:"输入 A",b:"输入 B",t:"混合权重",name:"暴露参数名",default:"默认值",graph:"内嵌字段子图",value:"输入值",threshold:"阈值",block:"表层方块",under:"下层方块",depth:"材料深度（格）",alternatives:"加权材质",assets:"加权结构",assetId:"散布资产",density:"密度 0–1",spacing:"采样格距（最小间距为一半）",rotation:"随机朝向",minScale:"最小整数缩放",maxScale:"最大整数缩放",embed:"根部埋入深度",scale:"噪声尺度（格）",octaves:"噪声层数",amplitude:"幅度",offset:"偏移",min:"下限",max:"上限",feather:"过渡宽度",inMin:"输入下限",inMax:"输入上限",outMin:"输出下限",outMax:"输出上限",exponent:"曲线指数",radius:"半径",points:"蒙版点 [[x,z]]"})[k]||k}
  function node(id){for(let n of graph.nodes||[])if(n.id===id)return n;return null}
  ColumnLayout {
   anchors.fill:parent;spacing:0
@@ -209,6 +219,12 @@ Rectangle {
           }
       }
 
+      TerrainHandlePad {
+       id:pad
+       host:root
+       anchors.centerIn:parent
+       width:Math.min(parent.width,parent.height);height:width
+      }
       Canvas {
        id:curve
        anchors.centerIn:parent
@@ -320,6 +336,80 @@ Rectangle {
        onClicked:function(m){paint(m)}
       }
      }
+     ColumnLayout {
+      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      visible:pad.visible
+      Label {
+       Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary
+       text:pad.shapes?"拖动白点 · 单击加点 · 右键删点\nShift 拖动或按住中键移动同组形状":pad.remap?"拖动调节 · 单击加点 · 右键删点":"拖动两端调整方向和范围"
+      }
+      WorkbenchComboBox {
+       visible:pad.remap;Layout.fillWidth:true
+       model:["曲线预设…","线性","S 形","提亮阴影","反向"]
+       onActivated:{
+        const a=[[],[[0,0],[1,1]],[[0,0],[.3,.12],[.7,.88],[1,1]],[[0,0],[.3,.56],[1,1]],[[0,1],[1,0]]]
+        if(currentIndex>0)root.patchParam("points",a[currentIndex])
+        currentIndex=0
+       }
+      }
+      ColumnLayout {
+       visible:pad.shapes;Layout.fillWidth:true
+       WorkbenchComboBox {
+        Layout.fillWidth:true;objectName:"activeShape"
+        model:pad.list.map((s,i)=>(i+1)+" · "+pad.names[s.kind??0]+(s.group?" · 组 "+s.group:""))
+        currentIndex:pad.current
+        onActivated:pad.selected=currentIndex
+       }
+       RowLayout {
+        Layout.fillWidth:true
+        WorkbenchComboBox {id:newShape;model:pad.names;Layout.fillWidth:true}
+        WorkbenchButton {objectName:"addShape";text:"添加";implicitWidth:54;onClicked:pad.add(newShape.currentIndex)}
+       }
+       RowLayout {
+        Layout.fillWidth:true
+        WorkbenchButton {text:"复制";Layout.fillWidth:true;onClicked:pad.duplicate()}
+        WorkbenchButton {text:"删除";enabled:pad.list.length>1;Layout.fillWidth:true;onClicked:pad.remove()}
+       }
+       RowLayout {
+        Repeater {
+         model:["↶ 15°","↷ 15°","−10%","+10%"]
+         WorkbenchButton {
+          required property string modelData;required property int index
+          text:modelData;implicitWidth:42;Layout.fillWidth:true
+          objectName:"shapeTransform"+index
+          onClicked:pad.adjust([1,1,.9,1.1][index],[-15,15,0,0][index])
+         }
+        }
+       }
+       WorkbenchComboBox {
+        Layout.fillWidth:true;model:["合并","挖除","相交","覆盖","相加","相减"]
+        currentIndex:pad.figure.operation||0
+        onActivated:pad.set("operation",currentIndex)
+       }
+       Repeater {
+        model:[["group","分组 · 0 独立",0],["height","高度",1],["opacity","不透明度",1],
+               ["inside","内羽化",.02],["outside","外羽化",.02],["rough","扰动",0],["width","路径半宽",.04]]
+        RowLayout {
+         id:shapeRow
+         required property var modelData
+         visible:modelData[0]!=="width" || pad.figure.kind===2
+         Layout.fillWidth:true
+         Label {text:shapeRow.modelData[1];color:Theme.secondary;Layout.fillWidth:true}
+         WorkbenchSpinBox {
+          objectName:"shape_"+shapeRow.modelData[0]
+          readonly property int factor:shapeRow.modelData[0]==="group"?1:1000
+          from:0;to:factor===1?32:1000;stepSize:factor===1?1:5
+          Layout.preferredWidth:99
+          value:Math.round((pad.figure[shapeRow.modelData[0]]??shapeRow.modelData[2])*factor)
+          textFromValue:v=>String(v/factor)
+          valueFromText:t=>Math.round(Number(t)*factor)
+          onValueModified:if(!scrubbing)pad.set(shapeRow.modelData[0],value/factor)
+          onScrubFinished:cancelled=>{if(!cancelled)pad.set(shapeRow.modelData[0],value/factor)}
+         }
+        }
+       }
+      }
+     }
      Loader {
       Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
       active:root.node(root.detailId)?.type==="subgraph";visible:active
@@ -339,6 +429,24 @@ Rectangle {
        }
       }
      }
+     WorkbenchButton {
+      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      visible:root.terrainMode && root.node(root.detailId)?.type==="image_input"
+      text:root.node(root.detailId)?.parameters.bitmap?"重新定位 PNG…":"选择 PNG…"
+      objectName:"terrainSelectImage";onClicked:imageFile.open()
+     }
+     RowLayout {
+      visible:root.terrainMode && !!root.detailId
+      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      WorkbenchComboBox {
+       id:bitmapMode;Layout.fillWidth:true;model:["节点位图","数值蒙版 · 16 位","湿度 / 侵蚀 / 沉积 RGB"]
+      }
+      WorkbenchButton {
+       objectName:"exportTerrainField";text:"导出…";implicitWidth:66
+       enabled:bitmapMode.currentIndex!==2||!root.unbuilt
+       onClicked:bitmapFile.open()
+      }
+     }
      Repeater {
       id:numericFields
       // Keep editors alive when the values or node positions change.
@@ -346,7 +454,7 @@ Rectangle {
        const n=root.node(root.detailId)
        if(!n)return ""
        return Object.keys(Object.assign({},root.nodeSpec(n).parameters,n.parameters))
-           .filter(k=>!["uiX","uiY","graph","points","definition"].includes(k)).join("|")
+           .filter(k=>!["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(k)).join("|")
       }
       model:keys?keys.split("|"):[]
       delegate:ColumnLayout {
@@ -357,7 +465,10 @@ Rectangle {
        readonly property string kind:current?.type||""
        readonly property var fieldValue:current?(current.parameters[modelData]??root.nodeSpec(current).parameters[modelData]):undefined
        readonly property bool blendMode:kind==="combine" && modelData==="mode"
-       readonly property bool option:["extend","linear","rawGradient"].includes(modelData)
+       readonly property var choices:root.spec(kind).choices?.[modelData]||
+           ({vectorMode:["兼容引导图","角度与强度","X / Z 双轴"],boundary:["钳制","镜像","循环"],
+             blurMode:["十字平滑","方向性","保边"],field:kind==="erode"?["冲刷后高度","流量","侵蚀量","沉积量"]:null})[modelData]
+       readonly property bool option:["extend","linear","rawGradient","bipolar","relative","rift","rgb"].includes(modelData)
        readonly property bool material:modelData==="block"||modelData==="under"
        readonly property bool weighted:modelData==="assets"||modelData==="alternatives"
        readonly property var exported:kind==="macro"?current.parameters.definition.fields.find(f=>f.key===modelData):null
@@ -366,8 +477,25 @@ Rectangle {
        Label {text:row.exported?.label||root.paramName(row.modelData);Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.secondary}
        Loader {
         Layout.fillWidth:true
-        sourceComponent:row.modelData==="biome"?biomeField:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
+        sourceComponent:(row.modelData==="colorA"||row.modelData==="colorB")?colorField:row.modelData==="biome"?biomeField:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.choices?choiceField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
                         typeof row.fieldValue==="boolean"?toggleField:textField
+       }
+       Component {
+        id:colorField
+        RowLayout {
+         Rectangle {
+          implicitWidth:24;implicitHeight:24;radius:3
+          color:"#"+(Number(row.fieldValue)||0).toString(16).padStart(6,"0")
+         }
+         WorkbenchTextField {
+          Layout.fillWidth:true;maximumLength:7
+          text:"#"+(Number(row.fieldValue)||0).toString(16).padStart(6,"0").toUpperCase()
+          onEditingFinished:{
+           if(/^#?[a-f0-9]{6}$/i.test(text))root.patchParam(row.modelData,parseInt(text.replace("#",""),16))
+           else root.message="请填写六位十六进制色值"
+          }
+         }
+        }
        }
        Component {
         id:biomeField
@@ -375,6 +503,14 @@ Rectangle {
          objectName:"pcgBiome";model:["保持原群系","森林","针叶林","桦木森林","草甸","沼泽"]
          currentIndex:Number(row.fieldValue)
          onActivated:root.patchParam("biome",currentIndex)
+        }
+       }
+       Component {
+        id:choiceField
+        WorkbenchComboBox {
+         objectName:"terrainChoice_"+row.modelData
+         model:row.choices||[];currentIndex:Number(row.fieldValue)
+         onActivated:root.patchParam(row.modelData,currentIndex)
         }
        }
        Component {
@@ -479,6 +615,14 @@ Rectangle {
    }
   }
   Label {Layout.fillWidth:true;Layout.margins:8;text:canvasView.sourcePin ? (canvasView.over ? (canvasView.compatible(canvasView.sourcePin,canvasView.over) ? "松开连接 · 已占用的输入将被替换" : "端口方向相同或会形成循环") : "松到空白处搜索兼容节点 · Esc 取消") : root.message||"";color:Theme.secondary;elide:Text.ElideRight}
+ }
+ FileDialog {
+    id:imageFile;nameFilters:["PNG (*.png)"]
+    onAccepted:editor.chooseTerrainBitmap(root.graphId,root.detailId,selectedFile)
+ }
+ FileDialog {
+    id:bitmapFile;fileMode:FileDialog.SaveFile;defaultSuffix:"png";nameFilters:["PNG (*.png)"]
+    onAccepted:editor.exportTerrainBitmap(root.graphId,root.detailId,selectedFile,bitmapMode.currentIndex)
  }
  FileDialog{id:heightFile;fileMode:FileDialog.SaveFile;defaultSuffix:"png";nameFilters:["PNG (*.png)"];onAccepted:editor.exportTerrainImage(root.graphId,selectedFile)}
  FileDialog{id:graphFile;title:fileMode===FileDialog.SaveFile?"保存 PCG 图":"导入 PCG 图";nameFilters:["Worldbench PCG (*.wbpcg *.json)"];onRejected:editor.rememberDialogFolder(fileMode===FileDialog.SaveFile?"pcgGraphSave":"pcgGraphImport",currentFolder,true);onAccepted:{editor.rememberDialogFolder(fileMode===FileDialog.SaveFile?"pcgGraphSave":"pcgGraphImport",selectedFile);if(fileMode===FileDialog.OpenFile){let id=editor.importLibraryGraph(selectedFile);if(id)root.graphImported(id)}else editor.creationFile("save_graph",root.graphId,selectedFile)}}

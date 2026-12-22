@@ -1,0 +1,21 @@
+#pragma once
+#include <QImage>
+#include "TerrainOps.h"
+namespace wb::terrain {
+inline double packed(int r,int g,int b) {return double((r<<16)|(g<<8)|b)/16777215.;}
+inline QRgb rgb(double s) {return QRgb(std::round(unit(s)*16777215.))|0xff000000;}
+inline double channel(QRgb c,int field) {
+    if(field==1)return packed(qRed(c),qGreen(c),qBlue(c));
+    if(field==2)return qRed(c)/255.;
+    if(field==3)return qGreen(c)/255.;
+    if(field==4)return qBlue(c)/255.;
+    if(field==5)return qAlpha(c)/255.;
+    return qGray(c)/255.;
+}
+inline bool isRgb(const QString &id,const QJsonObject &p) {
+    return ((id=="palette"||id=="image_input")&&p.value("component").toInt(id=="palette"?1:0)==1) ||
+        (id=="switch" && p.value("rgb").toInt()==1);
+}
+QString bindBitmap(const QString &path,QString &error);
+bool colorFields(const QString &type,const Op &o);
+}

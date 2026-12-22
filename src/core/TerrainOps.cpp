@@ -1,0 +1,146 @@
+#include "TerrainOps.h"
+#include <QSet>
+
+namespace wb::terrain {
+void addTerrainOps(QJsonArray &catalog) {
+    auto add=[&](const char *id,const char *name,const char *category,const char *help,
+                 QJsonArray inputs,QJsonObject p,QJsonObject choices={}) {
+        catalog.append(QJsonObject{{"type",id},{"name",name},{"category",category},
+            {"description",help},{"inputs",inputs},{"parameters",p},{"choices",choices}});
+    };
+    const QJsonArray components{"灰度","RGB 颜色","红通道","绿通道","蓝通道","透明度"};
+    add("image_input","图像输入","生成","每个节点单独选择 PNG。共享到其他电脑后可在此重新定位。灰度模式保留 16 位灰度。",
+        {},{{"component",0}},{{"component",components}});
+    add("palette","调色板与常量色","生成","把灰度映射到颜色，RGB 输出可接颜色选择或导出位图。",
+        {"value"},{{"component",1},{"colors",0},{"colorA",1055064},{"colorB",15195861}},
+        {{"component",components},{"colors",QJsonArray{"双色渐变","常量色","海岸与高山","熔岩"}}});
+    add("select_color","颜色选择","选区","接 RGB 颜色，按目标颜色、容差和羽化生成蒙版。",
+        {"value"},{{"colorA",1055064},{"tolerance",.12},{"feather",.08}});
+    const QJsonArray boundary{"钳制","镜像","循环"};
+    const QJsonArray section{QJsonArray{.21,.27},QJsonArray{.5,.15},QJsonArray{.8,.33},
+        QJsonArray{.7,.69},QJsonArray{.45,.82},QJsonArray{.14,.57}};
+    const QJsonArray figures{QJsonObject{{"kind",1},{"points",section},{"inside",.04},
+        {"outside",.02},{"height",.8},{"opacity",1},{"operation",0},{"rough",.012},{"group",0}}};
+    add("shapes","形状 · Shapes","生成","在预览上拖动轮廓。距离以图幅为单位，内部为正，接大陆架可塑造海岸。",
+        {},{{"shapes",figures},{"field",0},{"seed",42},{"scale",48}},
+        {{"field",QJsonArray{"形状高度","内部蒙版","外部蒙版","有符号距离","轮廓线"}}});
+    add("shelf","大陆架","塑形","接形状的有符号距离。宽度以图幅为单位，水深与陆高按方块数。海平面跟随地形映射，可加偏移。",
+        {"value","mask"},{{"seaOffset",0},{"shelfWidth",.075},{"shelfDepth",8},
+        {"slopeWidth",.12},{"oceanDepth",40},{"landWidth",.16},{"landRise",72}});
+    add("voronoi","细胞噪声 · Voronoi","生成","尺度按 512 格标准图幅。距离差低处为裂缝，单元编号用于分区。",
+        {},{{"scale",68},{"seed",42},{"jitter",1},{"octaves",1},{"metric",0},{"field",2},{"persistence",.5}},
+        {{"field",QJsonArray{"最近距离 F1","次近距离 F2","边界 F2 − F1","单元编号"}},
+         {"metric",QJsonArray{"欧氏距离","曼哈顿距离","切比雪夫距离"}}});
+    add("crystallize","晶格化 · Crystallize","塑形","每格从中心取样。可接独立采样图。间隙与倒角为格宽比例，量化为零时保留原高度。",
+        {"value","sample","mask"},{{"cellSize",26},{"grid",0},{"direction",0},{"steps",0},
+        {"variation",.055},{"gap",.025},{"bevel",.09},{"cut",.18},{"seed",42},{"field",0}},
+        {{"grid",QJsonArray{"正六边形","方格"}},{"field",QJsonArray{"高度","单元编号","边缘蒙版","顶部蒙版"}}});
+    add("linear_gradient","线性渐变","生成","在预览上拖动起点和终点，控制方向与跨度。",{},
+        {{"points",QJsonArray{QJsonArray{.1,.5},QJsonArray{.9,.5}}},{"repeat",1},{"boundary",0},{"profile",0}},
+        {{"boundary",boundary},{"profile",QJsonArray{"线性","平滑","加速","减速"}}});
+    add("ring","椭圆与环带","生成","可旋转的椭圆或环形渐变。环心比为零时生成实心椭圆。",{},
+        {{"centerX",.5},{"centerZ",.5},{"radiusX",.42},{"radiusZ",.32},{"direction",0},{"ring",0},{"exponent",1}});
+    for(int i=0;i<6;++i) {
+        const char *ids[]={"volcano","craters","dunes","fault","ranges","islands"};
+        const char *names[]={"火山锥","陨石坑群","定向沙丘","断层与裂谷","分支山脉","岛链"};
+        const char *help[]={"调整锥体半径、火山口和口沿。","用种子控制撞击点，尺度控制坑间距。",
+            "方向控制沙脊走向，偏斜控制迎风坡。","正断层与双侧裂谷可切换。",
+            "沿主脊分布两侧的支脉。","沿起伏的中心线排列大小不一的岛屿。"};
+        QJsonObject p{{"seed",42},{"warp",14},{"amplitude",.85}};
+        if(i==0||i==3||i==4||i==5) {p["centerX"]=.5;p["centerZ"]=.5;}
+        if(i==0) {p["radius"]=.4;p["mouth"]=.24;p["rim"]=.1;}
+        if(i==1) {p["scale"]=74;p["rim"]=.14;}
+        if(i>=2) {p["direction"]=25;p["scale"]=i==2?42:96;}
+        if(i==2) p["skew"]=.72;
+        if(i==3) {p["rift"]=1;p["softness"]=.16;}
+        if(i>=4) p["radius"]=i==4?.22:.115;
+        add(ids[i],names[i],"生成",help[i],{"mask"},p);
+    }
+    add("addnoise","添加噪声","塑形","可接外部噪声图，未连接时生成柏林噪声。",{"value","noise","mask"},
+        {{"strength",.13},{"scale",32},{"seed",42}});
+    add("occlusion","环境光遮蔽","选区","从多个方向与距离估计地形遮蔽，凹处偏暗。",{"value"},
+        {{"radius",24},{"strength",1}});
+    add("biasgain","偏置与增益","塑形","偏置调整中值，增益调整对比。两者为 0.5 时保留输入。",{"value","mask"},
+        {{"bias",.5},{"gain",.5}});
+    add("limit_height","钳制","塑形","限制输入的上下界，保留区间内的原值。",{"value","mask"},{{"min",.2},{"max",.8}});
+    add("point_curve","多点曲线","塑形","拖动控制点调整输入与输出。右键删点，可切换分段线性与平滑贝塞尔。",{"value","mask"},
+        {{"points",QJsonArray{QJsonArray{0,0},QJsonArray{.32,.18},QJsonArray{.72,.85},QJsonArray{1,1}}},{"interpolation",1}},
+        {{"interpolation",QJsonArray{"线性","贝塞尔"}}});
+    add("equalize","均衡化","塑形","使用整张图的累计直方图重排高度。",{"value","mask"},{{"strength",1}});
+    add("morph","扩张与收缩","塑形","正半径扩张，负半径收缩。单位为 512 格标准图幅。",{"value","mask"},{{"radius",6}});
+    add("flip","翻转","塑形","镜像或交换两个坐标轴。",{"value","mask"},{{"axis",0}},
+        {{"axis",QJsonArray{"水平镜像","垂直镜像","交换 X / Z","双轴镜像"}}});
+    add("chance","概率蒙版","选区","按输入权重与固定种子散布，尺度决定散点大小。",{"value"},{{"seed",42},{"density",.7},{"scale",2}});
+    add("ramp","高度折返","塑形","沿高度重复折返，制作层纹。",{"value","mask"},{{"period",.22},{"offset",0},{"skew",.5}});
+    add("transform","简单变换","塑形","绕锚点旋转、缩放与平移。位移为图幅比例。",{"value","mask"},
+        {{"centerX",.5},{"centerZ",.5},{"direction",0},{"translateX",.1},{"translateZ",0},{"zoomX",1},{"zoomZ",1},{"boundary",0}},
+        {{"boundary",boundary}});
+    add("switch","多路选择","合成","按权重依次选择 A、B、C、D。接两到四路数据，羽化控制交界。",{"a","b","c","d","t"},
+        {{"feather",.14},{"t",.5},{"rgb",0}});
+    add("aspect","坡向","选区","按法线方位角与仰角筛选坡面，0° 朝正 X，90° 朝正 Z。",{"value"},
+        {{"direction",35},{"elevation",40},{"tolerance",45},{"feather",.25}});
+    add("curvature","曲率","选区","中灰为平地，暗部为凹谷，亮部为凸脊。",{"value"},{{"radius",6},{"strength",8}});
+    add("roughness","粗糙度","选区","分析邻域高差。起伏越大，选区越亮。",{"value"},{{"radius",6},{"strength",4}});
+    add("worldheight","世界高度","选区","把黑白高度映射到方块高度后选择，可切换为相对海面。",{"value"},
+        {{"min",0},{"max",48},{"feather",4},{"relative",1}});
+    add("strata","地层","侵蚀","按倾斜岩层与硬度差调整地形，或输出地层权重。",{"value","guide","mask"},
+        {{"period",.08},{"direction",20},{"tilt",.14},{"warp",.08},{"strength",.025},{"field",0}},
+        {{"field",QJsonArray{"地层高度","硬岩权重"}}});
+    add("snowpack","积雪与滑移","侵蚀","按雪线、坡度与风向重新分配积雪。",{"value","mask"},
+        {{"snowLine",.56},{"thickness",.06},{"direction",30},{"drift",.6},{"talus",.02},{"iterations",3},{"field",0}},
+        {{"field",QJsonArray{"积雪后高度","积雪厚度"}}});
+    add("coast","海岸侵蚀","侵蚀","沿海岸磨蚀迎浪面，沉积形成浅滩。接有符号距离可限定岸带。",{"value","distance","hardness","mask"},
+        {{"seaOffset",0},{"width",.09},{"direction",45},{"strength",.6},{"depositRate",.5}});
+    add("drainage","排水重构","侵蚀","填洼并按溢流顺序疏通平坦地。保留区可作为内流汇点。",{"value","preserve"},
+        {{"field",0}},{{"field",QJsonArray{"排水地形","洼地深度","溢出口","分水岭编号"}}});
+    add("waterways","创建水系 · Create Water","侵蚀","按汇水面积提取河网。阈值以图幅面积比例计。可在水体工具中生成可编辑河道。",
+        {"value","rain","preserve","hardness","sources"},{{"area",.006},{"cut",.04},{"field",0},{"radius",12}},
+        {{"field",QJsonArray{"河网蒙版","下切地形","汇水量","流向","流速","水深","水位","岸距","湿度","冲刷","沉积","湖盆"}}});
+    add("moisture","湿度","选区","按汇水、坡度与距水距离估算湿度。可另接水域蒙版。",{"value","rain","water"},
+        {{"area",.006},{"radius",24}});
+}
+
+bool validateParams(const QString &type,QJsonObject &p,QString &error) {
+    auto reject=[&](QString why){error=why;return false;};
+    auto numeric=[](QJsonValue v){return v.isDouble() && std::isfinite(v.toDouble()) && std::abs(v.toDouble())<=1e7;};
+    auto points=[&](QJsonArray a,int min,int max,bool sorted=false) {
+        if(a.size()<min||a.size()>max) return false;
+        double last=-1;
+        for(auto v:a) {
+            auto pair=v.toArray();
+            if(pair.size()!=2)return false;
+            for(auto x:pair) if(!numeric(x)||x.toDouble()<0||x.toDouble()>1)return false;
+            if(sorted && pair[0].toDouble()<=last)return false;
+            last=pair[0].toDouble();
+        }
+        return true;
+    };
+    if(p.contains("points") && !points(p.take("points").toArray(),2,type=="linear_gradient"?2:64,type=="point_curve"))
+        return reject("控制点须在 0 至 1 之间，曲线横坐标须递增");
+    if(type=="shapes" && p.contains("shapes")) {
+        auto shapes=p.take("shapes").toArray();
+        if(shapes.isEmpty()||shapes.size()>32)return reject("每个节点支持 1 至 32 个形状");
+        int total=0;
+        for(auto v:shapes) {
+            auto s=v.toObject();
+            auto pts=s.take("points").toArray();
+            const int kind=s.value("kind").toInt(0);
+            if(kind<0||kind>4||!points(pts,kind<2?3:2,kind<3?64:2)||(total+=pts.size())>256)
+                return reject("形状不完整或控制点过多，每组最多 256 点");
+            for(auto q:s)if(!numeric(q))return reject("形状参数无效");
+        }
+    }
+    if(type=="image_input" && p.contains("bitmap")) {
+        const auto id=p.take("bitmap").toString();
+        if(id.size()!=32||!std::all_of(id.begin(),id.end(),[](QChar c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}))
+            return reject("图像引用无效，请重新选择 PNG");
+    }
+    if(p.contains("colorA")||p.contains("colorB")) {
+        for(auto key:{"colorA","colorB"})if(p.contains(key) && (p.value(key).toInt(-1)<0||p.value(key).toInt()>16777215))
+            return reject("颜色值无效");
+        p.remove("colorA");p.remove("colorB");
+    }
+    for(auto q:p) if(!numeric(q)) return reject("地形参数超出范围");
+    return true;
+}
+}

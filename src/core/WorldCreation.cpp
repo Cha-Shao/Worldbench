@@ -366,7 +366,7 @@ bool RiverProfile::fromJson(const QJsonObject &o,RiverProfile &r,QString &error)
 }
 QJsonObject WaterNode::style() const {
     auto o=toJson();
-    for (auto k:{"id","name","position","enabled","basin","excludeSea","individual","alternate"}) o.remove(k);
+    for (auto k:{"id","name","position","enabled","basin","excludeSea","individual","alternate","fluid","automatic","locked"}) o.remove(k);
     return o;
 }
 bool WaterNode::applyStyle(const QJsonObject &patch,QString &error) {
@@ -379,10 +379,31 @@ bool WaterNode::applyStyle(const QJsonObject &patch,QString &error) {
     *this=std::move(next);
     return true;
 }
+QJsonObject WaterNode::fluid() const {
+    return {{"kind",lava?"lava":"water"},{"viscosity",viscosity},{"speed",speed},{"cooling",cooling},
+            {"crust",crust},{"accretion",accretion},{"glow",glow},{"contact",contact}};
+}
+bool WaterNode::setFluid(QJsonObject changes,QString &error) {
+    auto data=fluid();
+    for(auto i=changes.constBegin();i!=changes.constEnd();++i) {
+        if(!data.contains(i.key())){error="未知流体设置";return false;}
+        data[i.key()]=i.value();
+    }
+    if((data["kind"]!="water"&&data["kind"]!="lava")||
+       !readInteger(data["viscosity"],viscosity,0,100)||!readInteger(data["speed"],speed,1,400)||
+       !readInteger(data["cooling"],cooling,0,32768)||!readInteger(data["crust"],crust,0,100)||
+       !readInteger(data["accretion"],accretion,0,16)||!readInteger(data["glow"],glow,0,100)||
+       !readInteger(data["contact"],contact,0,2)) {error="流体参数超出范围";return false;}
+    lava=data["kind"]=="lava";
+    return true;
+}
 QJsonObject WaterNode::toJson() const {
     QJsonObject data{{"id",id},{"name",name},{"position",vec3(position)},{"enabled",enabled},
                      {"bed",bed},{"bank",bank},{"basin",basin},{"shore",shore},
                      {"bedGraph",bedGraph},{"shoreGraph",shoreGraph}};
+    if (!excludeSea && (lava||fluid()!=WaterNode{}.fluid())) data["fluid"]=fluid();
+    if (automatic)data["automatic"]=true;
+    if (locked)data["locked"]=true;
     if (excludeSea) data["excludeSea"]=true;
     if (individual) data["individual"]=true;
     if (!alternate.isEmpty()) data["alternate"]=alternate;
@@ -423,6 +444,12 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
     n.bed=o["bed"].toString("minecraft:gravel");
     // Early lake placements had no discriminator, just the generated name.
     n.excludeSea=o["excludeSea"].toBool();
+    if((o.contains("fluid") && (!o["fluid"].isObject() || n.excludeSea)) ||
+       (o.contains("automatic")&&!o["automatic"].isBool()) || (o.contains("locked")&&!o["locked"].isBool())) {
+        error="无效的水源类型或锁定状态";return false;
+    }
+    n.automatic=o["automatic"].toBool();n.locked=o["locked"].toBool();
+    if(!n.setFluid(o["fluid"].toObject(),error))return false;
     n.basin=o.contains("basin") ? o["basin"].toBool() : n.name.startsWith("湖泊 · ");
     if (n.basin) { n.width=9; n.depth=3; }
     n.shore=o["shore"].toString();
@@ -439,16 +466,23 @@ bool WaterNode::fromJson(const QJsonObject &o, WaterNode &n, QString &error) {
     return true;
 }
 QJsonObject WaterEdge::toJson() const {
-    return {{"id",id},{"from",from},{"to",to},{"mode",mode},{"meander",meander},{"fallAt",fallAt},{"enabled",enabled}};
+    QJsonObject o{{"id",id},{"from",from},{"to",to},{"mode",mode},{"meander",meander},{"fallAt",fallAt},{"enabled",enabled}};
+    if(maxCut!=32)o["maxCut"]=maxCut;
+    if(automatic)o["automatic"]=true;
+    if(locked)o["locked"]=true;
+    return o;
 }
 bool WaterEdge::fromJson(const QJsonObject &o, WaterEdge &e, QString &error) {
     if (!text(o,"id",e.id) || !text(o,"from",e.from) || !text(o,"to",e.to) ||
         (o.contains("mode") && !o["mode"].isString()) ||
+        (o.contains("maxCut") && !readInteger(o["maxCut"],e.maxCut,0,384)) ||
+        (o.contains("automatic")&&!o["automatic"].isBool()) || (o.contains("locked")&&!o["locked"].isBool()) ||
         (o.contains("meander") && !readInteger(o["meander"],e.meander,0,100)) ||
         (o.contains("fallAt") && !readInteger(o["fallAt"],e.fallAt,5,95)) ||
         (o.contains("enabled") && !o["enabled"].isBool())) {
         error="水道连接或参数无效";return false;
     }
+    e.automatic=o["automatic"].toBool();e.locked=o["locked"].toBool();
     e.mode=o["mode"].toString("auto");
     e.enabled=o["enabled"].toBool(true);
     return true;

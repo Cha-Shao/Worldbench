@@ -487,11 +487,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             BlockState state;
             QString e;
             if (!parseCreationBlock(text, state, e))
-                throw std::runtime_error(e.toStdString());
+                throw std::runtime_error(e.toUtf8().constData());
             if (state.name=="minecraft:grass_block" && state.properties.isEmpty())
                 state.properties["snowy"]="false";
             if (w.assets && w.assets->catalog.contains(state.name) && !w.assets->validate(state, e))
-                throw std::runtime_error(e.toStdString());
+                throw std::runtime_error(e.toUtf8().constData());
             Block b = w.intern(state);
             palette[text] = b;
             return b;
@@ -614,7 +614,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             BlockState state;
                             QString e;
                             if (!parseCreationBlock(b.state, state, e))
-                                throw std::runtime_error(e.toStdString());
+                                throw std::runtime_error(e.toUtf8().constData());
                             if (a->placement != "carve") {
                                 value = block(transformStructureState(state, turn, mx, mz).label());
                                 states.insert(b.state, value);
@@ -787,7 +787,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 out->excludedSea=closedSeaBasins(w,[&]{checkpoint(10,"检查封闭盆地");});
                 auto channels = std::make_shared<GeneratedCreation::Channels>();
                 auto &columns=channels->surface;
-                columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides);
+                columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides,&channels->cuts);
                 channels->top.reserve(columns.size());
                 std::array<int,World::MaxY-World::MinY> waterAreas{};
                 QHash<QString,const WaterNode *> styles;
@@ -809,6 +809,38 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     auto it=columns.find(w.column(x,z));
                     return it==columns.end()?baseHeight(x,z):it->second.bed;
                 };
+                // Compute contact and cooling from an immutable copy of the
+                // footprint. The result must not depend on hash iteration order.
+                std::unordered_map<int,Block> crust;
+                const bool canCool=std::any_of(waterStyles.begin(),waterStyles.end(),[](const auto &n){
+                    return n.enabled && n.lava && (n.cooling || n.crust || n.contact);
+                });
+                size_t cooled=0;
+                if(canCool)for(const auto &[index,c]:columns) {
+                    if(!(++cooled%4096))checkpoint(14,"分析岩浆冷却与临水边界");
+                    const auto *style=styles.value(c.style);
+                    if(!style||!style->lava||c.curtain<=c.bed)continue;
+                    const int x=w.originX+index%w.width,z=w.originZ+index/w.width;
+                    bool boundary=false;
+                    if(style->contact)for(auto d:{QPoint(0,1),QPoint(0,-1),QPoint(1,0),QPoint(-1,0)}) {
+                        if(!w.contains(x+d.x(),0,z+d.y()))continue;
+                        const auto j=w.column(x+d.x(),z+d.y());
+                        auto it=columns.find(j);
+                        if(it!=columns.end() && it->second.curtain>it->second.bed) {
+                            const auto &other=it->second;
+                            if(!styles.value(other.style)->lava &&
+                               std::max(c.bed,other.bed)<std::min(c.curtain,other.curtain))boundary=true;
+                        } else if(w.heights[j]<std::min(c.curtain,w.seaLevel) && c.bed<w.seaLevel &&
+                                  !(out->excludedSea && out->excludedSea->contains(x+d.x(),z+d.y())))boundary=true;
+                    }
+                    const double distance=c.flowDistance+(c.owner==style->id?
+                        std::hypot(x-style->position.x(),z-style->position.z()):0.);
+                    const double cold=style->cooling?std::clamp(distance*(100.+style->viscosity)/
+                        (style->speed*double(style->cooling)),0.,1.):0.;
+                    if(boundary)crust.emplace(index,block(style->contact==1?"minecraft:obsidian":"minecraft:cobblestone"));
+                    else if(random01(x,z,w.seed+937u)<style->crust*.01+(1-style->crust*.01)*cold)
+                        crust.emplace(index,block("minecraft:blackstone"));
+                }
                 size_t shaded=0;
                 for(auto &[index,c]:columns) {
                     const int x=w.originX+index%w.width,z=w.originZ+index/w.width;
@@ -869,6 +901,27 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 put(x,c.bed-layer,z,material.isEmpty()?c.block:block(material));
                             }
                         }
+                    }
+                    if(wet && source->lava) {
+                        c.fluidBlock=block("minecraft:lava[level=0]");
+                        c.glow=uint8_t(source->glow);
+                        out->hasMolten=true;
+                        channels->lavaBounds|=QRect(x,z,1,1);
+                        const auto solid=crust.find(index);
+                        const int deposit=std::min(source->accretion,c.curtain-c.bed-1);
+                        if(deposit>0) {
+                            const auto rock=block("minecraft:blackstone");
+                            for(int i=0;i<deposit;++i)put(x,++c.bed,z,rock);
+                            out->heights[index]=c.bed;
+                            c.block=rock;
+                        }
+                        for(int y=c.bed+1;y<=c.curtain;++y)
+                            put(x,y,z,y==c.curtain && solid!=crust.end()?solid->second:c.fluidBlock,true,false);
+                        if(solid!=crust.end()) {
+                            c.block=solid->second;
+                            out->heights[index]=c.bed=c.curtain;
+                        }
+                        continue;
                     }
                     if (c.curtain > c.bed) {
                         channels->top.emplace(index, short(c.curtain));

@@ -149,7 +149,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::shared_ptr<RenderMetrics> m_metrics;
     std::shared_ptr<const wb::MeshScene> m_scene, m_shadowScene, m_reflectedScene;
     std::shared_ptr<const wb::MeshScene> m_requestedScene, m_stagingScene, m_failedScene;
-    std::weak_ptr<const wb::MeshScene> m_residentScene;
+    std::shared_ptr<const char> m_residentObjects;
     std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_sceneMeshes;
     std::vector<wb::MeshPtr> m_stageMeshes;
     size_t m_stageCursor = 0;
@@ -832,13 +832,18 @@ class Renderer final : public QQuickRhiItemRenderer {
                 add(mesh);
             for (const auto &tile : m_stagingScene->farTiles)
                 add(tile.mesh);
-            for (const auto &object : m_stagingScene->objects) {
-                add(object.mesh);
-                for (const auto &lod : object.lods)
-                    add(lod);
+            // A moving exact cutout does not evict unchanged object buffers.
+            // Reuse the deduplicated set, including when reuploading after an
+            // atlas or shadow quality change.
+            if (m_residentObjects==m_stagingScene->objectBuffers) {
+                for (const auto &mesh:m_sceneMeshes)add(mesh);
+            } else {
+                for (const auto &object : m_stagingScene->objects) {
+                    add(object.mesh);
+                    for (const auto &lod : object.lods)add(lod);
+                }
+                for (const auto &cluster : m_stagingScene->clusters)add(cluster.mesh);
             }
-            for (const auto &cluster : m_stagingScene->clusters)
-                add(cluster.mesh);
             uint64_t peak = 0;
             std::set<const char *> geometrySeen;
             std::erase_if(m_surfaceSources, [](const auto &entry) { return entry.second.expired(); });
@@ -1030,7 +1035,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         int batches = 0;
         struct Batch { wb::MeshPtr mesh; std::vector<QVector3D> offsets; };
         std::unordered_map<const wb::ChunkMesh *, Batch> scatter;
-        std::vector<bool> grouped(m_scene ? m_scene->objects.size() : 0);
+        const float projectionScale=renderTarget()->pixelSize().height()*.866f;
+        const bool needsSelectionCheck=!m_selectedIds.isEmpty() || !pending.isEmpty();
+        const QRectF fullDetail=m_scene?QRectF(m_scene->exactArea):QRectF{};
+        std::vector<bool> grouped(m_scene && !m_scene->clusters.empty() ? m_scene->objects.size() : 0);
         if (m_scene && !m_inspection)
             for (const auto &cluster : m_scene->clusters) {
                 if (grouped[cluster.members.front()])
@@ -1045,10 +1053,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                     continue;
                 const float distance = std::max(1.f, (mesh->center - m_camera).length() -
                                                          (mesh->upper - mesh->lower).length() * .5f);
-                const float pixels = renderTarget()->pixelSize().height() * .866f / distance;
+                const float pixels = projectionScale / distance;
                 if (distance < 80.f || mesh->surfaceError * pixels > std::clamp(distance / 120.f, 1.5f, 5.f))
                     continue;
-                if (std::any_of(cluster.members.begin(), cluster.members.end(), [&](auto i) {
+                if (needsSelectionCheck && std::any_of(cluster.members.begin(), cluster.members.end(), [&](auto i) {
                         return m_selectedIds.contains(m_scene->objects[i].placement.id) ||
                                pending.contains(m_scene->objects[i].ownerId);
                     }))
@@ -1062,7 +1070,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
         if (m_scene && !replaceScene)
             for (size_t i = 0; i < m_scene->objects.size(); ++i) {
-                if (grouped[i])
+                if (!grouped.empty() && grouped[i])
                     continue;
                 const auto &object = m_scene->objects[i];
                 QMatrix4x4 transform = object.instanced ? QMatrix4x4{} : objectTransform(object);
@@ -1095,11 +1103,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                 for (int axis = 0; axis < 3; ++axis)
                     nearest[axis] = std::clamp(m_camera[axis], lo[axis], hi[axis]);
                 const float distance = std::max(1.f, (nearest - m_camera).length());
-                const float pixels = renderTarget()->pixelSize().height() * .866f / distance;
-                const QRectF footprint(lo.x(), lo.z(), hi.x() - lo.x(), hi.z() - lo.z());
-                const bool exact =
-                    m_inspection || (!m_scene->exactArea.isEmpty() &&
-                                     (footprint.intersects(QRectF(m_scene->exactArea)) || distance < 32.f));
+                const float pixels = projectionScale / distance;
+                const bool exact = m_inspection || (!fullDetail.isEmpty() &&
+                    (distance<32.f || (lo.x()<fullDetail.right() && hi.x()>fullDetail.left() &&
+                                       lo.z()<fullDetail.bottom() && hi.z()>fullDetail.top())));
                 const float scaling = translated ? 1.f : std::max({transform.column(0).toVector3D().length(),
                                                 transform.column(1).toVector3D().length(),
                                                 transform.column(2).toVector3D().length()});
@@ -1258,8 +1265,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         // A scene owns each LOD until it is replaced. Deduplicate once, not
         // once per frame for every tree and every LOD.
-        if (m_residentScene.lock() != m_scene) {
-            m_residentScene = m_scene;
+        if (!m_scene || m_residentObjects!=m_scene->objectBuffers) {
+            m_residentObjects = m_scene ? m_scene->objectBuffers : nullptr;
             m_sceneMeshes.clear();
             if (m_scene) {
                 for (const auto &object : m_scene->objects) {

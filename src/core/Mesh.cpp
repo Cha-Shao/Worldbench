@@ -75,7 +75,9 @@ struct LavaField {
             if (levels.empty()) levels.resize(plane * (World::MaxY - World::MinY));
             const int i = (y - World::MinY) * plane + (z - z0) * side + x - x0;
             if (levels[i]) return;
-            levels[i] = power;
+            const auto *source=w.moltenColumn(x,z);
+            levels[i]=source?uint8_t((power*source->glow+50)/100):power;
+            if(!levels[i])return;
             queue.push_back(i);
         };
         if (w.imported && w.heights.dense)
@@ -260,7 +262,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                     !w.generated->heights.contains(w.column(x, z)))
                     continue;
                 const auto &m = *w.models[b];
-                const bool molten = w.imported && m.emission == 1 && w.palette[b].name == "minecraft:lava" &&
+                const bool molten = m.emission == 1 && w.palette[b].name == "minecraft:lava" && (w.imported || w.moltenColumn(x,z)) &&
                                     y == w.columnTop(x, z, heights[lz + 1][lx + 1]) &&
                                     w.isAir(blockAt(x, y + 1, z));
                 auto &vertices = b == Water ? mesh->water : m.translucent ? mesh->transparent : mesh->opaque;

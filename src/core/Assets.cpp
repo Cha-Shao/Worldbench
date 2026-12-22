@@ -156,6 +156,10 @@ std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) 
         face.color = b < BlockCount ? QVector4D(c.r, c.g, c.b, c.a) : QVector4D(1, 0.1f, 0.8f, 1);
         if (state.name == "minecraft:lava")
             face.color = {.85f, .41f, .1f, 1};
+        else if (state.name == "minecraft:blackstone")face.color={.18f,.15f,.19f,1};
+        else if (state.name == "minecraft:obsidian")face.color={.10f,.07f,.16f,1};
+        else if (state.name == "minecraft:cobblestone")face.color={.47f,.47f,.47f,1};
+        else if (state.name == "minecraft:gravel")face.color={.52f,.49f,.48f,1};
         for (int p = 0; p < 4; ++p) {
             face.points[p] = {corners[f][p][0], corners[f][p][1] * (b == Slab ? .5f : 1.f), corners[f][p][2]};
             face.uv[p] = {0, 0};

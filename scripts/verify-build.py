@@ -16,6 +16,7 @@ REQUIRED_TESTS = {
     "worldbench_export_decoder", "worldbench_project_session", "worldbench_stability_core",
     "worldbench_stability_ui", "worldbench_release_gate", "worldbench_executable_mcp",
     "worldbench_surface", "worldbench_region", "worldbench_preferences", "worldbench_assets",
+    "worldbench_terrain_design_ui", "worldbench_terrain_stress",
     "worldbench_terrain", "worldbench_theme", "worldbench_smart_blend", "worldbench_far_scene",
     "worldbench_display_options", "worldbench_water", "worldbench_surface_preview",
     "worldbench_instance_gestures", "worldbench_pcg_preview", "worldbench_placement_feedback", "worldbench_terrain_library",

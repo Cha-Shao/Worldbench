@@ -1,4 +1,7 @@
 #include "Heightmap.h"
+#include "TerrainOps.h"
+#include "TerrainColor.h"
+#include <QColorSpace>
 #include "Perlin.h"
 #include "GpuPerlin.h"
 #include "WorldCreation.h"
@@ -35,16 +38,7 @@ double noise(double x, double z, unsigned seed) {
     return std::lerp(std::lerp(lattice(i,j,seed),lattice(i+1,j,seed),u),
                      std::lerp(lattice(i,j+1,seed),lattice(i+1,j+1,seed),u),v);
 }
-// Contiguous bands give each worker exclusive write access to its own rows.
-// For stencils the caller can still read the complete immutable source.
-template <class F> void bandsFor(int width, int height, F run) {
-    const int count = std::max(1, std::min({int(std::thread::hardware_concurrency()), 10,
-                                            height / 16, width * height / 16384}));
-    std::vector<std::jthread> jobs;
-    for (int i=1;i<count;++i)
-        jobs.emplace_back(run, i*height/count, (i+1)*height/count);
-    run(0,height/count);
-}
+using terrain::bands;
 const QStringList channelNames{"output_wetness","output_erosion","output_sediment","output_rockiness","output_riverbank"};
 QJsonArray catalog() {
     QJsonArray result;
@@ -62,7 +56,7 @@ QJsonArray catalog() {
         {},{{"seed",42},{"scale",140},{"octaves",6},{"warp",32}});
     add("perlin","柏林噪波","生成",
         "用连续的方向梯度生成起伏。尺度越大，山丘越宽。层数增加会叠加细节，种子改变分布。",
-        {},{{"seed",42},{"scale",112},{"octaves",4},{"warp",0}});
+        {},{{"seed",42},{"scale",112},{"octaves",4},{"warp",0},{"lacunarity",2.07},{"persistence",.51},{"amplitude",1},{"midpoint",.5}});
     add("fractal","分形噪声","生成",
         "叠加不同尺度的噪声，适合生成丘陵，也可接入位移的引导端口。",
         {},{{"seed",17},{"scale",90},{"octaves",5},{"warp",16}});
@@ -77,13 +71,14 @@ QJsonArray catalog() {
         {},{{"points",points},{"radius",.075},{"softness",.8}});
     add("terrace","阶地","塑形",
         "把连续坡面切成多级台地。级数决定平台数量，柔和度控制台阶边缘。",
-        {"value","mask"},{{"steps",9},{"softness",.25}});
+        {"value","mask"},{{"steps",9},{"softness",.25},{"plateau",0},{"stepHeight",0},{"variation",0},{"seed",42}});
     add("displace","位移扭曲","塑形",
         "按引导图的明暗沿指定方向扭曲输入。接入分形噪声可打破笔直边缘。",
-        {"value","guide"},{{"distance",32},{"direction",30}});
+        {"value","guide","dx","dz","angle","amount","mask"},{{"distance",32},{"direction",30},
+            {"vectorMode",0},{"boundary",0},{"bipolar",1}});
     add("blur","平滑","塑形",
         "平滑周围像素，减弱毛刺，也能柔化蒙版边缘。半径以像素计。",
-        {"value"},{{"radius",2}});
+        {"value","mask"},{{"radius",2},{"blurMode",0},{"direction",0},{"range",.05}});
     add("levels","高度映射","塑形",
         "把输入区间拉到目标高度，区间外截断。可抬高谷底，或把一片丘陵压成缓坡。",
         {"value"},{{"inMin",.15},{"inMax",.85},{"outMin",0},{"outMax",1}});
@@ -95,10 +90,10 @@ QJsonArray catalog() {
         {"value"});
     add("weather","热力风化","侵蚀",
         "把超过滑坡阈值的陡坡材料移到低处。降低阈值或增加迭代次数可软化山坡。",
-        {"value","mask"},{{"iterations",6},{"talus",.012},{"strength",.55}});
+        {"value","mask","hardness","deposit"},{{"iterations",6},{"talus",.012},{"strength",.55},{"depositRate",1}});
     add("erode","流水侵蚀","侵蚀",
         "沿低处汇集水流并冲刷坡面，形成沟槽。增加迭代次数会延长构建时间。",
-        {"value","mask"},{{"iterations",4},{"strength",.45}});
+        {"value","mask","rain","hardness","water"},{{"iterations",4},{"strength",.45},{"depositRate",.25},{"transport",1},{"field",0}});
     add("flow","汇流分析","选区",
         "沿八个方向寻找汇水路径。越亮代表上游来水越多，可用于湿度或河床蒙版。",
         {"value"},{{"strength",1}});
@@ -153,6 +148,7 @@ QJsonArray catalog() {
     add("output_riverbank","河岸权重输出","输出",
         "保存河岸权重，供材质和散点图沿河岸铺设泥沙或植被。",
         {"value"});
+    terrain::addTerrainOps(result);
     return result;
 }
 // A graph may be evaluated concurrently at several preview resolutions.
@@ -200,11 +196,17 @@ FieldCache &fieldCache() {
     static FieldCache cache;
     return cache;
 }
+bool validImage(const Image &image) {
+    return !image || (image->width>0 && image->width<=MaxHeightmapEdge &&
+           image->depth>0 && image->depth<=MaxHeightmapEdge &&
+           image->values.size()==size_t(image->width)*image->depth);
+}
 // Evaluate one raster at a time, discarding intermediate fields after their last consumer.
 struct Raster {
     Image source;
     int w,h;
     const std::atomic_bool &stop;
+    int low=0,high=128,sea=12;
     QString error;
     QHash<QString,QJsonObject> specs, nodes;
     QHash<QString,QHash<QString,QString>> inputs;
@@ -214,6 +216,7 @@ struct Raster {
     QStringList order;
     std::array<QString,5> channels{};
     TerrainProgress progress;
+    uint64_t budget=std::min<uint64_t>(12ull<<30,terrainMemoryBudget(physicalMemoryBytes(),45));
     bool fail(QString reason) { error=reason; return false; }
     bool visit(const QString &id) {
         if (marks.value(id)==2) return true;
@@ -225,6 +228,9 @@ struct Raster {
         return true;
     }
     bool prepare(QJsonObject g) {
+        if(stop.load())return false;
+        if(!validImage(source)||w<1||h<1||w>MaxHeightmapEdge||h>MaxHeightmapEdge)
+            return fail("高度图尺寸或数据无效");
         if(!expandMacros(g,true,error))return false;
         auto ns=g["nodes"].toArray(), cs=g["connections"].toArray();
         if (ns.isEmpty() || ns.size()>64 || cs.size()>192) return fail("地形图支持 1–64 个节点");
@@ -233,16 +239,9 @@ struct Raster {
             auto n=v.toObject();
             auto id=n["id"].toString(), t=n["type"].toString();
             if (id.isEmpty() || nodes.contains(id) || !specs.contains(t)) return fail("地形节点无效");
+            if(n.contains("parameters")&&!n["parameters"].isObject())return fail("地形节点参数必须为对象");
             auto params=n["parameters"].toObject();
-            if(params.contains("points")) {
-                auto pts=params.take("points").toArray();
-                if(pts.size()<2 || pts.size()>64) return fail("样条需要 2 至 64 个控制点");
-                for(auto pt:pts) {
-                    if(pt.toArray().size()!=2) return fail("无效的样条点");
-                    for(auto c:pt.toArray()) if(!c.isDouble() || c.toDouble()<0 || c.toDouble()>1) return fail("样条坐标须在 0 至 1 之间");
-                }
-            }
-            for(auto value:params) if(!value.isDouble() || std::abs(value.toDouble())>1e7) return fail("地形参数超出范围");
+            if(!terrain::validateParams(t,params,error))return false;
             if(auto k=channelNames.indexOf(t);k>=0) {
                 if(!channels[k].isEmpty())return fail("同一地形通道只能有一个输出");
                 channels[k]=id;
@@ -269,6 +268,8 @@ struct Raster {
         return true;
     }
     bool run(const QString &target, const QString &second={},bool build=false) {
+        if(!nodes.contains(target)||(!second.isEmpty()&&!nodes.contains(second)))
+            return fail("所选地形节点不存在");
         QSet<QString> needed{target};
         if(!second.isEmpty())needed.insert(second);
         if(build && !coverage.isEmpty()) needed.insert(coverage);
@@ -294,7 +295,7 @@ struct Raster {
                     depends |= usesSource.contains(it.value());
                 }
                 if(depends)usesSource.insert(id);
-                const QJsonArray signature{w,h,op,params,parents,
+                const QJsonArray signature{w,h,low,high,sea,op,params,parents,
                     depends?QString::number(quintptr(source.get()),16):QString{}};
                 keys[id]=QCryptographicHash::hash(QJsonDocument(signature).toJson(QJsonDocument::Compact),
                                                    QCryptographicHash::Sha256);
@@ -317,7 +318,7 @@ struct Raster {
         }
         const auto keep=[&](const QString &key){return key==target || key==second || (build && key==coverage) ||
             (build && std::find(channels.begin(),channels.end(),key)!=channels.end());};
-        const uint64_t budget=std::min<uint64_t>(12ull<<30,terrainMemoryBudget(physicalMemoryBytes(),45));
+
         int done=0;
         for (const auto &id:order) {
             if (!needed.contains(id)) continue;
@@ -351,8 +352,19 @@ struct Raster {
             if(bytes*(live.size()+1)>budget)return fail("地形工作内存不足，请减少并行分支或降低构建分辨率");
             auto result=std::make_shared<Field>(w*h);
             auto guide=get("guide"), mask=get("mask");
+            const terrain::Op operation{w,h,stop,p,get,v,mask,*result,
+                budget-bytes*(live.size()+1),error,low,high,sea};
+            if(terrain::colorFields(op,operation)||terrain::landforms(op,operation)||terrain::filters(op,operation)||terrain::drainage(op,operation)) {
+                if(stop.load() || !error.isEmpty())return false;
+                publish(result);
+                continue;
+            }
             if ((op=="erode" || op=="weather") && v) {
                 const bool erosion=op=="erode";
+                auto rain=get("rain"),resistance=get("hardness"),channelsIn=get("water"),deposits=get("deposit");
+                const double transport=std::clamp(num("transport"),0.,1.);
+                const double rate=std::clamp(num("depositRate"),0.,1.);
+                const int field=int(num("field"));
                 if (bytes*(live.size()+(erosion?4:2))>budget) return fail("自然化缓存超出预算");
                 *result=*v;
                 Field delta(w*h), water(erosion?w*h:0), flow(water.size());
@@ -362,10 +374,13 @@ struct Raster {
                     if (stop.load()) return false;
                     std::fill(delta.begin(),delta.end(),0.f);
                     std::fill(water.begin(),water.end(),1.f);
+                    if(erosion && (rain||channelsIn))
+                        for(size_t k=0;k<water.size();++k)water[k]=float(terrain::unit(terrain::readAt(rain,int(k),channelsIn?0:1))+
+                            4*terrain::unit(terrain::readAt(channelsIn,int(k))));
                     for(int step=0;step<(erosion?6:1);++step) {
                         // Read the two adjacent rows as well. Keep only deposits in
                         // this band, in raster order, so borders match serial builds.
-                        bandsFor(w,h,[&](int first,int end) {
+                        bands(w,h,[&](int first,int end) {
                             const int lo=first*w, hi=end*w;
                             if(erosion) std::fill(flow.begin()+lo,flow.begin()+hi,0.f);
                             for(int z=std::max(0,first-1);z<std::min(h,end+1);++z) {
@@ -380,11 +395,12 @@ struct Raster {
                                     double amount=erosion?std::min(.09*slope,.008*std::sqrt(water[k])*slope):
                                         .24*std::max(0.,slope-threshold);
                                     if(mask) amount*=std::clamp((*mask)[k],0.f,1.f);
+                                    if(resistance)amount*=1-terrain::unit((*resistance)[k]);
                                     amount*=strength;
                                     if(k>=lo && k<hi) delta[k]-=float(amount);
                                     if(down>=lo && down<hi) {
-                                        delta[down]+=float(amount*(erosion?.25:1.));
-                                        if(erosion) flow[down]+=water[k];
+                                        delta[down]+=float(amount*rate*terrain::unit(terrain::readAt(deposits,down,1)));
+                                        if(erosion) flow[down]+=float(transport*water[k]);
                                     }
                                 }
                             }
@@ -394,6 +410,13 @@ struct Raster {
                     }
                     for(size_t k=0;k<delta.size();++k) (*result)[k]+=delta[k];
                 }
+                if(erosion && field) {
+                    operation.map([&](int k,int,int,double,double,double r) {
+                        if(field==1)return terrain::unit(std::log1p(water[k])/std::log(2.+w*h));
+                        return std::max(0.,field==2?r-(*result)[k]:(*result)[k]-r);
+                    },false);
+                }
+                if(stop.load())return false;
                 publish(result);
                 continue;
             }
@@ -493,13 +516,16 @@ struct Raster {
             const double dirX=std::cos(direction),dirZ=std::sin(direction);
             const double distance=std::clamp(num("distance"),-4096.,4096.);
             const double inMin=num("inMin"),inSpan=num("inMax")-inMin,outMin=num("outMin"),outMax=num("outMax");
-            if (isPerlin && !warp && int64_t(w)*h >= 65536) {
+            const double gainFactor=isPerlin?terrain::unit(num("persistence")):.51;
+            const double frequencyFactor=isPerlin?std::clamp(num("lacunarity"),1.,3.5):2.07;
+            const double midpoint=num("midpoint");
+            if (isPerlin && !warp && amp==1 && midpoint==.5 && int64_t(w)*h >= 65536) {
                 bool ok = true;
                 const int strip = std::max(1,1048576/w);
                 for (int z=0;z<h && ok;z+=strip) {
                     if (stop.load()) return false;
                     ok = computePerlin({0,z,w,std::min(strip,h-z),512.f/std::max(1,w-1),
-                        512.f/std::max(1,h-1),float(1/scale),2.07f,.51f,seed,uint32_t(layers)},
+                        512.f/std::max(1,h-1),float(1/scale),float(frequencyFactor),float(gainFactor),seed,uint32_t(layers)},
                         result->data()+size_t(z)*w);
                 }
                 if (ok) {
@@ -512,7 +538,7 @@ struct Raster {
             }
             // Each row writes a disjoint slice. Sample neighbouring rows from the
             // full upstream field, including across project chunk boundaries.
-            bandsFor(w,h,[&](int first,int end) {
+            bands(w,h,[&](int first,int end) {
               for(int z=first;z<end;++z) {
                 if(stop.load())return;
                 for (int x=0;x<w;++x) {
@@ -569,9 +595,10 @@ struct Raster {
                                 y=y*y*prev;
                                 prev=std::clamp(y*2.2,.25,1.);
                             }
-                            r+=gain*y; total+=gain; gain*=.51; f*=2.07;
+                            r+=gain*y; total+=gain; gain*=gainFactor; f*=frequencyFactor;
                         }
                         r/=total;
+                        if(isPerlin && (amp!=1||midpoint!=.5))r=midpoint+(r-.5)*amp;
                     } else if (isRadial) r=1-smooth(std::hypot(u-cx,q-cz)/radius);
                     else if (isDivide) {
                         double d=u-cx+warp/512*(noise(0,Z/140,seed)*2-1+.25*(noise(1,Z/42,seed)-.5));
@@ -610,15 +637,21 @@ struct Raster {
             if(stop.load())return false;
             publish(result);
         }
-        return fields.contains(target);
+        if(stop.load()||!fields.contains(target))return false;
+        if(build) {
+            QSet<const Field*> live;
+            for(const auto &f:std::as_const(fields))live.insert(f.get());
+            if(bytes*live.size()+bytes/2*fields.size()>budget)return fail("输出通道超过地形内存预算，请减少通道或降低分辨率");
+        }
+        return true;
     }
     Image image(const QString &id) const {
         auto field=fields.value(id);
-        if (!field) return {};
+        if (!field || stop.load()) return {};
         auto result=std::make_shared<HeightmapData>();
         result->width=w; result->depth=h;
         result->values.resize(field->size());
-        bandsFor(w,h,[&](int first,int end) {
+        bands(w,h,[&](int first,int end) {
             for(int z=first;z<end;++z) {
                 if(stop.load())return;
                 for(int k=z*w;k<(z+1)*w;++k)
@@ -630,6 +663,17 @@ struct Raster {
         return result;
     }
 };
+}
+uint64_t terrainCacheBytes() {
+    auto &cache=fieldCache();
+    std::lock_guard lock(cache.mutex);
+    return cache.size;
+}
+void clearTerrainCache() {
+    auto &cache=fieldCache();
+    std::lock_guard lock(cache.mutex);
+    cache.entries.clear();
+    cache.size=0;
 }
 QJsonArray terrainCatalog() { static const auto entries=catalog(); return entries; }
 
@@ -651,6 +695,45 @@ QJsonObject terrainRecipe(const TerrainInstance &i,int style) {
         node("source","grayscale",40,60);
         node("height","output_height",330,60);
         link("source","height");
+    } else if(style>=7 && style<=10) {
+        if(style==7||style==8) {
+            QJsonObject args{{"field",3}};
+            if(style==8) {
+                QJsonArray shapes;
+                for(auto a:{QPointF(.22,.59),QPointF(.48,.44),QPointF(.68,.62),QPointF(.79,.31)}) {
+                    double r=a.x()==.48?.18:.102;
+                    shapes.append(QJsonObject{{"kind",3},{"height",1},{"rough",.019},
+                        {"points",QJsonArray{QJsonArray{a.x()-r,a.y()-r},QJsonArray{a.x()+r,a.y()+r}}}});
+                }
+                args["shapes"]=shapes;
+            }
+            node("shore","shapes",24,28,args);
+            node("profile","shelf",282,28,{{"shelfWidth",style==7?.075:.048},{"landWidth",style==7?.16:.12}});
+            link("shore","profile");
+            if(style==8) {
+                for(int i=0;i<2;++i) {
+                    QString id=QString("warp%1").arg(i),map=QString("map%1").arg(i);
+                    node(map,"perlin",282+258*i,206,{{"scale",i?24:98},{"seed",i?13:42}});
+                    node(id,"displace",540+258*i,28,{{"distance",i?16:54},{"direction",i?110:20},{"vectorMode",1}});
+                    link(map,id,"guide");link(i?"warp0":"profile",id);
+                }
+            }
+            node("height","output_height",style==7?540:1056,28);
+            link(style==7?"profile":"warp1","height");
+        } else if(style==9) {
+            node("base","ridge",24,28);
+            node("extent","radial",24,204);
+            node("columns","crystallize",282,28,{{"steps",15},{"cellSize",18}});
+            node("height","output_height",540,28);
+            link("base","columns");link("extent","columns","mask");link("columns","height");
+        } else {
+            node("cells","voronoi",24,28,{{"field",2},{"scale",115}});
+            node("bends","fractal",24,206,{{"scale",43}});
+            node("breaks","displace",282,28,{{"distance",22}});
+            node("walls","levels",540,28,{{"inMin",.025},{"inMax",.19},{"outMin",.12},{"outMax",.74}});
+            node("height","output_height",798,28);
+            link("cells","breaks");link("bends","breaks","guide");link("breaks","walls");link("walls","height");
+        }
     } else if (style>=4 && style<=6) {
         // A starter represents one reusable landform. Blending happens on
         // placement, independently of the optional material/biome outputs.
@@ -768,7 +851,10 @@ bool validateDraft(const QJsonObject &g,QString &error) {
     error=r.error; return false;
 }
 bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const std::atomic_bool &stop,
-                 int edge,const TerrainProgress &progress) {
+                 int edge,const TerrainProgress &progress,int sea,uint64_t memoryLimit) {
+    error.clear();
+    if(stop.load())return false;
+    if(!validImage(i.image)||!validImage(i.original)) {error="高度图尺寸或数据无效";return false;}
     auto source=i.original?i.original:i.image;
     int w=i.image?i.image->width:512,h=i.image?i.image->depth:512;
     if(edge>0) {
@@ -776,8 +862,9 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
         w=std::max(1,int(std::round(w*scale)));h=std::max(1,int(std::round(h*scale)));
     }
     if(progress)progress(1,QString("准备 %1 × %2 高度与通道").arg(w).arg(h));
-    Raster r{source,w,h,stop};
+    Raster r{source,w,h,stop,i.low+i.y,i.high+i.y,sea};
     if (!r.prepare(g)) {error=r.error;return false;}
+    if(memoryLimit)r.budget=std::min(memoryLimit,r.budget);
     r.progress=progress;
     bool extra=false;
     for(auto &ch:r.channels)if(!ch.isEmpty()) {
@@ -796,7 +883,12 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     Image image,region,coverage;
     if (!extra && source && w==source->width && h==source->depth && r.nodes.value(input)["type"]=="grayscale" && r.region.isEmpty() && r.coverage.isEmpty()) image=source;
     else {
-        if (size_t(w)*h>size_t(MaxHeightmapEdge)*MaxHeightmapEdge) {error="生成上限为 16384² 像素，原图保持不变";return false;}
+        const auto outputs=1+!r.region.isEmpty()+!r.coverage.isEmpty()+
+            std::count_if(r.channels.begin(),r.channels.end(),[](const auto &id){return !id.isEmpty();});
+        const uint64_t pixels=uint64_t(w)*h;
+        if(pixels*outputs>MaxTerrainPixels || pixels*(sizeof(float)+sizeof(uint16_t)*outputs)>r.budget) {
+            error="输出通道超过像素或内存预算，请减少通道或降低分辨率";return false;
+        }
         if (!r.run(r.height,r.region,true)) {error=r.error;return false;}
         if(progress)progress(93,"写入高度与区域通道");
         image=r.image(r.height);region=r.image(r.region);coverage=r.image(r.coverage);
@@ -808,6 +900,7 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
         if(stop.load())return false;
     }
     if(source && image && *source==*image) image=source;
+    if(stop.load() || !image)return false;
     i.channels=std::move(channels);
     i.recipe=g;
     i.draft={};
@@ -816,9 +909,9 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     return true;
 }
 Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString &node,
-                    double split,const std::atomic_bool &stop,int edge) {
+                    double split,const std::atomic_bool &stop,int edge,int sea) {
     edge=std::clamp(edge,32,512);
-    Raster r{i.original?i.original:i.image,edge,edge,stop};
+    Raster r{i.original?i.original:i.image,edge,edge,stop,i.low+i.y,i.high+i.y,sea};
     if(!r.prepare(g)) return {};
     const auto target=node.isEmpty()?r.height:node;
     if(!r.nodes.contains(target)) return {};
@@ -835,8 +928,41 @@ Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString 
     }
     return r.image(target);
 }
-QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop) {
-    Raster r{i.original?i.original:i.image,192,192,stop};
+QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QString &node,int sea,
+                     const std::atomic_bool &stop,QString &error,int mode) {
+    if(!i.image||!validImage(i.image)||stop.load())return {};
+    if(mode==2)for(const auto &channel:i.channels)if(!validImage(channel)){error="地形通道数据无效";return {};}
+    const int w=i.image->width,h=i.image->depth;
+    if(qint64(w)*h>67108864) {error="位图导出最多支持 8192² 像素";return {};}
+    Raster r{i.original?i.original:i.image,w,h,stop,i.low+i.y,i.high+i.y,sea};
+    if(!r.prepare(graph)){error=r.error;return {};}
+    auto id=node.isEmpty()?r.height:node;
+    const auto n=r.nodes.value(id);
+    if(mode!=2 && (n.isEmpty() || !r.run(id))) {error=r.error;return {};}
+    const bool color=mode==0&&terrain::isRgb(n.value("type").toString(),n.value("parameters").toObject());
+    QImage result(w,h,color||mode==2?QImage::Format_RGB32:QImage::Format_Grayscale16);
+    if(result.isNull())return {};
+    if(color)result.setColorSpace(QColorSpace::SRgb);
+    auto field=r.fields.value(id);
+    for(int z=0;z<h;++z) {
+        if(stop.load())return {};
+        auto line=result.scanLine(z);
+        for(int x=0;x<w;++x) {
+            int k=z*w+x;
+            if(mode==2) {
+                auto sample=[&](int j){
+                    const auto &image=i.channels[j];
+                    return image?qRound(255*image->sample(double(x)/std::max(1,w-1),double(z)/std::max(1,h-1))):0;
+                };
+                reinterpret_cast<QRgb*>(line)[x]=qRgb(sample(0),sample(1),sample(2));
+            } else if(color) reinterpret_cast<QRgb*>(line)[x]=terrain::rgb((*field)[k]);
+            else reinterpret_cast<quint16*>(line)[x]=quint16(terrain::unit((*field)[k])*65535+.5);
+        }
+    }
+    return result;
+}
+QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop,int sea) {
+    Raster r{i.original?i.original:i.image,192,192,stop,i.low+i.y,i.high+i.y,sea};
     const auto graph=i.draft.isEmpty()?terrainRecipe(i):i.draft;
     if (!r.prepare(graph)) return {};
     bool locate=r.nodes.value(id)["type"]=="isolate";
@@ -856,14 +982,19 @@ QString terrainPreview(const TerrainInstance &i,const QString &id,const std::ato
     locate &= !r.height.isEmpty();
     if (!r.run(id,locate?r.height:QString{})) return {};
     const auto relief=locate?r.fields.value(r.height):nullptr;
-    QImage preview(r.w,r.h,QImage::Format_Grayscale8);
+    const auto active=r.nodes.value(id);
+    const bool color=terrain::isRgb(active.value("type").toString(),active.value("parameters").toObject());
+    QImage preview(r.w,r.h,color?QImage::Format_RGB32:QImage::Format_Grayscale8);
+    if(preview.isNull())return {};
     auto field=r.fields.value(id);
+    const bool signedDistance=r.nodes.value(id)["type"]=="shapes" && r.nodes.value(id).value("parameters").toObject().value("field").toInt()==3;
     for (int z=0;z<r.h;++z) for (int x=0;x<r.w;++x)
     {
         const int k=z*r.w+x;
-        const float mask=std::clamp((*field)[k],0.f,1.f);
+        const float mask=std::clamp(signedDistance?.5f+(*field)[k]:(*field)[k],0.f,1.f);
         const float ink=relief ? (.18f+.82f*std::clamp((*relief)[k],0.f,1.f))*(.36f+.64f*mask) : mask;
-        preview.scanLine(z)[x]=uchar(255*ink);
+        if(color)reinterpret_cast<QRgb*>(preview.scanLine(z))[x]=terrain::rgb(mask);
+        else preview.scanLine(z)[x]=uchar(255*ink);
     }
     QBuffer buffer;
     buffer.open(QIODevice::WriteOnly);

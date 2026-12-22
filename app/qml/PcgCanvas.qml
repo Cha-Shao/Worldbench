@@ -534,7 +534,7 @@ Rectangle {
                             x:24; y:-height/2
                             color: Theme.text
                             width:109;elide:Text.ElideRight
-                            text: card.modelData.type==="macro"?(card.modelData.parameters.definition.inputs[index]?.label||modelData):({a:"A",b:"B",t:"权重",mask:"遮罩",guide:"位移引导",value:board.host.terrainMode?"高度":"数值"})[modelData] || modelData
+                            text: card.modelData.type==="macro"?(card.modelData.parameters.definition.inputs[index]?.label||modelData):({a:"A",b:"B",t:"权重",mask:"遮罩",guide:"引导图",dx:"X 位移",dz:"Z 位移",sample:"采样图",angle:"角度",amount:"强度",noise:"噪声",hardness:"硬度",deposit:"堆积",rain:"降雨",preserve:"保留区",water:"水域",sources:"源头",distance:"岸距",c:"C",d:"D",value:board.host.terrainMode?"高度":"数值"})[modelData] || modelData
                         }
                     }
                 }

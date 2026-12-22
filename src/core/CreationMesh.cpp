@@ -579,7 +579,26 @@ MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples)
                 {.69f,.61f,.40f},{.49f,.44f,.40f},{.66f,.67f,.70f},{.96f,.98f,1.f}};
             const float level=std::clamp(elevations[i],0.f,1.f)*6;
             const int j=std::min(5,int(level));
-            const auto color=ramp[j]+(ramp[j+1]-ramp[j])*(level-j);
+            auto color=ramp[j]+(ramp[j+1]-ramp[j])*(level-j);
+            if(terrain.previewMode) {
+                const float u=float(x)/(nx-1),v=float(z)/(nz-1);
+                const float f=terrain.previewField?float(terrain.previewField->sample(u,v)):0;
+                QVector3D ink(f,f,f);
+                if(terrain.previewMode==2)
+                    ink=QVector3D(std::clamp(2*f-.5f,0.f,1.f),1-std::abs(2*f-1),std::clamp(1.5f-2*f,0.f,1.f));
+                if(terrain.previewMode==3)ink=.5f*(n+QVector3D(1,1,1));
+                if(terrain.previewMode==4) {
+                    float dark=0;
+                    for(int k:{1,3,7}) {
+                        float d=(elevations[z*nx+std::min(nx-1,x+k)]+elevations[z*nx+std::max(0,x-k)]+
+                            elevations[std::min(nz-1,z+k)*nx+x]+elevations[std::max(0,z-k)*nx+x])*.25f-elevations[i];
+                        dark+=std::clamp(d*nx/k,0.f,1.f)/3;
+                    }
+                    ink=QVector3D(1,1,1)*(1-dark);
+                }
+                if(terrain.previewMode==5)ink=QVector3D(.06f,.33f,.84f)*f+color*(1-f);
+                color+=(ink-color)*(terrain.previewOpacity*.01f);
+            }
             mesh->opaque.push_back(
                 {p.x(), p.y(), p.z(), n.x(), n.y(), n.z(), color.x(),color.y(),color.z(),1.f,-1.f,-1.f});
             if (x + 1 < nx && z + 1 < nz) {

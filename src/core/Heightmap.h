@@ -1,5 +1,6 @@
 #pragma once
 #include <QJsonObject>
+#include <QImage>
 #include <QRectF>
 #include <QString>
 #include <QVector3D>
@@ -40,6 +41,9 @@ struct TerrainInstance {
     std::shared_ptr<const HeightmapData> original, region, coverage;
     using Image = std::shared_ptr<const HeightmapData>;
     std::array<Image,5> channels{};
+    // Inspector-only overlays, never serialized into a project or library.
+    Image previewField;
+    int previewMode=0,previewOpacity=75;
     std::array<Image,10> rasters() const {
         return {image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4],coverage};
     }
@@ -67,10 +71,14 @@ void upgradeTerrainGraph(TerrainInstance &);
 using TerrainProgress = std::function<void(int,QString)>;
 bool validateDraft(const QJsonObject &,QString &);
 bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &error, const std::atomic_bool &stop,
-                 int edge=0, const TerrainProgress &progress={});
+                 int edge=0, const TerrainProgress &progress={}, int sea=12, uint64_t memoryLimit=0);
+uint64_t terrainCacheBytes();
+void clearTerrainCache();
 std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, const QJsonObject &,
-        const QString &,double,const std::atomic_bool &,int edge=192);
-QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop);
+        const QString &,double,const std::atomic_bool &,int edge=192,int sea=12);
+QImage terrainBitmap(const TerrainInstance &,const QJsonObject &,const QString &,int sea,
+                     const std::atomic_bool &,QString &error,int mode=0);
+QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop,int sea=12);
 std::array<double,5> terrainChannelsAt(const std::vector<TerrainInstance> &,int,int,const QString &);
 double regionAt(const std::vector<TerrainInstance> &instances, int x, int z, const QString &source);
 inline constexpr int MaxHeightmapEdge = 16384;

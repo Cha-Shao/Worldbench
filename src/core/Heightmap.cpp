@@ -118,7 +118,8 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
 bool TerrainInstance::operator==(const TerrainInstance &o) const {
     auto same = [](const auto &a, const auto &b) { return a == b || (a && b && *a == *b); };
     for (size_t k=0;k<channels.size();++k) if (!same(channels[k],o.channels[k])) return false;
-    return draft==o.draft && id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
+    return previewMode==o.previewMode && previewOpacity==o.previewOpacity && same(previewField,o.previewField) &&
+           draft==o.draft && id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled && inverted == o.inverted &&

@@ -1922,7 +1922,7 @@ int main(int argc, char **argv) {
         check(init["result"].toObject()["protocolVersion"] == "2025-06-18", "MCP negotiation");
         bridge.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
         auto tools = request("tools/list", {});
-        check(tools["result"].toObject()["tools"].toArray().size() == 18, "MCP discoverable tools");
+        check(tools["result"].toObject()["tools"].toArray().size() == 19, "MCP discoverable tools");
         auto call = [&](QString name, QJsonObject args) {
             return request("tools/call", {{"name", name}, {"arguments", args}})["result"].toObject();
         };

@@ -35,10 +35,21 @@ QByteArray entityChunk(const QString &path, int cx, int cz) {
     return raw;
 }
 }
+#include "TerrainDesignTests.h"
+#include "TerrainStressTests.h"
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir temp;
     try {
+        if(app.arguments().contains("--terrain-stress")) {
+            terrainStressChecks();
+            if(!app.arguments().contains("--include-core")) {
+                std::cout<<"PASS "<<checks<<" terrain stress checks"<<std::endl;
+                return 0;
+            }
+        }
+        terrainDesignChecks();
+        terrainWaterChecks();
         wb::StructureAsset asset;
         asset.id = "audit-asset"; asset.name = "Audit";
         asset.width = asset.height = asset.depth = 4;

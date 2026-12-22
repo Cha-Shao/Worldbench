@@ -352,6 +352,11 @@ ApplicationWindow {
             WorkbenchMenu {
                 title:"新建节点地形"
                 enabled:!editor.commandBusy&&!editor.generatingTerrain
+                Action {icon.name:"terrain";text:"大陆架 · 海岸剖面";onTriggered:editor.generateTerrain("",{},7)}
+                Action {icon.name:"terrain";text:"破碎群岛 · 双层位移";onTriggered:editor.generateTerrain("",{},8)}
+                Action {icon.name:"terrain";text:"玄武岩台地 · 局部晶格";onTriggered:editor.generateTerrain("",{},9)}
+                Action {icon.name:"terrain";text:"熔岩裂谷 · 细胞边界";onTriggered:editor.generateTerrain("",{},10)}
+                MenuSeparator {}
                 Action {icon.name:"terrain";text:"起伏丘陵 · 叠加";onTriggered:editor.generateTerrain("",{},4)}
                 Action {icon.name:"terrain";text:"独立山体 · 平滑取高";onTriggered:editor.generateTerrain("",{},5)}
                 Action {icon.name:"river";text:"河谷下切 · 沿样条";onTriggered:editor.generateTerrain("",{},6)}
@@ -521,6 +526,42 @@ ApplicationWindow {
         if (!allowClose) { close.accepted = false; requestAction("close") }
     }
     SaveSelectionDialog { id: saveSelection; onPathRequested: win.chooseSave() }
+    Popup {
+        id:waterDialog
+        objectName:"createWaterDialog"
+        anchors.centerIn:Overlay.overlay
+        modal:true;focus:true;width:368;padding:18
+        background:MenuSurface {}
+        contentItem:ColumnLayout {
+            spacing:10
+            Label {text:"创建水系";font.bold:true;color:Theme.text}
+            Label {text:"按地势计算汇流。重算会替换未锁定的自动水道，保留手绘河段、已锁定河段与岩浆水系。";wrapMode:Text.WordWrap;Layout.fillWidth:true;color:Theme.secondary}
+            RowLayout {
+                Label {text:"最小汇水面积（万分比）";Layout.fillWidth:true}
+                WorkbenchSpinBox {id:watershed;from:1;to:10000;value:60;Layout.preferredWidth:112}
+            }
+            RowLayout {
+                Label {text:"最多支流";Layout.fillWidth:true}
+                WorkbenchSpinBox {id:streamCount;from:1;to:128;value:8;Layout.preferredWidth:112}
+            }
+            WorkbenchCheckBox {id:makeLakes;text:"保留沿途洼地作为湖泊"}
+            WorkbenchCheckBox {id:wetRain;text:"使用已构建的湿度通道作为降雨量"}
+            WorkbenchCheckBox {
+                id:fromSource;text:"从选中的河道节点向下游生成"
+                enabled:waterDialog.visible && editor.creationDetails.kind==="waterNodes" && !editor.creationDetails.basin &&
+                        !editor.creationDetails.excludeSea && editor.creationDetails.fluid?.kind!=="lava"
+            }
+            RowLayout {
+                Layout.fillWidth:true
+                WorkbenchButton {text:"取消";Layout.fillWidth:true;onClicked:waterDialog.close()}
+                WorkbenchButton {
+                    text:"生成河网";Layout.fillWidth:true;objectName:"generateWater"
+                    onClicked:if(editor.creationEdit("createWater",{area:watershed.value/10000,streams:streamCount.value,
+                        source:fromSource.enabled && fromSource.checked?editor.selectedNode:"",lakes:makeLakes.checked,wetness:wetRain.checked}))waterDialog.close()
+                }
+            }
+        }
+    }
     Window {
         id: buildWindow
         objectName:"terrainBuildWindow"
@@ -598,6 +639,11 @@ ApplicationWindow {
                     ColumnLayout {
                         visible:toolSettings.water
                         width:parent.width;spacing:10
+                        WorkbenchButton {
+                            objectName:"autoWater";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+                            text:"创建水系…";enabled:!editor.commandBusy&&!editor.generatingTerrain
+                            onClicked:waterDialog.open()
+                        }
                         Repeater {
                             model:[["water","河道","river","拖到地面，连接节点开挖河道"],["lake","湖泊","lake","拖到洼地，按水位填水"],
                                    ["excludeSea","排除海水","excludeSea","拖到海平面以下的封闭盆地，仅排除自动海水，保留河道和湖泊"]]

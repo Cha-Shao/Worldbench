@@ -88,6 +88,7 @@ struct Command {
     QString label;
     std::optional<int> seaBefore, seaAfter;
     std::shared_ptr<const std::vector<TerrainInstance>> terrainBefore, terrainAfter;
+    QString generatedTerrainId;
     std::shared_ptr<const SurfaceTheme> themeBefore, themeAfter;
     std::shared_ptr<const Environment> environmentBefore, environmentAfter;
     std::shared_ptr<const CreationState> creationBefore, creationAfter;
@@ -230,8 +231,13 @@ class World {
     int chunksZ() const { return (depth + 15) / 16; }
     Block baseBlock(int x, int y, int z) const;
     Block block(int x, int y, int z) const;
+    const WaterColumn *moltenColumn(int x,int z) const {
+        if(!generated || !generated->hasMolten || !generated->channels->lavaBounds.contains(x,z))return nullptr;
+        auto c=channel(column(x,z));
+        return c && c->fluidBlock?c:nullptr;
+    }
     bool seaExcluded(int x,int z) const {
-        return generated && generated->excludedSea && generated->excludedSea->contains(x,z);
+        return (generated && generated->excludedSea && generated->excludedSea->contains(x,z)) || moltenColumn(x,z);
     }
     Block naturalBlock(int x, int y, int z, int h) const;
     Block naturalBlock(int x, int y, int z, int h,const GeneratedCreation *layer) const;

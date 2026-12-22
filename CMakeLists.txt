@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.56" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.57" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -49,7 +49,7 @@ add_library(worldbench_core STATIC
   src/core/TerrainLayers.cpp
   src/core/FullMapRender.cpp
   src/core/MinecraftImport.cpp src/core/ProjectDigest.cpp src/core/ProjectChunks.cpp src/core/ProjectCompression.cpp src/core/HeightDeltas.cpp src/core/RegionEdit.cpp
-  src/core/Environment.cpp src/core/RenderSupport.cpp src/core/World.cpp src/core/WorldCreation.cpp src/core/StructureModel.cpp src/core/ShapeGeometry.cpp src/core/Pcg.cpp src/core/StructureImport.cpp src/core/CreationGenerate.cpp src/core/NbtPayload.cpp src/core/SkyImage.cpp src/core/SurfaceTheme.cpp src/core/HeightField.cpp src/core/Heightmap.cpp src/core/HeightmapRay.cpp src/core/TerrainProject.cpp src/core/TerrainGraph.cpp src/core/Search.cpp src/core/Assets.cpp src/core/Project.cpp src/core/Mesh.cpp src/core/MinecraftExport.cpp)
+  src/core/Environment.cpp src/core/RenderSupport.cpp src/core/World.cpp src/core/WorldCreation.cpp src/core/StructureModel.cpp src/core/ShapeGeometry.cpp src/core/Pcg.cpp src/core/StructureImport.cpp src/core/CreationGenerate.cpp src/core/NbtPayload.cpp src/core/SkyImage.cpp src/core/SurfaceTheme.cpp src/core/HeightField.cpp src/core/Heightmap.cpp src/core/HeightmapRay.cpp src/core/TerrainProject.cpp src/core/TerrainGraph.cpp src/core/TerrainOps.cpp src/core/TerrainColor.cpp src/core/TerrainLandforms.cpp src/core/TerrainFilters.cpp src/core/Drainage.cpp src/core/Search.cpp src/core/Assets.cpp src/core/Project.cpp src/core/Mesh.cpp src/core/MinecraftExport.cpp)
 target_include_directories(worldbench_core PUBLIC src)
 target_link_libraries(worldbench_core PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate meshoptimizer)
 if(WIN32)
@@ -185,6 +185,10 @@ qt_add_executable(worldbench_creation_ui_tests tests/CreationUiTests.cpp src/Edi
 target_link_libraries(worldbench_creation_ui_tests PRIVATE worldbench_core Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent Qt6::Network Qt6::GuiPrivate Qt6::Test KDAB::kddockwidgets)
 qt_add_shaders(worldbench_creation_ui_tests creation_ui_shaders GLSL "300es,150" PREFIX /shaders BASE shaders FILES shaders/voxel.vert shaders/voxel.frag shaders/sky.vert shaders/sky.frag shaders/shadow.vert shaders/shadow.frag shaders/water.frag shaders/selection.frag shaders/occlusion.frag shaders/building-outline.frag shaders/outline.vert shaders/outline.frag shaders/bounds.vert shaders/bounds.frag)
 add_test(NAME worldbench_creation_ui COMMAND worldbench_creation_ui_tests)
+add_test(NAME worldbench_terrain_design_ui COMMAND worldbench_creation_ui_tests --terrain-design)
+add_test(NAME worldbench_terrain_stress COMMAND worldbench_stability_core_tests --terrain-stress)
+set_tests_properties(worldbench_terrain_design_ui PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
+set_tests_properties(worldbench_terrain_stress PROPERTIES TIMEOUT 240 LABELS "performance" RUN_SERIAL TRUE)
 set_tests_properties(worldbench_creation_ui PROPERTIES TIMEOUT 300 LABELS "desktop")
 set_tests_properties(worldbench_ui worldbench_preferences worldbench_update_ui worldbench_stability_ui
   worldbench_render worldbench_display_options worldbench_water worldbench_surface_preview worldbench_creation_ui

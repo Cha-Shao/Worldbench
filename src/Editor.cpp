@@ -203,6 +203,16 @@ QString defaultShortcut(const QString &action) {
 Editor::Editor(QObject *parent)
     : QObject(parent), m_world(wb::World::create()), m_scene(std::make_shared<wb::MeshScene>()) {
     connect(this, &Editor::changed, this, &Editor::placementChanged);
+    connect(this,&Editor::terrainBuildProgress,this,[this](int percent,const QString &message){
+        m_terrainJob["progress"]=percent;
+        m_terrainJob["message"]=message;
+    });
+    connect(this,&Editor::terrainBuildFinished,this,[this](bool ok,const QString &message){
+        m_terrainJob["busy"]=false;
+        m_terrainJob["state"]=ok?"completed":m_terrainJob["cancel_requested"].toBool()?"cancelled":"failed";
+        m_terrainJob["message"]=message;
+        if(ok)m_terrainJob["progress"]=100;
+    });
     m_surfaceWorkers.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 2, 1, 10));
     QSettings settings;
     m_exactRadiusChunks = std::clamp(settings.value("performance/exactRadiusChunks", 4).toInt(), 1, 12);
@@ -668,6 +678,9 @@ bool Editor::eventFilter(QObject *object, QEvent *event) {
     return QObject::eventFilter(object, event);
 }
 Editor::~Editor() {
+    if(m_generationStop)m_generationStop->store(true);
+    if(m_fieldStop)m_fieldStop->store(true);
+    if(m_reliefStop)m_reliefStop->store(true);
     m_strokeTimer.stop();
     if (m_strokeCancel) m_strokeCancel->store(true);
     m_strokeWatcher.waitForFinished();
@@ -1549,7 +1562,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
     auto publish = [&](const wb::World &candidate) {
         if (!libraryBefore || libraryPublished) return true;
         QString error;
-        if (!publishLibraryChanges(*libraryBefore, candidate, error)) {
+        if (!publishLibraryChanges(*libraryBefore, candidate, error, false, forward?QString{}:command.generatedTerrainId)) {
             m_world = std::move(*libraryBefore);
             --m_revision;
             dirtyAll();
@@ -2099,6 +2112,7 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
                                     scene->bufferBytes += sign * placementMeshBytes(*lod);
                         };
                         account(*object, -1);
+                        scene->objectBuffers=std::make_shared<const char>(0);
                         *object = std::move(replacements.front());
                         account(*object, 1);
                         if (scene->bufferBytes + scene->colorBytes > terrainMemoryBytes())
@@ -2315,6 +2329,7 @@ void Editor::startMesh() {
                  old->generated->objectIdentity == snapshot.generated->objectIdentity)) &&
                 old->assets == snapshot.assets && old->editedCells == snapshot.overrides &&
                 old->instanceCells == snapshot.layerCells && !allFar) {
+                next->objectBuffers=old->objectBuffers;
                 next->objects = old->objects;
                 next->clusters = old->clusters;
                 next->editedBounds = old->editedBounds;

@@ -264,7 +264,7 @@ class Editor : public QObject {
     bool exactPreviewEnabled() const { return m_exactPreviewEnabled; }
     void setExactPreviewEnabled(bool value);
     Editor *assetInspector();
-    Q_INVOKABLE void previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split,int edge=320);
+    Q_INVOKABLE void previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split,int edge=320,int mode=0,int opacity=75);
     Q_INVOKABLE bool showAssetPreview(const QString &id);
     bool inspectionOnly() const { return m_inspectionOnly; }
     bool creationBusy() const { return m_creationBusy; }
@@ -282,6 +282,8 @@ class Editor : public QObject {
     Q_INVOKABLE bool terrainPending(const QString &id) const;
     Q_INVOKABLE void generateTerrain(const QString &id, const QVariantMap &graph, int style = 0,int edge=0);
     Q_INVOKABLE void cancelTerrainGeneration();
+    Q_INVOKABLE void chooseTerrainBitmap(const QString &id,const QString &node,const QUrl &file);
+    Q_INVOKABLE void exportTerrainBitmap(const QString &id,const QString &node,const QUrl &file,int mode);
     Q_INVOKABLE bool exportTerrainImage(const QString &id, const QUrl &url);
     Q_INVOKABLE bool createLandscapeMaterial(int style);
     Q_INVOKABLE QString pcgPreview(const QString &graphId, const QString &nodeId,
@@ -488,7 +490,7 @@ class Editor : public QObject {
     bool prepareLibraryNames(wb::CreationState &creation, std::vector<wb::TerrainInstance> &terrains,
                              bool migrate, QString &error) const;
     int selectedTerrainIndex() const;
-    void commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label);
+    void commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label, const QString &createdId={});
     void commitLayers(std::vector<wb::SculptLayer> next, const QString &label);
     std::unique_ptr<StructureEditor> m_structureEditor;
     std::unique_ptr<Editor> m_assetInspector;
@@ -508,7 +510,7 @@ class Editor : public QObject {
     QHash<QString, QString> m_loadedLibraryVersions;
     QSet<QString> m_ownedLibraryIds;
     void initializeSharedLibrary();
-    bool publishLibraryChanges(const wb::World &before, const wb::World &after, QString &error, bool migrate = false);
+    bool publishLibraryChanges(const wb::World &before, const wb::World &after, QString &error, bool migrate = false, const QString &undoTerrainId={});
     bool writeLibraryMetadata(const QString &id, const QString &key, const QString &value);
     static wb::World libraryPayload(const wb::World &world, const QString &id);
     QString libraryThumbnailKey(const QJsonObject &row) const;
@@ -556,6 +558,8 @@ class Editor : public QObject {
     std::set<int> desiredChunks() const;
     wb::BrushOptions m_brushOptions;
     int m_fieldTicket = 0;
+    QJsonObject m_terrainJob{{"state","idle"},{"busy",false},{"progress",0}};
+    std::shared_ptr<std::atomic_bool> startTerrainJob(const QString &kind,const QString &id);
     std::shared_ptr<std::atomic_bool> m_fieldStop, m_generationStop;
     wb::World m_world;
     std::shared_ptr<const wb::MeshScene> m_scene;

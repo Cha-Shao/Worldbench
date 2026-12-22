@@ -1,0 +1,303 @@
+#pragma once
+#include "core/Drainage.h"
+#include "core/GpuPerlin.h"
+#include "core/TerrainColor.h"
+#include <QSettings>
+#include <chrono>
+#include <future>
+
+namespace {
+void terrainDesignChecks() {
+    using namespace wb;
+    using namespace wb::terrain;
+    QString error;
+    std::atomic_bool stop{false};
+    {
+        Grid height(33*21,.6f);
+        for(int z=5;z<16;z++)for(int x=5;x<24;x++)height[z*33+x]=.2f;
+        Drainage d;
+        check(route(height,33,21,nullptr,nullptr,nullptr,0,stop,d),"closed basin resolves");
+        double volume=0;
+        bool valid=true;
+        for(int i=0;i<int(height.size());++i) {
+            int k=i,guard=0;
+            while(k>=0&&guard++<int(height.size()))k=d.down[k];
+            valid&=k<0;
+            if(d.down[i]<0)volume+=d.flow[i];
+        }
+        check(valid && volume==height.size() && d.filled[10*33+12]==.6f,"flats drain once without loops");
+        Grid preserve(height.size()),rain(height.size());
+        preserve[10*33+12]=1;rain[10*33+13]=1;
+        check(route(height,33,21,&preserve,&rain,nullptr,0,stop,d)&&
+            d.filled[10*33+12]==.2f&&d.flow[10*33+12]==1,"protected sink receives only the local rainfall");
+        stop=true;
+        check(!route(height,33,21,nullptr,nullptr,nullptr,0,stop,d),"hydrology cancellation");
+        stop=false;
+    }
+    {
+        Grid gpu(383*127);
+        const PerlinStrip strip{0,0,383,127,512.f/382,512.f/126,1.f/54,2,.5f,984u,3u};
+        check(!computeVoronoi(strip,1,0,3,gpu.data()),"categorical field uses CPU only");
+        if(computeVoronoi(strip,.92f,0,2,gpu.data())) {
+            Grid cpu(gpu.size());
+            QJsonObject params{{"field",2},{"scale",54},{"seed",984},{"jitter",.92},{"octaves",3},{"persistence",.5}};
+            Op op{383,127,stop,params,{},nullptr,nullptr,cpu,1ull<<30,error,0,128,12};
+            check(landforms("voronoi",op),"CPU Voronoi reference");
+            float maxError=0;
+            for(size_t k=0;k<cpu.size();++k)maxError=std::max(maxError,std::abs(cpu[k]-gpu[k]));
+            std::cout<<"Voronoi GPU max error "<<maxError<<std::endl;
+            check(maxError<.0001f,"GPU matches CPU for rectangular Voronoi samples");
+            auto shifted=strip;
+            shifted.x=-125;shifted.z=-240;shifted.width=911;shifted.rows=753;
+            Grid full(shifted.width*shifted.rows),parts(full.size());
+            check(computeVoronoi(shifted,.88f,1,1,full.data()),"negative coordinate GPU raster");
+            for(int z=0;z<shifted.rows;z+=113) {
+                auto slice=shifted;
+                slice.z+=z;slice.rows=std::min(113,shifted.rows-z);
+                check(computeVoronoi(slice,.88f,1,1,parts.data()+size_t(z)*slice.width),"partial GPU raster");
+            }
+            check(full==parts,"GPU strips have identical samples across negative-coordinate boundaries");
+        }
+    }
+    TerrainInstance base;
+    base.id="map";base.name="Test";base.low=-36;base.high=108;
+    auto image=std::make_shared<HeightmapData>();image->width=127;image->depth=63;
+    image->values.resize(127*63);
+    for(int z=0;z<63;++z)for(int x=0;x<127;++x)image->values[z*127+x]=uint16_t(x*400+z*90);
+    image->buildBounds();base.image=image;
+    auto graph=[&](QString type,QJsonObject params={},bool link=true) {
+        PcgGraph g;g.id=base.id;g.name="Test";
+        g.nodes={{"a","grayscale",{}},{"b",type,params},{"h","output_height",{}}};
+        if(link)g.connections.push_back({"a","value","b","value"});
+        g.connections.push_back({"b","value","h","value"});
+        return g;
+    };
+    {
+        auto t=base;
+        auto g=graph("invert").toJson();
+        auto corrupt=std::make_shared<HeightmapData>();
+        t.image=corrupt;
+        check(!bakeTerrain(t,g,error,stop,4096) && t.image==corrupt,"reject zero sized source before rescale");
+        t.image=image;t.original=corrupt;
+        corrupt->width=63;corrupt->depth=49;
+        check(!previewHeight(t,g,{},-1,stop)&&terrainBitmap(t,g,{},0,stop,error).isNull(),"short raster cannot be sampled");
+        t.original.reset();
+        check(!bakeTerrain(t,g,error,stop,4096,{},12,65536) && t.image==image &&
+              error.contains("预算"),"configured budget rejects oversized output before evaluation");
+        check(!bakeTerrain(t,g,error,stop,512,[&](int n,QString){if(n>=93)stop=true;}) && t.image==image,
+              "cancel at publish boundary preserves previous raster");
+        stop=false;
+    }
+    for(auto item:terrainCatalog()) {
+        auto spec=item.toObject();
+        const QString id=spec["type"].toString();
+        if(id.startsWith("output_")||id=="image_input")continue;
+        auto g=graph(id,{},spec["inputs"].toArray().contains("value"));
+        auto t=base;
+        if(!bakeTerrain(t,g.toJson(),error,stop))throw std::runtime_error((id+" "+error).toStdString());
+        check(t.image && t.image->width==127 && t.image->depth==63,"non-square field");
+        auto pixels=t.image;
+        const auto previous=t.recipe;
+        upgradeTerrainGraph(t);
+        check(previous==t.recipe,"current nodes survive legacy migration");
+        check(bakeTerrain(t,g.toJson(),error,stop) && *pixels==*t.image,"repeatable terrain field");
+    }
+    {
+        QTemporaryDir temp;
+        check(temp.isValid(),"isolated bitmap directory");
+        auto path=temp.filePath("height.png");
+        auto g=graph("palette",{{"colorA",0x336699},{"colorB",0xfff0c7},{"colors",1}});
+        const auto colors=terrainBitmap(base,g.toJson(),"b",12,stop,error);
+        check(!colors.isNull()&&colors.pixel(21,10)==qRgb(51,102,153),"RGB export preserves channels");
+        auto mapped=g;
+        mapped.nodes.push_back({"key","select_color",{{"colorA",0x336699},{"tolerance",.01}}});
+        mapped.connections[1].fromNode="key";
+        mapped.connections.push_back({"b","value","key","value"});
+        auto t=base;
+        check(bakeTerrain(t,mapped.toJson(),error,stop)&&t.image->values.front()==65535,"target color selected");
+        auto data=terrainBitmap(base,g.toJson(),"a",12,stop,error,1);
+        check(!data.isNull() && data.save(path,"PNG"),"write grayscale 16");
+        QCoreApplication::setOrganizationName("WorldbenchTest");
+        QCoreApplication::setApplicationName("TerrainDesign");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+        const auto token=bindBitmap(path,error);
+        auto input=graph("image_input",{{"component",0},{"bitmap",token}},false);
+        check(!token.isEmpty() && bakeTerrain(t,input.toJson(),error,stop)&&*t.image==*image,"16-bit PNG roundtrip");
+        check(!QJsonDocument(input.toJson()).toJson().contains(path.toUtf8()),"graph stores no local path");
+        auto missing=graph("image_input",{{"bitmap",QString(32,'0')}},false);
+        auto before=t.image;
+        check(!bakeTerrain(t,missing.toJson(),error,stop)&&t.image==before,"missing bitmap preserves relief");
+        error.clear();
+        auto bad=graph("image_input",{{"bitmap","file.png"}},false);
+        check(!validateDraft(bad.toJson(),error),"reject unbound filenames");
+        bad.nodes[1].parameters["bitmap"]=42;
+        check(!validateDraft(bad.toJson(),error),"reject non-text resource token");
+        error.clear();
+        t.channels[0]=image;
+        t.channels[1]=image;
+        const auto packed=terrainBitmap(t,input.toJson(),"b",12,stop,error,2);
+        check(qBlue(packed.pixel(62,30))==0 && qRed(packed.pixel(62,30))==qGreen(packed.pixel(62,30)),"channel combination export");
+    }
+    for(int style=7;style<=10;++style) {
+        auto t=base;auto g=terrainRecipe(t,style);
+        check(bakeTerrain(t,g,error,stop,257),"new preset bakes");
+        auto [lo,hi]=std::minmax_element(t.image->values.begin(),t.image->values.end());
+        check(*hi>*lo+4000 && t.recipe==g,"editable preset has relief");
+        auto saved=t.image;
+        stop=true;
+        check(!bakeTerrain(t,g,error,stop,4096)&&t.image==saved,"cancelled build does not publish");
+        stop=false;
+    }
+    {
+        auto t=base;
+        auto g=graph("displace",{{"vectorMode",2},{"distance",0}});
+        g.connections.push_back({"a","value","b","dx"});
+        check(bakeTerrain(t,g.toJson(),error,stop)&&*t.image==*image,"zero displacement identity");
+        g.nodes[1].parameters["distance"]=128;
+        g.nodes[1].parameters["boundary"]=1;
+        check(bakeTerrain(t,g.toJson(),error,stop)&&!(*t.image==*image),"axis displacement changes relief");
+        g.nodes.push_back({"zero","constant",{{"value",0}}});
+        g.connections.push_back({"zero","value","b","mask"});
+        check(bakeTerrain(t,g.toJson(),error,stop)&&*t.image==*image,"black mask identity");
+        auto invalid=graph("shapes",{{"shapes",QJsonArray{QJsonObject{{"kind",4},{"points",QJsonArray{}}}}}},false);
+        check(!validateDraft(invalid.toJson(),error),"empty controls rejected");
+        auto badCurve=graph("point_curve",{{"points",QJsonArray{QJsonArray{.4,0},QJsonArray{.4,1}}}});
+        check(!validateDraft(badCurve.toJson(),error),"duplicate input coordinates rejected");
+        auto m=graph("morph",{{"radius",512}});
+        check(bakeTerrain(t,m.toJson(),error,stop)&&t.image->values.front()==image->values.back(),"max window fills complete map");
+        m.nodes[1].parameters["radius"]=-512;
+        check(bakeTerrain(t,m.toJson(),error,stop)&&t.image->values.back()==image->values.front(),"min window fills complete map");
+    }
+    {
+        auto t=base;
+        auto g=terrainRecipe(t,7);
+        check(bakeTerrain(t,g,error,stop,256),"shelf baseline");
+        const auto start=t.image;
+        auto nodes=g["nodes"].toArray();
+        auto n=nodes.at(1).toObject(),p=n["parameters"].toObject();
+        p["shelfWidth"]=.23;n["parameters"]=p;nodes[1]=n;g["nodes"]=nodes;
+        check(bakeTerrain(t,g,error,stop,256),"independent shelf width");
+        int changed=0,land=0;
+        for(size_t k=0;k<t.image->values.size();++k) {
+            const auto a=start->values[k],b=t.image->values[k];
+            if(a>21845)land+=a!=b;
+            changed+=a!=b;
+        }
+        check(changed>100 && !land,"shelf width moves seabed only");
+        auto before=t.image;
+        check(bakeTerrain(t,g,error,stop,256,{},30)&&!(*before==*t.image),"sea level invalidates field cache");
+    }
+    {
+        bool caught=false;
+        try {bands(512,512,[](int,int){throw std::runtime_error("worker");});}
+        catch(const std::runtime_error &){caught=true;}
+        check(caught,"worker exceptions join and propagate");
+        auto t=base;
+        auto g=graph("waterways");
+        auto future=std::async(std::launch::async,[&]{return bakeTerrain(t,g.toJson(),error,stop,1536,
+            [&](int,QString s){if(s.contains("创建水系"))stop.store(true);});});
+        check(!future.get()&&t.image==image,"mid-build abort leaves instance intact");
+        stop=false;
+    }
+}
+void terrainWaterChecks() {
+    using namespace wb;
+    WorldOptions opts;
+    opts.width=opts.depth=256;opts.flat=true;opts.baseHeight=26;opts.seaLevel=20;
+    World w=World::create(opts);
+    QString error;
+    for(int z=-127;z<42;++z)for(int x=-8;x<=8;++x)w.heights.set(w.column(x,z),90);
+    auto &s=w.creation;
+    {
+        auto valley=World::create(opts);
+        std::atomic_bool cancelled=false;
+        check(!createWaterNetwork(valley,valley.creation,.002,6,cancelled,error) &&
+              valley.creation.waterNodes.empty(),"flat terrain does not invent drainage channels");
+        for(int z=-128;z<128;++z)for(int x=-128;x<128;++x)
+            valley.heights.set(valley.column(x,z),40+(128-z)/4+std::abs(x)/3);
+        auto &network=valley.creation;
+        network.waterNodes.push_back({"p","Source",{2,90,-90},5,2});
+        check(createWaterNetwork(valley,network,.002,6,cancelled,error,"p")&&!network.waterEdges.empty(),"convert catchment from manual source");
+        check(valley.rebuildCreation(error),"editable river network builds");
+        network.waterEdges.front().locked=true;
+        const auto trunk=network.waterEdges.front();
+        check(createWaterNetwork(valley,network,.002,6,cancelled,error)&&
+              std::find(network.waterEdges.begin(),network.waterEdges.end(),trunk)!=network.waterEdges.end(),
+              "regenerate tributaries while retaining locked reach");
+        auto saved=network;cancelled=true;
+        check(!createWaterNetwork(valley,network,.002,6,cancelled,error)&&saved==network,"cancel keeps network");
+        cancelled=false;
+        check(createWaterNetwork(valley,network,.002,6,cancelled,error)&&valley.rebuildCreation(error),
+              "new drainage analysis succeeds immediately after cancel");
+        check(loadCreation(saveCreation(network),saved,error)&&saved==network,"automatic tags and locks persist");
+        WaterNode hot{"molten1","Source",{-110,40,-100},5,2};
+        hot.lava=hot.automatic=true;
+        network.waterNodes.push_back(hot);
+        hot.id="molten2";hot.position.setZ(-80);
+        network.waterNodes.push_back(hot);
+        WaterEdge fire{"hotReach","molten1","molten2","river",0};
+        fire.automatic=true;network.waterEdges.push_back(fire);
+        check(createWaterNetwork(valley,network,.002,6,cancelled,error)&&
+            std::find(network.waterEdges.begin(),network.waterEdges.end(),fire)!=network.waterEdges.end(),
+            "regenerating automatic water keeps converted lava systems");
+    }
+    s.waterNodes={{"a","A",{-102,26,0},5,2},{"b","B",{102,26,0},5,2}};
+    s.waterEdges={{"river","a","b","natural",95}};
+    if(!w.rebuildCreation(error))throw std::runtime_error(("natural channel "+error).toStdString());
+    bool around=false;
+    for(int z=42;z<110;++z)around|=w.block(0,26,z)==Water;
+    check(around && w.height(0,0)==90,"route beyond original 32 block corridor");
+    auto copy=s;
+    check(splitWater(w,copy,"river","c","d",error)&&copy.waterNodes.back().position.z()>=42,"split follows actual route");
+    s.waterEdges[0].meander=0;
+    check(!w.rebuildCreation(error)&&error.contains("下切"),"over-cut channel rejected");
+    w=World::create(opts);
+    for(int x=-21;x<-7;++x)for(int z=-7;z<8;++z)w.heights.set(w.column(x,z),10);
+    WaterNode lake{"lake","Lake",{-12,16,0}};
+    lake.lava=true;lake.basin=true;lake.glow=80;
+    s.waterNodes={lake,{"river","R",{19,26,0},5,3}};
+    if(!w.rebuildCreation(error))throw std::runtime_error(("lava: "+error).toStdString());
+    check(w.palette[w.block(-12,16,0)].name=="minecraft:lava" &&
+          w.block(-12,17,0)==Air && w.block(-12,20,0)==Air && w.block(19,26,0)==Water,
+          "authored lava lake below sea coexists with river");
+    {
+        QTemporaryDir save;
+        const auto path=save.filePath("lava");
+        check(save.isValid(),"local mixed export directory");
+        const auto result=exportMinecraft(w,path,nullptr,{},QRect(-32,-16,64,32));
+        check(result.ok && result.chunks==8,"mixed lava and water export");
+    }
+    auto ch=w.generated->channels;
+    check(!ch->top.contains(w.column(-12,0)) && ch->top.contains(w.column(19,0)) && w.columnTop(-12,0,10)==16,
+          "lava surface visible without registering a reflection level");
+    CreationState loaded;
+    check(loadCreation(saveCreation(s),loaded,error)&&loaded==s,"fluid state roundtrip");
+    auto malformed=lake.toJson();
+    malformed["fluid"]=QJsonObject{{"speed",0}};
+    check(!WaterNode::fromJson(malformed,lake,error),"invalid flow speed rejected");
+    auto &flow=s.waterNodes.front();
+    flow.crust=100;
+    check(w.rebuildCreation(error)&&w.palette[w.block(-12,16,0)].name=="minecraft:blackstone" &&
+          w.palette[w.block(-12,15,0)].name=="minecraft:lava","crust keeps hot interior");
+    flow.crust=0;flow.lava=false;
+    check(w.rebuildCreation(error)&&w.block(-12,16,0)==Water,"revert to water");
+    w=World::create(opts);
+    s.waterNodes={{"z","A",{-52,26,0},5,4},{"m","B",{0,26,0},5,4},{"a","C",{0,26,52},5,4}};
+    s.waterEdges={{"ab","z","m","river",0},{"bc","m","a","river",0}};
+    for(auto &n:s.waterNodes){n.lava=true;n.cooling=60;n.viscosity=0;}
+    check(w.rebuildCreation(error),"connected lava cooling build");
+    const auto &surface=w.generated->channels->surface;
+    check(surface.at(w.column(0,17)).flowDistance>67 &&
+          w.palette[w.block(0,26,17)].name=="minecraft:blackstone" &&
+          w.palette[w.block(-52,26,0)].name=="minecraft:lava","cooling follows authored path across flat bends");
+    std::reverse(s.waterEdges.begin(),s.waterEdges.end());
+    check(w.rebuildCreation(error)&&w.palette[w.block(0,26,52)].name=="minecraft:blackstone",
+          "cooling independent of reach iteration order");
+    s.waterEdges.clear();
+    s.waterNodes={{"a","Lava",{0,26,0},5,3},{"b","Water",{5,26,0},5,3}};
+    s.waterNodes[0].lava=true;s.waterNodes[0].contact=1;
+    check(w.rebuildCreation(error) && w.palette[w.block(2,26,0)].name=="minecraft:obsidian" &&
+          w.block(3,26,0)==Water && w.palette[w.block(1,26,0)].name=="minecraft:lava","contact seals only molten border");
+}
+}

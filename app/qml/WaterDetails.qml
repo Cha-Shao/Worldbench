@@ -8,6 +8,8 @@ ColumnLayout {
     required property var source
     readonly property bool group:source.kind==="waterSystems"
     readonly property bool excludeSea:!!source.excludeSea
+    readonly property var fluid: source.fluid||({})
+    function applyFluid(values){return editor.creationEdit("fluid",{id:source.id,changes:values})}
     property bool lakes:false
     readonly property bool basin:group?(!source.river || lakes && !!source.lake):!!source.basin
     readonly property var style:group?(basin?source.lake:source.river)||{}:source
@@ -74,9 +76,38 @@ ColumnLayout {
         Layout.fillWidth:true;wrapMode:Text.WordWrap
         color:root.source.enabled && !root.source.seaExcluded?Theme.warning:Theme.secondary
     }
+    RowLayout {
+        visible:!root.excludeSea
+        Label {text:"整个水系";color:Theme.secondary;Layout.fillWidth:true}
+        WorkbenchComboBox {
+            objectName:"waterFluid";model:["水","岩浆"];Layout.preferredWidth:118
+            currentIndex:root.fluid.kind==="lava"?1:0
+            onActivated:root.applyFluid({kind:currentIndex?"lava":"water"})
+        }
+    }
+    ColumnLayout {
+        visible:root.fluid.kind==="lava" && !root.excludeSea
+        Layout.fillWidth:true
+        Repeater {
+            model:[["speed","流速 %",1,400,100],["viscosity","黏度 %",0,100,40],
+                   ["cooling","冷却距离 · 0 关闭",0,32768,0],["crust","结壳 %",0,100,0],
+                   ["accretion","堆积厚度",0,16,0],["glow","邻块暖光 %",0,100,100]]
+            delegate:NumberRow {
+                required property var modelData
+                title:modelData[1];keyName:modelData[0];lo:modelData[2];hi:modelData[3]
+                current:root.fluid[keyName]??modelData[4]
+                onApply:v=>{const args={};args[keyName]=v;root.applyFluid(args)}
+            }
+        }
+        WorkbenchComboBox {
+            Layout.fillWidth:true;model:["保留水与岩浆边界","交界生成黑曜石","交界生成圆石"]
+            currentIndex:root.fluid.contact||0
+            onActivated:root.applyFluid({contact:currentIndex})
+        }
+    }
     NumberRow {title:"水位 Y";visible:!root.group && root.source.basin;keyName:"level";lo:-62;hi:318;current:root.source.level||0;onApply:v=>root.setPosition(1,v)}
     Label {
-        visible:!root.group && !root.excludeSea && ((!root.source.seaExcluded && root.source.level<editor.seaLevel) || (!root.source.basin && root.source.level-root.style.depth < -63))
+        visible:!root.group && !root.excludeSea && root.fluid.kind!=="lava" && ((!root.source.seaExcluded && root.source.level<editor.seaLevel) || (!root.source.basin && root.source.level-root.style.depth < -63))
         text:!root.source.seaExcluded && root.source.level<editor.seaLevel?"水源低于海平面，水面将被海水覆盖至 Y "+editor.seaLevel+"。":"河床已接近世界底部，实际水深会减小。"
         Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.warning
     }

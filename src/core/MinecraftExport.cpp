@@ -184,7 +184,9 @@ QByteArray chunk(const World &w, int cx, int cz) {
                     surface[z * 16 + x] = y - World::MinY + 1;
                     s = true;
                 }
-                if (!f && b != Air && b != Water) {
+                if (!f && b != Air && b != Water &&
+                    (b<BlockCount || (w.palette[b].name!="minecraft:lava" &&
+                                      w.palette[b].name!="minecraft:water" && !w.isAir(b)))) {
                     floor[z * 16 + x] = y - World::MinY + 1;
                     f = true;
                 }
@@ -323,9 +325,17 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
             if (b < BlockCount || checked.contains(b))
                 return;
             checked.insert(b);
+            // Fixed states used by the water tool are known for Java 1.20.1.
+            // Never accept extra properties or arbitrary dynamic blocks here.
+            const auto &state=w.palette[b];
+            if(state.name=="minecraft:lava" && state.properties.size()==1 &&
+               state.properties.value("level")=="0")return;
+            if(state.properties.isEmpty() && (state.name=="minecraft:blackstone" ||
+               state.name=="minecraft:obsidian" || state.name=="minecraft:cobblestone" ||
+               state.name=="minecraft:gravel"))return;
             QString error;
             if (!w.assets || w.assets->version != "1.20.1" || !w.assets->validate(w.palette[b], error))
-                throw std::runtime_error(("动态方块需要对应的 1.20.1 客户端资源：" + error).toStdString());
+                throw std::runtime_error(("动态方块需要对应的 1.20.1 客户端资源：" + state.name + " " + error).toUtf8().constData());
         };
         if (w.imported)
             for (const auto &run : w.imported->runs) validateMaterial(run.block);

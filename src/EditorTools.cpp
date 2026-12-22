@@ -577,7 +577,8 @@ QJsonObject Editor::worldInfo() const {
         {"resource_cache_hit", m_world.assets && m_world.assets->restoredFromDiskCache},
         {"palette_states", int(m_world.palette.size())},
         {"override_cells", int(m_world.overrides.size())},
-        {"busy", commandBusy()},
+        {"busy", commandBusy() || generatingTerrain()},
+        {"terrain_job",m_terrainJob},
         {"region_job", regionJobInfo()},
         {"mesh_busy", meshBusy()},
         {"environment", wb::saveEnvironment(m_world.environment)},
@@ -629,6 +630,33 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
     };
     if (name == "world_info")
         return worldInfo();
+    if(name=="terrain_graph") {
+        const auto action=args["action"].toString();
+        const auto id=args["id"].toString();
+        if(action=="inspect") {
+            QJsonObject result{{"revision",double(m_revision)},{"job",m_terrainJob}};
+            if(!id.isEmpty()) {
+                auto graph=terrainGraph(id);
+                if(graph.isEmpty())throw std::runtime_error("找不到已载入的地形");
+                result["graph"]=QJsonObject::fromVariantMap(graph);
+                result["pending"]=terrainPending(id);
+            } else {
+                QJsonArray loaded;
+                for(const auto &t:m_world.heights.instances)
+                    loaded.append(QJsonObject{{"id",t.id},{"name",t.name},{"library",t.libraryOnly},
+                        {"pending",!t.draft.isEmpty()},{"width",t.image?t.image->width:0},{"depth",t.image?t.image->depth:0}});
+                result["assets"]=loaded;
+                result["node_types"]=wb::terrainCatalog();
+            }
+            return result;
+        }
+        if(action=="status"||action=="cancel") {
+            if(args["job_id"].toString().isEmpty() || args["job_id"]!=m_terrainJob["job_id"])
+                throw std::runtime_error("地形任务不存在或已被替换");
+            if(action=="cancel")cancelTerrainGeneration();
+            return m_terrainJob;
+        }
+    }
     if (name == "render_full_map") {
         const auto action = args.value("action").toString("status");
         if (action == "start") {
@@ -755,10 +783,29 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         img.save(&buffer, "PNG");
         return {{"png", QString::fromLatin1(data.toBase64())}};
     }
-    if (commandBusy())
+    if (commandBusy() || generatingTerrain())
         throw std::runtime_error("用户正在编辑或加载资源，请稍后重试");
     if (!args["expected_revision"].isDouble() || args["expected_revision"].toDouble() != double(m_revision))
         throw std::runtime_error("revision 已过期；请先读取 world_info，不得盲目重试写入");
+    if(name=="terrain_graph") {
+        const auto action=args["action"].toString(),id=args["id"].toString();
+        if(action=="stage") {
+            const auto graph=args["graph"].toObject();
+            QString error;
+            if(id.isEmpty() || graph["id"]!=id || !wb::validateDraft(graph,error) ||
+               !stageTerrain(id,graph.toVariantMap()))
+                throw std::runtime_error(error.isEmpty()?"地形草稿未提交，请核对标识和连线":error.toUtf8().constData());
+            return {{"revision",double(m_revision)},{"id",id},{"pending",terrainPending(id)}};
+        }
+        const int edge=args.contains("edge")?integer(args["edge"],32,wb::MaxHeightmapEdge):0;
+        if(action=="create" && !args.contains("id") && !args.contains("graph"))
+            generateTerrain({}, {},integer(args["preset"],1,10),edge);
+        else if(action=="build" && !id.isEmpty() && !args.contains("graph") && !args.contains("preset"))
+            generateTerrain(id,terrainGraph(id),0,edge);
+        else throw std::runtime_error("请使用 create 新建预设，或 stage 暂存后用 build 构建指定地形");
+        if(!generatingTerrain())throw std::runtime_error("地形任务未启动，请检查地形标识");
+        return m_terrainJob;
+    }
     if (name == "height_region") {
         const auto a = args["min"].toArray(), b = args["max"].toArray();
         if (a.size() != 2 || b.size() != 2)
@@ -871,6 +918,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                      ? QString("创作操作失败；检查对象引用、参数、资源与生成预算。世界未提交。")
                      : creationError)
                     .toStdString());
+        if(action=="edit"&&args["operation"]=="createWater")return m_terrainJob;
         return {{"revision", double(m_revision)}, {"creation", QJsonObject::fromVariantMap(creationState())}, {"model",QJsonObject::fromVariantMap(structureEditor()->state())}};
     }
     if (name == "undo") {

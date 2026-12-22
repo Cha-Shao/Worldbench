@@ -87,6 +87,9 @@ struct MeshScene {
         MeshPtr mesh;
         std::vector<size_t> members;
     };
+    // Only identical object / cluster buffers may share this identity.
+    // Navigation changes the terrain cutout without changing any of them.
+    std::shared_ptr<const char> objectBuffers = std::make_shared<const char>(0);
     std::vector<Cluster> clusters;
     // Tight occupied bounds per edited 16-cube, indexed first by horizontal chunk.
     std::map<std::pair<int, int>, std::map<int, std::pair<QVector3D, QVector3D>>> editedBounds;

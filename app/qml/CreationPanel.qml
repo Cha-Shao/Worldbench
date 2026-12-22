@@ -56,7 +56,7 @@ Pane {
        const selected=graphView.node(target)
        const compare=comparable && compareInput.checked
        const useNode=selected && (selected.type!=="output_height" || compare)
-       editor.previewGraphTerrain(panel.asset.id,draft || (useNode || graphView.unbuilt ? graphView.graph:{}),useNode?target:"",compare?divider.value:-1,moving?72:320)
+       editor.previewGraphTerrain(panel.asset.id,draft || (useNode || graphView.unbuilt || overlay.currentIndex ? graphView.graph:{}),useNode?target:"",compare?divider.value:-1,moving?72:320,overlay.currentIndex,Math.round(opacitySlider.value*100))
    }
    Timer {id:preview;interval:workspace.moving?34:130;onTriggered:workspace.updatePreview()}
    function queuePreview(){if(!moving || !preview.running)preview.restart()}
@@ -107,7 +107,21 @@ Pane {
        x:12;y:12;glyph:"sun";hint:"地貌光照预览";checkable:true;checked:panel.controller.assetInspector.environmentDetails.enabled
        onClicked:panel.controller.assetInspector.setEnvironment({enabled:!panel.controller.assetInspector.environmentDetails.enabled})
       }
+      RowLayout {
+       anchors {top:parent.top;right:parent.right;margins:10}
+       WorkbenchSlider {
+        id:opacitySlider;visible:overlay.currentIndex>0 && terrainView.width>275
+        value:.75;Layout.preferredWidth:82;onMoved:workspace.queuePreview()
+        ToolTip.visible:pressed;ToolTip.text:"叠加强度 "+Math.round(value*100)+"%"
+       }
+       WorkbenchComboBox {
+        id:overlay;objectName:"terrainOverlay";Layout.preferredWidth:130
+        model:["节点高度","叠加灰度","叠加伪彩色","表面法线","地形遮蔽","湿度与水系","侵蚀量","沉积量","裸岩权重","河岸权重"]
+        onActivated:preview.restart()
+       }
+      }
       Rectangle {
+       visible:!overlay.currentIndex && parent.height>150
        anchors {bottom:parent.bottom;left:parent.left;margins:12}
        color:"#cc17191b";radius:4;width:226;height:38
        Label {x:10;y:3;text:"低地";color:Theme.text;font.pixelSize:11}

@@ -60,7 +60,7 @@ struct Tree {
 // The editable ground below imported lava stays unchanged. Only the visible
 // surface (including the transition to exact voxels) follows the molten top.
 static int visibleHeight(const World &w, int x, int z, int h) {
-    if (!w.imported) return h;
+    if (!w.imported && !w.moltenColumn(x,z)) return h;
     const int top = w.columnTop(x, z, h);
     return top > h && w.palette[w.blockAtHeight(x, top, z, h)].name == "minecraft:lava" ? top : h;
 }
@@ -372,7 +372,7 @@ std::vector<FarTile> planSurfaceTiles(const World &w, int patchSize) {
 // Keep ground elevation for sculpting and water. The overview should still show
 // tree crowns, snow layers and roofs above it, just like the near voxel mesh.
 static Block overviewMaterial(const World &w,int x,int z,int h) {
-    if (w.imported && w.contains(x,0,z)) {
+    if ((w.imported || w.moltenColumn(x,z)) && w.contains(x,0,z)) {
         const int top=w.columnTop(x,z,h);
         if (top>h) {
             const auto b=w.blockAtHeight(x,top,z,h);
@@ -388,7 +388,7 @@ static Block overviewMaterial(const World &w,int x,int z,int h) {
 // range for emission and dry exposed lava, including recolored tiles.
 static float surfaceAlpha(const World &w, Block block, int x, int z, int h) {
     const auto light = w.models[block]->emission;
-    if (w.imported && light == 1 && w.palette[block].name == "minecraft:lava" &&
+    if (light == 1 && w.palette[block].name == "minecraft:lava" && (w.imported || w.moltenColumn(x,z)) &&
         w.isAir(w.blockAtHeight(x, w.columnTop(x, z, h) + 1, z, h))) return 0;
     return 1.f - .8f * light;
 }
@@ -484,8 +484,9 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
                 const int wx = r.x() + (x + x1) / 2, wz = r.y() + (z + z1) / 2;
                 wet = w.block(wx, w.seaLevel, wz) == Water;
             }
-            if (wet && w.generated && w.generated->excludedSea &&
-                w.generated->excludedSea->bounds.intersects(QRect(r.x()+x,r.y()+z,x1-x,z1-z))) {
+            const QRect cell(r.x()+x,r.y()+z,x1-x,z1-z);
+            if (wet && w.generated && ((w.generated->excludedSea && w.generated->excludedSea->bounds.intersects(cell)) ||
+                (w.generated->channels && w.generated->channels->lavaBounds.intersects(cell)))) {
                 // The coarse navigation placeholder must not span a dry basin.
                 for (int dz=z;dz<z1 && wet;++dz)
                     for (int dx=x;dx<x1;++dx)
@@ -618,7 +619,9 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
 // surface, including a border of adjacent tiles. Alpha zero remains exclusive
 // to exposed lava and existing light sources retain their own emission.
 static bool lightSurface(const World &w, const QRect &r, QImage &page) {
-    if (!w.imported || !w.heights.dense ||
+    const bool imported=w.imported && w.heights.dense;
+    const bool generated=w.generated && w.generated->hasMolten && w.generated->channels->lavaBounds.intersects(r.adjusted(-14,-14,14,14));
+    if ((!imported&&!generated) ||
         std::none_of(w.palette.begin(), w.palette.end(),
                      [](const BlockState &b) { return b.name == "minecraft:lava"; })) return false;
     constexpr int reach = World::LavaReach;
@@ -630,15 +633,19 @@ static bool lightSurface(const World &w, const QRect &r, QImage &page) {
     std::vector<uint8_t> light;
     for (int z = halo.top(); z <= halo.bottom(); ++z)
         for (int x = halo.left(); x <= halo.right(); ++x) {
-            const auto &col = w.imported->columns[w.column(x,z)];
-            if (!col.count || w.palette[w.imported->runs[col.start+col.count-1].block].name != "minecraft:lava")
-                continue;
+            const auto *source=generated?w.moltenColumn(x,z):nullptr;
+            if(!source) {
+                if(!imported)continue;
+                const auto &col=w.imported->columns[w.column(x,z)];
+                if (!col.count || w.palette[w.imported->runs[col.start+col.count-1].block].name != "minecraft:lava")
+                    continue;
+            }
             const int h = w.height(x,z);
             const auto b = overviewMaterial(w,x,z,h);
             if (surfaceAlpha(w,b,x,z,h) != 0) continue;
             const int i = (z-halo.top())*stride+x-halo.left();
             if (light.empty()) light.resize(stride*halo.height());
-            light[i] = reach;
+            light[i]=source?uint8_t((reach*source->glow+50)/100):reach;
             queue.push_back(i);
         }
     if (queue.empty()) return false;
@@ -691,6 +698,8 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
     if (colors.isNull())
         throw std::bad_alloc();
     bool uniformColor = true;
+    const bool elevated=w.imported || (w.generated && w.generated->hasMolten &&
+                        w.generated->channels->lavaBounds.intersects(r.adjusted(-1,-1,2,2)));
     QColor firstColor;
     for (int z = -1; z <= r.height() + 1; ++z) {
         if (cancelled && cancelled->load())
@@ -701,8 +710,8 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
             const int h = x >= 0 && x <= r.width() && z >= 0 && z <= r.height()
                               ? (grid ? int(grid->heights[z * (tile.step + 1) + x]) - 1 : w.height(wx,wz))
                               : w.height(wx, wz);
-            const auto block = overviewMaterial(w,wx,wz,h);
-            if (molten && grid && w.imported && x >= 0 && x <= r.width() && z >= 0 && z <= r.height() &&
+            const auto block = elevated?overviewMaterial(w,wx,wz,h):w.blockAtHeight(wx,h,wz,h);
+            if (elevated && molten && grid && x >= 0 && x <= r.width() && z >= 0 && z <= r.height() &&
                 w.palette[block].name == "minecraft:lava") {
                 const int top = visibleHeight(w, wx, wz, h);
                 if (top != h) {

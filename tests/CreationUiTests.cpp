@@ -57,10 +57,11 @@ int main(int argc, char **argv) {
     qmlRegisterUncreatableType<Editor>("Worldbench", 1, 0, "WorldEditor", "Application instance only");
     try {
         const auto args = app.arguments();
-        const QString out = args.value(1, temporaryOutput.path()),
+        const bool temporaryDesign=args.value(1)=="--terrain-design";
+        const QString out = temporaryDesign?temporaryOutput.path():args.value(1, temporaryOutput.path()),
                       source = args.value(2).startsWith("--") ? QString{} : args.value(2);
         const QString skyFile = args.contains("--sky") ? args.value(args.indexOf("--sky") + 1) : QString{};
-        if (args.size() > 1)
+        if (args.size() > 1 && !temporaryDesign)
             check(!QFile::exists(out), "output directory must be new");
         check(QDir().mkpath(out), "create output directory");
         const auto sourceHash = source.isEmpty() ? QByteArray{} : digest(source);
@@ -102,6 +103,73 @@ int main(int argc, char **argv) {
         if (QFile::exists(jar)) {
             editor.importResource(QUrl::fromLocalFile(jar), false);
             settle();
+        }
+        if(args.contains("--terrain-design")) {
+            window->resize(1540,950);
+            editor.generateTerrain("",{},7,512);
+            check(QTest::qWaitFor([&]{return !editor.generatingTerrain();},15000),"shelf generation completes");
+            const auto id=editor.selectedNode();
+            auto graph=editor.terrainGraph(id);
+            check(!graph.isEmpty(),"shelf graph opens");
+            auto *build=window->findChild<QWindow *>("terrainBuildWindow");
+            if(build)build->close();
+            window->requestActivate();
+            check(QTest::qWaitFor([&]{return window->findChild<QQuickItem *>("pcgGraphEditor")!=nullptr;},6000),"terrain editor ready");
+            auto *board=window->findChild<QQuickItem *>("pcgGraphEditor");
+            board->setProperty("selected","shore");
+            auto *handles=board->findChild<QQuickItem *>("terrainHandlePad");
+            check(handles && QTest::qWaitFor([&]{return handles->isVisible()&&handles->width()>100;},4000),"shore handles are visible");
+            QTest::qWait(400);
+            check(window->grabWindow().save(out+"/shelf.png"),"shelf preview");
+            const auto xy=[&](double x,double z){return handles->mapToScene({x*handles->width(),z*handles->height()}).toPoint();};
+            QTest::mousePress(window,Qt::LeftButton,{},xy(.21,.27));
+            QTest::mouseMove(window,xy(.17,.15),50);
+            QTest::mouseRelease(window,Qt::LeftButton,{},xy(.17,.15));
+            check(QTest::qWaitFor([&]{return editor.terrainPending(id);},4000),"drag submits one terrain draft");
+            auto after=editor.terrainGraph(id);
+            check(graph!=after,"shape drag changes geometry");
+            editor.undo();
+            check(editor.terrainGraph(id)==graph,"undo shape edit");
+            editor.redo();
+            check(editor.terrainGraph(id)==after,"redo shape edit");
+            // Repeater delegates are in the visual tree, not necessarily QObject children.
+            const auto rotationButton=[](auto &&self,QQuickItem *item)->QQuickItem * {
+                if(item->objectName()=="shapeTransform1" && item->isVisible())return item;
+                for(auto *child:item->childItems())if(auto *found=self(self,child))return found;
+                return nullptr;
+            };
+            QQuickItem *rotate=nullptr;
+            check(QTest::qWaitFor([&]{rotate=rotationButton(rotationButton,board);return rotate && rotate->width()>0;},3000),
+                  "shape rotation available");
+            QTest::mouseClick(window,Qt::LeftButton,{},rotate->mapToScene(rotate->boundingRect().center()).toPoint());
+            check(QTest::qWaitFor([&]{return editor.terrainGraph(id)!=after;},3000),"rotate shape as one edit");
+            editor.undo();
+            check(editor.terrainGraph(id)==after,"undo shape rotation");
+            auto *overlay=window->findChild<QQuickItem *>("terrainOverlay");
+            check(overlay,"3D overlay controls");
+            editor.previewGraphTerrain(id,after,"shore",-1,256,2,80);
+            check(QTest::qWaitFor([&]{
+                auto &layers=editor.assetInspector()->world().heights.instances;
+                return !layers.empty()&&layers.front().previewMode==2 && bool(layers.front().previewField);
+            },10000),"preview field overlays final relief");
+            editor.generateTerrain(id,after,0,4096);
+            editor.cancelTerrainGeneration();
+            check(QTest::qWaitFor([&]{return !editor.generatingTerrain();},8000)&&editor.terrainPending(id),"cancel leaves draft");
+            if(build)build->close();
+            QMetaObject::invokeMethod(window,"closeTab",Q_ARG(QVariant,id));
+            check(editor.placeWater(-18,24,0)&&editor.placeWater(18,24,0),"place river endpoints");
+            auto nodes=editor.world().creation.waterNodes;
+            check(editor.connectWater(nodes[0].id,nodes[1].id,"natural"),"connect natural reach");
+            check(editor.creationEdit("fluid",{{"id",nodes[0].id},{"changes",QVariantMap{{"kind","lava"}}}}),"switch connected river to lava");
+            check(editor.world().creation.waterNodes.back().lava,"fluid switch propagated");
+            editor.undo();
+            check(!editor.world().creation.waterNodes.back().lava,"undo fluid switch");
+            editor.redo();
+            check(editor.world().creation.waterNodes.front().lava,"redo fluid switch");
+            settle();
+            check(window->grabWindow().save(out+"/river.png"),"lava view");
+            std::cout<<"PASS terrain design UI"<<std::endl;
+            return 0;
         }
         editor.setMcpEnabled(true);
         const auto config = QJsonDocument::fromJson(editor.mcpConfiguration().toUtf8())

@@ -297,7 +297,7 @@ QJsonObject Editor::libraryRow(const wb::World &world, const QString &id) {
     return row.contains("name") ? row : QJsonObject{};
 }
 bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &after, QString &error,
-                                   bool migrate) {
+                                   bool migrate, const QString &undoTerrainId) {
     if (m_inspectionOnly)
         return true;
     QStringList ids, removedIds, createdIds;
@@ -317,6 +317,12 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
                 std::none_of(next.begin(), next.end(), [&](const auto &b) { return a.id == b.id; }))
                 removedIds.append(a.id);
     };
+    // Only the exact creation command owns a new terrain card. Unloading
+    // its cache or removing an instance must keep the shared source on disk.
+    if(!undoTerrainId.isEmpty() && m_ownedLibraryIds.contains(undoTerrainId) &&
+        std::none_of(after.heights.instances.begin(),after.heights.instances.end(),
+            [&](const auto &t){return t.id==undoTerrainId||t.librarySourceId==undoTerrainId;}))
+        removedIds.append(undoTerrainId);
     removed(before.creation.assets, after.creation.assets);
     removed(before.creation.graphs, after.creation.graphs);
     removed(before.creation.pcgAssets, after.creation.pcgAssets);
@@ -413,6 +419,7 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
     if (!migrate)
         for (const auto &id : ids)
             if (store.entries().contains(id)) m_savedTerrainDrafts.remove(id);
+    for(const auto &id:removedIds)m_savedTerrainDrafts.remove(id);
     for (const auto &id : createdIds)
         m_ownedLibraryIds.insert(id);
     return true;

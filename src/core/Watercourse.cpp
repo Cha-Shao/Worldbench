@@ -52,6 +52,7 @@ bool validateWater(const CreationState &state,QString &error) {
         profiles.insert(p.id);
     }
     QHash<QString,QVector3D> points;
+    QHash<QString,const WaterNode *> fluid;
     for(const auto &n:state.waterNodes) {
         BlockState block;
         if (n.name.trimmed().isEmpty() || !std::isfinite(n.position.lengthSquared()) ||
@@ -94,14 +95,20 @@ bool validateWater(const CreationState &state,QString &error) {
                 return fail("排除海水实例不接受河湖样式或水道连接");
             continue;
         }
+        auto checked=n;
+        if(!checked.setFluid({},error))return false;
+        fluid.insert(n.id,&n);
         points.insert(n.id,n.position);
     }
     QSet<QPair<QString,QString>> links;
     for(const auto &e:state.waterEdges) {
         if(!points.contains(e.from) || !points.contains(e.to) ||
-           (e.mode!="auto" && e.mode!="river" && e.mode!="falls") ||
+           (e.mode!="auto" && e.mode!="river" && e.mode!="falls" && e.mode!="natural") ||
+           e.maxCut<0 || e.maxCut>384 ||
            e.meander<0 || e.meander>100 || e.fallAt<5 || e.fallAt>95)
             return fail("请检查水道两端、类型和落差位置");
+        if(fluid.value(e.from)->fluid()!=fluid.value(e.to)->fluid())
+            return fail("同一条水系须使用统一的流体和冷却设置");
         const auto d=points.value(e.from)-points.value(e.to);
         const auto len=std::hypot(d.x(),d.z());
         if(len<2 || len>32768)return fail("两个水源的水平间距须为 2–32768 格");
@@ -110,6 +117,64 @@ bool validateWater(const CreationState &state,QString &error) {
         links.insert(key);
     }
     return true;
+}
+namespace {
+// Two scales of dynamic programming through a valley corridor. Candidate
+// coordinates always advance along the reach, so backtracking cannot cycle.
+// Each pass has a bounded state count independent of world area.
+int valleyRadius(double length,int meander) {
+    return std::min(512,qRound(std::min(512.,length*.56)*meander/100.));
+}
+template<class Ground> std::vector<double> valleyPath(int steps,int radius,int start,int end,
+            double x0,double z0,double dx,double dz,double nx,double nz,Ground ground,
+            const std::function<void()> &checkpoint) {
+    std::vector<double> trace(steps+1);
+    if(!radius)return trace;
+    const int scale=std::max(2,(radius+31)/32);
+    auto search=[&](int stride,int lateral,int spread) {
+        const int rows=(steps+stride-1)/stride,n=2*spread+1;
+        std::vector<unsigned char> parents(size_t(rows+1)*n);
+        std::vector<double> cost(n,1e30),next(n),before(n,start),heights(n);
+        auto pos=[&](int r){return std::min(steps,r*stride);};
+        auto shift=[&](int r,int j){return std::clamp(trace[pos(r)]+(j-spread)*lateral,-double(radius),double(radius));};
+        cost[spread]=0;
+        for(int r=1;r<=rows;++r) {
+            if((r&31)==1)checkpoint();
+            const double t=double(pos(r))/steps;
+            const double reference=std::lerp(double(start),double(end),t);
+            for(int j=0;j<n;++j) {
+                const double d=shift(r,j);
+                const double h=ground(x0+dx*t+nx*d,z0+dz*t+nz*d);
+                heights[j]=h;
+                const double cut=std::max(0.,h-reference),low=std::max(0.,reference-h);
+                const double base=.85*cut*cut+.06*low*low+.5*d*d/(radius*radius);
+                double best=1e30;
+                for(int p=std::max(0,j-3);p<=std::min(n-1,j+3);++p) {
+                    const double turn=(shift(r-1,p)-d)/stride,up=std::max(0.,h-before[p]);
+                    const double score=cost[p]+.18*turn*turn+up*up*1.8;
+                    if(score<best){parents[r*n+j]=uint8_t(p);best=score;}
+                }
+                next[j]=best+base;
+            }
+            before.swap(heights);next.swap(cost);
+        }
+        int j=spread;
+        std::vector<double> result(steps+1);
+        for(int r=rows;r>0;--r) {
+            const double current=shift(r,j);
+            j=parents[r*n+j];
+            const double last=shift(r-1,j);
+            for(int k=pos(r-1)+1;k<=pos(r);++k)
+                result[k]=std::lerp(last,current,double(k-pos(r-1))/(pos(r)-pos(r-1)));
+        }
+        trace.swap(result);
+    };
+    search(scale,scale,(radius+scale-1)/scale);
+    search(1,1,std::min(24,scale*2));
+    for(int i=1;i<steps;++i)trace[i]=.25*(trace[i-1]+2*trace[i]+trace[i+1]);
+    return trace;
+}
+
 }
 QRect waterFootprint(const CreationState &s, const QRect &area, const CreationState *other) {
     QRect result;
@@ -142,7 +207,8 @@ QRect waterFootprint(const CreationState &s, const QRect &area, const CreationSt
         const auto *old = oldEdges.value(e.id);
         if (old && *old == e && !changed.contains(e.from) && !changed.contains(e.to)) continue;
         const int r = std::max(a->width, b->width) / 2 + std::max({a->bank, b->bank, 1})
-                      + qRound(32. * e.meander / 100.) + 3;
+                      + (e.mode=="natural"?valleyRadius(std::hypot(a->position.x()-b->position.x(),a->position.z()-b->position.z()),e.meander):
+                         qRound(32. * e.meander / 100.)) + 3;
         include(QRect(center(*a), center(*b)).normalized().adjusted(-r, -r, r, r));
     }
     return result;
@@ -164,6 +230,7 @@ struct ChannelHit {
     int reference=-9999;
     bool side=false,painted=false,mouth=false;
     int band=-1;
+    float along=0;
 };
 // Only lower a ridge between two submerged beds. Walk parallel grid lines
 // through the actual stamped footprint, including the rounded node cap.
@@ -247,7 +314,22 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
         return w.contains(i,0,j)?int(w.heights[w.column(i,j)]):World::MaxY+1000;
     };
     std::vector<double> offset(steps+1);
-    if(reach) {
+    const bool natural=edge.mode=="natural";
+    if(natural) {
+        // Sample the shoulders as well as the centreline. Leave clearance
+        // when smoothing the corners between the three-block stations.
+        const double margin=std::clamp(std::max(first.width,last.width)*.5+1.,2.,12.);
+        auto clearance=[&](double x,double z) {
+            int height=ground(x,z);
+            for(int side:{-1,1}) {
+                height=std::max(height,ground(x+side*nx*margin,z+side*nz*margin));
+                height=std::max(height,ground(x-side*nz*1.5,z+side*nx*1.5));
+            }
+            return height;
+        };
+        offset=valleyPath(steps,valleyRadius(length,edge.meander),y0,y1,a.position.x(),a.position.z(),dx,dz,nx,nz,clearance,checkpoint);
+    }
+    else if(reach) {
         std::vector<double> prev(n,1e30),cost(n);
         std::vector<unsigned char> parent((steps+1)*n);
         prev[reach]=0;
@@ -280,10 +362,23 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
         }
     }
     std::vector<Sample> result;
-    const int count=int(std::ceil(length*1.5));
+    int count=int(std::ceil(length*1.5));
+    std::vector<double> arc;
+    if(natural) {
+        arc.resize(steps+1);
+        for(int i=1;i<=steps;++i)arc[i]=arc[i-1]+std::hypot(length/steps,offset[i]-offset[i-1]);
+        count=int(std::ceil(arc.back()*1.5));
+        if(count>180000)throw std::runtime_error("自然河道绕行过长，请插入控制点");
+    }
+    int segment=0;
     result.reserve(count+1);
     for(int i=0;i<=count;++i) {
-        const double t=double(i)/count;
+        double t=double(i)/count;
+        if(natural) {
+            const double d=t*arc.back();
+            while(segment+1<steps && arc[segment+1]<d)++segment;
+            t=(segment+(d-arc[segment])/(arc[segment+1]-arc[segment]))/steps;
+        }
         const int k=std::min(steps-1,int(t*steps));
         const double d=std::lerp(offset[k],offset[k+1],t*steps-k);
         const double x=a.position.x()+dx*t+nx*d,z=a.position.z()+dz*t+nz*d;
@@ -301,6 +396,7 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
         // Auto follows every terrain step. Explicit falls and ramps may
         // cut deeper into an uphill section but never build an embankment.
         if (edge.mode=="auto") p.level=std::clamp(p.ground,World::MinY+2,World::MaxY-2);
+        else if(natural)p.level=std::clamp(p.ground,y1,previous);
         else if(edge.mode=="falls") p.level=i<lip?y0:y1;
         else if(i>0 && i<count) {
             const int local=std::clamp(p.ground,p.level-2,p.level+2);
@@ -431,7 +527,9 @@ bool splitWater(const World &w,CreationState &s,const QString &id,const QString 
     if (waterLevel(w,*a)<waterLevel(w,*b) ||
         (waterLevel(w,*a)==waterLevel(w,*b) && a->id>b->id)) std::swap(a,b);
     const auto resolved=resolvedWaterNodes(s);
-    const auto line=path(w,resolved[a-s.waterNodes.data()],resolved[b-s.waterNodes.data()],*edge,[]{});
+    std::vector<Sample> line;
+    try {line=path(w,resolved[a-s.waterNodes.data()],resolved[b-s.waterNodes.data()],*edge,[]{});}
+    catch(const std::exception &e){error=QString::fromUtf8(e.what());return false;}
     const auto &mid=line[line.size()/2];
     WaterNode n=a->basin ? *b : *a;
     if (n.individual) {
@@ -439,6 +537,7 @@ bool splitWater(const World &w,CreationState &s,const QString &id,const QString 
         n.individual=false;
     }
     n.alternate={};
+    n.automatic=false;n.locked=false;
     n.id=nodeId;
     n.name=QString("河道控制点 · %1").arg(s.waterNodes.size()+1);
     n.basin=false;
@@ -453,6 +552,7 @@ bool splitWater(const World &w,CreationState &s,const QString &id,const QString 
                  std::hypot(n.position.x()-b->position.x(),n.position.z()-b->position.z()))<2) {
         error="水道太短或中点越界，请先拉开两端";return false;
     }
+    if(edge->automatic) edge->locked=true;
     auto second=*edge;
     second.id=secondId;
     edge->from=a->id; edge->to=nodeId;
@@ -477,7 +577,7 @@ bool splitWater(const World &w,CreationState &s,const QString &id,const QString 
     return true;
 }
 
-WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,WaterfallGuides *guides) {
+WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,WaterfallGuides *guides,QHash<QString,int> *cuts) {
     const auto &s=w.creation;
     const auto resolved=resolvedWaterNodes(s);
     QHash<QString,const RiverProfile *> profiles;
@@ -486,7 +586,9 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     std::vector<Outlet> outlets;
     QHash<QString,const WaterNode *> nodes;
     size_t visits=0;
-    auto stamp=[&](const Sample &p,const WaterNode &style,const QString &owner) {
+    struct Reach { QString source, destination; double length; };
+    QHash<QString,Reach> molten;
+    auto stamp=[&](const Sample &p,const WaterNode &style,const QString &owner,double along=0.) {
         const auto *profile=style.useProfile?profiles.value(style.profileId):nullptr;
         const double extent=p.radius+1;
         for(int z=std::max(w.originZ,int(std::ceil(p.z-extent)));z<=std::min(w.originZ+w.depth-1,int(std::floor(p.z+extent)));++z)
@@ -524,6 +626,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 current={d,bed,level,p.bank,side?style.side:style.bed,owner,style.id,bed,side};
                 current.mouth=p.mouth;
                 current.band=band;
+                current.along=float(along);
                 if (profile) {
                     auto painted=profile->paint.constFind(band*16);
                     if (painted!=profile->paint.cend()) current.material=painted.value();
@@ -581,6 +684,13 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         // Inside a lake the lake owns both the water plane and the bed.
         // Blend the approach up to the actual shore rather than the node.
         auto line=path(w,*a,*b,edge,checkpoint);
+        if(edge.mode=="natural") {
+            int cut=0;
+            for(const auto &p:line)cut=std::max(cut,p.ground-p.level);
+            if(cuts)cuts->insert(edge.id,cut);
+            if(cut>edge.maxCut)
+                throw std::runtime_error(QString("自然河道预计下切 %1 格，超过上限 %2 格。请绕过山脊、插入控制点或调整下切上限。").arg(cut).arg(edge.maxCut).toUtf8().constData());
+        }
         bool hasFall=edge.mode=="falls";
         if (edge.mode=="auto") for (size_t j=1;j<line.size();++j)
             if (line[j-1].level-line[j].level>=4) hasFall=true;
@@ -670,14 +780,52 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 }
             }
         }
+        // Retain actual curve length only for cooling lava. Equal-height
+        // reaches use the authored direction even when geometry is reversed.
+        std::vector<double> arc;
+        bool backward=false;
+        if(a->lava && a->cooling) {
+            arc.resize(line.size());
+            for(size_t j=1;j<line.size();++j)
+                arc[j]=arc[j-1]+std::hypot(line[j].x-line[j-1].x,line[j].z-line[j-1].z);
+            backward=fromLevel==toLevel && a->id!=edge.from;
+            molten.insert(edge.id,{backward?b->id:a->id,backward?a->id:b->id,arc.back()});
+        }
         for(int i=begin;i<=finish;++i) {
             const auto &p=line[i];
             // Avoid re-stamping enormous disks for sub-block advances.
             // Keep every change of level and both ends of a cliff.
-            stamp(p,a->basin?*b:b->basin?*a:p.t<.5?*a:*b,edge.id);
+            stamp(p,a->basin?*b:b->basin?*a:p.t<.5?*a:*b,edge.id,
+                  arc.empty()?0.:backward?arc.back()-arc[i]:arc[i]);
             const auto stride=std::min(10,int(p.radius*.15));
             for(int j=1;j<stride && i+1<finish && line[i+1].level==p.level;++j)++i;
         }
+    }
+    // A confluence receives the hottest (shortest travel) supply. The
+    // fallback seed makes closed loops on a flat deterministic and bounded.
+    QHash<QString,double> travel;
+    if(!molten.isEmpty()) {
+        QHash<QString,std::vector<Reach>> downstream;
+        QSet<QString> incoming;
+        for(const auto &r:std::as_const(molten)) {
+            downstream[r.source].push_back(r);
+            incoming.insert(r.destination);
+        }
+        using Pending=std::pair<double,QString>;
+        std::priority_queue<Pending,std::vector<Pending>,std::greater<Pending>> q;
+        for(const auto &n:resolved)if(downstream.contains(n.id)&&!incoming.contains(n.id))q.emplace(0.,n.id);
+        for(const auto &n:resolved) {
+            if(q.empty() && downstream.contains(n.id) && !travel.contains(n.id))q.emplace(0.,n.id);
+            while(!q.empty()) {
+                auto [length,id]=q.top();q.pop();
+                if(travel.contains(id))continue;
+                travel.insert(id,length);
+                auto it=downstream.constFind(id);
+                if(it!=downstream.cend())for(const auto &r:*it)q.emplace(length+r.length,r.destination);
+            }
+        }
+        for(auto it=molten.cbegin();it!=molten.cend();++it)
+            travel.insert(it.key(),travel.value(it->source));
     }
     for (const auto &outlet:outlets) gradeOutlet(w,hits,outlet,checkpoint);
     WaterColumns out;
@@ -782,9 +930,11 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         neighbours(col,[&](int c){
             auto it=hits.find(c);
             if(it==hits.end()) offer(ring,c,{h.level,h.bank,h.owner,h.style});
-            else if(it->second.bed<it->second.level && it->second.level>h.level+1)curtain=std::max(curtain,it->second.level);
+            else if(nodes.value(it->second.style)->lava==nodes.value(h.style)->lava && it->second.bed<it->second.level && it->second.level>h.level+1)curtain=std::max(curtain,it->second.level);
         });
-        out[col]={h.bed,h.level,curtain,h.material,h.owner,0,h.style,fallChannel.contains(col),h.reference,h.side,h.painted,h.band};
+        auto &column=out[col];
+        column={h.bed,h.level,curtain,h.material,h.owner,0,h.style,fallChannel.contains(col),h.reference,h.side,h.painted,h.band};
+        if(!travel.isEmpty())column.flowDistance=float(travel.value(h.owner)+h.along);
     }
     std::unordered_set<int> seen;
     for(int distance=1;!ring.empty();++distance) {

@@ -194,6 +194,7 @@ QVariantMap Editor::creationDetails() const {
         if (ids.isEmpty()) return {};
         QVariantMap row{{"id",m_selectedNode},{"kind","waterSystems"},{"valid",true},{"count",members.size()}};
         for (const auto &n:state.waterNodes) if (ids.contains(n.id)) {
+            if(!row.contains("fluid"))row["fluid"]=n.fluid().toVariantMap();
             const QString key=n.basin?"lake":"river";
             if (row.contains(key)) continue;
             auto style=n.individual?n.alternate:n.style();
@@ -686,7 +687,56 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
-    if (action=="waterStyle") {
+    if(action=="createWater") {
+        if(commandBusy()||generatingTerrain())return false;
+        const double area=d["area"].toDouble(.006);
+        const int streams=d["streams"].toInt(8);
+        const bool lakes=d["lakes"].toBool(),wet=d["wetness"].toBool();
+        const QString source=d["source"].toString();
+        auto stop=startTerrainJob("water",source);
+        auto revision=m_revision;
+        emit generationChanged();
+        emit terrainBuildProgress(0,"正在分析汇水区与溢出口");
+        using Result=std::pair<wb::CreationState,QString>;
+        auto *watch=new QFutureWatcher<Result>(this);
+        connect(watch,&QFutureWatcherBase::finished,this,[this,watch,stop,revision]{
+            watch->deleteLater();
+            if(stop!=m_generationStop)return;
+            auto result=watch->result();
+            m_generationStop.reset();
+            emit generationChanged();
+            if(stop->load()) {emit terrainBuildFinished(false,"已取消，保留原水系");return;}
+            if(!result.second.isEmpty()) {emit terrainBuildFinished(false,result.second);return;}
+            if(commandBusy()||revision!=m_revision) {emit terrainBuildFinished(false,"工程已更改，保留原水系");return;}
+            emit terrainBuildProgress(97,"开挖河谷并应用河岸材质");
+            const bool ok=commitCreation(std::move(result.first),"创建自然水系");
+            emit terrainBuildFinished(ok,ok?"已生成可编辑河网":"生成未提交，已保留原水系");
+        });
+        watch->setFuture(QtConcurrent::run([snapshot=m_world,area,streams,stop,source,lakes,wet]() mutable -> Result {
+            QString error;
+            try {
+                auto state=snapshot.creation;
+                if(wb::createWaterNetwork(snapshot,state,area,streams,*stop,error,source,lakes,wet))
+                    return {std::move(state),{}};
+            } catch(const std::exception &e){error=QString::fromUtf8(e.what());}
+            return {{},error.isEmpty()?QString("生成已中止"):error};
+        }));
+        return true;
+    }
+    if(action=="fluid") {
+        const auto id=d["id"].toString();
+        if(!d["changes"].isObject())return false;
+        QStringList ids;
+        const auto groups=wb::waterSystems(next);
+        if(id.startsWith("water-system:")) ids=groups.value(id.sliced(13));
+        else for(const auto &group:groups)if(group.contains(id)){ids=group;break;}
+        if(ids.isEmpty())return false;
+        const QSet<QString> selected(ids.cbegin(),ids.cend());
+        for(auto &n:next.waterNodes)if(selected.contains(n.id) && !n.setFluid(d["changes"].toObject(),error)) {
+            emit failure(error);return false;
+        }
+        return commitCreation(std::move(next),"调整水系流体");
+    } else if (action=="waterStyle") {
         const auto id=d["id"].toString();
         const auto changes=d["changes"].toObject();
         if (id.startsWith("water-system:")) {
@@ -1550,7 +1600,12 @@ QVariantList Editor::waterNodes() const {
 }
 QVariantList Editor::waterEdges() const {
     QVariantList result;
-    for(const auto &e:m_world.creation.waterEdges)result.append(e.toJson().toVariantMap());
+    for(const auto &e:m_world.creation.waterEdges) {
+        auto row=e.toJson().toVariantMap();
+        if(e.mode=="natural"&&m_world.generated&&m_world.generated->channels)
+            row["cut"]=m_world.generated->channels->cuts.value(e.id);
+        result.append(row);
+    }
     return result;
 }
 bool Editor::placeWater(int x,int y,int z,bool lake,const QString &profileId,bool excludeSea) {
@@ -1606,12 +1661,18 @@ bool Editor::connectWater(const QString &from,const QString &to,const QString &m
     }
     if (left.size()==1 && right.size()>1) left.swap(right);
     if (left!=right) {
-        QJsonObject river,lake;
+        QJsonObject river,lake,fluid;
         for (const auto &n:next.waterNodes) if (left.contains(n.id)) {
+            fluid=n.fluid();
             auto &style=n.basin?lake:river;
             if (style.isEmpty()) style=n.individual?n.alternate:n.style();
         }
         for (auto &n:next.waterNodes) if (right.contains(n.id)) {
+            if(n.lava!=(fluid["kind"]=="lava") && right.size()>1) {
+                emit failure("请先将两个水系设为同一种流体");return false;
+            }
+            QString fluidError;
+            if(!n.setFluid(fluid,fluidError)){emit failure(fluidError);return false;}
             const auto &style=n.basin?lake:river;
             if (style.isEmpty()) continue;
             if (n.individual) n.alternate=style;
@@ -2017,9 +2078,9 @@ int Editor::requestField(const QString &graphId, const QString &nodeId, bool ter
         wb::TerrainInstance copy;
         for (const auto &instance : m_world.heights.instances)
             if (instance.id == graphId) {copy = instance; break;}
-        watch->setFuture(QtConcurrent::run([copy = std::move(copy),nodeId,stop]() -> QString {
+        watch->setFuture(QtConcurrent::run([copy = std::move(copy),nodeId,stop,sea=m_world.seaLevel]() -> QString {
             if (!stop->load() && copy.image) {
-                try {return wb::terrainPreview(copy,nodeId,*stop);}
+                try {return wb::terrainPreview(copy,nodeId,*stop,sea);}
                 catch (const std::exception &) {}
             }
             return {};
@@ -2092,10 +2153,10 @@ void Editor::displayRelief(wb::TerrainInstance previewTerrain) {
             emit inspector->worldReset();
         return;
 }
-void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split,int edge) {
+void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,const QString &node,double split,int edge,int mode,int opacity) {
     if (m_reliefStop) m_reliefStop->store(true);
     for(auto &t:m_world.heights.instances) if(t.id==id) {
-        if(graph.isEmpty() && node.isEmpty()) {displayRelief(t);return;}
+        if(graph.isEmpty() && node.isEmpty() && !mode) {displayRelief(t);return;}
         auto stop=m_reliefStop=std::make_shared<std::atomic_bool>(false);
         auto *watch=new QFutureWatcher<wb::TerrainInstance>(this);
         connect(watch,&QFutureWatcherBase::finished,this,[this,stop,watch,id]{
@@ -2104,8 +2165,14 @@ void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,cons
             auto result=watch->result();
             if(result.image) displayRelief(std::move(result));
         });
-        watch->setFuture(QtConcurrent::run([copy=wb::TerrainInstance(t),recipe=QJsonObject::fromVariantMap(graph),node,split,stop,edge]() mutable {
-            try {copy.image=wb::previewHeight(copy,recipe,node,split,*stop,edge);}
+        watch->setFuture(QtConcurrent::run([copy=wb::TerrainInstance(t),recipe=QJsonObject::fromVariantMap(graph),node,split,stop,edge,sea=m_world.seaLevel,mode,opacity]() mutable {
+            try {
+                if(mode==1||mode==2)copy.previewField=wb::previewHeight(copy,recipe,node,split,*stop,edge,sea);
+                if(mode>=5&&mode<=9)copy.previewField=copy.channels[mode-5];
+                copy.previewMode=mode;
+                copy.previewOpacity=std::clamp(opacity,0,100);
+                if(!stop->load())copy.image=wb::previewHeight(copy,recipe,mode?QString():node,mode?-1:split,*stop,edge,sea);
+            }
             catch(const std::exception &) {copy.image.reset();}
             return copy;
         }));

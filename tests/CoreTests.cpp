@@ -473,8 +473,8 @@ int main(int argc, char **argv) {
         check(rectResult.ok && rectResult.chunks == 12, "rectangular partial edge export");
         auto comparison = [&](const World &source, const QString &name, QRect area) {
             QJsonArray chunks, ids;
-            for (int i = 0; i < BlockCount; ++i)
-                ids.append(info(Block(i)).minecraft);
+            check(source.palette.size()<=256,"byte-sized comparison palette");
+            for(const auto &entry:source.palette)ids.append(entry.name);
             for (int cz = floorDiv(area.top(), 16); cz <= floorDiv(area.bottom(), 16); ++cz)
                 for (int cx = floorDiv(area.left(), 16); cx <= floorDiv(area.right(), 16); ++cx) {
                     QByteArray values;
@@ -513,6 +513,23 @@ int main(int argc, char **argv) {
               river.height(18,0)==16,"build inland waterfall export fixture");
         check(exportMinecraft(river,base+"/river").ok,"write inland waterfall save");
         comparison(river,"river",QRect(river.originX,river.originZ,river.width,river.depth));
+        {
+            auto mixed=World::create(WorldOptions{64,42,20,26,0,true});
+            for(int x=-21;x<-7;++x)for(int z=-7;z<8;++z)mixed.heights.set(mixed.column(x,z),10);
+            WaterNode lake{"lake","Lake",{-12,16,0}};
+            lake.lava=true;lake.basin=true;
+            mixed.creation.waterNodes={lake,{"river","R",{19,26,0},5,3}};
+            const QRect region(-32,-16,64,32);
+            const auto path=base+"/lava";
+            check(mixed.rebuildCreation(error) && exportMinecraft(mixed,path,nullptr,{},region).ok,
+                  "mixed lakes and rivers in negative chunks");
+            comparison(mixed,"lava",region);
+            World restored;
+            check(importMinecraft(path,restored,error) && restored.contains(-12,16,0) && restored.contains(19,26,0) &&
+                  restored.palette[restored.block(-12,16,0)].name=="minecraft:lava" &&
+                  restored.block(-12,17,0)==Air && restored.palette[restored.block(19,26,0)].name=="minecraft:water",
+                  "lava, air gap and water survive Minecraft roundtrip");
+        }
         comparison(large, "selected", QRect(farX - 31, farZ - 31, 32, 32));
         comparison(rectangle, "rectangle",
                    QRect(rectangle.originX, rectangle.originZ, rectangle.width, rectangle.depth));
