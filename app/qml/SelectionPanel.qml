@@ -27,24 +27,24 @@ ColumnLayout {
   }
  }
  Label {
-  text:area.valid?area.width+" × "+area.depth+" 格":"未选择区域"
+  text:area.valid?area.width+" × "+area.depth+qsTr(" 格"):qsTr("未选择区域")
   Layout.leftMargin:12;color:area.valid?Theme.accent:Theme.secondary
  }
  RowLayout {
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  PanelAction {glyph:"all";hint:"选择世界中心 64 × 64 格";onClicked:{
+  PanelAction {glyph:"all";hint:qsTr("选择世界中心 64 × 64 格");onClicked:{
    const x=bounds.originX+Math.floor(bounds.width/2),z=bounds.originZ+Math.floor(bounds.depth/2)
    editor.setSelection(x-32,z-32,x+31,z+31)
   }}
-  PanelAction {objectName:"selectWholeMap";glyph:"expand";hint:"选择全图";onClicked:editor.setSelection(bounds.originX,bounds.originZ,bounds.originX+bounds.width-1,bounds.originZ+bounds.depth-1)}
-  PanelAction {objectName:"focusSelection";glyph:"选区";hint:"聚焦选区中心";enabled:area.valid;onClicked:if(editor.cameraController)editor.cameraController.jumpTo(Math.floor((area.minX+area.maxX)/2),Math.floor((area.minZ+area.maxZ)/2))}
-  PanelAction {glyph:"trash";hint:"清除选区";enabled:area.valid;onClicked:editor.clearSelection()}
+  PanelAction {objectName:"selectWholeMap";glyph:"expand";hint:qsTr("选择全图");onClicked:editor.setSelection(bounds.originX,bounds.originZ,bounds.originX+bounds.width-1,bounds.originZ+bounds.depth-1)}
+  PanelAction {objectName:"focusSelection";glyph:qsTr("选区");hint:qsTr("聚焦选区中心");enabled:area.valid;onClicked:if(editor.cameraController)editor.cameraController.jumpTo(Math.floor((area.minX+area.maxX)/2),Math.floor((area.minZ+area.maxZ)/2))}
+  PanelAction {glyph:"trash";hint:qsTr("清除选区");enabled:area.valid;onClicked:editor.clearSelection()}
  }
- WorkbenchCheckBox {text:"仅在选区内绘制";checked:editor.selectionOnly;enabled:area.valid;onToggled:editor.selectionOnly=checked;Layout.leftMargin:8}
+ WorkbenchCheckBox {text:qsTr("仅在选区内绘制");checked:editor.selectionOnly;enabled:area.valid;onToggled:editor.selectionOnly=checked;Layout.leftMargin:8}
  Rectangle {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;implicitHeight:1;color:Theme.border}
  GridLayout {
   columns:3;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  Label{text:"轴"} Label{text:"起点"} Label{text:"终点"}
+  Label{text:qsTr("轴")} Label{text:qsTr("起点")} Label{text:qsTr("终点")}
   Label{text:"X";color:"#ed7c7c"}
   WorkbenchSpinBox{returnFocusToViewport:true;id:minX;objectName:"selectionMinX";compact:true;Layout.fillWidth:true;from:panel.bounds.originX;to:from+panel.bounds.width-1;value:panel.coordinates[0]}
   WorkbenchSpinBox{returnFocusToViewport:true;id:maxX;objectName:"selectionMaxX";compact:true;Layout.fillWidth:true;from:minX.from;to:minX.to;value:panel.coordinates[2]}
@@ -53,28 +53,28 @@ ColumnLayout {
   WorkbenchSpinBox{returnFocusToViewport:true;id:maxZ;objectName:"selectionMaxZ";compact:true;Layout.fillWidth:true;from:minZ.from;to:minZ.to;value:panel.coordinates[3]}
  }
  PanelAction {
-  objectName:"applySelectionBounds";glyph:"check";hint:"按 X 和 Z 坐标选择，包含起点和终点";text:"应用范围"
+  objectName:"applySelectionBounds";glyph:"check";hint:qsTr("按 X 和 Z 坐标选择，包含起点和终点");text:qsTr("应用范围")
   Layout.leftMargin:12;Layout.rightMargin:12
   onClicked:editor.setSelection(minX.value,minZ.value,maxX.value,maxZ.value)
  }
  Rectangle {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;implicitHeight:1;color:Theme.border}
  RowLayout {
   Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
-  Label {text:"高度偏移";color:Theme.secondary}
+  Label {text:qsTr("高度偏移");color:Theme.secondary}
   WorkbenchSpinBox {
    returnFocusToViewport:true;id:heightOffset;objectName:"selectionHeightOffset"
    from:-381;to:381;value:4;Layout.fillWidth:true
   }
  }
  PanelAction {
-  objectName:"applySelectionHeight";glyph:"both";text:"批量升降"
-  hint:"正数抬升，负数降低。只修改当前雕刻层，可从底栏取消。大选区会占用更多撤销空间。"
+  objectName:"applySelectionHeight";glyph:"both";text:qsTr("批量升降")
+  hint:qsTr("正数抬升，负数降低。只修改当前雕刻层，可从底栏取消。大选区会占用更多撤销空间。")
   enabled:area.valid&&area.width*area.depth<=editor.regionColumnLimit&&!editor.assetBusy&&!editor.exportBusy&&heightOffset.value!==0
   Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.adjustSelectedHeight(heightOffset.value)
  }
  Label {
   visible:area.valid&&area.width*area.depth>editor.regionColumnLimit
-  text:"超出批量升降上限，请缩小选区";color:Theme.warning
+  text:qsTr("超出批量升降上限，请缩小选区");color:Theme.warning
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.Wrap
  }
 }

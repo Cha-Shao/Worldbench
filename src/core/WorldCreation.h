@@ -254,7 +254,7 @@ struct WaterNode {
 };
 struct WaterEdge {
     QString id, from, to;
-    QString mode="auto"; // auto, river, falls
+    QString mode="auto"; // local drainage, graded river, explicit falls, cut-limited natural
     int meander=55, fallAt=50;
     bool enabled=true;
     int maxCut=32;
@@ -315,9 +315,6 @@ struct CreationState {
 class World;
 std::vector<WaterNode> resolvedWaterNodes(const CreationState &);
 int waterLevel(const World &, const WaterNode &);
-bool createWaterNetwork(const World &,CreationState &,double threshold,int streams,
-                        const std::atomic_bool &,QString &error,const QString &sourceId={},
-                        bool makeLakes=false,bool useWetness=false);
 int basinLevel(const World &,int x,int z);
 bool splitWater(const World &, CreationState &, const QString &edgeId, const QString &nodeId,
                 const QString &secondId, QString &error);
@@ -347,9 +344,10 @@ struct WaterfallGuide {
     int percent=50;
     std::vector<QVector3D> lip;
 };
+using RiverLines=QHash<QString,std::vector<QVector3D>>;
 using WaterfallGuides=QHash<QString,WaterfallGuide>;
 WaterColumns carveWater(const World &, const std::function<void()> &checkpoint,WaterfallGuides *guides=nullptr,
-                        QHash<QString,int> *cuts=nullptr);
+                        QHash<QString,int> *cuts=nullptr,RiverLines *lines=nullptr);
 const PcgGraph *libraryGraph(const CreationState &state, const QString &id);
 QStringList scatterReferences(const PcgGraph &graph);
 // Imports a legacy embedded graph or an expanded exchange manifest into a staged project.
@@ -501,6 +499,7 @@ struct GeneratedCreation {
         std::unordered_map<int, short> top;
         std::unordered_map<int, QRect> wetPages;
         WaterfallGuides guides;
+        RiverLines lines;
         WaterColumns surface;
         QRect lavaBounds;
         QHash<QString,int> cuts;

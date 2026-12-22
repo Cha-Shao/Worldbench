@@ -37,7 +37,7 @@ ItemDelegate {
             objectName:"state_"+choice.code
             visible:choice.showSettings && choice.material && !!choice.modelData.hasProperties
             implicitWidth:30;flat:true
-            Accessible.name:"调整方块状态";ToolTip.visible:hovered;ToolTip.text:Accessible.name
+            Accessible.name:qsTr("调整方块状态");ToolTip.visible:hovered;ToolTip.text:Accessible.name
             contentItem:Item {WorkbenchGlyph {kind:"settings";anchors.centerIn:parent}}
             onClicked:choice.configure()
         }

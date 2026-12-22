@@ -26,7 +26,7 @@ ApplicationWindow {
     readonly property bool inScene: activeId === "" && !projectHubOpen
     readonly property int openAssetCount: openTabs.count
     property var catalog: editor.libraryAssets
-    readonly property var activeAsset: activeId === "@road" ? {id:"@road",kind:"road",name:"道路网络"} :
+    readonly property var activeAsset: activeId === "@road" ? {id:"@road",kind:"road",name:qsTr("道路网络")} :
                                                catalog.find(a => a.id === activeId) || {}
     property var editorSplit
     property var browserSplit
@@ -66,7 +66,7 @@ ApplicationWindow {
         }
     }
     function openAsset(id) {
-        const asset = id === "@road" ? {id:id,name:"道路网络"} : editor.libraryAssets.find(a => a.id === id)
+        const asset = id === "@road" ? {id:id,name:qsTr("道路网络")} : editor.libraryAssets.find(a => a.id === id)
         if (!asset || (id !== "@road" && !editor.prepareLibraryAsset(id))) return
         for (let i=0; i<openTabs.count; ++i)
             if (openTabs.get(i).assetId === id) { activate(id); tabStrip.positionViewAtIndex(i,ListView.Contain); return }
@@ -96,7 +96,7 @@ ApplicationWindow {
         }
     }
     MessageDialog {
-        id:assetUnsaved;title:"保存建筑草稿？";text:"此资产有未保存的部件、枢轴或开口修改。";buttons:MessageDialog.Save|MessageDialog.Discard|MessageDialog.Cancel
+        id:assetUnsaved;title:qsTr("保存建筑草稿？");text:qsTr("此资产有未保存的部件、枢轴或开口修改。");buttons:MessageDialog.Save|MessageDialog.Discard|MessageDialog.Cancel
         onButtonClicked:function(button,role){
             if(button===MessageDialog.Cancel)return
             if(button===MessageDialog.Save){editor.structureEditor.open(win.pendingAssetClose);if(!editor.structureEditor.save())return}
@@ -104,7 +104,7 @@ ApplicationWindow {
         }
     }
     MessageDialog {
-        id:allAssetsUnsaved;title:"保存建筑草稿？";text:"操作前请选择如何处理尚未保存的建筑草稿。";buttons:MessageDialog.Save|MessageDialog.Discard|MessageDialog.Cancel
+        id:allAssetsUnsaved;title:qsTr("保存建筑草稿？");text:qsTr("操作前请选择如何处理尚未保存的建筑草稿。");buttons:MessageDialog.Save|MessageDialog.Discard|MessageDialog.Cancel
         onButtonClicked:function(button,role){
             if(button===MessageDialog.Cancel){win.pendingAction="";return}
             if(button===MessageDialog.Save){if(!editor.structureEditor.saveAll())return}
@@ -140,9 +140,9 @@ ApplicationWindow {
         structureFile.open()
     }
     FileDialog {
-        id:structureFile; title:"导入资产"
+        id:structureFile; title:qsTr("导入资产")
         property string destination:""
-        nameFilters:["地形、结构或 PCG (*.png *.wblib *.schem *.schematic *.nbt *.json *.wbasset *.wbpcg)"]
+        nameFilters:[qsTr("地形、结构或 PCG (*.png *.wblib *.schem *.schematic *.nbt *.json *.wbasset *.wbpcg)")]
         onRejected:editor.rememberDialogFolder("structureImport",currentFolder,true)
         onAccepted:{
             editor.rememberDialogFolder("structureImport",selectedFile)
@@ -282,13 +282,13 @@ ApplicationWindow {
                 }
                 ToolTip.visible: hovered
                 ToolTip.delay: 300
-                ToolTip.text: "发现新版本 " + updater.latestVersion + " · 查看更新"
+                ToolTip.text: qsTr("发现新版本 ") + updater.latestVersion + qsTr(" · 查看更新")
                 Accessible.name: ToolTip.text
                 onClicked: updateDialog.open()
             }
-            WindowButton { id: minimizeButton; objectName: "windowMinimize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "minimize"; ToolTip.text: "最小化"; ToolTip.visible: hovered; onClicked: win.showMinimized() }
-            WindowButton { objectName: "windowMaximize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: win.visibility === Window.Maximized ? "restore" : "maximize"; ToolTip.text: "最大化 / 还原"; ToolTip.visible: hovered; onClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized() }
-            WindowButton { objectName: "windowClose"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "close"; ToolTip.text: "关闭"; ToolTip.visible: hovered; onClicked: win.requestAction("close") }
+            WindowButton { id: minimizeButton; objectName: "windowMinimize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "minimize"; ToolTip.text: qsTr("最小化"); ToolTip.visible: hovered; onClicked: win.showMinimized() }
+            WindowButton { objectName: "windowMaximize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: win.visibility === Window.Maximized ? "restore" : "maximize"; ToolTip.text: qsTr("最大化 / 还原"); ToolTip.visible: hovered; onClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized() }
+            WindowButton { objectName: "windowClose"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "close"; ToolTip.text: qsTr("关闭"); ToolTip.visible: hovered; onClicked: win.requestAction("close") }
         }
         MouseArea {
             objectName: "windowTitleDrag"
@@ -313,101 +313,101 @@ ApplicationWindow {
         }
         WorkbenchMenu {
             objectName: "fileMenu"
-            title: "文件"
-            Action {icon.name:"folder";text:"项目启动界面";onTriggered:win.requestAction("hub")}
-            Action {icon.name:"save";text:"另存为目录项目…";enabled:!editor.commandBusy;onTriggered:win.requestAction("copyProject")}
-            Action {icon.name:"new"; text: "新建工程     Ctrl+N"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("new") }
-            Action {icon.name:"import";text:"导入 Minecraft 存档…";enabled:!editor.assetBusy && !editor.exportBusy;onTriggered:win.requestAction("minecraft")}
-            Action {icon.name:"folder"; text: "打开工程…    Ctrl+O"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("open") }
-            Action {icon.name:"save"; text: "保存全部…    Ctrl+S"; enabled: !editor.commandBusy && !editor.exportBusy; onTriggered: saveSelection.showChanges() }
-            Action {icon.name:"save"; text: "另存为…"; enabled: !editor.assetBusy; onTriggered: win.chooseSave() }
+            title: qsTr("文件")
+            Action {icon.name:"folder";text:qsTr("项目启动界面");onTriggered:win.requestAction("hub")}
+            Action {icon.name:"save";text:qsTr("另存为目录项目…");enabled:!editor.commandBusy;onTriggered:win.requestAction("copyProject")}
+            Action {icon.name:"new"; text: qsTr("新建工程     Ctrl+N"); enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("new") }
+            Action {icon.name:"import";text:qsTr("导入 Minecraft 存档…");enabled:!editor.assetBusy && !editor.exportBusy;onTriggered:win.requestAction("minecraft")}
+            Action {icon.name:"folder"; text: qsTr("打开工程…    Ctrl+O"); enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("open") }
+            Action {icon.name:"save"; text: qsTr("保存全部…    Ctrl+S"); enabled: !editor.commandBusy && !editor.exportBusy; onTriggered: saveSelection.showChanges() }
+            Action {icon.name:"save"; text: qsTr("另存为…"); enabled: !editor.assetBusy; onTriggered: win.chooseSave() }
             MenuSeparator {}
-            Action {icon.name:"输出"; text: "导出 Minecraft 1.20.1…"; enabled: !editor.exportBusy && !editor.assetBusy; onTriggered: exportDialog.open() }
+            Action {icon.name:qsTr("输出"); text: qsTr("导出 Minecraft 1.20.1…"); enabled: !editor.exportBusy && !editor.assetBusy; onTriggered: exportDialog.open() }
             MenuSeparator {}
-            Action { text: "退出"; onTriggered: win.requestAction("close") }
+            Action { text: qsTr("退出"); onTriggered: win.requestAction("close") }
         }
         WorkbenchMenu {
-            title: "编辑"
-            Action {icon.name:"undo"; text: "撤销    Ctrl+Z"; enabled: (win.inBuilder?editor.structureEditor.state.canUndo:editor.canUndo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
-            Action {icon.name:"redo"; text: "重做    Ctrl+Y"; enabled: (win.inBuilder?editor.structureEditor.state.canRedo:editor.canRedo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.redo():editor.redo() }
+            title: qsTr("编辑")
+            Action {icon.name:"undo"; text: qsTr("撤销    Ctrl+Z"); enabled: (win.inBuilder?editor.structureEditor.state.canUndo:editor.canUndo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
+            Action {icon.name:"redo"; text: qsTr("重做    Ctrl+Y"); enabled: (win.inBuilder?editor.structureEditor.state.canRedo:editor.canRedo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.redo():editor.redo() }
             MenuSeparator {}
-            Action {icon.name:"copy"; text: "复制    " + win.shortcut("copyObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("copyObjects") }
-            Action {icon.name:"cut"; text: "剪切    " + win.shortcut("cutObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("cutObjects") }
-            Action {icon.name:"paste"; text: "粘贴    " + win.shortcut("pasteObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("pasteObjects") }
+            Action {icon.name:"copy"; text: qsTr("复制    ") + win.shortcut("copyObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("copyObjects") }
+            Action {icon.name:"cut"; text: qsTr("剪切    ") + win.shortcut("cutObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("cutObjects") }
+            Action {icon.name:"paste"; text: qsTr("粘贴    ") + win.shortcut("pasteObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("pasteObjects") }
             MenuSeparator {}
-            Action {icon.name:"选区";text:"清除选区    Ctrl+D";enabled:editor.selection.valid&&!editor.commandBusy;onTriggered:editor.clearSelection()}
-            Action {icon.name:"trash";text:"删除地貌实例    Delete";enabled:win.inScene&&editor.terrainDetails.valid&&!editor.commandBusy&&!editor.exportBusy;onTriggered:editor.removeTerrain()}
+            Action {icon.name:qsTr("选区");text:qsTr("清除选区    Ctrl+D");enabled:editor.selection.valid&&!editor.commandBusy;onTriggered:editor.clearSelection()}
+            Action {icon.name:"trash";text:qsTr("删除地貌实例    Delete");enabled:win.inScene&&editor.terrainDetails.valid&&!editor.commandBusy&&!editor.exportBusy;onTriggered:editor.removeTerrain()}
             MenuSeparator {}
-            Action {icon.name:"settings"; text: "偏好设置…"; onTriggered: { settingsContent.page = "camera"; settingsDialog.open() } }
+            Action {icon.name:"settings"; text: qsTr("偏好设置…"); onTriggered: { settingsContent.page = "camera"; settingsDialog.open() } }
         }
         WorkbenchMenu {
-            title: "工具"
-            Action { text: "选择 / 导航"; onTriggered: editor.tool = -1 }
+            title: qsTr("工具")
+            Action { text: qsTr("选择 / 导航"); onTriggered: editor.tool = -1 }
             MenuSeparator {}
-            Action { text: "抬升 / 降低"; onTriggered: editor.tool = 0 }
-            Action { text: "整平地表"; onTriggered: editor.tool = 1 }
-            Action {icon.name:"material"; text: "材质涂绘"; onTriggered: editor.tool = 4 }
-            Action { text: "平滑地形"; onTriggered: editor.tool = 5 }
+            Action { text: qsTr("抬升 / 降低"); onTriggered: editor.tool = 0 }
+            Action { text: qsTr("整平地表"); onTriggered: editor.tool = 1 }
+            Action {icon.name:"material"; text: qsTr("材质涂绘"); onTriggered: editor.tool = 4 }
+            Action { text: qsTr("平滑地形"); onTriggered: editor.tool = 5 }
             MenuSeparator {}
             WorkbenchMenu {
-                title:"新建节点地形"
+                title:qsTr("新建节点地形")
                 enabled:!editor.commandBusy&&!editor.generatingTerrain
-                Action {icon.name:"terrain";text:"大陆架 · 海岸剖面";onTriggered:editor.generateTerrain("",{},7)}
-                Action {icon.name:"terrain";text:"破碎群岛 · 双层位移";onTriggered:editor.generateTerrain("",{},8)}
-                Action {icon.name:"terrain";text:"玄武岩台地 · 局部晶格";onTriggered:editor.generateTerrain("",{},9)}
-                Action {icon.name:"terrain";text:"熔岩裂谷 · 细胞边界";onTriggered:editor.generateTerrain("",{},10)}
+                Action {icon.name:"terrain";text:qsTr("大陆架 · 海岸剖面");onTriggered:editor.generateTerrain("",{},7)}
+                Action {icon.name:"terrain";text:qsTr("破碎群岛 · 双层位移");onTriggered:editor.generateTerrain("",{},8)}
+                Action {icon.name:"terrain";text:qsTr("玄武岩台地 · 局部晶格");onTriggered:editor.generateTerrain("",{},9)}
+                Action {icon.name:"terrain";text:qsTr("熔岩裂谷 · 细胞边界");onTriggered:editor.generateTerrain("",{},10)}
                 MenuSeparator {}
-                Action {icon.name:"terrain";text:"起伏丘陵 · 叠加";onTriggered:editor.generateTerrain("",{},4)}
-                Action {icon.name:"terrain";text:"独立山体 · 平滑取高";onTriggered:editor.generateTerrain("",{},5)}
-                Action {icon.name:"river";text:"河谷下切 · 沿样条";onTriggered:editor.generateTerrain("",{},6)}
+                Action {icon.name:"terrain";text:qsTr("起伏丘陵 · 叠加");onTriggered:editor.generateTerrain("",{},4)}
+                Action {icon.name:"terrain";text:qsTr("独立山体 · 平滑取高");onTriggered:editor.generateTerrain("",{},5)}
+                Action {icon.name:"river";text:qsTr("河谷下切 · 沿样条");onTriggered:editor.generateTerrain("",{},6)}
                 WorkbenchMenu {
-                    title:"完整示例"
-                    Action {text:"雪岭河谷";onTriggered:editor.generateTerrain("",{},1)}
-                    Action {text:"赤岩峡谷";onTriggered:editor.generateTerrain("",{},2)}
-                    Action {text:"峡谷与雪岭 · 跨区示例";onTriggered:editor.generateTerrain("",{},3)}
+                    title:qsTr("完整示例")
+                    Action {text:qsTr("雪岭河谷");onTriggered:editor.generateTerrain("",{},1)}
+                    Action {text:qsTr("赤岩峡谷");onTriggered:editor.generateTerrain("",{},2)}
+                    Action {text:qsTr("峡谷与雪岭 · 跨区示例");onTriggered:editor.generateTerrain("",{},3)}
                 }
             }
-            Action {icon.name:"输入"; text: "导入高度图地貌 PNG…";enabled:!editor.assetBusy&&!editor.exportBusy;onTriggered:{heightmapDialog.currentFolder=editor.dialogFolder("heightmap");heightmapDialog.open()} }
-            Action {icon.name:"material";text:"地表高度主题…";enabled:!editor.commandBusy&&!editor.exportBusy;onTriggered:surfaceThemeDialog.open()}
+            Action {icon.name:qsTr("输入"); text: qsTr("导入高度图地貌 PNG…");enabled:!editor.assetBusy&&!editor.exportBusy;onTriggered:{heightmapDialog.currentFolder=editor.dialogFolder("heightmap");heightmapDialog.open()} }
+            Action {icon.name:"material";text:qsTr("地表高度主题…");enabled:!editor.commandBusy&&!editor.exportBusy;onTriggered:surfaceThemeDialog.open()}
         }
         WorkbenchMenu {
-            title: "创作"
-            Action {icon.name:"graph"; text:"新建 PCG 图"; enabled:!editor.commandBusy; onTriggered:win.newGraph(false) }
-            Action {icon.name:"material"; text:"新建地表材质"; enabled:!editor.commandBusy; onTriggered:win.newGraph(true) }
-            Action {icon.name:"输入"; text:"导入资产…"; enabled:!editor.commandBusy; onTriggered:win.importAsset() }
-            Action {icon.name:"river";text:"新建河道截面";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRiverProfile("",{});if(id)win.openAsset(id)}}
-            Action {icon.name:"road"; text:"新建路网资产";enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
-            Action {icon.name:"road"; text:"道路网络"; onTriggered:win.openAsset("@road") }
+            title: qsTr("创作")
+            Action {icon.name:"graph"; text:qsTr("新建 PCG 图"); enabled:!editor.commandBusy; onTriggered:win.newGraph(false) }
+            Action {icon.name:"material"; text:qsTr("新建地表材质"); enabled:!editor.commandBusy; onTriggered:win.newGraph(true) }
+            Action {icon.name:qsTr("输入"); text:qsTr("导入资产…"); enabled:!editor.commandBusy; onTriggered:win.importAsset() }
+            Action {icon.name:"river";text:qsTr("新建河道截面");enabled:!editor.commandBusy;onTriggered:{const id=editor.createRiverProfile("",{});if(id)win.openAsset(id)}}
+            Action {icon.name:"road"; text:qsTr("新建路网资产");enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
+            Action {icon.name:"road"; text:qsTr("道路网络"); onTriggered:win.openAsset("@road") }
             MenuSeparator {}
-            Action {icon.name:"water";text:"水体 · 河道、湖泊与排除海水";onTriggered:{win.activate("");editor.beginPlacement("@water")}}
+            Action {icon.name:"water";text:qsTr("水体 · 河道、湖泊与排除海水");onTriggered:{win.activate("");editor.beginPlacement("@water")}}
         }
         WorkbenchMenu {
-            title: "视图"
-            Action {icon.name:"expand"; text: "全图高精度渲染…"; enabled: win.inScene && !editor.commandBusy && !editor.fullRender.busy; onTriggered: fullRenderDialog.open() }
-            Action {text:"资产浏览器独立窗口";onTriggered:win.browserSplit.place("float")}
-            Action {text:"与场景左右分屏";enabled:!!win.activeId;onTriggered:win.arrange(win.activeId,"right")}
-            Action {text:"当前资产独立窗口";enabled:!!win.activeId;onTriggered:win.arrange(win.activeId,"float")}
-            Action {text:"还原工作区";onTriggered:{win.browserSplit.place("home");win.editorSplit.place("home")}}
-            Action { text: "场景大纲 / 详细信息"; onTriggered: { win.activate(""); worldDock.open(); win.restoreSceneDock=true } }
-            Action { text: "跳转至坐标…"; onTriggered: jumpDialog.open() }
-            Action {icon.name:"选区"; text: "矩形选区"; onTriggered: editor.tool=6 }
-            Action {icon.name:"选区"; text: "重置视角"; onTriggered: if(editor.cameraController) editor.cameraController.resetCamera() }
+            title: qsTr("视图")
+            Action {icon.name:"expand"; text: qsTr("全图高精度渲染…"); enabled: win.inScene && !editor.commandBusy && !editor.fullRender.busy; onTriggered: fullRenderDialog.open() }
+            Action {text:qsTr("资产浏览器独立窗口");onTriggered:win.browserSplit.place("float")}
+            Action {text:qsTr("与场景左右分屏");enabled:!!win.activeId;onTriggered:win.arrange(win.activeId,"right")}
+            Action {text:qsTr("当前资产独立窗口");enabled:!!win.activeId;onTriggered:win.arrange(win.activeId,"float")}
+            Action {text:qsTr("还原工作区");onTriggered:{win.browserSplit.place("home");win.editorSplit.place("home")}}
+            Action { text: qsTr("场景大纲 / 详细信息"); onTriggered: { win.activate(""); worldDock.open(); win.restoreSceneDock=true } }
+            Action { text: qsTr("跳转至坐标…"); onTriggered: jumpDialog.open() }
+            Action {icon.name:qsTr("选区"); text: qsTr("矩形选区"); onTriggered: editor.tool=6 }
+            Action {icon.name:qsTr("选区"); text: qsTr("重置视角"); onTriggered: if(editor.cameraController) editor.cameraController.resetCamera() }
         }
         WorkbenchMenu {
-            title: "资源"
-            Action { text: "载入客户端 JAR / 基础 ZIP…"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.chooseResources(false) }
-            Action { text: "叠加资源包 ZIP…"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.chooseResources(true) }
-            Action {icon.name:"settings"; text: "管理资源来源"; onTriggered: { win.autoCloseResources=false; settingsContent.page = "resources"; settingsDialog.open() } }
+            title: qsTr("资源")
+            Action { text: qsTr("载入客户端 JAR / 基础 ZIP…"); enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.chooseResources(false) }
+            Action { text: qsTr("叠加资源包 ZIP…"); enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.chooseResources(true) }
+            Action {icon.name:"settings"; text: qsTr("管理资源来源"); onTriggered: { win.autoCloseResources=false; settingsContent.page = "resources"; settingsDialog.open() } }
         }
         WorkbenchMenu {
-            title: "自动化"
-            Action { text: "MCP / LLM 接入…"; onTriggered: mcpDialog.open() }
+            title: qsTr("自动化")
+            Action { text: qsTr("MCP / LLM 接入…"); onTriggered: mcpDialog.open() }
         }
         WorkbenchMenu {
-            title: "帮助"
-            Action { text: "视口操作说明"; onTriggered: { errorBox.text = "右键 + WASDQE 漫游\nAlt + 左键围绕视口中心环绕\n中键平移 / Alt + 右键推拉\n右键 + 滚轮调速 / F 聚焦选中实例或指向位置\n雕刻时 Shift 反向 / [ ] 调整半径\n左侧选择工具并展开设置\n地图图标显示全图，导航工具双击地表进入近景\n抬升/平整/平滑可从远处直接落笔\n太阳图标开关光照，参数在环境组件详情"; errorBox.open() } }
-            Action { text: "关于 Worldbench"; onTriggered: { errorBox.text = win.productLabel + " · 开发测试版\nC++20 / Qt 6.8.3 / QRhi D3D11\n本轮测试见仓库 TESTING.md。"; errorBox.open() } }
-            Action { text: "检查更新…"; enabled: !updater.downloading; onTriggered: win.checkUpdates() }
+            title: qsTr("帮助")
+            Action { text: qsTr("视口操作说明"); onTriggered: { errorBox.text = qsTr("右键 + WASDQE 漫游\nAlt + 左键围绕视口中心环绕\n中键平移 / Alt + 右键推拉\n右键 + 滚轮调速 / F 聚焦选中实例或指向位置\n雕刻时 Shift 反向 / [ ] 调整半径\n左侧选择工具并展开设置\n地图图标显示全图，导航工具双击地表进入近景\n抬升/平整/平滑可从远处直接落笔\n太阳图标开关光照，参数在环境组件详情"); errorBox.open() } }
+            Action { text: qsTr("关于 Worldbench"); onTriggered: { errorBox.text = win.productLabel + qsTr(" · 开发测试版\nC++20 / Qt 6.8.3 / QRhi D3D11\n本轮测试见仓库 TESTING.md。"); errorBox.open() } }
+            Action { text: qsTr("检查更新…"); enabled: !updater.downloading; onTriggered: win.checkUpdates() }
         }
     }
       Rectangle {
@@ -415,7 +415,7 @@ ApplicationWindow {
         RowLayout {
             anchors.fill:parent; spacing:0
             WorkbenchButton {
-                objectName:"sceneTab";text:"场景";flat:true;background:Rectangle{color:Theme.window;Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:2;color:win.inScene?Theme.accent:Theme.divider}}
+                objectName:"sceneTab";text:qsTr("场景");flat:true;background:Rectangle{color:Theme.window;Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:2;color:win.inScene?Theme.accent:Theme.divider}}
                 checked:win.inScene;Layout.preferredWidth:84;Layout.fillHeight:true
                 onClicked:win.activate("")
             }
@@ -445,7 +445,7 @@ ApplicationWindow {
                         WorkbenchButton {
                             id:closeButton;objectName:"closeTab-"+tab.assetId;text:"×";flat:true;background:Item{}
                             Layout.preferredWidth:26;Layout.fillHeight:true
-                            Accessible.name:"关闭 "+tab.caption
+                            Accessible.name:qsTr("关闭 ")+tab.caption
                             onClicked:win.closeTab(tab.assetId)
                         }
                     }
@@ -461,7 +461,7 @@ ApplicationWindow {
         id: loading
         onEnterScene: {
             win.projectHubOpen = false
-            if (loading.project.startsWith("导入 Minecraft · ") && minecraftDialog.requested) importReport.details=editor.minecraftReport()
+            if (loading.project.startsWith(qsTr("导入 Minecraft · ")) && minecraftDialog.requested) importReport.details=editor.minecraftReport()
             minecraftDialog.requested=false
         }
         onClosed: {
@@ -470,7 +470,7 @@ ApplicationWindow {
         }
     }
     Dialog {
-        id:importReport;title:"Minecraft 导入完成";modal:true;anchors.centerIn:parent;width:470
+        id:importReport;title:qsTr("Minecraft 导入完成");modal:true;anchors.centerIn:parent;width:470
         property var details:null
         standardButtons:Dialog.Ok
         onClosed:details=null
@@ -478,24 +478,24 @@ ApplicationWindow {
             spacing:10
             Label {
                 Layout.fillWidth:true;color:Theme.text;wrapMode:Text.WordWrap
-                text:importReport.details ? importReport.details.width+" × "+importReport.details.depth+" 格   ·   "+
-                    importReport.details.chunks+" 个区块   ·   数据版本 "+(importReport.details.version||"未标记") : ""
+                text:importReport.details ? importReport.details.width+" × "+importReport.details.depth+qsTr(" 格   ·   ")+
+                    importReport.details.chunks+qsTr(" 个区块   ·   数据版本 ")+(importReport.details.version||qsTr("未标记")) : ""
             }
             Label {
                 Layout.fillWidth:true;color:Theme.secondary;wrapMode:Text.WordWrap
-                text:importReport.details ? "已转换到 Java 1.20.1，水面参考高度 "+importReport.details.seaLevel+
-                    "。未迁移实体和 "+importReport.details.blockEntities+" 个方块实体的附加数据。" : ""
+                text:importReport.details ? qsTr("已转换到 Java 1.20.1，水面参考高度 ")+importReport.details.seaLevel+
+                    qsTr("。未迁移实体和 ")+importReport.details.blockEntities+qsTr(" 个方块实体的附加数据。") : ""
             }
             Label {
                 Layout.fillWidth:true;color:Theme.secondary;wrapMode:Text.WordWrap;textFormat:Text.PlainText
-                text:importReport.details ? "调整状态 "+importReport.details.adjustedStates+" 种，未匹配群系 "+
-                    importReport.details.unknownBiomes+" 种，转为石头 "+importReport.details.substitutions.length+
-                    " 种。"+importReport.details.substitutions.slice(0,5).join("、") : ""
+                text:importReport.details ? qsTr("调整状态 ")+importReport.details.adjustedStates+qsTr(" 种，未匹配群系 ")+
+                    importReport.details.unknownBiomes+qsTr(" 种，转为石头 ")+importReport.details.substitutions.length+
+                    qsTr(" 种。")+importReport.details.substitutions.slice(0,5).join("、") : ""
             }
         }
     }
     function requestAction(action) {
-        if (editor.exportBusy || editor.assetBusy) { errorBox.text = editor.regionBusy ? "请等待区域操作完成，或点击底栏的取消区域操作。" : "请等待当前资源处理或导出完成，导出可从底栏取消。"; errorBox.open(); return }
+        if (editor.exportBusy || editor.assetBusy) { errorBox.text = editor.regionBusy ? qsTr("请等待区域操作完成，或点击底栏的取消区域操作。") : qsTr("请等待当前资源处理或导出完成，导出可从底栏取消。"); errorBox.open(); return }
         pendingAction = action
         if(editor.structureEditor.anyModified)allAssetsUnsaved.open();else if (editor.modified) unsaved.open(); else finishAction()
     }
@@ -526,48 +526,12 @@ ApplicationWindow {
         if (!allowClose) { close.accepted = false; requestAction("close") }
     }
     SaveSelectionDialog { id: saveSelection; onPathRequested: win.chooseSave() }
-    Popup {
-        id:waterDialog
-        objectName:"createWaterDialog"
-        anchors.centerIn:Overlay.overlay
-        modal:true;focus:true;width:368;padding:18
-        background:MenuSurface {}
-        contentItem:ColumnLayout {
-            spacing:10
-            Label {text:"创建水系";font.bold:true;color:Theme.text}
-            Label {text:"按地势计算汇流。重算会替换未锁定的自动水道，保留手绘河段、已锁定河段与岩浆水系。";wrapMode:Text.WordWrap;Layout.fillWidth:true;color:Theme.secondary}
-            RowLayout {
-                Label {text:"最小汇水面积（万分比）";Layout.fillWidth:true}
-                WorkbenchSpinBox {id:watershed;from:1;to:10000;value:60;Layout.preferredWidth:112}
-            }
-            RowLayout {
-                Label {text:"最多支流";Layout.fillWidth:true}
-                WorkbenchSpinBox {id:streamCount;from:1;to:128;value:8;Layout.preferredWidth:112}
-            }
-            WorkbenchCheckBox {id:makeLakes;text:"保留沿途洼地作为湖泊"}
-            WorkbenchCheckBox {id:wetRain;text:"使用已构建的湿度通道作为降雨量"}
-            WorkbenchCheckBox {
-                id:fromSource;text:"从选中的河道节点向下游生成"
-                enabled:waterDialog.visible && editor.creationDetails.kind==="waterNodes" && !editor.creationDetails.basin &&
-                        !editor.creationDetails.excludeSea && editor.creationDetails.fluid?.kind!=="lava"
-            }
-            RowLayout {
-                Layout.fillWidth:true
-                WorkbenchButton {text:"取消";Layout.fillWidth:true;onClicked:waterDialog.close()}
-                WorkbenchButton {
-                    text:"生成河网";Layout.fillWidth:true;objectName:"generateWater"
-                    onClicked:if(editor.creationEdit("createWater",{area:watershed.value/10000,streams:streamCount.value,
-                        source:fromSource.enabled && fromSource.checked?editor.selectedNode:"",lakes:makeLakes.checked,wetness:wetRain.checked}))waterDialog.close()
-                }
-            }
-        }
-    }
     Window {
         id: buildWindow
         objectName:"terrainBuildWindow"
         transientParent:win
         flags:Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
-        title:"Worldbench · 地形构建"
+        title:qsTr("Worldbench · 地形构建")
         width:510;height:344;minimumWidth:380;minimumHeight:245;color:Theme.window
         property int percent:0
         property string heading:""
@@ -578,13 +542,13 @@ ApplicationWindow {
             function onTerrainBuildProgress(value,message){
                 if(value===0){buildLog.clear();buildWindow.showNormal();buildWindow.raise()}
                 buildWindow.percent=value
-                buildWindow.heading=message
-                buildWindow.line(message)
+                buildWindow.heading=qsTranslate("Build",message)
+                buildWindow.line(buildWindow.heading)
             }
             function onTerrainBuildFinished(success,message){
                 if(success)buildWindow.percent=100
-                buildWindow.heading=message
-                buildWindow.line(message)
+                buildWindow.heading=qsTranslate("Build",message)
+                buildWindow.line(buildWindow.heading)
             }
         }
         ColumnLayout {
@@ -599,7 +563,7 @@ ApplicationWindow {
             }
             RowLayout {
                 Label {text:buildWindow.percent+"%";color:Theme.accent;Layout.fillWidth:true}
-                WorkbenchButton {text:editor.generatingTerrain?"取消构建":"关闭";enabled:!editor.generatingTerrain || buildWindow.percent<97
+                WorkbenchButton {text:editor.generatingTerrain?qsTr("取消构建"):qsTr("关闭");enabled:!editor.generatingTerrain || buildWindow.percent<97
                     onClicked:editor.generatingTerrain?editor.cancelTerrainGeneration():buildWindow.close()}
             }
         }
@@ -627,10 +591,10 @@ ApplicationWindow {
                     PanelHeading {
                         x:12; width:parent.width-20; height:40
                         glyph:toolSettings.water?"water":"tool"+editor.tool
-                        title:toolSettings.water?"水体设置":(["抬升 / 降低","整平地表","挖掘","填充","材质涂绘","平滑地形","矩形选区"][editor.tool]||"")
+                        title:toolSettings.water?qsTr("水体设置"):([qsTr("抬升 / 降低"),qsTr("整平地表"),qsTr("挖掘"),qsTr("填充"),qsTr("材质涂绘"),qsTr("平滑地形"),qsTr("矩形选区")][editor.tool]||"")
                         helpName:"sceneToolHelp"
-                        hint:toolSettings.water?"拖动 ＋ 连线，Shift 连线指定瀑布。点击连线插点、断开或设置河段。":
-                            (["左键抬升地表，Shift + 左键降低。","左键整平至落笔高度，可选择仅抬高或降低。","从笔刷范围内挖去方块。","在笔刷范围内填充方块。","左键涂绘表面材质。","柔化局部高度差，保留地下空腔和瀑布落差。","按住左键拖出矩形。选区只在本次会话有效，可用于限制笔刷和导出。"][editor.tool]||"")
+                        hint:toolSettings.water?qsTr("拖动 ＋ 沿地势连线，Shift 连线指定瀑布。点击连线插点、断开或设置河段。"):
+                            ([qsTr("左键抬升地表，Shift + 左键降低。"),qsTr("左键整平至落笔高度，可选择仅抬高或降低。"),qsTr("从笔刷范围内挖去方块。"),qsTr("在笔刷范围内填充方块。"),qsTr("左键涂绘表面材质。"),qsTr("柔化局部高度差，保留地下空腔和瀑布落差。"),qsTr("按住左键拖出矩形。选区只在本次会话有效，可用于限制笔刷和导出。")][editor.tool]||"")
                     }
                     Rectangle {width:parent.width-24;x:12;height:1;color:Theme.border}
                     Item {width:1;height:10}
@@ -639,14 +603,9 @@ ApplicationWindow {
                     ColumnLayout {
                         visible:toolSettings.water
                         width:parent.width;spacing:10
-                        WorkbenchButton {
-                            objectName:"autoWater";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-                            text:"创建水系…";enabled:!editor.commandBusy&&!editor.generatingTerrain
-                            onClicked:waterDialog.open()
-                        }
                         Repeater {
-                            model:[["water","河道","river","拖到地面，连接节点开挖河道"],["lake","湖泊","lake","拖到洼地，按水位填水"],
-                                   ["excludeSea","排除海水","excludeSea","拖到海平面以下的封闭盆地，仅排除自动海水，保留河道和湖泊"]]
+                            model:[["water",qsTr("河道"),"river",qsTr("拖到地面，连接节点开挖河道")],["lake",qsTr("湖泊"),"lake",qsTr("拖到洼地，按水位填水")],
+                                   ["excludeSea",qsTr("排除海水"),"excludeSea",qsTr("拖到海平面以下的封闭盆地，仅排除自动海水，保留河道和湖泊")]]
                             delegate:Rectangle {
                                 id:waterCard
                                 required property var modelData
@@ -708,7 +667,7 @@ ApplicationWindow {
             options: KDDW.KDDockWidgets.MainWindowOption_HasCentralWidget
             persistentCentralItemComponent: PanelSplit {
                 id:shelfHost;objectName:"shelfHost";anchors.fill:parent
-                browser:true;title:"资产浏览器";shortcutRevision:win.shortcutRevision
+                browser:true;title:qsTr("资产浏览器");shortcutRevision:win.shortcutRevision
                 homeHeight:assetShelf.expanded?Math.min(260,Math.round(height*.36)):30
                 onPlacing:edge=>{if(edge!=="home")assetShelf.expanded=true}
                 onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
@@ -718,7 +677,7 @@ ApplicationWindow {
                     canEditParts:win.inBuilder && win.canEditObjects
                     shortcutRevision:win.shortcutRevision
                     onClipboardRequested:action=>win.objectClipboard(action)
-                    building:win.inBuilder;title:win.activeAsset.name||"资产编辑器";opened:!!win.activeId&&!win.projectHubOpen
+                    building:win.inBuilder;title:win.activeAsset.name||qsTr("资产编辑器");opened:!!win.activeId&&!win.projectHubOpen
                     onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
                     Component.onCompleted:win.editorSplit=assetHost
                     primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible}
@@ -750,7 +709,7 @@ ApplicationWindow {
             }
             KDDW.DockWidget { id: worldDock; uniqueName: "world-info"; source: "qrc:/WorldPanel.qml" }
             Component.onCompleted: {
-                worldDock.dockWidget.title = "场景"
+                worldDock.dockWidget.title = qsTr("场景")
                 addDockWidget(worldDock, KDDW.KDDockWidgets.Location_OnRight, null, Qt.size(310, 0))
             }
         }
@@ -769,15 +728,15 @@ ApplicationWindow {
         onEntered:function(drag){drag.accepted=!editor.assetBusy&&!editor.exportBusy&&editor.acceptsProjectDrop(drag.urls)}
         onDropped:function(drop){if(win.requestProjectDrop(drop.urls))drop.acceptProposedAction()}
         Rectangle{anchors.fill:parent;visible:parent.containsDrag;color:"#302080a0";border.color:Theme.accent;border.width:3
-            Label{anchors.centerIn:parent;text:"松开以打开 Worldbench 工程";color:Theme.text;font.pixelSize:22}
+            Label{anchors.centerIn:parent;text:qsTr("松开以打开 Worldbench 工程");color:Theme.text;font.pixelSize:22}
         }
     }
     Timer{id:resourceCloseTimer;interval:350;onTriggered:{if(!win.autoCloseResources)return;if(editor.assetBusy||editor.meshBusy){restart();return}settingsDialog.close();win.autoCloseResources=false}}
-    FileDialog{id:heightmapDialog;title:"导入地貌实例：8/16 位灰度 PNG";fileMode:FileDialog.OpenFile;nameFilters:["灰度 PNG (*.png)"];onAccepted:{editor.rememberDialogFolder("heightmap",selectedFile);editor.importHeightmap(selectedFile)}onRejected:editor.rememberDialogFolder("heightmap",currentFolder,true)}
+    FileDialog{id:heightmapDialog;title:qsTr("导入地貌实例：8/16 位灰度 PNG");fileMode:FileDialog.OpenFile;nameFilters:[qsTr("灰度 PNG (*.png)")];onAccepted:{editor.rememberDialogFolder("heightmap",selectedFile);editor.importHeightmap(selectedFile)}onRejected:editor.rememberDialogFolder("heightmap",currentFolder,true)}
     Dialog {
-        id:jumpDialog;title:"跳转至坐标";modal:true;anchors.centerIn:parent;width:440;standardButtons:Dialog.Ok|Dialog.Cancel
+        id:jumpDialog;title:qsTr("跳转至坐标");modal:true;anchors.centerIn:parent;width:440;standardButtons:Dialog.Ok|Dialog.Cancel
         contentItem:ColumnLayout{
-            Label{text:"移动到地图内的指定位置，自动加载附近区块。";wrapMode:Text.WordWrap;Layout.fillWidth:true}
+            Label{text:qsTr("移动到地图内的指定位置，自动加载附近区块。");wrapMode:Text.WordWrap;Layout.fillWidth:true}
             RowLayout{Label{text:"X"} WorkbenchSpinBox{id:jumpX;from:editor.layerDetails.originX;to:from+editor.layerDetails.width-1;editable:true;Layout.fillWidth:true}}
             RowLayout{Label{text:"Z"} WorkbenchSpinBox{id:jumpZ;from:editor.layerDetails.originZ;to:from+editor.layerDetails.depth-1;editable:true;Layout.fillWidth:true}}
         }
@@ -785,8 +744,8 @@ ApplicationWindow {
     }
     FileDialog {
         id: resourceDialog; property bool overlay: false
-        title: overlay ? "叠加资源包" : "载入基础 Minecraft 资源"
-        fileMode: FileDialog.OpenFile; nameFilters: ["Minecraft 资源 (*.jar *.zip)"]
+        title: overlay ? qsTr("叠加资源包") : qsTr("载入基础 Minecraft 资源")
+        fileMode: FileDialog.OpenFile; nameFilters: [qsTr("Minecraft 资源 (*.jar *.zip)")]
         onAccepted: { editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",selectedFile); editor.importResource(selectedFile, overlay) }
         onRejected: editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",currentFolder,true)
     }
@@ -794,13 +753,20 @@ ApplicationWindow {
     MinecraftImportDialog { id:minecraftDialog; anchors.centerIn:parent }
     ProjectHub {onMinecraftRequested:win.requestAction("minecraft");onUpdatesRequested:win.checkUpdates();anchors.fill:parent;z:900;visible:win.projectHubOpen;onNewRequested:win.requestAction("new");onOpenRequested:win.requestAction("open");onProjectRequested:function(path){win.pendingProject="file:///"+encodeURI(path.replace(/\\/g,"/")).replace(/#/g,"%23");win.requestAction("drop")};onReturnRequested:win.projectHubOpen=false}
     Dialog {
-        id:resourceSetup;title:"设置默认 Minecraft 资源";modal:true;width:520;anchors.centerIn:parent
+        id:resourceSetup;title:qsTr("设置默认 Minecraft 资源");modal:true;width:520;anchors.centerIn:parent
         standardButtons:Dialog.Close
         contentItem:ColumnLayout {
-            Label{text:"选择一次客户端 JAR，此后启动或新建地图会自动加载。你可以随时从资源菜单更换。";Layout.fillWidth:true;wrapMode:Text.WordWrap}
-            WorkbenchButton {text:"选择客户端 JAR / 基础 ZIP…";onClicked:{resourceSetup.close();win.chooseResources(false)}}
-            Label{text:"也可以稍后设置，先用内置材质试用。";color:Theme.secondary}
+            Label{text:qsTr("选择一次客户端 JAR，此后启动或新建地图会自动加载。你可以随时从资源菜单更换。");Layout.fillWidth:true;wrapMode:Text.WordWrap}
+            WorkbenchButton {text:qsTr("选择客户端 JAR / 基础 ZIP…");onClicked:{resourceSetup.close();win.chooseResources(false)}}
+            Label{text:qsTr("也可以稍后设置，先用内置材质试用。");color:Theme.secondary}
         }
+    }
+    function displayMessage(message) {
+        const translated = qsTranslate("Message",message)
+        if(translated !== message)return translated
+        for (const prefix of ["已保存：","当前已是最新版本 · ","发现新版本 · ","正在下载 "])
+            if (message.startsWith(prefix))return qsTranslate("Message",prefix)+message.slice(prefix.length)
+        return message
     }
     function checkUpdates() {
         updateCheckTimer.stop()
@@ -822,18 +788,18 @@ ApplicationWindow {
         onTriggered: updater.checkForUpdates(false)
     }
     Dialog {
-        id: updateDialog; objectName: "updateDialog"; title: "Worldbench 更新"; modal: true
+        id: updateDialog; objectName: "updateDialog"; title: qsTr("Worldbench 更新"); modal: true
         width: Math.min(680, win.width - 80); height: Math.min(540, win.height - 120)
         anchors.centerIn: parent; standardButtons: Dialog.NoButton
         contentItem: ColumnLayout {
             spacing: 12
             Label {
                 objectName: "updateHeading"
-                text: updater.checking ? "正在检查更新…" : updater.updateAvailable ? "发现新版本 " + updater.latestVersion : "Worldbench 更新检查"
+                text: updater.checking ? qsTr("正在检查更新…") : updater.updateAvailable ? qsTr("发现新版本 ") + updater.latestVersion : qsTr("Worldbench 更新检查")
                 color: Theme.text; font.bold: true; font.pixelSize: 17; Layout.fillWidth: true
             }
-            Label { text: updater.status; color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-            Label { text: "当前版本：" + updater.currentVersion; color: Theme.muted }
+            Label { text: win.displayMessage(updater.status); color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            Label { text: qsTr("当前版本：") + updater.currentVersion; color: Theme.muted }
             BusyIndicator { running: updater.checking; visible: running; Layout.alignment: Qt.AlignHCenter }
             WorkbenchScrollView {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
@@ -848,38 +814,38 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
                 Item { Layout.fillWidth: true }
-                WorkbenchButton { objectName: "updateRetry"; text: "重新检查"; enabled: !updater.checking && !updater.downloading; onClicked: updater.checkForUpdates(true) }
-                WorkbenchButton { objectName: "updateReleasePage"; text: "打开发布页"; enabled: updater.releaseUrl.length > 0; onClicked: updater.openReleasePage() }
-                WorkbenchButton { text: updater.downloading ? "下载中…" : updater.ready ? "安装并重启" : "立即更新"; enabled: updater.updateAvailable && !updater.downloading && !editor.commandBusy && !editor.assetBusy && !editor.exportBusy; onClicked: updater.installUpdate() }
-                WorkbenchButton { text: updater.updateAvailable ? "稍后" : "关闭"; enabled: !updater.downloading; onClicked: updateDialog.close() }
+                WorkbenchButton { objectName: "updateRetry"; text: qsTr("重新检查"); enabled: !updater.checking && !updater.downloading; onClicked: updater.checkForUpdates(true) }
+                WorkbenchButton { objectName: "updateReleasePage"; text: qsTr("打开发布页"); enabled: updater.releaseUrl.length > 0; onClicked: updater.openReleasePage() }
+                WorkbenchButton { text: updater.downloading ? qsTr("下载中…") : updater.ready ? qsTr("安装并重启") : qsTr("立即更新"); enabled: updater.updateAvailable && !updater.downloading && !editor.commandBusy && !editor.assetBusy && !editor.exportBusy; onClicked: updater.installUpdate() }
+                WorkbenchButton { text: updater.updateAvailable ? qsTr("稍后") : qsTr("关闭"); enabled: !updater.downloading; onClicked: updateDialog.close() }
             }
         }
     }
     Dialog {
         id: settingsDialog; objectName: "editorSettingsDialog"
-        title: "偏好设置"
+        title: qsTr("偏好设置")
         modal: false; width: Math.min(900, win.width - 60); height: Math.min(680, win.height - 100)
         anchors.centerIn: parent; standardButtons: Dialog.Close
         contentItem: SettingsPanel { id: settingsContent; objectName: "settingsContent" }
     }
     Dialog {
-        id: mcpDialog; title: "MCP / LLM 接入"; modal: true; width: 670; anchors.centerIn: parent
+        id: mcpDialog; title: qsTr("MCP / LLM 接入"); modal: true; width: 670; anchors.centerIn: parent
         standardButtons: Dialog.Close
         contentItem: ColumnLayout {
             spacing: 12
-            WorkbenchCheckBox { text: "允许本机 LLM 客户端操作当前编辑器"; checked: editor.mcpEnabled; onToggled: editor.mcpEnabled = checked }
-            Label { text: "MCP 默认随软件启动，仅允许本机当前用户连接。客户端运行 WorldbenchMcp.exe 即可自动连接，无需每次复制配置。多窗口时用 --list 查看，再用 --pid 指定。\n关闭后记住此选择。下方自动连接配置可跨重启使用。LLM 可编辑工程，不提供任意代码执行。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; color: Theme.secondary }
+            WorkbenchCheckBox { text: qsTr("允许本机 LLM 客户端操作当前编辑器"); checked: editor.mcpEnabled; onToggled: editor.mcpEnabled = checked }
+            Label { text: qsTr("MCP 默认随软件启动，仅允许本机当前用户连接。客户端运行 WorldbenchMcp.exe 即可自动连接，无需每次复制配置。多窗口时用 --list 查看，再用 --pid 指定。\n关闭后记住此选择。下方自动连接配置可跨重启使用。LLM 可编辑工程，不提供任意代码执行。"); wrapMode: Text.WordWrap; Layout.fillWidth: true; color: Theme.secondary }
             WorkbenchScrollView {
                 Layout.fillWidth: true; Layout.preferredHeight: 230; clip: true
                 TextArea { text: {
-                    if (!editor.mcpEnabled) return "MCP 已关闭";
+                    if (!editor.mcpEnabled) return qsTr("MCP 已关闭");
                     const configuration=JSON.parse(editor.mcpConfiguration);
                     configuration.mcpServers.worldbench.args=[];
                     return JSON.stringify(configuration,null,4);
                 }
                 readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere; font.family: "Consolas"; font.pixelSize: 12 }
             }
-            WorkbenchButton { text: "复制自动连接配置"; enabled: editor.mcpEnabled; onClicked: editor.copyMcpConfiguration() }
+            WorkbenchButton { text: qsTr("复制自动连接配置"); enabled: editor.mcpEnabled; onClicked: editor.copyMcpConfiguration() }
             Label { text: editor.mcpActivity; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.muted }
         }
     }
@@ -888,16 +854,16 @@ ApplicationWindow {
         height: visible ? 27 : 0; color: Theme.window
         RowLayout {
             anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 14; spacing: 12
-            Label { visible: editor.fullRender.busy; text: "全图渲染 " + editor.fullRender.progress + "%"; color: Theme.accent }
-            WorkbenchButton { visible: editor.fullRender.busy; text: "取消渲染"; implicitHeight: 28; onClicked: editor.cancelFullRender() }
+            Label { visible: editor.fullRender.busy; text: qsTr("全图渲染 ") + editor.fullRender.progress + "%"; color: Theme.accent }
+            WorkbenchButton { visible: editor.fullRender.busy; text: qsTr("取消渲染"); implicitHeight: 28; onClicked: editor.cancelFullRender() }
             Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: editor.meshBusy ? "#e4b763" : Theme.accent }
-            Label { text: editor.creationBusy ? "正在更新创作对象" : editor.regionBusy ? editor.regionStatus : editor.status; color: Theme.secondary; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
+            Label { text: editor.creationBusy ? qsTr("正在更新创作对象") : win.displayMessage(editor.regionBusy ? editor.regionStatus : editor.status); color: Theme.secondary; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
             BlueProgressBar {objectName:"creationProgressBar";visible:editor.creationBusy;from:0;to:100;value:editor.creationProgress;Layout.preferredWidth:140}
-            WorkbenchButton {text:"取消生成";visible:editor.creationBusy && editor.creationCancellable;implicitHeight:28;onClicked:editor.cancelCreation()}
+            WorkbenchButton {text:qsTr("取消生成");visible:editor.creationBusy && editor.creationCancellable;implicitHeight:28;onClicked:editor.cancelCreation()}
             BlueProgressBar {objectName:"regionProgressBar";visible:editor.regionBusy;from:0;to:100;value:editor.regionProgress;Layout.preferredWidth:140}
-            WorkbenchButton {objectName:"cancelRegionButton";text:"取消区域操作";visible:editor.regionBusy;implicitHeight:28;onClicked:editor.cancelRegion()}
-            Label { objectName:"backgroundBuildStatus";text: editor.exportBusy ? "烘焙 " + editor.exportProgress + "%" : editor.meshBusy ? "网格更新中" : "就绪"; color: Theme.accent; font.pixelSize: 11 }
-            WorkbenchButton { text: "导出日志"; visible: editor.exportBusy; implicitHeight: 28; onClicked: exportProgress.present() }
+            WorkbenchButton {objectName:"cancelRegionButton";text:qsTr("取消区域操作");visible:editor.regionBusy;implicitHeight:28;onClicked:editor.cancelRegion()}
+            Label { objectName:"backgroundBuildStatus";text: editor.exportBusy ? qsTr("烘焙 ") + editor.exportProgress + "%" : editor.meshBusy ? qsTr("网格更新中") : qsTr("就绪"); color: Theme.accent; font.pixelSize: 11 }
+            WorkbenchButton { text: qsTr("导出日志"); visible: editor.exportBusy; implicitHeight: 28; onClicked: exportProgress.present() }
         }
     }
     Shortcut { sequence: win.shortcut("save"); enabled: !win.projectHubOpen && !win.pendingAction && !saveSelection.visible; onActivated: saveSelection.showChanges() }
@@ -906,8 +872,8 @@ ApplicationWindow {
     Shortcut { sequence: win.shortcut("undo"); enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: win.inBuilder?editor.structureEditor.undo():editor.undo() }
     Shortcut { sequences: [win.shortcut("redo"), win.shortcut("redoAlternate")]; enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: win.inBuilder?editor.structureEditor.redo():editor.redo() }
     FileDialog {
-        id: saveDialog; title: "保存 Worldbench 工程"; fileMode: FileDialog.SaveFile
-        nameFilters: ["Worldbench 工程 (*.wbench)"]; defaultSuffix: "wbench"
+        id: saveDialog; title: qsTr("保存 Worldbench 工程"); fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("Worldbench 工程 (*.wbench)")]; defaultSuffix: "wbench"
         onAccepted: {
             editor.rememberDialogFolder("saveProject",selectedFile)
             if (saveSelection.awaitingPath) saveSelection.startSaving(selectedFile)
@@ -920,25 +886,25 @@ ApplicationWindow {
         }
     }
     Dialog {
-        id: fullRenderDialog; objectName: "fullRenderDialog"; title: "全图高精度渲染"; modal: true
+        id: fullRenderDialog; objectName: "fullRenderDialog"; title: qsTr("全图高精度渲染"); modal: true
         anchors.centerIn: parent; width: 480; standardButtons: Dialog.Ok | Dialog.Cancel
         contentItem: ColumnLayout {
             spacing: 12
-            Label { text: "从当前相机输出完整场景 PNG，不受实时精确范围限制。"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            Label { text: qsTr("从当前相机输出完整场景 PNG，不受实时精确范围限制。"); Layout.fillWidth: true; wrapMode: Text.WordWrap }
             WorkbenchComboBox { id: fullRenderSize; Layout.fillWidth: true; model: ["1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"] }
-            WorkbenchCheckBox { id: fullRenderAA; text: "4 次采样抗锯齿（耗时更长）"; checked: true }
-            Label { text: "采用原生方块和资源模型，包含视野外阴影与反射。光照和水面为离线预览，与实时视口或游戏光影效果可能不同。\n独显不会隐藏渲染中的其他实例。运行中可继续编辑，图片使用开始时的工程快照。请使用新文件名，已有图片不会被覆盖。"; color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            WorkbenchCheckBox { id: fullRenderAA; text: qsTr("4 次采样抗锯齿（耗时更长）"); checked: true }
+            Label { text: qsTr("采用原生方块和资源模型，包含视野外阴影与反射。光照和水面为离线预览，与实时视口或游戏光影效果可能不同。\n独显不会隐藏渲染中的其他实例。运行中可继续编辑，图片使用开始时的工程快照。请使用新文件名，已有图片不会被覆盖。"); color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         }
         onAccepted: Qt.callLater(function() { fullRenderFile.open() })
     }
     FileDialog {
-        id: fullRenderFile; title: "保存高精度 PNG（请使用新文件名）"; fileMode: FileDialog.SaveFile
-        nameFilters: ["PNG 图片 (*.png)"]; defaultSuffix: "png"
+        id: fullRenderFile; title: qsTr("保存高精度 PNG（请使用新文件名）"); fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("PNG 图片 (*.png)")]; defaultSuffix: "png"
         onAccepted: editor.renderFullMap(selectedFile, [1280,1920,2560,3840][fullRenderSize.currentIndex], [720,1080,1440,2160][fullRenderSize.currentIndex], fullRenderAA.checked ? 4 : 1)
     }
-    FileDialog { id: openDialog; title: "打开 Worldbench 工程"; fileMode: FileDialog.OpenFile; nameFilters: ["Worldbench 工程 (*.wbench)"]; onAccepted: { editor.rememberDialogFolder("openProject",selectedFile); win.openProject(selectedFile) } onRejected: editor.rememberDialogFolder("openProject",currentFolder,true) }
+    FileDialog { id: openDialog; title: qsTr("打开 Worldbench 工程"); fileMode: FileDialog.OpenFile; nameFilters: [qsTr("Worldbench 工程 (*.wbench)")]; onAccepted: { editor.rememberDialogFolder("openProject",selectedFile); win.openProject(selectedFile) } onRejected: editor.rememberDialogFolder("openProject",currentFolder,true) }
     MessageDialog {
-        id: unsaved; objectName:"unsavedDialog"; title: "保存当前改动？"; text: "当前工程有未保存的改动。"
+        id: unsaved; objectName:"unsavedDialog"; title: qsTr("保存当前改动？"); text: qsTr("当前工程有未保存的改动。")
         buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel
         onRejected:{win.pendingAction="";win.pendingProject=""}
         onButtonClicked: function(button, role) {
@@ -951,43 +917,43 @@ ApplicationWindow {
     Component.onCompleted: Qt.callLater(function() { if (editor.libraryNeedsSetup) librarySetup.open() })
     Dialog {
         id: librarySetup; objectName: "librarySetupDialog"
-        title: "选择资产库位置"; modal: true; anchors.centerIn: parent; width: 520
+        title: qsTr("选择资产库位置"); modal: true; anchors.centerIn: parent; width: 520
         closePolicy: Popup.NoAutoClose
         contentItem: ColumnLayout {
             spacing: 14
-            Label {text: "当前资产库位置无法写入。请选择一个你有写入权限、空间充足的专用文件夹。这里用于跨项目共享素材；项目自身资产保存在各自 Content 目录。";wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.text}
+            Label {text: qsTr("当前资产库位置无法写入。请选择一个你有写入权限、空间充足的专用文件夹。这里用于跨项目共享素材；项目自身资产保存在各自 Content 目录。");wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.text}
             Label {text: editor.sharedLibraryPath;wrapMode: Text.WrapAnywhere;Layout.fillWidth: true;color: Theme.secondary}
-            Label {text: "例如 D:/WorldbenchAssets。已有素材会复制并核验，原目录保留。";wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.secondary}
+            Label {text: qsTr("例如 D:/WorldbenchAssets。已有素材会复制并核验，原目录保留。");wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.secondary}
             RowLayout {
                 Item {Layout.fillWidth: true}
-                WorkbenchButton {text: "稍后设置";onClicked: librarySetup.close()}
-                WorkbenchButton {objectName: "librarySetupChoose";text: "选择文件夹…";enabled: !editor.commandBusy && !editor.exportBusy;onClicked: librarySetupFolder.open()}
+                WorkbenchButton {text: qsTr("稍后设置");onClicked: librarySetup.close()}
+                WorkbenchButton {objectName: "librarySetupChoose";text: qsTr("选择文件夹…");enabled: !editor.commandBusy && !editor.exportBusy;onClicked: librarySetupFolder.open()}
             }
         }
     }
     FolderDialog {
-        id: librarySetupFolder;objectName: "librarySetupFolder";title: "选择共享资产库专用文件夹"
+        id: librarySetupFolder;objectName: "librarySetupFolder";title: qsTr("选择共享资产库专用文件夹")
         onAccepted: win.useLibraryFolder(selectedFolder)
     }
     MessageDialog { id: errorBox; objectName:"errorDialog"; title: "Worldbench"; buttons: MessageDialog.Ok }
-    FolderDialog { id: exportFolder; title: "选择存放新 Minecraft 存档的父目录"; onAccepted: { editor.rememberDialogFolder("exportParent",selectedFolder,true); exportParent.text = selectedFolder.toString() } onRejected: editor.rememberDialogFolder("exportParent",currentFolder,true) }
+    FolderDialog { id: exportFolder; title: qsTr("选择存放新 Minecraft 存档的父目录"); onAccepted: { editor.rememberDialogFolder("exportParent",selectedFolder,true); exportParent.text = selectedFolder.toString() } onRejected: editor.rememberDialogFolder("exportParent",currentFolder,true) }
     Dialog {
-        id: exportDialog; title: "导出 Minecraft Java 1.20.1"; modal: true
+        id: exportDialog; title: qsTr("导出 Minecraft Java 1.20.1"); modal: true
         anchors.centerIn: parent; width: 520
         standardButtons: Dialog.Ok | Dialog.Cancel
         contentItem: ColumnLayout {
             spacing: 13
-            Label { text: "将当前编辑结果烘焙为独立游戏存档。"; color: Theme.text }
-            Label { text: "父目录（可选择 .minecraft/saves）"; color: Theme.secondary }
+            Label { text: qsTr("将当前编辑结果烘焙为独立游戏存档。"); color: Theme.text }
+            Label { text: qsTr("父目录（可选择 .minecraft/saves）"); color: Theme.secondary }
             RowLayout {
-                WorkbenchTextField { id: exportParent; Layout.fillWidth: true; readOnly: true; placeholderText: "选择已有目录…" }
-                WorkbenchButton { text: "浏览"; onClicked: { exportFolder.currentFolder=editor.dialogFolder("exportParent"); exportFolder.open() } }
+                WorkbenchTextField { id: exportParent; Layout.fillWidth: true; readOnly: true; placeholderText: qsTr("选择已有目录…") }
+                WorkbenchButton { text: qsTr("浏览"); onClicked: { exportFolder.currentFolder=editor.dialogFolder("exportParent"); exportFolder.open() } }
             }
-            WorkbenchCheckBox {id:exportSelection;text:"仅导出当前选区（扩展到完整区块）";enabled:editor.selection.valid;checked:editor.selection.valid}
-            Label{visible:editor.layerDetails.width>256||editor.layerDetails.depth>256;text:"大地图建议先导出小选区。全图烘焙可能耗时很长，可取消。";color:"#d5ba82";Layout.fillWidth:true;wrapMode:Text.WordWrap}
-            Label { text: "新存档名称"; color: Theme.secondary }
+            WorkbenchCheckBox {id:exportSelection;text:qsTr("仅导出当前选区（扩展到完整区块）");enabled:editor.selection.valid;checked:editor.selection.valid}
+            Label{visible:editor.layerDetails.width>256||editor.layerDetails.depth>256;text:qsTr("大地图建议先导出小选区。全图烘焙可能耗时很长，可取消。");color:"#d5ba82";Layout.fillWidth:true;wrapMode:Text.WordWrap}
+            Label { text: qsTr("新存档名称"); color: Theme.secondary }
             WorkbenchTextField { id: exportName; text: "Worldbench-001"; Layout.fillWidth: true; selectByMouse: true; maximumLength: 64 }
-            Label { text: "使用字母、数字、短横线或下划线。已存在的目录不会被覆盖。\nP0：地形范围外为虚空；光照由游戏重新计算。\n资产携带的受支持实体/NBT一并导出；其他版本和自定义高度尚未开放。动态方块需 1.20.1 JAR。"; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12; color: Theme.secondary }
+            Label { text: qsTr("使用字母、数字、短横线或下划线。已存在的目录不会被覆盖。\nP0：地形范围外为虚空；光照由游戏重新计算。\n资产携带的受支持实体/NBT一并导出；其他版本和自定义高度尚未开放。动态方块需 1.20.1 JAR。"); wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12; color: Theme.secondary }
         }
         onAccepted: editor.exportWorld(exportParent.text, exportName.text,exportSelection.checked&&editor.selection.valid)
     }
@@ -1011,9 +977,9 @@ ApplicationWindow {
             settingsDialog.open()
         }
         function onResourceLoadFinished(success) { if (loading.visible) return; if(success) resourceCloseTimer.restart(); else win.autoCloseResources=false }
-        function onFailure(message) { errorBox.text = message; errorBox.open() }
+        function onFailure(message) { errorBox.text = qsTranslate("Message",message); errorBox.open() }
         function onFullRenderChanged() {
-            if (editor.fullRender.state === "completed") { errorBox.text = "全图高精度 PNG 已保存：\n" + editor.fullRender.path; errorBox.open() }
+            if (editor.fullRender.state === "completed") { errorBox.text = qsTr("全图高精度 PNG 已保存：\n") + editor.fullRender.path; errorBox.open() }
         }
     }
 }

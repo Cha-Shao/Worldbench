@@ -333,7 +333,7 @@ Rectangle {
                 const g = host.clone()
                 link(g,s,target.pin,old)
                 host.save(g)
-            } else host.message = "连接已取消，请选择另一节点上方向相反且不形成循环的端口"
+            } else host.message = qsTr("连接已取消，请选择另一节点上方向相反且不形成循环的端口")
         } else if (mode === "pan" && !dragged && m.button === Qt.RightButton) {
             if (target.pin && !target.pin.output) disconnectPin(target.pin)
             else {
@@ -367,7 +367,7 @@ Rectangle {
         else if (ctrl && event.key === Qt.Key_G) {
             if (event.modifiers & Qt.ShiftModifier) {
                 if (picked.length===1 && host.node(picked[0])?.type==="macro")host.macroTools.unpack(picked[0])
-                else host.message="请选择一个要展开的宏"
+                else host.message=qsTr("请选择一个要展开的宏")
             } else host.macroTools.open()
         }
         else return
@@ -491,9 +491,9 @@ Rectangle {
                     height: 33
                     radius: 4
                     color: Qt.tint("#27292b",Qt.rgba(card.accent.r,card.accent.g,card.accent.b,.23))
-                    Rectangle { x: 10; y: 10; width: 4; height: 13; radius: 2; color:card.accent }
+                    NodeGlyph { x:7; y:6; kind:card.modelData.type; ink:card.accent }
                     Text {
-                        anchors { left:parent.left; leftMargin:22; right:parent.right; rightMargin:9; verticalCenter:parent.verticalCenter }
+                        anchors { left:parent.left; leftMargin:33; right:parent.right; rightMargin:9; verticalCenter:parent.verticalCenter }
                         text: board.host.nodeSpec(card.modelData).name
                         font.bold: true
                         color: Theme.text
@@ -512,7 +512,7 @@ Rectangle {
                     anchors.rightMargin: 24
                     y: board.pinY-height/2
                     color: Theme.secondary
-                    text: "数值"
+                    text: qsTr("数值")
                 }
                 Text {
                     x: 14
@@ -534,7 +534,7 @@ Rectangle {
                             x:24; y:-height/2
                             color: Theme.text
                             width:109;elide:Text.ElideRight
-                            text: card.modelData.type==="macro"?(card.modelData.parameters.definition.inputs[index]?.label||modelData):({a:"A",b:"B",t:"权重",mask:"遮罩",guide:"引导图",dx:"X 位移",dz:"Z 位移",sample:"采样图",angle:"角度",amount:"强度",noise:"噪声",hardness:"硬度",deposit:"堆积",rain:"降雨",preserve:"保留区",water:"水域",sources:"源头",distance:"岸距",c:"C",d:"D",value:board.host.terrainMode?"高度":"数值"})[modelData] || modelData
+                            text: card.modelData.type==="macro"?(board.host.macroTools.display(card.modelData.parameters.definition).inputs[index]?.label||modelData):({a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:board.host.terrainMode?qsTr("高度"):qsTr("数值")})[modelData] || modelData
                         }
                     }
                 }
@@ -563,12 +563,12 @@ Rectangle {
     Label {
         anchors.centerIn: parent
         visible: !board.nodes.length
-        text: "右键或 Tab 添加第一个节点"
+        text: qsTr("右键或 Tab 添加第一个节点")
         color: Theme.secondary
     }
     Label {
         anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
-        text: Math.round(board.zoom*100)+"%   ·   "+board.nodes.length+" 个节点"
+        text: Math.round(board.zoom*100)+"%   ·   "+board.nodes.length+qsTr(" 个节点")
         color: Theme.muted
         font.pixelSize: 11
     }
@@ -592,16 +592,16 @@ Rectangle {
         id:actions
         objectName:"pcgNodeContext"
         onClosed:board.forceActiveFocus()
-        ContextAction {glyph:"copy";text:"复制";shortcutText:"Ctrl+C";onTriggered:board.copy()}
-        ContextAction {glyph:"cut";text:"剪切";shortcutText:"Ctrl+X";onTriggered:if(board.copy())board.removeSelected()}
-        ContextAction {glyph:"copy";text:"创建副本";shortcutText:"Ctrl+D";onTriggered:board.duplicate()}
-        ContextAction {glyph:"trash";text:"删除";shortcutText:"Delete";onTriggered:board.removeSelected()}
+        ContextAction {glyph:"copy";text:qsTr("复制");shortcutText:"Ctrl+C";onTriggered:board.copy()}
+        ContextAction {glyph:"cut";text:qsTr("剪切");shortcutText:"Ctrl+X";onTriggered:if(board.copy())board.removeSelected()}
+        ContextAction {glyph:"copy";text:qsTr("创建副本");shortcutText:"Ctrl+D";onTriggered:board.duplicate()}
+        ContextAction {glyph:"trash";text:qsTr("删除");shortcutText:"Delete";onTriggered:board.removeSelected()}
         MenuSeparator {}
-        ContextAction {glyph:"macro";objectName:"packMacro";text:"创建宏…";shortcutText:"Ctrl+G";enabled:board.picked.length>0;onTriggered:board.host.macroTools.open()}
-        ContextAction {glyph:"输出";text:"导出宏…";enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.exportNode(board.picked[0])}
-        ContextAction {glyph:"expand";text:"展开宏";shortcutText:"Ctrl+Shift+G";enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.unpack(board.picked[0])}
+        ContextAction {glyph:"macro";objectName:"packMacro";text:qsTr("创建宏…");shortcutText:"Ctrl+G";enabled:board.picked.length>0;onTriggered:board.host.macroTools.open()}
+        ContextAction {glyph:qsTr("输出");text:qsTr("导出宏…");enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.exportNode(board.picked[0])}
+        ContextAction {glyph:"expand";text:qsTr("展开宏");shortcutText:"Ctrl+Shift+G";enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.unpack(board.picked[0])}
         MenuSeparator {}
-        ContextAction {glyph:"选区";text:"聚焦所选";shortcutText:"F";onTriggered:board.frame(true)}
+        ContextAction {glyph:qsTr("选区");text:qsTr("聚焦所选");shortcutText:"F";onTriggered:board.frame(true)}
     }
     Rectangle {
         visible:menu.dragSpec!==null && menu.inside
@@ -611,7 +611,8 @@ Rectangle {
         height:72+board.rowStep*Math.max(0,(menu.dragSpec?.inputs.length||0)-1)
         scale:board.zoom;transformOrigin:Item.TopLeft
         radius:5;opacity:.88;color:Theme.panel;border.color:Theme.accent
-        Label {x:12;y:8;text:menu.dragSpec?.name||"";color:Theme.text}
+        NodeGlyph {x:7;y:6;kind:menu.dragSpec?.type||"";ink:board.tone(kind)}
+        Label {x:33;y:8;text:menu.dragSpec?.name||"";color:Theme.text}
     }
     Popup {
         id: menu
@@ -622,7 +623,11 @@ Rectangle {
         property var dragSpec:null
         property point drop
         property bool inside:false
-        opacity:dragSpec ? 0.12 : 1
+        function resetDrag() {
+            dragSpec=null
+            inside=false
+        }
+        onAboutToShow:resetDrag()
         width: Math.min(308,board.width)
         height: Math.min(402,board.height)
         padding: 4
@@ -633,7 +638,7 @@ Rectangle {
             results.currentIndex = 0
             results.positionViewAtBeginning()
         }
-        onAboutToHide:dragSpec=null
+        onAboutToHide:resetDrag()
         onClosed: board.forceActiveFocus()
         ColumnLayout {
             anchors.fill: parent
@@ -647,8 +652,8 @@ Rectangle {
                         required property string modelData
                         Layout.fillWidth:true;implicitWidth:24;implicitHeight:28;padding:4;flat:true
                         checked:board.category===modelData && !search.text
-                        Accessible.name:modelData||"全部"
-                        ToolTip.visible:hovered;ToolTip.text:modelData||"全部";ToolTip.delay:250
+                        Accessible.name:qsTranslate("Category",modelData)||qsTr("全部")
+                        ToolTip.visible:hovered;ToolTip.text:qsTranslate("Category",modelData)||qsTr("全部");ToolTip.delay:250
                         contentItem:Item {
                             WorkbenchGlyph {anchors.centerIn:parent;kind:tab.modelData||"all";ink:board.groupColor(kind)}
                         }
@@ -660,7 +665,7 @@ Rectangle {
                 id: search
                 objectName: "pcgSearch"
                 Layout.fillWidth:true
-                placeholderText:menu.origin?"搜索兼容节点…":(board.category||"全部")+" · 搜索或拖动添加…"
+                placeholderText:menu.origin?qsTr("搜索兼容节点…"):(qsTranslate("Category",board.category)||qsTr("全部"))+qsTr(" · 搜索或拖动添加…")
                 onTextChanged: results.currentIndex=0
                 onAccepted: board.add(results.model[results.currentIndex])
                 Keys.onDownPressed: results.incrementCurrentIndex()
@@ -668,10 +673,10 @@ Rectangle {
             }
             RowLayout {
                 Layout.fillWidth:true;visible:board.category==="宏"&&!search.text
-                Label {Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.muted;text:"预设和本机宏库";Layout.leftMargin:7}
+                Label {Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.muted;text:qsTr("预设和本机宏库");Layout.leftMargin:7}
                 WorkbenchButton {
                     objectName:"importGraphMacro"
-                    flat:true;text:"导入宏…"
+                    flat:true;text:qsTr("导入宏…")
                     onClicked:{menu.close();board.host.macroTools.importFile()}
                 }
             }
@@ -686,7 +691,7 @@ Rectangle {
                     (!board.category || search.text || board.host.categoryOf(s.type)===board.category) &&
                     s.type !== (board.graph.surfaceMaterial ? "output_scatter" : "output_surface") &&
                     (!menu.origin || (menu.origin.output ? s.inputs.length>0 : !s.type.startsWith("output_"))) &&
-                    (s.name+" "+s.type+" "+(s.category||"")+" "+(s.description||"")).toLowerCase().includes(search.text.trim().toLowerCase()))
+                    (s.name+" "+s.type+" "+qsTranslate("Category",s.category||"")+" "+(s.description||"")).toLowerCase().includes(search.text.trim().toLowerCase()))
                 ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate: MenuHighlight {
                     required property var modelData
@@ -698,20 +703,20 @@ Rectangle {
                     width: results.width-13
                     height: 30
                     active:hover.containsMouse || ListView.isCurrentItem
-                    WorkbenchGlyph { x:9; y:6; kind:parent.modelData.category||"";ink:board.groupColor(kind) }
-                    Text { x:35;width:parent.width-95;elide:Text.ElideRight;anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
+                    NodeGlyph { x:8; y:5; kind:parent.modelData.type;ink:board.tone(kind) }
+                    Text { x:35;width:parent.width-101;elide:Text.ElideRight;anchors.verticalCenter:parent.verticalCenter; text:modelData.name; color:Theme.text }
                     Text {
                         anchors.right:parent.right;anchors.rightMargin:9;anchors.verticalCenter:parent.verticalCenter
                         color:Theme.muted;font.pixelSize:11
                         visible:!erase.visible
-                        text:modelData.category||""
+                        text:qsTranslate("Category",modelData.category||"")
                     }
                     WorkbenchButton {
                         id:erase
                         visible:parent.modelData.type==="macro" && !parent.modelData.parameters.definition.id.startsWith("builtin-")
                         width:28;height:26;flat:true;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;z:1
                         contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;kind:"trash";ink:Theme.muted}}
-                        ToolTip.visible:hovered;ToolTip.text:"从本机宏库移除";Accessible.name:ToolTip.text
+                        ToolTip.visible:hovered;ToolTip.text:qsTr("从本机宏库移除");Accessible.name:ToolTip.text
                         onClicked:{const def=parent.modelData.parameters.definition;menu.close();board.host.macroTools.forget(def)}
                     }
                     MouseArea {
@@ -729,17 +734,19 @@ Rectangle {
                             menu.inside=p.x>=0 && p.y>=0 && p.x<board.width && p.y<board.height
                             menu.drop=Qt.point(Math.round((q.x-board.cardWidth/2)/grid)*grid,Math.round((q.y-16)/grid)*grid)
                         }
-                        onCanceled:menu.dragSpec=null
+                        onCanceled:menu.resetDrag()
                         onReleased:m=>{
                             if(!menu.visible)return
                             update(m)
-                            if(!menu.dragSpec)board.add(parent.modelData)
-                            else if(menu.inside)board.add(menu.dragSpec,menu.drop)
+                            const spec=menu.dragSpec, inside=menu.inside, at=menu.drop
+                            menu.resetDrag()
+                            if(!spec)board.add(parent.modelData)
+                            else if(inside)board.add(spec,at)
                             else menu.close()
                         }
                     }
                 }
-                Label { anchors.centerIn:parent; visible:!results.count; text:"没有匹配的节点"; color:Theme.secondary }
+                Label { anchors.centerIn:parent; visible:!results.count; text:qsTr("没有匹配的节点"); color:Theme.secondary }
             }
         }
     }

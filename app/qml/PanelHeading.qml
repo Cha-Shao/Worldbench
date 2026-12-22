@@ -6,6 +6,8 @@ import "Theme.js" as Theme
 RowLayout {
     id: heading
     required property string title
+    property string nodeType: ""
+    property color nodeColor: Theme.accent
     property string glyph: ""
     property string viewportGlyph: ""
     property string shortcut: ""
@@ -16,11 +18,18 @@ RowLayout {
     Layout.fillWidth: true
     Layout.preferredHeight: 40
     WorkbenchGlyph {
-        visible: !!heading.glyph
+        visible: !heading.nodeType && !!heading.glyph
         kind: heading.glyph
         ink: Theme.accent
         Layout.preferredWidth: 24
         Layout.preferredHeight: 24
+    }
+    NodeGlyph {
+        visible: !!heading.nodeType
+        kind:heading.nodeType
+        ink:heading.nodeColor
+        Layout.preferredWidth:22
+        Layout.preferredHeight:22
     }
     ViewportGlyph {
         visible: !!heading.viewportGlyph

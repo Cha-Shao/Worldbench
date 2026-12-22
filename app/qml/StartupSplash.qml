@@ -11,7 +11,7 @@ Window {
     x: Math.round(Screen.virtualX + (Screen.width - width) / 2)
     y: Math.round(Screen.virtualY + (Screen.height - height) / 2)
     property int stage: 0
-    readonly property var steps: ["初始化编辑器与资产库", "加载工作区与工具", "准备项目与场景"]
+    readonly property var steps: [qsTr("初始化编辑器与资产库"), qsTr("加载工作区与工具"), qsTr("准备项目与场景")]
     Image {
         anchors.right: parent.right
         width: 466; height: parent.height

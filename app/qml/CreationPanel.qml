@@ -29,11 +29,11 @@ Pane {
   id:graphPage
   ColumnLayout {
    RowLayout {Layout.fillWidth:true;Layout.margins:8
-    Label{text:panel.kind==="materialRange"?"地表材质范围预设":panel.kind==="material"?"地表材质":panel.kind==="range"?"PCG 范围预设":"PCG 节点图";color:Theme.secondary}
+    Label{text:panel.kind==="materialRange"?qsTr("地表材质范围预设"):panel.kind==="material"?qsTr("地表材质"):panel.kind==="range"?qsTr("PCG 范围预设"):qsTr("PCG 节点图");color:Theme.secondary}
     WorkbenchTextField {Layout.fillWidth:true;text:panel.asset.name||"";maximumLength:128
      onEditingFinished:if(text!==panel.asset.name && !editor.renameLibraryAsset(panel.asset.id,text))text=panel.asset.name
     }
-    WorkbenchButton {text:"在地表放置范围";onClicked:{editor.beginPlacement(panel.asset.id);panel.placeRequested()}}
+    WorkbenchButton {text:qsTr("在地表放置范围");onClicked:{editor.beginPlacement(panel.asset.id);panel.placeRequested()}}
    }
    PcgGraphEditor {Layout.fillWidth:true;Layout.fillHeight:true;graphId:panel.asset.id||"";rangePreset:panel.rangePreset;onGraphImported:id=>panel.assetRequested(id)}
   }
@@ -67,23 +67,23 @@ Pane {
    RowLayout {
     Layout.fillWidth:true;Layout.margins:6
     WorkbenchButton {
-     objectName:"toggleTerrainControls";visible:workspace.width>=820;text:prefs.showInstance?"收起实例":"实例信息"
+     objectName:"toggleTerrainControls";visible:workspace.width>=820;text:prefs.showInstance?qsTr("收起实例"):qsTr("实例信息")
      onClicked:prefs.showInstance=!prefs.showInstance
     }
-    WorkbenchComboBox {objectName:"terrainLayout";model:["自动分屏","左右分屏","上下分屏"];currentIndex:prefs.splitMode
+    WorkbenchComboBox {objectName:"terrainLayout";model:[qsTr("自动分屏"),qsTr("左右分屏"),qsTr("上下分屏")];currentIndex:prefs.splitMode
      onActivated:prefs.splitMode=currentIndex
      Layout.preferredWidth:112
     }
-    WorkbenchCheckBox {id:lockResult;text:"锁定最终输出";onToggled:preview.restart()}
-    WorkbenchCheckBox {id:compareInput;visible:workspace.width>=720;enabled:workspace.comparable;text:"对比输入";onToggled:preview.restart()}
+    WorkbenchCheckBox {id:lockResult;text:qsTr("锁定最终输出");onToggled:preview.restart()}
+    WorkbenchCheckBox {id:compareInput;visible:workspace.width>=720;enabled:workspace.comparable;text:qsTr("对比输入");onToggled:preview.restart()}
     WorkbenchSlider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:workspace.queuePreview()}
-    Label {text:editor.generatingTerrain?"正在构建…":graphView.node(workspace.target)?graphView.nodeSpec(graphView.node(workspace.target)).name:"最终高度";color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
-    Label {visible:workspace.width>=820;text:workspace.moving?"快速预览":graphView.unbuilt?"中精度 · 待构建":workspace.target?"节点预览":"已构建";color:graphView.unbuilt?Theme.accent:Theme.secondary}
-    WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:["原尺寸","512","1024","2048","4096","8192","16384"];currentIndex:3}
-    WorkbenchButton {objectName:"buildTerrain";text:"构建";enabled:!!graphView.graph.id&&!editor.commandBusy&&!editor.generatingTerrain
+    Label {text:editor.generatingTerrain?qsTr("正在构建…"):graphView.node(workspace.target)?graphView.nodeSpec(graphView.node(workspace.target)).name:qsTr("最终高度");color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
+    Label {visible:workspace.width>=820;text:workspace.moving?qsTr("快速预览"):graphView.unbuilt?qsTr("中精度 · 待构建"):workspace.target?qsTr("节点预览"):qsTr("已构建");color:graphView.unbuilt?Theme.accent:Theme.secondary}
+    WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:[qsTr("原尺寸"),"512","1024","2048","4096","8192","16384"];currentIndex:3}
+    WorkbenchButton {objectName:"buildTerrain";text:qsTr("构建");enabled:!!graphView.graph.id&&!editor.commandBusy&&!editor.generatingTerrain
       onClicked:editor.generateTerrain(graphView.graphId,graphView.graph,0,[0,512,1024,2048,4096,8192,16384][resolution.currentIndex])}
-    WorkbenchComboBox {id:style;visible:workspace.width>1220;model:["高山雪线","峡谷岩层","峡谷至雪岭"]}
-    WorkbenchButton {text:"创建配套材质";visible:style.visible;enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
+    WorkbenchComboBox {id:style;visible:workspace.width>1220;model:[qsTr("高山雪线"),qsTr("峡谷岩层"),qsTr("峡谷至雪岭")]}
+    WorkbenchButton {text:qsTr("创建配套材质");visible:style.visible;enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
    }
    SplitView {
     Layout.fillWidth:true;Layout.fillHeight:true
@@ -104,7 +104,7 @@ Pane {
       SplitView.minimumHeight:125
       VoxelViewport {id:terrainView;objectName:"terrainAssetViewport";textureAnisotropy:panel.controller.cameraController?.textureAnisotropy ?? 8;anchors.fill:parent;editor:panel.controller.assetInspector}
       ViewportIconButton {
-       x:12;y:12;glyph:"sun";hint:"地貌光照预览";checkable:true;checked:panel.controller.assetInspector.environmentDetails.enabled
+       x:12;y:12;glyph:"sun";hint:qsTr("地貌光照预览");checkable:true;checked:panel.controller.assetInspector.environmentDetails.enabled
        onClicked:panel.controller.assetInspector.setEnvironment({enabled:!panel.controller.assetInspector.environmentDetails.enabled})
       }
       RowLayout {
@@ -112,11 +112,11 @@ Pane {
        WorkbenchSlider {
         id:opacitySlider;visible:overlay.currentIndex>0 && terrainView.width>275
         value:.75;Layout.preferredWidth:82;onMoved:workspace.queuePreview()
-        ToolTip.visible:pressed;ToolTip.text:"叠加强度 "+Math.round(value*100)+"%"
+        ToolTip.visible:pressed;ToolTip.text:qsTr("叠加强度 ")+Math.round(value*100)+"%"
        }
        WorkbenchComboBox {
         id:overlay;objectName:"terrainOverlay";Layout.preferredWidth:130
-        model:["节点高度","叠加灰度","叠加伪彩色","表面法线","地形遮蔽","湿度与水系","侵蚀量","沉积量","裸岩权重","河岸权重"]
+        model:[qsTr("节点高度"),qsTr("叠加灰度"),qsTr("叠加伪彩色"),qsTr("表面法线"),qsTr("地形遮蔽"),qsTr("湿度与水系"),qsTr("侵蚀量"),qsTr("沉积量"),qsTr("裸岩权重"),qsTr("河岸权重")]
         onActivated:preview.restart()
        }
       }
@@ -124,9 +124,9 @@ Pane {
        visible:!overlay.currentIndex && parent.height>150
        anchors {bottom:parent.bottom;left:parent.left;margins:12}
        color:"#cc17191b";radius:4;width:226;height:38
-       Label {x:10;y:3;text:"低地";color:Theme.text;font.pixelSize:11}
-       Label {x:95;y:3;text:"山岩";color:Theme.text;font.pixelSize:11}
-       Label {x:187;y:3;text:"高峰";color:Theme.text;font.pixelSize:11}
+       Label {x:10;y:3;text:qsTr("低地");color:Theme.text;font.pixelSize:11}
+       Label {x:95;y:3;text:qsTr("山岩");color:Theme.text;font.pixelSize:11}
+       Label {x:187;y:3;text:qsTr("高峰");color:Theme.text;font.pixelSize:11}
        Rectangle {x:10;y:23;width:206;height:6;gradient:Gradient {
         orientation:Gradient.Horizontal
         GradientStop{position:0;color:"#1f5254"}
@@ -177,7 +177,7 @@ Pane {
    }
    function nodeName(id) {
     const node=editor.roadNodes.find(n=>n.id===id)
-    return node?node.name:"缺失节点"
+    return node?node.name:qsTr("缺失节点")
    }
    Frame {
     Layout.preferredWidth:302;Layout.fillHeight:true;visible:!!network.styleId
@@ -185,31 +185,31 @@ Pane {
     ColumnLayout {
      anchors.fill:parent;spacing:12
      PanelHeading {
-      title:"路网资产";glyph:"road"
-      hint:"修改会同步到使用此资产的全部路段。"+(network.style.bend>0?"路口位置固定，短路段自动减小弯幅。":"")
+      title:qsTr("路网资产");glyph:"road"
+      hint:qsTr("修改会同步到使用此资产的全部路段。")+(network.style.bend>0?qsTr("路口位置固定，短路段自动减小弯幅。"):"")
      }
      WorkbenchTextField {Layout.fillWidth:true;text:network.style.name||"";onEditingFinished:if(text!==network.style.name)editor.renameLibraryAsset(network.styleId,text)}
      RowLayout {
       Layout.fillWidth:true
-      Label{text:"路面宽度（格）";Layout.fillWidth:true;color:Theme.secondary}
+      Label{text:qsTr("路面宽度（格）");Layout.fillWidth:true;color:Theme.secondary}
       WorkbenchSpinBox {
        objectName:"roadAssetWidth";from:1;to:64;value:network.style.width||5
        onValueModified:if(!scrubbing)network.patch("width",value)
        onScrubFinished:function(cancelled){if(!cancelled)network.patch("width",value)}
       }
      }
-     Label {text:"路面材质";font.bold:true}
+     Label {text:qsTr("路面材质");font.bold:true}
      ReferencePicker {
       objectName:"roadMaterial";Layout.fillWidth:true;selected:network.style.surface||""
       onChosen:value=>network.patch("surface",value)
      }
      WorkbenchCheckBox {
-      objectName:"roadNaturalBends";text:"自动弯曲";checked:network.style.bend>0
+      objectName:"roadNaturalBends";text:qsTr("自动弯曲");checked:network.style.bend>0
       onToggled:network.patch("bend",checked?8:0)
      }
      RowLayout {
       visible:network.style.bend>0;Layout.fillWidth:true
-      Label {text:"最大偏移（格）";Layout.fillWidth:true;color:Theme.secondary}
+      Label {text:qsTr("最大偏移（格）");Layout.fillWidth:true;color:Theme.secondary}
       WorkbenchSpinBox {
        objectName:"roadBend";from:1;to:128;value:network.style.bend||8
        onValueModified:if(!scrubbing)network.patch("bend",value)
@@ -218,13 +218,13 @@ Pane {
      }
      RowLayout {
       visible:network.style.bend>0;Layout.fillWidth:true
-      Label {text:"种子";Layout.fillWidth:true;color:Theme.secondary}
+      Label {text:qsTr("种子");Layout.fillWidth:true;color:Theme.secondary}
       WorkbenchSpinBox {
        objectName:"roadBendSeed";from:0;to:999999;value:network.style.bendSeed??42
        onValueModified:if(!scrubbing)network.patch("bendSeed",value)
        onScrubFinished:cancelled=>{if(!cancelled)network.patch("bendSeed",value)}
       }
-      WorkbenchButton {text:"换一组";onClicked:network.patch("bendSeed",(network.style.bendSeed+1+Math.floor(Math.random()*999999))%1000000)}
+      WorkbenchButton {text:qsTr("换一组");onClicked:network.patch("bendSeed",(network.style.bendSeed+1+Math.floor(Math.random()*999999))%1000000)}
      }
      Item {Layout.fillHeight:true}
     }
@@ -233,12 +233,12 @@ Pane {
     Layout.fillWidth:true;Layout.fillHeight:true
     RowLayout {Layout.fillWidth:true;Layout.margins:12
      WorkbenchButton {
-      objectName:"placeRoadNode";text:"在场景放置节点"
+      objectName:"placeRoadNode";text:qsTr("在场景放置节点")
       onClicked:{editor.beginPlacement(network.styleId||"@road");panel.placeRequested()}
      }
      Item {Layout.fillWidth:true}
      HelpIcon {
-      hint:"把路网资产拖到地表，拖动起点旁的 ＋ 到终点，沿用起点的路面和宽度。继续添加节点可接长道路或创建岔路。\n随地表按每格地面高度铺路。陡坡可切换到切填整平，跨越河谷可使用桥梁，穿山可使用隧道。修改资产会更新引用它的所有路段。"
+      hint:qsTr("把路网资产拖到地表，拖动起点旁的 ＋ 到终点，沿用起点的路面和宽度。继续添加节点可接长道路或创建岔路。\n随地表按每格地面高度铺路。陡坡可切换到切填整平，跨越河谷可使用桥梁，穿山可使用隧道。修改资产会更新引用它的所有路段。")
      }
     }
     RowLayout {Layout.fillWidth:true;Layout.margins:12
@@ -249,7 +249,7 @@ Pane {
       !editor.roadEdges.some(e=>(e.from===from.currentValue&&e.to===n.id)||(e.to===from.currentValue&&e.from===n.id)))
       Layout.fillWidth:true;Layout.minimumWidth:0}
      WorkbenchSpinBox{id:roadWidth;from:1;to:64;value:network.style.width||5;visible:!network.styleId}
-     WorkbenchButton {text:"生成道路";enabled:from.currentValue!==to.currentValue&&!!to.currentValue;onClicked:editor.connectRoadNodes(from.currentValue,to.currentValue,roadWidth.value)}
+     WorkbenchButton {text:qsTr("生成道路");enabled:from.currentValue!==to.currentValue&&!!to.currentValue;onClicked:editor.connectRoadNodes(from.currentValue,to.currentValue,roadWidth.value)}
     }
     ListView {
      id:roadList
@@ -272,7 +272,7 @@ Pane {
         }
        }
       }
-      Label {text:"连接两个节点，铺出第一段路";font.bold:true;font.pixelSize:16;Layout.alignment:Qt.AlignHCenter}
+      Label {text:qsTr("连接两个节点，铺出第一段路");font.bold:true;font.pixelSize:16;Layout.alignment:Qt.AlignHCenter}
      }
      delegate:Frame {
       required property var modelData;width:Math.max(0,ListView.view.width-14);height:edgeContent.implicitHeight+topPadding+bottomPadding+10
@@ -281,32 +281,32 @@ Pane {
       ColumnLayout {id:edgeContent;anchors.fill:parent;spacing:8
        RowLayout {Layout.fillWidth:true
         Label{text:network.nodeName(modelData.from)+" → "+network.nodeName(modelData.to);Layout.fillWidth:true;elide:Text.ElideMiddle;color:Theme.secondary}
-        WorkbenchComboBox {model:["随地表","切填整平","桥梁","隧道"];currentIndex:modelData.bridge?2:modelData.tunnel?3:modelData.followTerrain?0:1;onActivated:editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:{bridge:currentIndex===2,tunnel:currentIndex===3,followTerrain:currentIndex===0}})}
-        Label{text:"宽度"}WorkbenchSpinBox{enabled:!modelData.styleId;from:1;to:64;value:modelData.width;onValueModified:patch("width",value)}
+        WorkbenchComboBox {model:[qsTr("随地表"),qsTr("切填整平"),qsTr("桥梁"),qsTr("隧道")];currentIndex:modelData.bridge?2:modelData.tunnel?3:modelData.followTerrain?0:1;onActivated:editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:{bridge:currentIndex===2,tunnel:currentIndex===3,followTerrain:currentIndex===0}})}
+        Label{text:qsTr("宽度")}WorkbenchSpinBox{enabled:!modelData.styleId;from:1;to:64;value:modelData.width;onValueModified:patch("width",value)}
         Item{Layout.fillWidth:true}
         WorkbenchButton {
-         implicitWidth:32;flat:true;ToolTip.visible:hovered;ToolTip.text:"删除路段";Accessible.name:ToolTip.text
+         implicitWidth:32;flat:true;ToolTip.visible:hovered;ToolTip.text:qsTr("删除路段");Accessible.name:ToolTip.text
          contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;kind:"trash"}}
          onClicked:editor.creationEdit("remove",{kind:"roadEdges",id:modelData.id})
         }
        }
        RowLayout {
         visible:!modelData.styleId;Layout.fillWidth:true
-        Label {text:"弯曲偏移（格）"}
+        Label {text:qsTr("弯曲偏移（格）")}
         WorkbenchSpinBox {
          from:0;to:128;value:modelData.bend
          onValueModified:if(!scrubbing)patch("bend",value)
          onScrubFinished:cancelled=>{if(!cancelled)patch("bend",value)}
         }
-        Label {text:"种子"}
+        Label {text:qsTr("种子")}
         WorkbenchSpinBox {
          from:0;to:999999;value:modelData.bendSeed;enabled:modelData.bend>0
          onValueModified:if(!scrubbing)patch("bendSeed",value)
          onScrubFinished:cancelled=>{if(!cancelled)patch("bendSeed",value)}
         }
        }
-       RowLayout {Layout.fillWidth:true;visible:!modelData.followTerrain;Label{text:"最大坡度°"}WorkbenchSpinBox{visible:!modelData.followTerrain;from:1;to:80;value:modelData.maxSlope;onValueModified:patch("maxSlope",value)}Label{visible:modelData.tunnel;text:"隧道净高"}WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}}
-       RowLayout {Layout.fillWidth:true;Label{text:"路面方块"}ReferencePicker {enabled:!modelData.styleId;Layout.fillWidth:true;selected:modelData.surface;onChosen:v=>patch("surface",v)}WorkbenchCheckBox {text:"启用";checked:modelData.enabled;onToggled:patch("enabled",checked)}}
+       RowLayout {Layout.fillWidth:true;visible:!modelData.followTerrain;Label{text:qsTr("最大坡度°")}WorkbenchSpinBox{visible:!modelData.followTerrain;from:1;to:80;value:modelData.maxSlope;onValueModified:patch("maxSlope",value)}Label{visible:modelData.tunnel;text:qsTr("隧道净高")}WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}}
+       RowLayout {Layout.fillWidth:true;Label{text:qsTr("路面方块")}ReferencePicker {enabled:!modelData.styleId;Layout.fillWidth:true;selected:modelData.surface;onChosen:v=>patch("surface",v)}WorkbenchCheckBox {text:qsTr("启用");checked:modelData.enabled;onToggled:patch("enabled",checked)}}
       }
      }
      ScrollBar.vertical: WorkbenchScrollBar {}

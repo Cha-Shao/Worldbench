@@ -54,7 +54,12 @@ int main(int argc, char **argv) {
     if (!settle() || !editor.open(QUrl::fromLocalFile(app.arguments()[1])) || !settle())
         return 4;
     const auto &w = editor.world();
-    const int x0 = w.originX + w.width / 2 - 400, z0 = w.originZ + w.depth / 2;
+    const auto quadrant = app.arguments().indexOf("--quadrant");
+    bool valid=false;
+    const int tile = quadrant<0 ? -1 : app.arguments().value(quadrant+1).toInt(&valid);
+    if(quadrant>=0 && (!valid || tile<0 || tile>3 || w.width<2048 || w.depth<2048))return 10;
+    const int x0 = w.originX + (tile<0?w.width/2:w.width*(1+2*(tile%2))/4) - 400;
+    const int z0 = w.originZ + (tile<0?w.depth/2:w.depth*(1+2*(tile/2))/4);
     const bool turn = app.arguments().contains("--turn");
     auto camera = [&](int x, int yaw = 90) {
         v->applyCamera({{"position", QJsonArray{x, w.height(x, z0) + 35, z0}}, {"yaw", yaw}, {"pitch", -20}});
@@ -67,15 +72,22 @@ int main(int argc, char **argv) {
     clock.start();
     qint64 lastFrame = 0;
     bool measure = true;
+    int step=0;
+    QJsonArray slowFrames;
     QObject::connect(window, &QQuickWindow::frameSwapped, &app, [&] {
         const auto now = clock.nsecsElapsed();
-        if (measure && lastFrame)
-            frames.append(double(now - lastFrame) / 1e6);
+        if (measure && lastFrame) {
+            const double ms = double(now-lastFrame)/1e6;
+            frames.append(ms);
+            if(ms>25)slowFrames.append(QJsonObject{{"ms",ms},{"at_ms",double(now)/1e6},{"step",step},
+                {"gpu_ms",v->renderMetrics()->gpuMicros.load()/1000.},
+                {"submit_ms",v->renderMetrics()->submitMicros.load()/1000.}});
+        }
         lastFrame = now;
     });
     QObject::connect(&editor, &Editor::sceneChanged, &app, [&] {
         if (measure)
-            builds.append(QJsonObject{{"ms", double(editor.scene()->buildMilliseconds)},
+            builds.append(QJsonObject{{"at_ms",clock.elapsed()},{"step",step},{"ms", double(editor.scene()->buildMilliseconds)},
                                       {"far_ms", double(editor.scene()->farMilliseconds)},
                                       {"chunks", editor.scene()->updatedChunks},
                                       {"tiles", editor.scene()->updatedFarTiles}});
@@ -84,7 +96,6 @@ int main(int argc, char **argv) {
     QEventLoop navigation;
     QTimer cameraTimer;
     cameraTimer.setTimerType(Qt::PreciseTimer);
-    int step = 0;
     QObject::connect(&cameraTimer, &QTimer::timeout, &navigation, [&] {
         QElapsedTimer call;
         call.start();
@@ -133,6 +144,7 @@ int main(int argc, char **argv) {
     QJsonObject report{
         {"method", "240 camera updates at 16ms timer cadence; native event loop"},
         {"path", turn ? "turn 4 degrees/step" : "fly 2 blocks/step"},
+        {"quadrant",tile},{"x0",x0},{"z0",z0},
         {"width", w.width},
         {"depth", w.depth},
         {"instances", int(w.heights.instances.size())},
@@ -141,7 +153,7 @@ int main(int argc, char **argv) {
         {"builds", builds},
         {"catchup_ms", double(catchup)},
         {"cold_near_ms", arrivals},
-        {"frame_samples", frames},
+        {"frame_samples", frames},{"slow_frames",slowFrames},
         {"logical_window", QString::number(window->width()) + "x" + QString::number(window->height())},
         {"render_pixels", QString::number(v->renderMetrics()->pixelWidth.load()) + "x" +
                               QString::number(v->renderMetrics()->pixelHeight.load())},

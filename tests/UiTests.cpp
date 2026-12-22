@@ -172,6 +172,7 @@ int main(int argc, char **argv) {
     UpdateService updater;
     QQmlApplicationEngine engine;
     KDDockWidgets::QtQuick::Platform::instance()->setQmlEngine(&engine);
+    QObject::connect(&editor,&Editor::languageChanged,&engine,&QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("editor", &editor);
     engine.rootContext()->setContextProperty("updater", &updater);
     QObject::connect(&engine, &QQmlEngine::warnings, [](const QList<QQmlError> &errors) {
@@ -522,7 +523,9 @@ int main(int argc, char **argv) {
             auto openReach=[&] {
                 auto *left=named("waterSocket_"+first), *right=named("waterSocket_"+second);
                 check(left && right,"water sockets available");
-                const auto mid=(left->mapToScene({-14,34})+right->mapToScene({-14,34}))*.5;
+                const auto line=v->riverLines().value(reach).toList();
+                check(!line.isEmpty(),"automatic reach has a projected centerline");
+                const auto mid=v->mapToScene(line[line.size()/2].toPointF());
                 QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,mid.toPoint());
                 QTest::qWait(220);
             };
@@ -976,6 +979,38 @@ int main(int argc, char **argv) {
             check(editor.terrainGraph(landId)==after,"one undo for both macro center coordinates");
             QTest::qWait(350);
             win->grabWindow().save(folder+"/terrain-macro.png");
+            {
+                auto *board=named("pcgCanvas");
+                check(board && board->isVisible(),"terrain canvas for node picker");
+                const auto point=board->mapToScene({35,35}).toPoint();
+                auto openMenu=[&]() -> QObject * {
+                    QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,point);
+                    QObject *visible=nullptr;
+                    check(QTest::qWaitFor([&] {
+                        for(auto *item:win->findChildren<QObject *>("pcgAddMenu"))
+                            if(item->property("opened").toBool()) {visible=item;return true;}
+                        return false;
+                    },3000),"open active node menu");
+                    return visible;
+                };
+                auto *picker=openMenu();
+                picker->setProperty("dragSpec",QVariantMap{{"type","fractal"},{"name","sample"},{"inputs",QVariantList{}}});
+                picker->setProperty("inside",true);
+                check(picker->property("opacity").toDouble()==1.,"drag cannot dim node menu");
+                QTest::keyClick(win,Qt::Key_Escape);
+                check(QTest::qWaitFor([&]{return !picker->property("visible").toBool();}),"dismiss drag");
+                editor.setLanguage("en");
+                QTest::qWait(200);
+                picker=openMenu();
+                QTest::qWait(250);
+                check(picker->property("opacity").toDouble()==1. && !picker->property("inside").toBool() &&
+                      picker->property("dragSpec").isNull(),"reopen picker after interrupted drag");
+                win->grabWindow().scaledToWidth(1650,Qt::SmoothTransformation).save(folder+"/picker-en.png");
+                QMetaObject::invokeMethod(picker,"close");
+                editor.setLanguage("zh-CN");
+                QTest::qWait(200);
+                check(editor.terrainGraph(landId)==after,"language and picker leave draft intact");
+            }
             editor.undo();
             check(editor.terrainGraph(landId)==before,"undo restores previous terrain mask");
             editor.redo();
@@ -1503,6 +1538,50 @@ int main(int argc, char **argv) {
             auto *settings = win->findChild<QObject *>("settingsContent");
             auto *dialog = win->findChild<QObject *>("editorSettingsDialog");
             check(settings && dialog, "preferences window exists");
+            QFile icons(":/NodePaths.js");
+            check(icons.open(QIODevice::ReadOnly),"icon catalog");
+            QJSEngine iconScript;
+            auto library=QString::fromUtf8(icons.readAll()).replace(".pragma library","");
+            auto paths=iconScript.evaluate(library+"\nicons").toVariant().toMap();
+            QSet<QString> keys{"macro"},unique;
+            for(const auto &entry:editor.terrainTypes())keys.insert(entry.toMap()["type"].toString());
+            for(const auto &entry:editor.pcgNodeTypes())keys.insert(entry.toMap()["type"].toString());
+            for(const auto &key:keys) {
+                const auto path=paths.value(key).toString();
+                check(!path.isEmpty() && !unique.contains(path),"node needs its own icon");
+                unique.insert(path);
+            }
+            auto *languages=win->findChild<QObject *>("languageBox");
+            auto *heading=win->findChild<QObject *>("preferencesHeading");
+            check(languages && languages->property("count").toInt()>=2 && heading,"translation menu");
+            const auto modified=editor.modified();
+            editor.setLanguage("en");
+            check(heading->property("text")=="Preferences" && QSettings().value("interface/language")=="en" &&
+                  QCoreApplication::translate("Node","晶格化")=="Crystallize","switch live and persist");
+            editor.setLanguage("invalid");
+            check(editor.language()=="en"&&QCoreApplication::translate("Node","自定义内容")=="自定义内容",
+                  "missing key and unknown pack fall back safely");
+            editor.setLanguage("zh-CN");
+            check(heading->property("text")=="偏好设置" && editor.modified()==modified,"restore without editing project");
+            {
+                QTemporaryDir contributed;
+                check(contributed.isValid(),"temporary language folder");
+                auto writePack=[&](QString name,QJsonObject object) {
+                    QFile file(contributed.filePath(name));
+                    check(file.open(QIODevice::WriteOnly)&&file.write(QJsonDocument(object).toJson())>0,
+                          "save example translation");
+                };
+                const QJsonObject pack{{"code","es"},{"name","Español"},
+                    {"translations",QJsonObject{{"晶格化","Cristalizar"},{"高度输出",""}}}};
+                writePack("es.json",pack);
+                writePack("wrong.json",pack);
+                writePack("bad.json",QJsonObject{{"code","bad"},{"name","empty"}});
+                Language external{QDir(contributed.path())};
+                check(external.codes().count("es")==1 && !external.codes().contains("bad") &&
+                      external.select("es",false) && QCoreApplication::translate("Node","晶格化")=="Cristalizar" &&
+                      QCoreApplication::translate("Node","高度输出")=="高度输出","community file and missing keys");
+                check(!external.select("unknown",false)&&external.current()=="es","bad pack keeps active language");
+            }
             check(editor.physicalMemoryGiB() > 0 && editor.terrainMemoryPercent() == 50 &&
                       std::abs(editor.terrainMemoryGiB() * 2 - editor.physicalMemoryGiB()) < .00001,
                   "default budget uses half the detected physical memory");

@@ -918,7 +918,6 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                      ? QString("创作操作失败；检查对象引用、参数、资源与生成预算。世界未提交。")
                      : creationError)
                     .toStdString());
-        if(action=="edit"&&args["operation"]=="createWater")return m_terrainJob;
         return {{"revision", double(m_revision)}, {"creation", QJsonObject::fromVariantMap(creationState())}, {"model",QJsonObject::fromVariantMap(structureEditor()->state())}};
     }
     if (name == "undo") {

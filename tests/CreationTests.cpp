@@ -871,6 +871,29 @@ int main(int argc, char **argv) {
             check(local.rebuildCreation(error,{},false,false,change.heightArea)&&full.rebuildCreation(error)&&
                 local.generated->cells==full.generated->cells&&local.generated->scatterPoints==full.generated->scatterPoints,
                 "cached regeneration undo matches independent full rebuild");
+            // Valley search can extend far beyond the endpoints. A reach edit
+            // should paint the actual detour, not the whole search rectangle.
+            {
+                auto channel=local;
+                for(int z=-128;z<51;++z)for(int x=-4;x<=4;++x)
+                    channel.heights.set(channel.column(x,z),70);
+                channel.creation.waterNodes={{"a","A",{-64,24,0},5,2},{"b","B",{64,24,0},5,2}};
+                channel.creation.waterEdges={{"r","a","b","auto",82}};
+                check(channel.rebuildCreation(error)&&channel.generated->channels,"automatic detour and scatter");
+                auto previous=channel.creation;
+                channel.creation.waterNodes[0].position.setZ(4);
+                const auto patch=waterFootprint(channel.creation,{},&previous).united(waterFootprint(previous,{},&channel.creation));
+                const QRect bend(-3,51,6,8);
+                check(!patch.intersects(bend) && !waterFootprint(channel.creation,bend).isEmpty(),
+                      "terrain brush dependency is wider than the initial edit");
+                auto cold=channel;
+                check(channel.rebuildCreation(error,{},false,false,patch) && cold.rebuildCreation(error) &&
+                      channel.generated->cells==cold.generated->cells && channel.generated->heights==cold.generated->heights &&
+                      channel.generated->scatterPoints==cold.generated->scatterPoints &&
+                      channel.generated->objectCells==cold.generated->objectCells &&
+                      channel.generated->evaluatedSurfaceColumns<cold.generated->evaluatedSurfaceColumns,
+                      "curved river local repaint and vegetation agree with a full rebuild");
+            }
             // A connected fill can extend far beyond the seed. Changes to the
             // far bank must still be included even with a tiny seed dirty hint.
             for (int z=-3;z<=3;++z) for (int x=-45;x<46;++x)

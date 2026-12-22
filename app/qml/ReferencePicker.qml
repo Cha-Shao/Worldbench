@@ -51,7 +51,7 @@ Item {
         a.collection===(kind==="graph"?"graphs":kind==="road"?"roadStyles":kind==="riverProfile"?"riverProfiles":"assets"))
     readonly property var active:material?swatch:(entries.find(a=>a.id===key)||{})
     readonly property string caption:label||active.title||active.name||selected||
-        (material?"选择材质":kind==="graph"?"选择子图":"选择结构")
+        (material?qsTr("选择材质"):kind==="graph"?qsTr("选择子图"):qsTr("选择结构"))
     signal chosen(string value)
     implicitHeight:compact?40:48
     implicitWidth:215
@@ -78,7 +78,7 @@ Item {
             ColumnLayout {
                 spacing:1;Layout.fillWidth:true
                 Label {text:root.caption;Layout.fillWidth:true;color:Theme.text;elide:Text.ElideRight}
-                Label {visible:!root.compact;text:root.active.subtitle||root.active.folder||root.selected||"点击搜索";elide:Text.ElideMiddle;color:Theme.muted;font.pixelSize:10;Layout.fillWidth:true}
+                Label {visible:!root.compact;text:root.active.subtitle||root.active.folder||root.selected||qsTr("点击搜索");elide:Text.ElideMiddle;color:Theme.muted;font.pixelSize:10;Layout.fillWidth:true}
             }
             Label {text:"▾";color:Theme.secondary;Layout.rightMargin:3}
         }
@@ -114,7 +114,7 @@ Item {
             WorkbenchTextField {
                 visible:!root.configuring
                 id:query;objectName:root.objectName+"Search";Layout.fillWidth:true
-                placeholderText:root.material?"搜索中文、拼音、首字母或方块 ID":root.kind==="scene"?"搜索节点名称或坐标":"搜索名称、目录或 ID"
+                placeholderText:root.material?qsTr("搜索中文、拼音、首字母或方块 ID"):root.kind==="scene"?qsTr("搜索节点名称或坐标"):qsTr("搜索名称、目录或 ID")
                 onTextChanged:if(popup.visible)delay.restart()
                 Keys.onDownPressed:results.incrementCurrentIndex()
                 Keys.onUpPressed:results.decrementCurrentIndex()
@@ -142,13 +142,13 @@ Item {
                     onClicked:root.pick(code)
                     onConfigure:root.configure(selected?root.selected:code)
                 }
-                Label {anchors.centerIn:parent;visible:!results.count;text:"没有匹配的结果";color:Theme.secondary}
+                Label {anchors.centerIn:parent;visible:!results.count;text:qsTr("没有匹配的结果");color:Theme.secondary}
             }
             ColumnLayout {
                 visible:root.configuring;Layout.fillWidth:true;Layout.fillHeight:true
                 RowLayout {
-                    WorkbenchButton {text:"‹ 返回";flat:true;onClicked:{root.configuring=false;query.forceActiveFocus()}}
-                    Label {text:"方块状态";font.bold:true;Layout.fillWidth:true}
+                    WorkbenchButton {text:qsTr("‹ 返回");flat:true;onClicked:{root.configuring=false;query.forceActiveFocus()}}
+                    Label {text:qsTr("方块状态");font.bold:true;Layout.fillWidth:true}
                 }
                 Label {text:root.blockName;elide:Text.ElideMiddle;color:Theme.secondary;Layout.fillWidth:true}
                 ListView {
@@ -171,19 +171,19 @@ Item {
                     }
                 }
                 Label {text:root.stateString();Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;color:Theme.muted;font.pixelSize:11}
-                WorkbenchButton {objectName:root.objectName+"ApplyState";text:"应用方块状态";primary:true;Layout.fillWidth:true;onClicked:root.pick(root.stateString())}
+                WorkbenchButton {objectName:root.objectName+"ApplyState";text:qsTr("应用方块状态");primary:true;Layout.fillWidth:true;onClicked:root.pick(root.stateString())}
             }
             RowLayout {
                 visible:root.material&&root.allowManual&&!root.configuring
                 Layout.fillWidth:true
                 WorkbenchTextField {
-                    id:state;Layout.fillWidth:true;placeholderText:"方块 ID 或完整方块状态"
+                    id:state;Layout.fillWidth:true;placeholderText:qsTr("方块 ID 或完整方块状态")
                     text:root.selected
                     onAccepted:if(text.trim())root.pick(text.trim())
                 }
-                WorkbenchButton {text:"应用";enabled:!!state.text.trim();onClicked:root.pick(state.text.trim())}
+                WorkbenchButton {text:qsTr("应用");enabled:!!state.text.trim();onClicked:root.pick(state.text.trim())}
             }
-            WorkbenchButton {text:"清除引用";visible:root.allowClear&&!root.configuring;onClicked:root.pick("")}
+            WorkbenchButton {text:qsTr("清除引用");visible:root.allowClear&&!root.configuring;onClicked:root.pick("")}
         }
     }
 }

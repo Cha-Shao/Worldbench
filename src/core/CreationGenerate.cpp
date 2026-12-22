@@ -787,7 +787,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 out->excludedSea=closedSeaBasins(w,[&]{checkpoint(10,"检查封闭盆地");});
                 auto channels = std::make_shared<GeneratedCreation::Channels>();
                 auto &columns=channels->surface;
-                columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides,&channels->cuts);
+                columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides,&channels->cuts,&channels->lines);
                 channels->top.reserve(columns.size());
                 std::array<int,World::MaxY-World::MinY> waterAreas{};
                 QHash<QString,const WaterNode *> styles;

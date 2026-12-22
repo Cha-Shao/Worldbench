@@ -115,6 +115,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             bridge = Bridge(selected)
             tools = bridge.request("tools/list", {})["result"]["tools"]
             check(len(tools) == 19, "all 19 MCP tools discoverable")
+            check(all("createWater" not in t["description"] for t in tools), "no removed scene watershed command advertised")
             environment_description = next(t["description"] for t in tools if t["name"] == "environment")
             check("DDS and KTX2 are not supported" in environment_description, "sky format description matches implementation")
             creation_description = next(t["description"] for t in tools if t["name"] == "creation")
@@ -131,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 return bridge.call(name, {**(values or {}), "expected_revision": ready()["revision"]}, error)
             initial_info = ready(mesh=True)
             catalog = bridge.call("terrain_graph", {"action": "inspect"})
-            check({"shapes", "shelf", "crystallize", "displace", "voronoi"} <=
+            check({"shapes", "shelf", "crystallize", "displace", "voronoi", "waterways"} <=
                   {node["type"] for node in catalog["node_types"]}, "terrain catalog over stdio")
             def wait_job(job):
                 end = time.monotonic() + 45

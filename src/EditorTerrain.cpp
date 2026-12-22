@@ -803,7 +803,7 @@ bool Editor::exportTerrainImage(const QString &id,const QUrl &url) {
     emit failure("高度图导出失败");return false;
 }
 
-void Editor::chooseTerrainBitmap(const QString &id,const QString &node,const QUrl &file) {
+void Editor::chooseTerrainBitmap(const QString &id,const QString &node,const QUrl &file,bool embed) {
     if(commandBusy()||generatingTerrain()||!file.isLocalFile())return;
     auto graph=terrainGraph(id);
     const auto revision=m_revision;
@@ -826,10 +826,10 @@ void Editor::chooseTerrainBitmap(const QString &id,const QString &node,const QUr
             return;
         }
     });
-    watch->setFuture(QtConcurrent::run([path=file.toLocalFile()]() -> Result {
+    watch->setFuture(QtConcurrent::run([path=file.toLocalFile(),embed]() -> Result {
         try {
             QString error;
-            auto token=wb::terrain::bindBitmap(path,error);
+            auto token=wb::terrain::bindBitmap(path,error,embed);
             return {token,error};
         } catch(const std::exception &e){return {{},QString::fromUtf8(e.what())};}
     }));

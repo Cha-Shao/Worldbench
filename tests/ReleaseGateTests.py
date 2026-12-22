@@ -3,6 +3,7 @@ import sys
 sys.dont_write_bytecode = True
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
@@ -30,6 +31,8 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary
         try: run(info, **kwargs)
         except ValueError: return
         raise AssertionError("invalid release build accepted")
+    reject(valid)
+    shutil.copytree(Path(__file__).resolve().parents[1] / "languages",dist / "languages")
     assert run(valid)["tests_passed"]
     # All package metadata and file hashes match, but the binary can still be wrong.
     for reported in ("1", "1.0.0-pre.2", None):

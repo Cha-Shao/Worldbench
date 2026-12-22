@@ -41,7 +41,7 @@ RowLayout {
         RowLayout {
             Layout.fillWidth:true;Layout.margins:12;spacing:6
             Repeater {
-                model:[["tool0","塑形","拖动设置水深，左右同步"],["tool4","涂绘","在河床格上绘制材质，右键清除"],["trash","擦除","擦除单格涂绘，恢复分区材质"]]
+                model:[["tool0",qsTr("塑形"),qsTr("拖动设置水深，左右同步")],["tool4",qsTr("涂绘"),qsTr("在河床格上绘制材质，右键清除")],["trash",qsTr("擦除"),qsTr("擦除单格涂绘，恢复分区材质")]]
                 delegate:WorkbenchButton {
                     required property int index
                     required property var modelData
@@ -56,8 +56,8 @@ RowLayout {
                 }
             }
             Item {Layout.fillWidth:true}
-            WorkbenchButton {text:"恢复曲线";enabled:!!root.profile.depths?.length;onClicked:root.patch({depths:[]})}
-            WorkbenchButton {text:"清除涂绘";enabled:Object.keys(root.profile.paint||{}).length>0;onClicked:root.patch({paint:{}})}
+            WorkbenchButton {text:qsTr("恢复曲线");enabled:!!root.profile.depths?.length;onClicked:root.patch({depths:[]})}
+            WorkbenchButton {text:qsTr("清除涂绘");enabled:Object.keys(root.profile.paint||{}).length>0;onClicked:root.patch({paint:{}})}
         }
         Rectangle {
             Layout.fillWidth:true;Layout.fillHeight:true;color:Theme.field;clip:true
@@ -69,13 +69,13 @@ RowLayout {
         }
         RowLayout {
             Layout.fillWidth:true;Layout.margins:12
-            Label {text:"左右镜像";color:Theme.secondary}
+            Label {text:qsTr("左右镜像");color:Theme.secondary}
             WorkbenchButton {
                 text:Math.round(grid.zoom*100)+"%";flat:true;onClicked:grid.fit()
-                ToolTip.visible:hovered;ToolTip.text:"滚轮缩放，点击恢复全图"
+                ToolTip.visible:hovered;ToolTip.text:qsTr("滚轮缩放，点击恢复全图")
             }
             Item {Layout.fillWidth:true}
-            Label {text:"河宽 "+(root.profile.width||0)+" 格    最大深度 "+(root.profile.depth||0)+" 格";color:Theme.secondary}
+            Label {text:qsTr("河宽 ")+(root.profile.width||0)+qsTr(" 格    最大深度 ")+(root.profile.depth||0)+qsTr(" 格");color:Theme.secondary}
         }
     }
     Rectangle {Layout.fillHeight:true;implicitWidth:1;color:Theme.divider}
@@ -84,15 +84,15 @@ RowLayout {
         ColumnLayout {
             width:side.availableWidth-26;x:12;spacing:9
             PanelHeading {
-                title:"河道截面"; glyph:"river"
-                hint:"拖动曲线调整水深，左右同步。涂绘模式下在河床格上指定材质，右键清除。滚轮缩放，点击缩放百分比恢复全图。"
+                title:qsTr("河道截面"); glyph:"river"
+                hint:qsTr("拖动曲线调整水深，左右同步。涂绘模式下在河床格上指定材质，右键清除。滚轮缩放，点击缩放百分比恢复全图。")
             }
             WorkbenchTextField {
                 Layout.fillWidth:true;text:root.profile.name||"";maximumLength:128
                 onEditingFinished:if(text!==root.profile.name&&!editor.renameLibraryAsset(root.assetId,text))text=root.profile.name
             }
             Repeater {
-                model:[["width","河宽",2,256],["depth","最大深度",1,64],["bedLayers","河底厚度",1,16],["sideWidth","两侧各宽",0,32],["bank","外岸宽度",0,24]]
+                model:[["width",qsTr("河宽"),2,256],["depth",qsTr("最大深度"),1,64],["bedLayers",qsTr("河底厚度"),1,16],["sideWidth",qsTr("两侧各宽"),0,32],["bank",qsTr("外岸宽度"),0,24]]
                 delegate:RowLayout {
                     required property var modelData
                     Label {text:modelData[1];Layout.fillWidth:true;color:Theme.secondary}
@@ -106,7 +106,7 @@ RowLayout {
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.border}
             Repeater {
-                model:[["brush","涂绘方块"],["bed","河底"],["side","水下两侧"],["shore","外岸"]]
+                model:[["brush",qsTr("涂绘方块")],["bed",qsTr("河底")],["side",qsTr("水下两侧")],["shore",qsTr("外岸")]]
                 delegate:ColumnLayout {
                     required property var modelData
                     readonly property string field:modelData[0]
@@ -116,7 +116,7 @@ RowLayout {
                         objectName:"profileMaterial_"+field;Layout.fillWidth:true
                         selected:field==="brush"?root.brush:root.profile[field]||""
                         allowClear:field==="side"||field==="shore"
-                        label:selected?"":field==="side"?"沿用河底":"沿用地形"
+                        label:selected?"":field==="side"?qsTr("沿用河底"):qsTr("沿用地形")
                         excludedBlocks:["minecraft:water","minecraft:lava","minecraft:cave_air","minecraft:void_air"]
                         onChosen:v=>{if(field==="brush"){root.brush=v;root.mode=1}else root.patch({[field]:v})}
                     }

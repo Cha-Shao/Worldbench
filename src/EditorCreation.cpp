@@ -687,42 +687,6 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
-    if(action=="createWater") {
-        if(commandBusy()||generatingTerrain())return false;
-        const double area=d["area"].toDouble(.006);
-        const int streams=d["streams"].toInt(8);
-        const bool lakes=d["lakes"].toBool(),wet=d["wetness"].toBool();
-        const QString source=d["source"].toString();
-        auto stop=startTerrainJob("water",source);
-        auto revision=m_revision;
-        emit generationChanged();
-        emit terrainBuildProgress(0,"正在分析汇水区与溢出口");
-        using Result=std::pair<wb::CreationState,QString>;
-        auto *watch=new QFutureWatcher<Result>(this);
-        connect(watch,&QFutureWatcherBase::finished,this,[this,watch,stop,revision]{
-            watch->deleteLater();
-            if(stop!=m_generationStop)return;
-            auto result=watch->result();
-            m_generationStop.reset();
-            emit generationChanged();
-            if(stop->load()) {emit terrainBuildFinished(false,"已取消，保留原水系");return;}
-            if(!result.second.isEmpty()) {emit terrainBuildFinished(false,result.second);return;}
-            if(commandBusy()||revision!=m_revision) {emit terrainBuildFinished(false,"工程已更改，保留原水系");return;}
-            emit terrainBuildProgress(97,"开挖河谷并应用河岸材质");
-            const bool ok=commitCreation(std::move(result.first),"创建自然水系");
-            emit terrainBuildFinished(ok,ok?"已生成可编辑河网":"生成未提交，已保留原水系");
-        });
-        watch->setFuture(QtConcurrent::run([snapshot=m_world,area,streams,stop,source,lakes,wet]() mutable -> Result {
-            QString error;
-            try {
-                auto state=snapshot.creation;
-                if(wb::createWaterNetwork(snapshot,state,area,streams,*stop,error,source,lakes,wet))
-                    return {std::move(state),{}};
-            } catch(const std::exception &e){error=QString::fromUtf8(e.what());}
-            return {{},error.isEmpty()?QString("生成已中止"):error};
-        }));
-        return true;
-    }
     if(action=="fluid") {
         const auto id=d["id"].toString();
         if(!d["changes"].isObject())return false;
@@ -1602,7 +1566,7 @@ QVariantList Editor::waterEdges() const {
     QVariantList result;
     for(const auto &e:m_world.creation.waterEdges) {
         auto row=e.toJson().toVariantMap();
-        if(e.mode=="natural"&&m_world.generated&&m_world.generated->channels)
+        if((e.mode=="natural"||e.mode=="auto")&&m_world.generated&&m_world.generated->channels)
             row["cut"]=m_world.generated->channels->cuts.value(e.id);
         result.append(row);
     }

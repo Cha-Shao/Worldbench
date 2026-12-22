@@ -36,22 +36,22 @@ Item {
         const fields=fieldKeys.map((p,i)=>({node:p[0],param:p[1],label:p[2],key:"m"+i}))
         return {id:id,version:1,terrain:host.terrainMode,name:name,description:description,
             nodes:[first,second],result:"finish",connections:[{fromNode:"base",fromPort:"value",toNode:"finish",toPort:"value"}],
-            inputs:[{node:"base",port:"value",key:"in0",label:"输入"}],fields:fields}
+            inputs:[{node:"base",port:"value",key:"in0",label:qsTr("输入")}],fields:fields}
     }
     readonly property var presets:host.terrainMode?[
-        preset("builtin-mask","山体软选区","将输入蒙版裁为椭圆，平滑边界。接到实例蒙版输出。","isolate",
+        preset("builtin-mask",qsTr("山体软选区"),qsTr("将输入蒙版裁为椭圆，平滑边界。接到实例蒙版输出。"),"isolate",
             {centerX:.5,centerZ:.5,radiusX:.35,radiusZ:.35,feather:.25},"blur",{radius:2},
-            [["base","centerX","中心 X"],["base","centerZ","中心 Z"],["base","radiusX","横向半径"],["base","radiusZ","纵向半径"],["base","feather","羽化"],["finish","radius","平滑半径"]]),
-        preset("builtin-level","山峰提取","保留高于阈值的山体，重映射高度并柔化边界。","levels",
+            [["base","centerX",qsTr("中心 X")],["base","centerZ",qsTr("中心 Z")],["base","radiusX",qsTr("横向半径")],["base","radiusZ",qsTr("纵向半径")],["base","feather",qsTr("羽化")],["finish","radius",qsTr("平滑半径")]]),
+        preset("builtin-level",qsTr("山峰提取"),qsTr("保留高于阈值的山体，重映射高度并柔化边界。"),"levels",
             {inMin:.35,inMax:1,outMin:0,outMax:1,extend:0},"blur",{radius:2},
-            [["base","inMin","最低高度"],["base","inMax","最高高度"],["finish","radius","平滑半径"]])
+            [["base","inMin",qsTr("最低高度")],["base","inMax",qsTr("最高高度")],["finish","radius",qsTr("平滑半径")]])
     ]:[
-        preset("builtin-gate","柔和区间","按数值范围生成有柔和边缘的蒙版。","range",
+        preset("builtin-gate",qsTr("柔和区间"),qsTr("按数值范围生成有柔和边缘的蒙版。"),"range",
             {min:.35,max:.85,feather:.12},"curve",{exponent:1.4},
-            [["base","min","下限"],["base","max","上限"],["base","feather","羽化"],["finish","exponent","对比度"]]),
-        preset("builtin-balance","强度映射","将输入拉伸到目标强度范围并限制为 0–1。","remap",
+            [["base","min",qsTr("下限")],["base","max",qsTr("上限")],["base","feather",qsTr("羽化")],["finish","exponent",qsTr("对比度")]]),
+        preset("builtin-balance",qsTr("强度映射"),qsTr("将输入拉伸到目标强度范围并限制为 0–1。"),"remap",
             {inMin:0,inMax:1,outMin:.15,outMax:.9},"clamp",{min:0,max:1},
-            [["base","inMin","输入下限"],["base","inMax","输入上限"],["base","outMin","输出下限"],["base","outMax","输出上限"]])
+            [["base","inMin",qsTr("输入下限")],["base","inMax",qsTr("输入上限")],["base","outMin",qsTr("输出下限")],["base","outMax",qsTr("输出上限")]])
     ]
     function sensitivity(node,key) {
         let current=node, param=key
@@ -69,8 +69,13 @@ Item {
         for(const f of def.fields)params[f.key]=def.nodes.find(n=>n.id===f.node).parameters[f.param]
         return params
     }
+    function display(def) {
+        if(!def || !def.id?.startsWith("builtin-"))return def
+        return presets.find(p=>p.id===def.id)||def
+    }
     function spec(def) {
-        return {type:"macro",name:def.name,description:def.description||"可展开的节点宏",category:"宏",
+        const translated=display(def)
+        return {type:"macro",name:translated.name,description:translated.description||qsTr("可展开的节点宏"),category:"宏",
             inputs:def.inputs.map(p=>p.key),parameters:parameters(def)}
     }
     readonly property var types:presets.concat(saved).map(d=>spec(d))
@@ -80,16 +85,16 @@ Item {
         const g=host.clone()
         const nodes=g.nodes.filter(n=>ids.includes(n.id))
         if (!nodes.length || nodes.some(n=>n.type.startsWith("output_"))) {
-            host.message="请选择要组合的节点，把输出节点留在外面。"
+            host.message=qsTr("请选择要组合的节点，把输出节点留在外面。")
             return
         }
         const outgoing=g.connections.filter(c=>ids.includes(c.fromNode)&&!ids.includes(c.toNode))
         const exits=Array.from(new Set(outgoing.map(c=>c.fromNode)))
-        if(exits.length>1) {host.message="同一宏只能向外输出一个字段，请把其他分支留在宏外";return}
+        if(exits.length>1) {host.message=qsTr("同一宏只能向外输出一个字段，请把其他分支留在宏外");return}
         const internal=g.connections.filter(c=>ids.includes(c.fromNode)&&ids.includes(c.toNode))
         const sinks=nodes.filter(n=>!internal.some(c=>c.fromNode===n.id))
         if(sinks.length!==1 || (exits.length && exits[0]!==sinks[0].id)){
-            host.message="请选择汇入同一个结果的节点，保留一个输出"
+            host.message=qsTr("请选择汇入同一个结果的节点，保留一个输出")
             return
         }
         const result=sinks[0].id, origin=board.position(result), inputs=[],fields=[]
@@ -104,7 +109,7 @@ Item {
             for(const socket of type.inputs) {
                 if(internal.some(c=>c.toNode===node.id && c.toPort===socket))continue
                 const inherited=node.parameters.definition?.inputs.find(p=>p.key===socket)
-                const title=inherited?.label||({value:"输入",a:"A",b:"B",t:"权重",mask:"遮罩",guide:"引导"})[socket]||socket
+                const title=inherited?.label||({value:qsTr("输入"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导")})[socket]||socket
                 inputs.push({node:node.id,port:socket,key:"in"+inputs.length,label:label+" · "+title})
             }
             for(const key of Object.keys(node.parameters)) {
@@ -114,7 +119,7 @@ Item {
                 fields.push({node:node.id,param:key,key:"m"+fields.length,label:label+" · "+(inherited?.label||host.paramName(key))})
             }
         }
-        if(inputs.length>32){host.message="输入端口超过 32 个，请缩小选区";return}
+        if(inputs.length>32){host.message=qsTr("输入端口超过 32 个，请缩小选区");return}
         root.selectedIds=ids
         root.draft={terrain:host.terrainMode,nodes:nodes,connections:internal,result:result,inputs:inputs,fields:[]}
         root.aliases={}
@@ -122,7 +127,7 @@ Item {
         root.candidates=fields
         root.exposed=fields.slice(0,8).map(f=>f.key)
         root.status=""
-        titleField.text=host.nodeSpec(sinks[0]).name.slice(0,62)+"组合"
+        titleField.text=host.nodeSpec(sinks[0]).name.slice(0,62)+qsTr("组合")
         noteField.text=""
         saveToLibrary.checked=true
         create.open()
@@ -130,7 +135,7 @@ Item {
         titleField.selectAll()
     }
     function pack() {
-        if(exposed.length>128){status="最多公开 128 个参数，请取消部分勾选";return}
+        if(exposed.length>128){status=qsTr("最多公开 128 个参数，请取消部分勾选");return}
         const body=Object.assign({},draft,{name:titleField.text.trim(),description:noteField.text.trim(),
             inputs:draft.inputs.map(f=>named(f,inputNames)),
             fields:candidates.filter(f=>exposed.includes(f.key)).map(f=>named(f,aliases))})
@@ -143,7 +148,7 @@ Item {
             if(ids.includes(link.fromNode) && ids.includes(link.toNode))continue
             if(ids.includes(link.toNode)) {
                 const input=def.inputs.find(p=>p.node===link.toNode && p.port===link.toPort)
-                if(!input){status="连线已变化，请重新选择";return}
+                if(!input){status=qsTr("连线已变化，请重新选择");return}
                 link.toNode=def.result
                 link.toPort=input.key
             }
@@ -152,10 +157,10 @@ Item {
         graph.connections=links
         graph.nodes=graph.nodes.filter(n=>!ids.includes(n.id))
         graph.nodes.push({id:def.result,type:"macro",parameters:Object.assign(parameters(def),{uiX:anchor.x,uiY:anchor.y})})
-        if(!host.save(graph)){status=host.message||"无法创建宏";return}
+        if(!host.save(graph)){status=host.message||qsTr("无法创建宏");return}
         const stored=saveToLibrary.checked && editor.storeGraphMacro(def,false)
         board.choose([def.result]);create.close()
-        host.message="已封装 "+ids.length+" 个节点"+(stored?" · 已存入本机宏库":" · 仅保存在图中")
+        host.message=qsTr("已封装 ")+ids.length+qsTr(" 个节点")+(stored?qsTr(" · 已存入本机宏库"):qsTr(" · 仅保存在图中"))
     }
     function unpack(id) {
         const before=host.clone()
@@ -164,7 +169,7 @@ Item {
         if(host.save(response.graph)){
             const ids=response.graph.nodes.filter(n=>n.id===id||!before.nodes.some(m=>m.id===n.id)).map(n=>n.id)
             board.choose(ids);board.frame(true)
-            host.message="宏已展开 · Ctrl+Z 恢复"
+            host.message=qsTr("宏已展开 · Ctrl+Z 恢复")
         }
     }
     function snapshot(node) {
@@ -190,16 +195,16 @@ Item {
     }
     FileDialogs.FileDialog {
         id:exchange
-        title:fileMode===FileDialogs.FileDialog.OpenFile?"导入到本机宏库":"导出宏及当前参数"
-        nameFilters:["Worldbench 宏 (*.wbmacro)"];defaultSuffix:"wbmacro"
+        title:fileMode===FileDialogs.FileDialog.OpenFile?qsTr("导入到本机宏库"):qsTr("导出宏及当前参数")
+        nameFilters:[qsTr("Worldbench 宏 (*.wbmacro)")];defaultSuffix:"wbmacro"
         onAccepted:{
             editor.rememberDialogFolder("graphMacros",selectedFile)
             if(fileMode===FileDialogs.FileDialog.SaveFile){
-                if(editor.exportGraphMacro(root.current,selectedFile))root.host.message="已导出 "+root.current.name
+                if(editor.exportGraphMacro(root.current,selectedFile))root.host.message=qsTr("已导出 ")+root.current.name
             }else{
                 const reply=editor.importGraphMacro(selectedFile,root.host.terrainMode)
                 if(reply.error){root.host.message=reply.error;return}
-                root.host.message="已导入 "+reply.definition.name
+                root.host.message=qsTr("已导入 ")+reply.definition.name
                 root.showLibrary()
             }
         }
@@ -215,17 +220,17 @@ Item {
     Dialog {
         id:create;objectName:"createMacroDialog";modal:true;parent:Overlay.overlay
         anchors.centerIn:parent;width:Math.min(480,parent?parent.width-20:480)
-        height:Math.min(340+Math.min(8,root.candidates.length+(root.draft?.inputs.length||0))*38,parent?parent.height-20:600);title:"创建节点宏"
+        height:Math.min(340+Math.min(8,root.candidates.length+(root.draft?.inputs.length||0))*38,parent?parent.height-20:600);title:qsTr("创建节点宏")
         background:Rectangle {radius:5;color:Theme.panel;border.color:Theme.border}
         contentItem:ColumnLayout {
             spacing:9
-            WorkbenchTextField {id:titleField;objectName:"macroTitle";Layout.fillWidth:true;maximumLength:64;placeholderText:"宏名称"}
-            WorkbenchTextField {id:noteField;Layout.fillWidth:true;maximumLength:180;placeholderText:"用途和接线说明（可选）"}
-            Label {text:(root.draft?.nodes.length||0)+" 个节点   ·   "+(root.draft?.inputs.length||0)+" 个输入   ·   1 个输出";color:Theme.secondary}
+            WorkbenchTextField {id:titleField;objectName:"macroTitle";Layout.fillWidth:true;maximumLength:64;placeholderText:qsTr("宏名称")}
+            WorkbenchTextField {id:noteField;Layout.fillWidth:true;maximumLength:180;placeholderText:qsTr("用途和接线说明（可选）")}
+            Label {text:(root.draft?.nodes.length||0)+qsTr(" 个节点   ·   ")+(root.draft?.inputs.length||0)+qsTr(" 个输入   ·   1 个输出");color:Theme.secondary}
             RowLayout {
-                Label {text:"输入端口和公开参数";font.bold:true;Layout.fillWidth:true}
-                WorkbenchButton {text:"全选";flat:true;onClicked:root.exposed=root.candidates.map(c=>c.key)}
-                WorkbenchButton {text:"清空";flat:true;onClicked:root.exposed=[]}
+                Label {text:qsTr("输入端口和公开参数");font.bold:true;Layout.fillWidth:true}
+                WorkbenchButton {text:qsTr("全选");flat:true;onClicked:root.exposed=root.candidates.map(c=>c.key)}
+                WorkbenchButton {text:qsTr("清空");flat:true;onClicked:root.exposed=[]}
             }
             ListView {
                 Layout.fillWidth:true;Layout.fillHeight:true;clip:true
@@ -252,31 +257,31 @@ Item {
                         objectName:"macroAlias_"+modelData.key
                         Layout.preferredWidth:150;maximumLength:40
                         enabled:parameter.input||root.exposed.includes(modelData.key)
-                        placeholderText:parameter.input?"端口名称":"参数别名"
+                        placeholderText:parameter.input?qsTr("端口名称"):qsTr("参数别名")
                         text:(parameter.input?root.inputNames:root.aliases)[modelData.key]||""
                         onTextEdited:root.renameField(parameter.input,modelData.key,text)
                     }
                 }
-                Label {anchors.centerIn:parent;visible:!parent.count;text:"没有可公开的数值参数";color:Theme.secondary}
+                Label {anchors.centerIn:parent;visible:!parent.count;text:qsTr("没有可公开的数值参数");color:Theme.secondary}
             }
-            WorkbenchCheckBox {id:saveToLibrary;text:"保存到本机宏库，跨工程复用";checked:true}
+            WorkbenchCheckBox {id:saveToLibrary;text:qsTr("保存到本机宏库，跨工程复用");checked:true}
             Label {visible:!!root.status;text:root.status;color:Theme.warning;Layout.fillWidth:true;wrapMode:Text.WordWrap}
             RowLayout {
                 Item{Layout.fillWidth:true}
-                WorkbenchButton{text:"取消";onClicked:create.close()}
-                WorkbenchButton{objectName:"confirmMacro";text:"创建宏";primary:true;enabled:!!titleField.text.trim();onClicked:root.pack()}
+                WorkbenchButton{text:qsTr("取消");onClicked:create.close()}
+                WorkbenchButton{objectName:"confirmMacro";text:qsTr("创建宏");primary:true;enabled:!!titleField.text.trim();onClicked:root.pack()}
             }
         }
     }
     Dialog {
-        id:saveCopy;title:"保存当前参数到宏库";modal:true;parent:Overlay.overlay;anchors.centerIn:parent;width:360
+        id:saveCopy;title:qsTr("保存当前参数到宏库");modal:true;parent:Overlay.overlay;anchors.centerIn:parent;width:360
         contentItem:ColumnLayout {
             WorkbenchTextField {id:copyName;maximumLength:64;Layout.fillWidth:true}
             RowLayout {
                 Item{Layout.fillWidth:true}
-                WorkbenchButton {text:"取消";onClicked:saveCopy.close()}
+                WorkbenchButton {text:qsTr("取消");onClicked:saveCopy.close()}
                 WorkbenchButton {
-                    text:"另存";primary:true;enabled:!!copyName.text.trim()
+                    text:qsTr("另存");primary:true;enabled:!!copyName.text.trim()
                     onClicked:{
                         const body=Object.assign({},root.current,{name:copyName.text.trim()})
                         const out=editor.createGraphMacro({terrain:host.terrainMode,definition:body})
@@ -287,13 +292,13 @@ Item {
         }
     }
     Dialog {
-        id:remove;title:"从本机宏库移除";modal:true;parent:Overlay.overlay;anchors.centerIn:parent;width:340
+        id:remove;title:qsTr("从本机宏库移除");modal:true;parent:Overlay.overlay;anchors.centerIn:parent;width:340
         contentItem:ColumnLayout {
-            Label {text:"移除“"+(root.current?.name||"")+"”？已放入工程的宏仍可使用。";wrapMode:Text.WordWrap;Layout.fillWidth:true}
+            Label {text:qsTr("移除“")+(root.current?.name||"")+qsTr("”？已放入工程的宏仍可使用。");wrapMode:Text.WordWrap;Layout.fillWidth:true}
             RowLayout {
                 Item {Layout.fillWidth:true}
-                WorkbenchButton {text:"取消";onClicked:remove.close()}
-                WorkbenchButton {text:"移除";onClicked:{editor.removeGraphMacro(root.current.id);root.refresh();remove.close()}}
+                WorkbenchButton {text:qsTr("取消");onClicked:remove.close()}
+                WorkbenchButton {text:qsTr("移除");onClicked:{editor.removeGraphMacro(root.current.id);root.refresh();remove.close()}}
             }
         }
     }

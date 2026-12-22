@@ -1,4 +1,5 @@
 #include "TerrainOps.h"
+#include "TerrainColor.h"
 #include <QSet>
 
 namespace wb::terrain {
@@ -21,17 +22,17 @@ void addTerrainOps(QJsonArray &catalog) {
         QJsonArray{.7,.69},QJsonArray{.45,.82},QJsonArray{.14,.57}};
     const QJsonArray figures{QJsonObject{{"kind",1},{"points",section},{"inside",.04},
         {"outside",.02},{"height",.8},{"opacity",1},{"operation",0},{"rough",.012},{"group",0}}};
-    add("shapes","形状 · Shapes","生成","在预览上拖动轮廓。距离以图幅为单位，内部为正，接大陆架可塑造海岸。",
+    add("shapes","形状","生成","在预览上拖动轮廓。距离以图幅为单位，内部为正，接大陆架可塑造海岸。",
         {},{{"shapes",figures},{"field",0},{"seed",42},{"scale",48}},
         {{"field",QJsonArray{"形状高度","内部蒙版","外部蒙版","有符号距离","轮廓线"}}});
     add("shelf","大陆架","塑形","接形状的有符号距离。宽度以图幅为单位，水深与陆高按方块数。海平面跟随地形映射，可加偏移。",
         {"value","mask"},{{"seaOffset",0},{"shelfWidth",.075},{"shelfDepth",8},
         {"slopeWidth",.12},{"oceanDepth",40},{"landWidth",.16},{"landRise",72}});
-    add("voronoi","细胞噪声 · Voronoi","生成","尺度按 512 格标准图幅。距离差低处为裂缝，单元编号用于分区。",
+    add("voronoi","细胞噪声","生成","尺度按 512 格标准图幅。距离差低处为裂缝，单元编号用于分区。",
         {},{{"scale",68},{"seed",42},{"jitter",1},{"octaves",1},{"metric",0},{"field",2},{"persistence",.5}},
         {{"field",QJsonArray{"最近距离 F1","次近距离 F2","边界 F2 − F1","单元编号"}},
          {"metric",QJsonArray{"欧氏距离","曼哈顿距离","切比雪夫距离"}}});
-    add("crystallize","晶格化 · Crystallize","塑形","每格从中心取样。可接独立采样图。间隙与倒角为格宽比例，量化为零时保留原高度。",
+    add("crystallize","晶格化","塑形","每格从中心取样。可接独立采样图。间隙与倒角为格宽比例，量化为零时保留原高度。",
         {"value","sample","mask"},{{"cellSize",26},{"grid",0},{"direction",0},{"steps",0},
         {"variation",.055},{"gap",.025},{"bevel",.09},{"cut",.18},{"seed",42},{"field",0}},
         {{"grid",QJsonArray{"正六边形","方格"}},{"field",QJsonArray{"高度","单元编号","边缘蒙版","顶部蒙版"}}});
@@ -93,7 +94,7 @@ void addTerrainOps(QJsonArray &catalog) {
         {{"seaOffset",0},{"width",.09},{"direction",45},{"strength",.6},{"depositRate",.5}});
     add("drainage","排水重构","侵蚀","填洼并按溢流顺序疏通平坦地。保留区可作为内流汇点。",{"value","preserve"},
         {{"field",0}},{{"field",QJsonArray{"排水地形","洼地深度","溢出口","分水岭编号"}}});
-    add("waterways","创建水系 · Create Water","侵蚀","按汇水面积提取河网。阈值以图幅面积比例计。可在水体工具中生成可编辑河道。",
+    add("waterways","创建水系","侵蚀","按汇水面积提取河网。阈值以图幅面积比例计。可输出水系蒙版、流向和冲淤等字段。",
         {"value","rain","preserve","hardness","sources"},{{"area",.006},{"cut",.04},{"field",0},{"radius",12}},
         {{"field",QJsonArray{"河网蒙版","下切地形","汇水量","流向","流速","水深","水位","岸距","湿度","冲刷","沉积","湖盆"}}});
     add("moisture","湿度","选区","按汇水、坡度与距水距离估算湿度。可另接水域蒙版。",{"value","rain","water"},
@@ -132,7 +133,7 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
     }
     if(type=="image_input" && p.contains("bitmap")) {
         const auto id=p.take("bitmap").toString();
-        if(id.size()!=32||!std::all_of(id.begin(),id.end(),[](QChar c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}))
+        if(!validBitmap(id))
             return reject("图像引用无效，请重新选择 PNG");
     }
     if(p.contains("colorA")||p.contains("colorB")) {

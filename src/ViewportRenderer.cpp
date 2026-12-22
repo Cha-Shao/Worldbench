@@ -156,7 +156,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_uploadedThisFrame;
     unsigned m_uploadRetry = 0;
     std::shared_ptr<std::atomic_int> m_frames;
-    QMatrix4x4 m_matrix, m_reflectedView, m_reflectionSample;
+    QMatrix4x4 m_matrix, m_skyRays, m_reflectedView, m_reflectionSample;
     std::array<QMatrix4x4, 2> m_shadowView, m_shadowSample;
     QVector3D m_camera, m_shadowSun;
     QRectF m_shadowFootprint;
@@ -534,6 +534,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_buildingTiles = v->buildingTiles();
         m_buildingCommit = v->buildingCommit();
         m_matrix = v->viewProjection();
+        m_skyRays = v->skyRays();
         m_shadowQuality = v->shadowQuality();
         m_ghost = v->ghostMesh();
         m_ghostCommit = v->ghostCommit();
@@ -670,8 +671,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         u[57] = (m_environment.sun ? 1.f : 0.f) + (m_environment.night ? 2.f : 0.f);
         u[58] = m_environment.atmosphere;
         u[59] = rhi()->clipSpaceCorrMatrix()(1, 1);
-        const auto inverse = view.inverted();
-        std::memcpy(u.data() + 60, inverse.constData(), 64);
+        auto sky = m_skyRays;
+        if (reflection) sky.setRow(1, -sky.row(1));
+        std::memcpy(u.data() + 60, sky.constData(), 64);
         for (int i = 0; i < 2; ++i)
             std::memcpy(u.data() + 76 + i * 16, m_shadowSample[i].constData(), 64);
         std::memcpy(u.data() + 108, m_reflectionSample.constData(), 64);
@@ -687,7 +689,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         u[132] = shadowViews[0].bias;
         u[133] = shadowViews[1].bias;
         u[134] = m_environment.cloudDensity / 100.f;
-        u[135] = m_environment.cloudSpeed / 100.f;
+        // Independent of water speed, the wave clock wrap and camera movement.
+        u[135] = float(m_clock.elapsed() * .001 * m_environment.cloudSpeed / 100.);
         u[136] = m_environment.waterDepthFade / 100.f;
         u[137] = m_environment.waterFoamStrength / 100.f;
         // Water vertex alpha stores depth over a 64-block range. Keep the

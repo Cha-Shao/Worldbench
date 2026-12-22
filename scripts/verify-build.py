@@ -16,7 +16,7 @@ REQUIRED_TESTS = {
     "worldbench_export_decoder", "worldbench_project_session", "worldbench_stability_core",
     "worldbench_stability_ui", "worldbench_release_gate", "worldbench_executable_mcp",
     "worldbench_surface", "worldbench_region", "worldbench_preferences", "worldbench_assets",
-    "worldbench_terrain_design_ui", "worldbench_terrain_stress",
+    "worldbench_terrain_design_ui", "worldbench_terrain_stress", "worldbench_continents",
     "worldbench_terrain", "worldbench_theme", "worldbench_smart_blend", "worldbench_far_scene",
     "worldbench_display_options", "worldbench_water", "worldbench_surface_preview",
     "worldbench_instance_gestures", "worldbench_pcg_preview", "worldbench_placement_feedback", "worldbench_terrain_library",
@@ -45,6 +45,11 @@ def validate(dist, version, source_commit, source_clean):
         p.relative_to(dist).parts[:2] != ("examples", "creation") for p in dist.rglob("*.wbasset")
     ):
         raise ValueError("Release payload contains user asset library data")
+    source = Path(__file__).resolve().parents[1] / "languages"
+    bundled = dist / "languages"
+    packs = {p.name: digest(p) for p in source.glob("*.json")}
+    if "en.json" not in packs or packs != {p.name: digest(p) for p in bundled.glob("*.json")}:
+        raise ValueError("Language packs missing, stale or unexpected")
     info = json.loads((dist / "build-info.json").read_text(encoding="utf-8-sig"))
     if not source_clean or info.get("source_clean") is not True:
         raise ValueError("Release requires a clean committed source tree")

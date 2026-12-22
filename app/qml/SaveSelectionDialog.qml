@@ -30,7 +30,7 @@ Dialog {
             ({ assetId: a.id, caption: a.name, kind: a.kind, picked: true }))
         if (editor.modified || !editor.projectPath || items.length)
             items.push({ assetId: "", caption: editor.projectName,
-                kind: editor.modified || !editor.projectPath ? "场景" : "场景 · 同步资产", picked: true })
+                kind: editor.modified || !editor.projectPath ? qsTr("场景") : qsTr("场景 · 同步资产"), picked: true })
         rows = items
         open()
     }
@@ -75,16 +75,16 @@ Dialog {
     }
     contentItem: ColumnLayout {
         spacing: 14
-        Label { text: panel.busy ? "正在保存" : "保存改动"; font.pixelSize: 19; color: Theme.text }
+        Label { text: panel.busy ? qsTr("正在保存") : qsTr("保存改动"); font.pixelSize: 19; color: Theme.text }
         RowLayout {
             visible: panel.rows.length > 0 && !panel.busy
             WorkbenchCheckBox {
-                text: "全选"
+                text: qsTr("全选")
                 checked: panel.selectedCount === panel.rows.length
                 onClicked: panel.choose(-1, checked)
             }
             Item { Layout.fillWidth: true }
-            Label { text: "已选 " + panel.selectedCount + " / " + panel.rows.length; color: Theme.secondary }
+            Label { text: qsTr("已选 ") + panel.selectedCount + " / " + panel.rows.length; color: Theme.secondary }
         }
         ListView {
             id: entries
@@ -117,8 +117,8 @@ Dialog {
         }
         Label {
             visible: !panel.busy
-            text: !panel.rows.length ? "没有需要保存的改动" : panel.rows.length > 1 ?
-                "先保存勾选的资产，再保存场景。未勾选的改动会保留在编辑器中。" : "场景包含地形、道路和实例等改动。"
+            text: !panel.rows.length ? qsTr("没有需要保存的改动") : panel.rows.length > 1 ?
+                qsTr("先保存勾选的资产，再保存场景。未勾选的改动会保留在编辑器中。") : qsTr("场景包含地形、道路和实例等改动。")
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             color: Theme.secondary
@@ -128,7 +128,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 elide: Text.ElideMiddle
-                text: panel.queue[panel.completed]?.caption ?? "已完成"
+                text: panel.queue[panel.completed]?.caption ?? qsTr("已完成")
                 color: Theme.text
             }
             Label { text: panel.completed + " / " + panel.queue.length; color: Theme.secondary }
@@ -138,10 +138,10 @@ Dialog {
             visible: !panel.busy
             enabled: !panel.awaitingPath
             Item { Layout.fillWidth: true }
-            WorkbenchButton { text: panel.rows.length ? "取消" : "关闭"; onClicked: panel.close() }
+            WorkbenchButton { text: panel.rows.length ? qsTr("取消") : qsTr("关闭"); onClicked: panel.close() }
             WorkbenchButton {
                 objectName: "confirmSaveSelection"
-                text: "保存所选"
+                text: qsTr("保存所选")
                 visible: panel.rows.length > 0
                 enabled: panel.selectedCount > 0 && !editor.commandBusy && !editor.exportBusy
                 onClicked: panel.prepare()

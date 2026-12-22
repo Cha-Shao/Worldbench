@@ -34,53 +34,53 @@ Item {
     readonly property var toolItems: [
         {
             id: "select",
-            name: "部件选择",
+            name: qsTr("部件选择"),
             icon: "cursor",
-            hint: "点击选择部件；拖动平面矩形批量选择部件。Shift 可追加。"
+            hint: qsTr("点击选择部件；拖动平面矩形批量选择部件。Shift 可追加。")
         },
         {
             id: "shape",
-            name: "形状工具",
+            name: qsTr("形状工具"),
             icon: "primitives",
-            hint: "拖动下方形状到视口，松手创建。选中后拖控制柄调整外形，在右侧更换材质或添加修改器。"
+            hint: qsTr("拖动下方形状到视口，松手创建。选中后拖控制柄调整外形，在右侧更换材质或添加修改器。")
         },
         {
             id: "block",
-            name: "方块编辑",
+            name: qsTr("方块编辑"),
             icon: "cube",
-            hint: "单方块：左键敲除、右键短按放置。结构：左键三次减去、右键三次添加，高度可向上或向下；替换仅影响右键。右键长按或拖动转向，Esc 放弃预览。"
+            hint: qsTr("单方块：左键敲除、右键短按放置。结构：左键三次减去、右键三次添加，高度可向上或向下；替换仅影响右键。右键长按或拖动转向，Esc 放弃预览。")
         },
         {
             id: "sculpt",
-            name: "结构雕刻",
+            name: qsTr("结构雕刻"),
             icon: "sculpt",
-            hint: "左键雕刻，Shift 临时平滑，Esc 取消。Ctrl+滚轮调半径，Shift+滚轮调强度。雕刻会将受影响的形状和修改器转为普通方块。"
+            hint: qsTr("左键雕刻，Shift 临时平滑，Esc 取消。Ctrl+滚轮调半径，Shift+滚轮调强度。雕刻会将受影响的形状和修改器转为普通方块。")
         },
         {
             id: "box",
-            name: "立体选框",
+            name: qsTr("立体选框"),
             icon: "selectionBox",
-            hint: "拖出底面建立立体选框，可继续拖动添加多个框。Ctrl+D 清空。"
+            hint: qsTr("拖出底面建立立体选框，可继续拖动添加多个框。Ctrl+D 清空。")
         },
         {
             id: "pivot",
-            name: "枢轴",
+            name: qsTr("枢轴"),
             icon: "pivot",
             key: "P",
-            hint: "拖动高亮方块的移动手柄，保存后应用。"
+            hint: qsTr("拖动高亮方块的移动手柄，保存后应用。")
         },
         {
             id: "opening",
-            name: "开口定位",
+            name: qsTr("开口定位"),
             icon: "door",
             key: "O",
-            hint: "用高亮体积覆盖开口，松手后自动检查。"
+            hint: qsTr("用高亮体积覆盖开口，松手后自动检查。")
         },
         {
             id: "settings",
-            name: "资产设置",
+            name: qsTr("资产设置"),
             icon: "sliders",
-            hint: "设置结构类别与放置规则，保存后应用。"
+            hint: qsTr("设置结构类别与放置规则，保存后应用。")
         }
     ]
     readonly property var activeInfo: toolItems.find(t => t.id === activeTool) || toolItems[0]
@@ -111,7 +111,7 @@ Item {
     Dialog {
         id: saveAsDialog
         width: 340
-        title: "建筑另存为"
+        title: qsTr("建筑另存为")
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
@@ -119,7 +119,7 @@ Item {
         WorkbenchTextField {
             id: newName
             width: 280
-            placeholderText: "新资产名称"
+            placeholderText: qsTr("新资产名称")
         }
         onAccepted: builder.saveAs(newName.text)
     }
@@ -131,34 +131,34 @@ Item {
             Layout.margins: 8
             Label {
                 Layout.fillWidth: true
-                text: (root.viewState.modified ? "● " : "") + (root.viewState.name || "建筑编辑器")
+                text: (root.viewState.modified ? "● " : "") + (root.viewState.name || qsTr("建筑编辑器"))
                 elide: Text.ElideRight
             }
             WorkbenchButton {
                 objectName: "builderUndo"
-                text: "撤销"
+                text: qsTr("撤销")
                 enabled: root.viewState.canUndo || false
                 onClicked: builder.undo()
             }
             WorkbenchButton {
-                text: "重做"
+                text: qsTr("重做")
                 enabled: root.viewState.canRedo || false
                 onClicked: builder.redo()
             }
             WorkbenchButton {
                 objectName: "builderSave"
-                text: "保存当前资产"
+                text: qsTr("保存当前资产")
                 onClicked: builder.save()
             }
             WorkbenchButton {
-                text: "另存为…"
+                text: qsTr("另存为…")
                 onClicked: {
-                    newName.text = root.viewState.name + " 副本";
+                    newName.text = root.viewState.name + qsTr(" 副本");
                     saveAsDialog.open();
                 }
             }
             WorkbenchButton {
-                text: "在场景放置"
+                text: qsTr("在场景放置")
                 enabled: !builder.modified && (kind === "open" || root.viewState.analysis?.valid === true)
                 onClicked: {
                     controller.beginPlacement(root.assetId);
@@ -194,7 +194,7 @@ Item {
                             width: 36
                             height: 36
                             glyph: modelData.icon
-                            hint: modelData.id === "slope" ? "斜坡：连续倾斜表面，落成方块后形成细密坡面。" : modelData.id === "stairs" ? "楼梯：具有明确踏面；可设置每级台阶深度。" : modelData.id === "wall" ? "墙：拖动两个端点确定方向，可以沿斜线建墙，再拉出高度。" : modelData.name + (modelData.key ? " · " + modelData.key : "")
+                            hint: modelData.id === "slope" ? qsTr("斜坡：连续倾斜表面，落成方块后形成细密坡面。") : modelData.id === "stairs" ? qsTr("楼梯：具有明确踏面；可设置每级台阶深度。") : modelData.id === "wall" ? qsTr("墙：拖动两个端点确定方向，可以沿斜线建墙，再拉出高度。") : modelData.name + (modelData.key ? " · " + modelData.key : "")
                             visible: modelData.id !== "opening" || root.viewState.category === "closed"
                             checkable: true
                             checked: root.activeTool === modelData.id
@@ -211,7 +211,7 @@ Item {
                         width: 36
                         height: 36
                         glyph: "focus"
-                        hint: "聚焦建筑 · F"
+                        hint: qsTr("聚焦建筑 · F")
                         onClicked: {
                             root.buildingViewport.resetCamera();
                             root.buildingViewport.forceActiveFocus();
@@ -245,19 +245,19 @@ Item {
                                 switch (root.activeTool) {
                                 case "sculpt":
                                     lines.push(sculptModes.model[sculptModes.active][2])
-                                    lines.push(builder.options.sculptMode === "move" ? "强度控制拖拽跟随速度。" : "按住持续雕刻，强度越低变化越慢。")
-                                    lines.push(builder.options.brushFalloff === 1 || !builder.options.brushDecay ? "当前为硬边。" :
-                                               builder.options.brushDecay === 100 ? "从笔心向外逐渐减弱。" : "亮圈内为完整强度，向外圈逐渐减弱。")
+                                    lines.push(builder.options.sculptMode === "move" ? qsTr("强度控制拖拽跟随速度。") : qsTr("按住持续雕刻，强度越低变化越慢。"))
+                                    lines.push(builder.options.brushFalloff === 1 || !builder.options.brushDecay ? qsTr("当前为硬边。") :
+                                               builder.options.brushDecay === 100 ? qsTr("从笔心向外逐渐减弱。") : qsTr("亮圈内为完整强度，向外圈逐渐减弱。"))
                                     break
                                 case "block":
                                     if (root.currentShape !== "block")
-                                        lines.push("蓝色添加，红色减去，黄色替换。仅预览实际变动的方块，确认后恢复原材质。")
+                                        lines.push(qsTr("蓝色添加，红色减去，黄色替换。仅预览实际变动的方块，确认后恢复原材质。"))
                                     break
                                 case "box":
-                                    lines.push("单击已有线框选中，再拖动面或顶点控制柄。Shift 多选，W 移动，E 旋转，R 缩放。")
+                                    lines.push(qsTr("单击已有线框选中，再拖动面或顶点控制柄。Shift 多选，W 移动，E 旋转，R 缩放。"))
                                     break
                                 case "pivot":
-                                    lines.push("按格拖动，Esc 取消拖动，Ctrl+S 选择保存项。")
+                                    lines.push(qsTr("按格拖动，Esc 取消拖动，Ctrl+S 选择保存项。"))
                                     break
                                 }
                                 return lines.join("\n")
@@ -265,7 +265,7 @@ Item {
                             ViewportIconButton {
                                 objectName: "builderCollapseTools"
                                 glyph: "collapse"
-                                hint: "收起工具参数"
+                                hint: qsTr("收起工具参数")
                                 onClicked: root.panelExpanded = false
                             }
                         }
@@ -297,20 +297,20 @@ Item {
                                     Layout.fillWidth: true
                                     visible: root.activeTool === "sculpt"
                                     spacing: 8
-                                    SectionTitle { text: "雕刻模式  ·  " + sculptModes.model[sculptModes.active][1] }
+                                    SectionTitle { text: qsTr("雕刻模式  ·  ") + sculptModes.model[sculptModes.active][1] }
                                     GridLayout {
                                         Layout.fillWidth: true
                                         columns: 4
                                         Repeater {
                                             id: sculptModes
-                                            model: [["standard","标准","沿表面推起，Ctrl 压入"],["clay","黏土","平顶堆塑，Ctrl 刮除"],
-                                                    ["inflate","膨胀","沿周围暴露面扩张，Ctrl 收缩"],["move","移动","按住并拖拽局部体积"],
-                                                    ["pinch","捏合","向笔心收紧，Ctrl 撑开"],["twist","扭转","绕笔心旋转，Ctrl 反转"],
-                                                    ["crease","刻线","刻出细槽，Ctrl 拉出棱线"],["smooth","平滑","柔化棱角并补凹点"],
-                                                    ["flatten","抹平","以起笔面为准削凸补凹"],["trim","削平","只削去凸起，Ctrl 补平"],
-                                                    ["fill","补平","从已有表面补到起笔面，Ctrl 削平"],["polish","抛光","按邻近表面修整起伏"],
-                                                    ["add","堆积","填入所选材质，Ctrl 挖减"],["carve","挖减","挖去笔刷范围，Ctrl 堆积"],
-                                                    ["paint","涂色","替换表面材质"],["erode","侵蚀","侵蚀失去支撑的区域，碎块遇到下方结构会堆积，落空则溶解"]]
+                                            model: [["standard",qsTr("标准"),qsTr("沿表面推起，Ctrl 压入")],["clay",qsTr("黏土"),qsTr("平顶堆塑，Ctrl 刮除")],
+                                                    ["inflate",qsTr("膨胀"),qsTr("沿周围暴露面扩张，Ctrl 收缩")],["move",qsTr("移动"),qsTr("按住并拖拽局部体积")],
+                                                    ["pinch",qsTr("捏合"),qsTr("向笔心收紧，Ctrl 撑开")],["twist",qsTr("扭转"),qsTr("绕笔心旋转，Ctrl 反转")],
+                                                    ["crease",qsTr("刻线"),qsTr("刻出细槽，Ctrl 拉出棱线")],["smooth",qsTr("平滑"),qsTr("柔化棱角并补凹点")],
+                                                    ["flatten",qsTr("抹平"),qsTr("以起笔面为准削凸补凹")],["trim",qsTr("削平"),qsTr("只削去凸起，Ctrl 补平")],
+                                                    ["fill",qsTr("补平"),qsTr("从已有表面补到起笔面，Ctrl 削平")],["polish",qsTr("抛光"),qsTr("按邻近表面修整起伏")],
+                                                    ["add",qsTr("堆积"),qsTr("填入所选材质，Ctrl 挖减")],["carve",qsTr("挖减"),qsTr("挖去笔刷范围，Ctrl 堆积")],
+                                                    ["paint",qsTr("涂色"),qsTr("替换表面材质")],["erode",qsTr("侵蚀"),qsTr("侵蚀失去支撑的区域，碎块遇到下方结构会堆积，落空则溶解")]]
                                             readonly property int active: Math.max(0, model.findIndex(m => m[0] === builder.options.sculptMode))
                                             delegate: ViewportIconButton {
                                                 required property var modelData
@@ -324,11 +324,11 @@ Item {
                                             }
                                         }
                                     }
-                                    SectionTitle { text: "刷头" }
+                                    SectionTitle { text: qsTr("刷头") }
                                     RowLayout {
                                         Layout.fillWidth: true
                                         Repeater {
-                                            model: [["round","圆头"],["soft","软边"],["box","方头"]]
+                                            model: [["round",qsTr("圆头")],["soft",qsTr("软边")],["box",qsTr("方头")]]
                                             delegate: ViewportIconButton {
                                                 required property var modelData
                                                 Layout.fillWidth: true
@@ -353,9 +353,9 @@ Item {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         visible: !["erode","inflate","smooth","move"].includes(builder.options.sculptMode)
-                                        Label { text: "方向"; color: Theme.secondary }
+                                        Label { text: qsTr("方向"); color: Theme.secondary }
                                         Repeater {
-                                            model: [["face","方块面"],["surface","曲面"],["view","视角"]]
+                                            model: [["face",qsTr("方块面")],["surface",qsTr("曲面")],["view",qsTr("视角")]]
                                             delegate: WorkbenchButton {
                                                 required property var modelData
                                                 Layout.fillWidth: true
@@ -369,7 +369,7 @@ Item {
                                     }
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Label { text: "对称"; color: Theme.secondary }
+                                        Label { text: qsTr("对称"); color: Theme.secondary }
                                         Repeater {
                                             model: ["x","y","z"]
                                             delegate: WorkbenchButton {
@@ -378,7 +378,7 @@ Item {
                                                 text: modelData.toUpperCase()
                                                 checked: builder.options.symmetry.includes(modelData)
                                                 objectName: "symmetry_" + modelData
-                                                ToolTip.text: "沿资产枢轴对称雕刻"
+                                                ToolTip.text: qsTr("沿资产枢轴对称雕刻")
                                                 ToolTip.visible: hovered
                                                 onClicked: {
                                                     const axes = builder.options.symmetry
@@ -389,7 +389,7 @@ Item {
                                         }
                                     }
                                     Repeater {
-                                        model: [["brushRadius","半径"," 格",16],["brushStrength","强度","%",100],["brushDecay","边缘过渡","%",100]]
+                                        model: [["brushRadius",qsTr("半径"),qsTr(" 格"),16],["brushStrength",qsTr("强度"),"%",100],["brushDecay",qsTr("边缘过渡"),"%",100]]
                                         delegate: RowLayout {
                                             required property var modelData
                                             Layout.fillWidth: true
@@ -414,17 +414,17 @@ Item {
                                                 Layout.preferredWidth: 40
                                                 horizontalAlignment: Text.AlignRight
                                                 text: modelData[0] === "brushDecay" && builder.options.brushFalloff === 1
-                                                      ? "关闭" : builder.options[modelData[0]] + modelData[2]
+                                                      ? qsTr("关闭") : builder.options[modelData[0]] + modelData[2]
                                             }
                                         }
                                     }
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Label { text: "力度分布"; color: Theme.secondary }
+                                        Label { text: qsTr("力度分布"); color: Theme.secondary }
                                         WorkbenchComboBox {
                                             objectName: "sculptFalloff"
                                             Layout.fillWidth: true
-                                            model: ["线性衰减", "恒定（无衰减）", "柔和衰减"]
+                                            model: [qsTr("线性衰减"), qsTr("恒定（无衰减）"), qsTr("柔和衰减")]
                                             currentIndex: builder.options.brushFalloff
                                             onActivated: builder.setOption("brushFalloff", currentIndex)
                                         }
@@ -435,14 +435,14 @@ Item {
                                         spacing: 8
                                         visible: root.activeTool === "shape" || root.activeTool === "block"
                                         SectionTitle {
-                                            text: root.activeTool === "shape" ? "拖入视口创建" : "结构类型"
+                                            text: root.activeTool === "shape" ? qsTr("拖入视口创建") : qsTr("结构类型")
                                             Layout.topMargin: 0
                                         }
                                         WorkbenchButton {
                                             objectName: "builderShape_block"
                                             Layout.fillWidth: true
                                             visible: root.activeTool === "block"
-                                            text: "单方块"
+                                            text: qsTr("单方块")
                                             checkable: true
                                             checked: root.currentShape === "block"
                                             onClicked: builder.setOption("blockShape", "block")
@@ -456,51 +456,51 @@ Item {
                                                 model: [
                                                     {
                                                         id: "cuboid",
-                                                        name: "长方体"
+                                                        name: qsTr("长方体")
                                                     },
                                                     {
                                                         id: "cylinder",
-                                                        name: "圆柱"
+                                                        name: qsTr("圆柱")
                                                     },
                                                     {
                                                         id: "ellipsoid",
-                                                        name: "椭球"
+                                                        name: qsTr("椭球")
                                                     },
                                                     {
                                                         id: "cone",
-                                                        name: "圆锥"
+                                                        name: qsTr("圆锥")
                                                     },
                                                     {
                                                         id: "pyramid",
-                                                        name: "棱锥"
+                                                        name: qsTr("棱锥")
                                                     },
                                                     {
                                                         id: "polygon",
-                                                        name: "多边形"
+                                                        name: qsTr("多边形")
                                                     },
                                                     {
                                                         id: "slope",
-                                                        name: "斜坡"
+                                                        name: qsTr("斜坡")
                                                     },
                                                     {
                                                         id: "verticalSlope",
-                                                        name: "竖直斜面"
+                                                        name: qsTr("竖直斜面")
                                                     },
                                                     {
                                                         id: "stairs",
-                                                        name: "楼梯"
+                                                        name: qsTr("楼梯")
                                                     },
                                                     {
                                                         id: "dome",
-                                                        name: "穹顶"
+                                                        name: qsTr("穹顶")
                                                     },
                                                     {
                                                         id: "wall",
-                                                        name: "墙"
+                                                        name: qsTr("墙")
                                                     },
                                                     {
                                                         id: "floor",
-                                                        name: "平面"
+                                                        name: qsTr("平面")
                                                     }
                                                 ]
                                                 delegate: ColumnLayout {
@@ -513,7 +513,7 @@ Item {
                                                         implicitWidth: 44
                                                         implicitHeight: 36
                                                         glyph: "shape_" + modelData.id
-                                                        hint: modelData.id === "stairs" ? "楼梯：自动吸附为等高、等深的台阶。" : modelData.id === "slope" ? "斜坡：连续坡度按方块离散，不使用楼梯的等高等深约束。" : modelData.name
+                                                        hint: modelData.id === "stairs" ? qsTr("楼梯：自动吸附为等高、等深的台阶。") : modelData.id === "slope" ? qsTr("斜坡：连续坡度按方块离散，不使用楼梯的等高等深约束。") : modelData.name
                                                         checkable: root.activeTool === "block"
                                                         checked: checkable && root.currentShape === modelData.id
                                                         onClicked: if (checkable) builder.setOption("blockShape", modelData.id)
@@ -564,7 +564,7 @@ Item {
                                             visible: root.activeTool === "block" && (root.currentShape === "polygon" || root.currentShape === "pyramid")
                                             Layout.fillWidth: true
                                             Label {
-                                                text: "多边形边数"
+                                                text: qsTr("多边形边数")
                                                 Layout.fillWidth: true
                                                 color: Theme.secondary
                                             }
@@ -585,7 +585,7 @@ Item {
                                         }
                                         SectionTitle {
                                             visible: root.activeTool === "block"
-                                            text: "生成模式"
+                                            text: qsTr("生成模式")
                                             Layout.topMargin: 4
                                         }
                                         RowLayout {
@@ -596,23 +596,23 @@ Item {
                                                 model: [
                                                     {
                                                         key: "hollow",
-                                                        name: "空心",
-                                                        hint: "仅生成外壳，保留内部空腔。与框架模式互斥。"
+                                                        name: qsTr("空心"),
+                                                        hint: qsTr("仅生成外壳，保留内部空腔。与框架模式互斥。")
                                                     },
                                                     {
                                                         key: "frame",
-                                                        name: "框架",
-                                                        hint: "只生成结构边缘骨架。与空心模式互斥，可调整骨架粗细。"
+                                                        name: qsTr("框架"),
+                                                        hint: qsTr("只生成结构边缘骨架。与空心模式互斥，可调整骨架粗细。")
                                                     },
                                                     {
                                                         key: "subtract",
-                                                        name: "减去",
-                                                        hint: "删除形状覆盖的已有方块，不新增部件。与替换互斥。"
+                                                        name: qsTr("减去"),
+                                                        hint: qsTr("删除形状覆盖的已有方块，不新增部件。与替换互斥。")
                                                     },
                                                     {
                                                         key: "replace",
-                                                        name: "替换",
-                                                        hint: "只替换与形状相交的已有方块材质，不填充空气。与减去互斥。"
+                                                        name: qsTr("替换"),
+                                                        hint: qsTr("只替换与形状相交的已有方块材质，不填充空气。与减去互斥。")
                                                     }
                                                 ]
                                                 delegate: ColumnLayout {
@@ -624,7 +624,7 @@ Item {
                                                         implicitWidth: 44
                                                         implicitHeight: 36
                                                         glyph: "mode_" + modelData.key
-                                                        hint: root.activeTool === "block" && modelData.key === "replace" ? "右键只替换相交方块，不填空气；左键始终减去。" : modelData.hint
+                                                        hint: root.activeTool === "block" && modelData.key === "replace" ? qsTr("右键只替换相交方块，不填空气；左键始终减去。") : modelData.hint
                                                         checked: !!builder.options[modelData.key]
                                                         onClicked: builder.setOption(modelData.key, !builder.options[modelData.key])
                                                     }
@@ -640,7 +640,7 @@ Item {
                                         RowLayout {
                                             visible: root.activeTool === "block" && root.currentShape === "stairs"
                                             Label {
-                                                text: "台阶深度 / 格"
+                                                text: qsTr("台阶深度 / 格")
                                                 color: Theme.secondary
                                                 Layout.fillWidth: true
                                             }
@@ -656,7 +656,7 @@ Item {
                                             Layout.fillWidth: true
                                             visible: root.activeTool === "block" && (builder.options.hollow || builder.options.frame)
                                             Label {
-                                                text: builder.options.frame ? "骨架粗细 / 格" : "壁厚 / 格"
+                                                text: builder.options.frame ? qsTr("骨架粗细 / 格") : qsTr("壁厚 / 格")
                                                 color: Theme.secondary
                                                 Layout.fillWidth: true
                                             }
@@ -674,13 +674,13 @@ Item {
                                         spacing: 8
                                         visible: root.activeTool === "box"
                                         SectionTitle {
-                                            text: "创建选框"
+                                            text: qsTr("创建选框")
                                             Layout.topMargin: 0
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Label {
-                                                text: "初始高度 / 格"
+                                                text: qsTr("初始高度 / 格")
                                                 Layout.fillWidth: true
                                                 color: Theme.secondary
                                             }
@@ -693,11 +693,11 @@ Item {
                                             }
                                         }
                                         ToolAction {
-                                            text: "清空全部选框 · Ctrl+D"
+                                            text: qsTr("清空全部选框 · Ctrl+D")
                                             onClicked: builder.clearSelectionBoxes()
                                         }
                                         SectionTitle {
-                                            text: "选择框列表"
+                                            text: qsTr("选择框列表")
                                         }
                                         Repeater {
                                             model: root.viewState.selectionBoxes || []
@@ -706,7 +706,7 @@ Item {
                                                 required property int index
                                                 Layout.fillWidth: true
                                                 ToolAction {
-                                                    text: "选框 " + (index + 1)
+                                                    text: qsTr("选框 ") + (index + 1)
                                                     checkable: true
                                                     checked: modelData.active
                                                     onClicked: builder.selectionBox("select", {
@@ -726,7 +726,7 @@ Item {
                                             spacing: 8
                                             visible: !!root.activeBox.id
                                             SectionTitle {
-                                                text: "当前选框位置 / 格"
+                                                text: qsTr("当前选框位置 / 格")
                                             }
                                             Repeater {
                                                 model: ["X", "Y", "Z"]
@@ -757,10 +757,10 @@ Item {
                                                 }
                                             }
                                             SectionTitle {
-                                                text: "当前选框尺寸 / 格"
+                                                text: qsTr("当前选框尺寸 / 格")
                                             }
                                             Repeater {
-                                                model: ["宽 X", "高 Y", "深 Z"]
+                                                model: [qsTr("宽 X"), qsTr("高 Y"), qsTr("深 Z")]
                                                 delegate: RowLayout {
                                                     required property string modelData
                                                     required property int index
@@ -794,13 +794,13 @@ Item {
                                         spacing: 8
                                         visible: root.activeTool === "box"
                                         SectionTitle {
-                                            text: "选择范围"
+                                            text: qsTr("选择范围")
                                             Layout.topMargin: 0
                                         }
                                         ToolAction {
                                             objectName: "builderFaceSelect"
                                             visible: root.activeTool === "select"
-                                            text: "选面"
+                                            text: qsTr("选面")
                                             checkable: true
                                             checked: builder.tool === "face"
                                             onClicked: {
@@ -809,18 +809,18 @@ Item {
                                             }
                                         }
                                         Label {
-                                            text: "已选 " + (root.viewState.selection || []).length + " 个部件 / " + (root.viewState.selectedCells || 0) + " 个方块"
+                                            text: qsTr("已选 ") + (root.viewState.selection || []).length + qsTr(" 个部件 / ") + (root.viewState.selectedCells || 0) + qsTr(" 个方块")
                                             color: Theme.muted
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
                                         }
                                         SectionTitle {
-                                            text: "选区编辑"
+                                            text: qsTr("选区编辑")
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Label {
-                                                text: "推拉 / 格"
+                                                text: qsTr("推拉 / 格")
                                                 color: Theme.secondary
                                                 Layout.fillWidth: true
                                             }
@@ -833,34 +833,34 @@ Item {
                                             }
                                         }
                                         ToolAction {
-                                            text: "推拉选区 / 面"
+                                            text: qsTr("推拉选区 / 面")
                                             enabled: root.viewState.selectedCells > 0
                                             onClicked: builder.command("push")
                                         }
                                         ToolAction {
-                                            text: "拆为独立部件"
+                                            text: qsTr("拆为独立部件")
                                             enabled: root.viewState.selectedCells > 0
                                             onClicked: builder.command("extract")
                                         }
                                         SectionTitle {
-                                            text: "部件组合"
+                                            text: qsTr("部件组合")
                                         }
                                         ToolAction {
-                                            text: "直接创建副本"
+                                            text: qsTr("直接创建副本")
                                             enabled: root.hasSelection
                                             onClicked: builder.command("copy")
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
                                             ToolAction {
-                                                text: "镜像 X"
+                                                text: qsTr("镜像 X")
                                                 enabled: root.hasSelection
                                                 onClicked: builder.command("mirror", {
                                                     axis: 0
                                                 })
                                             }
                                             ToolAction {
-                                                text: "镜像 Z"
+                                                text: qsTr("镜像 Z")
                                                 enabled: root.hasSelection
                                                 onClicked: builder.command("mirror", {
                                                     axis: 2
@@ -868,14 +868,14 @@ Item {
                                             }
                                         }
                                         ToolAction {
-                                            text: "合并选中部件"
+                                            text: qsTr("合并选中部件")
                                             enabled: (root.viewState.selection || []).length > 1
                                             onClicked: builder.command("merge")
                                         }
                                     }
                                     WorkbenchCheckBox {
                                         visible: root.activeTool === "block"
-                                        text: "放置 / 敲除音效"
+                                        text: qsTr("放置 / 敲除音效")
                                         checked: builder.options.sound
                                         onToggled: builder.setOption("sound", checked)
                                     }
@@ -884,7 +884,7 @@ Item {
                                         spacing: 8
                                         visible: ["block", "box"].includes(root.activeTool) || (root.activeTool === "sculpt" && ["add","paint"].includes(builder.options.sculptMode))
                                         SectionTitle {
-                                            text: (root.activeTool === "select" || root.activeTool === "box") ? "替换材质" : "绘制材质"
+                                            text: (root.activeTool === "select" || root.activeTool === "box") ? qsTr("替换材质") : qsTr("绘制材质")
                                         }
                                         MaterialPicker {
                                             objectName: "builderMaterialPicker"
@@ -895,7 +895,7 @@ Item {
                                         }
                                         ToolAction {
                                             visible: root.activeTool === "box"
-                                            text: "替换选中内容的材质"
+                                            text: qsTr("替换选中内容的材质")
                                             enabled: root.hasSelection
                                             onClicked: builder.command("material")
                                         }
@@ -906,22 +906,22 @@ Item {
                                         spacing: 8
                                         visible: root.activeTool === "pivot"
                                         SectionTitle {
-                                            text: "快速定位"
+                                            text: qsTr("快速定位")
                                             Layout.topMargin: 0
                                         }
                                         Repeater {
                                             model: [
                                                 {
                                                     id: "bottom",
-                                                    name: "底部中心"
+                                                    name: qsTr("底部中心")
                                                 },
                                                 {
                                                     id: "center",
-                                                    name: "整体中心"
+                                                    name: qsTr("整体中心")
                                                 },
                                                 {
                                                     id: "selection",
-                                                    name: "选中部件中心"
+                                                    name: qsTr("选中部件中心")
                                                 }
                                             ]
                                             delegate: ToolAction {
@@ -939,18 +939,18 @@ Item {
                                         visible: root.activeTool === "opening"
                                         ToolAction {
                                             objectName: "builderAddOpening"
-                                            text: "＋ 添加开口"
+                                            text: qsTr("＋ 添加开口")
                                             onClicked: {
                                                 builder.command("opening");
                                                 root.buildingViewport.forceActiveFocus();
                                             }
                                         }
                                         SectionTitle {
-                                            text: "开口列表"
+                                            text: qsTr("开口列表")
                                         }
                                         Label {
                                             visible: !(root.viewState.openings || []).length
-                                            text: "尚未添加开口"
+                                            text: qsTr("尚未添加开口")
                                             color: Theme.muted
                                         }
                                         Repeater {
@@ -976,7 +976,7 @@ Item {
                                                 }
                                                 WorkbenchButton {
                                                     text: "×"
-                                                    Accessible.name: "删除开口"
+                                                    Accessible.name: qsTr("删除开口")
                                                     onClicked: builder.command("remove", {
                                                         id: modelData.id
                                                     })
@@ -984,12 +984,12 @@ Item {
                                             }
                                         }
                                         SectionTitle {
-                                            text: "定位与变换"
+                                            text: qsTr("定位与变换")
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Label {
-                                                text: "旋转步进 / °"
+                                                text: qsTr("旋转步进 / °")
                                                 color: Theme.secondary
                                                 Layout.fillWidth: true
                                             }
@@ -1002,12 +1002,12 @@ Item {
                                             }
                                         }
                                         ToolAction {
-                                            text: "创建开口副本"
+                                            text: qsTr("创建开口副本")
                                             enabled: root.hasSelection
                                             onClicked: builder.command("copy")
                                         }
                                         ToolAction {
-                                            text: "在视口指定内部"
+                                            text: qsTr("在视口指定内部")
                                             checkable: true
                                             checked: builder.tool === "inside"
                                             onClicked: {
@@ -1016,7 +1016,7 @@ Item {
                                             }
                                         }
                                         SectionTitle {
-                                            text: "封闭状态"
+                                            text: qsTr("封闭状态")
                                         }
                                         Label {
                                             objectName: "builderClosure"
@@ -1024,11 +1024,11 @@ Item {
                                             wrapMode: Text.WordWrap
                                             color: root.viewState.analysis?.valid ? Theme.success : Theme.warning
                                             text: ({
-                                                    pending: "待检查",
-                                                    checking: "正在检查封闭状态…",
-                                                    pass: "封闭检查通过",
-                                                    fail: "封闭检查未通过"
-                                                })[root.viewState.analysis?.status] || "待检查"
+                                                    pending: qsTr("待检查"),
+                                                    checking: qsTr("正在检查封闭状态…"),
+                                                    pass: qsTr("封闭检查通过"),
+                                                    fail: qsTr("封闭检查未通过")
+                                                })[root.viewState.analysis?.status] || qsTr("待检查")
                                         }
                                         Label {
                                             Layout.fillWidth: true
@@ -1038,7 +1038,7 @@ Item {
                                             visible: text.length > 0
                                         }
                                         ToolAction {
-                                            text: root.viewState.analysis?.focus ? "定位问题位置" : "查看所选开口"
+                                            text: root.viewState.analysis?.focus ? qsTr("定位问题位置") : qsTr("查看所选开口")
                                             enabled: root.viewState.analysis?.status === "fail"
                                             onClicked: root.buildingViewport.builderView("problem")
                                         }
@@ -1048,38 +1048,38 @@ Item {
                                         spacing: 8
                                         visible: root.activeTool === "settings"
                                         SectionTitle {
-                                            text: "结构类别"
+                                            text: qsTr("结构类别")
                                             Layout.topMargin: 0
                                         }
                                         WorkbenchComboBox {
                                             Layout.fillWidth: true
-                                            model: ["开放结构", "封闭结构"]
+                                            model: [qsTr("开放结构"), qsTr("封闭结构")]
                                             currentIndex: root.viewState.category === "closed" ? 1 : 0
                                             onActivated: builder.command("settings", {
                                                 category: currentIndex === 0 ? "open" : "closed"
                                             })
                                         }
                                         SectionTitle {
-                                            text: "场景放置"
+                                            text: qsTr("场景放置")
                                         }
                                         WorkbenchComboBox {
                                             Layout.fillWidth: true
                                             model: [
                                                 {
                                                     id: "place",
-                                                    name: "仅放实体块"
+                                                    name: qsTr("仅放实体块")
                                                 },
                                                 {
                                                     id: "carve",
-                                                    name: "实体形状挖空"
+                                                    name: qsTr("实体形状挖空")
                                                 },
                                                 {
                                                     id: "ignore",
-                                                    name: "保留目标"
+                                                    name: qsTr("保留目标")
                                                 },
                                                 {
                                                     id: "cave",
-                                                    name: "壳体与内部挖空"
+                                                    name: qsTr("壳体与内部挖空")
                                                 }
                                             ].filter(a => a.id !== "cave" || root.viewState.category === "closed")
                                             textRole: "name"
@@ -1090,11 +1090,11 @@ Item {
                                             })
                                         }
                                         SectionTitle {
-                                            text: "地基处理"
+                                            text: qsTr("地基处理")
                                         }
                                         WorkbenchComboBox {
                                             Layout.fillWidth: true
-                                            model: ["刚性放置", "切填地形", "支撑地基"]
+                                            model: [qsTr("刚性放置"), qsTr("切填地形"), qsTr("支撑地基")]
                                             currentIndex: root.viewState.groundBlend || 0
                                             onActivated: builder.command("settings", {
                                                 groundBlend: currentIndex
@@ -1115,15 +1115,15 @@ Item {
                             model: [
                                 {
                                     glyph: "move",
-                                    hint: "移动 · W"
+                                    hint: qsTr("移动 · W")
                                 },
                                 {
                                     glyph: "rotate",
-                                    hint: "旋转 · E"
+                                    hint: qsTr("旋转 · E")
                                 },
                                 {
                                     glyph: "scale",
-                                    hint: "缩放 · R"
+                                    hint: qsTr("缩放 · R")
                                 }
                             ]
                             delegate: ViewportIconButton {
@@ -1132,7 +1132,7 @@ Item {
                                 objectName: "builderTransform" + index
                                 glyph: modelData.glyph
                                 readonly property bool auxiliary: ["box", "block", "sculpt", "settings"].includes(builder.tool)
-                                hint: modelData.hint + (auxiliary ? " · 拖动选中内容，Q 收起手柄" : "")
+                                hint: modelData.hint + (auxiliary ? qsTr(" · 拖动选中内容，Q 收起手柄") : "")
                                 enabled: builder.tool !== "pivot" || index === 0
                                 checkable: true
                                 checked: root.buildingViewport.gizmoMode === index
@@ -1146,7 +1146,7 @@ Item {
                             Layout.fillWidth: true
                         }
                         Label {
-                            text: "剖切 Y"
+                            text: qsTr("剖切 Y")
                         }
                         WorkbenchSpinBox {
                             objectName: "builderClipHeight"
@@ -1159,19 +1159,19 @@ Item {
                             model: [
                                 {
                                     id: "front",
-                                    name: "前"
+                                    name: qsTr("前")
                                 },
                                 {
                                     id: "side",
-                                    name: "侧"
+                                    name: qsTr("侧")
                                 },
                                 {
                                     id: "top",
-                                    name: "顶"
+                                    name: qsTr("顶")
                                 },
                                 {
                                     id: "perspective",
-                                    name: "透视"
+                                    name: qsTr("透视")
                                 }
                             ]
                             delegate: WorkbenchButton {
@@ -1182,7 +1182,7 @@ Item {
                         }
                         ViewportIconButton {
                             glyph: "grid"
-                            hint: "方块网格"
+                            hint: qsTr("方块网格")
                             checkable: true
                             checked: root.buildingViewport.blockGrid
                             onClicked: root.buildingViewport.blockGrid = !root.buildingViewport.blockGrid
@@ -1190,7 +1190,7 @@ Item {
                         ViewportIconButton {
                             objectName: "assetLighting"
                             glyph: "sun"
-                            hint: "光照预览"
+                            hint: qsTr("光照预览")
                             checkable: true
                             checked: controller.assetInspector.environmentDetails.enabled
                             onClicked: controller.assetInspector.setEnvironment({
@@ -1344,14 +1344,14 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.margins: 12
                             visible: preview.buildingPreviewBusy
-                            text: "正在生成方块预览…"
+                            text: qsTr("正在生成方块预览…")
                             color: Theme.secondary
                         }
                         Label {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.margins: 8
-                            text: root.activeInfo.name + " · " + (root.viewState.blocks || 0) + " 方块"
+                            text: root.activeInfo.name + " · " + (root.viewState.blocks || 0) + qsTr(" 方块")
                             color: Theme.secondary
                             font.pixelSize: 11
                         }
@@ -1362,7 +1362,7 @@ Item {
                     SplitView.minimumWidth: 200
                     spacing: 0
                     Label {
-                        text: "结构大纲"
+                        text: qsTr("结构大纲")
                         font.bold: true
                         Layout.margins: 12
                     }
@@ -1438,7 +1438,7 @@ Item {
                                 width: 30
                                 height: 28
                                 glyph: partRow.modelData.visible ? "eye" : "eyeOff"
-                                hint: partRow.modelData.visible ? "隐藏部件" : "显示部件"
+                                hint: partRow.modelData.visible ? qsTr("隐藏部件") : qsTr("显示部件")
                                 onClicked: builder.command("visible", {
                                     id: partRow.modelData.id,
                                     visible: !partRow.modelData.visible
@@ -1464,18 +1464,18 @@ Item {
                             width: detailsScroll.availableWidth
                             spacing: 12
                             PanelHeading {
-                                title: "详细信息"
+                                title: qsTr("详细信息")
                                 helpName: "builderDetailsHelp"
-                                hint: (root.selectedPart.id ? "点击顶点、边或面，拖动 XYZ 轴调整。部件围绕自身枢轴变换，按 P 编辑部件枢轴。"
-                                                            : "单击或框选部件，Shift 追加选择。取消选择后按 P 编辑资产枢轴。")
-                                    + "\n形状是独立部件。方块编辑与选区修改记录为撤销步骤。"
-                                    + (["pyramid", "polygon"].includes(root.selectedPart.shape) ? "\n改变边数会重建规则轮廓，可撤销。" : "")
+                                hint: (root.selectedPart.id ? qsTr("点击顶点、边或面，拖动 XYZ 轴调整。部件围绕自身枢轴变换，按 P 编辑部件枢轴。")
+                                                            : qsTr("单击或框选部件，Shift 追加选择。取消选择后按 P 编辑资产枢轴。"))
+                                    + qsTr("\n形状是独立部件。方块编辑与选区修改记录为撤销步骤。")
+                                    + (["pyramid", "polygon"].includes(root.selectedPart.shape) ? qsTr("\n改变边数会重建规则轮廓，可撤销。") : "")
                             }
                             WorkbenchTextField {
                                 Layout.fillWidth: true
                                 visible: (root.viewState.selection || []).length === 1
                                 text: root.selectedItem.name || ""
-                                placeholderText: "所选部件 / 开口名称"
+                                placeholderText: qsTr("所选部件 / 开口名称")
                                 onEditingFinished: {
                                     if (text)
                                         builder.command("rename", {
@@ -1488,7 +1488,7 @@ Item {
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 color: Theme.secondary
-                                text: (root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + (root.selectedPart.blocks || 0) + " 方块"
+                                text: (root.selectedPart.subtract ? qsTr("减去部件") : qsTr("实体部件")) + " · " + (root.selectedPart.blocks || 0) + qsTr(" 方块")
                             }
                             ReferencePicker {
                                 objectName: "builderPartMaterial"
@@ -1504,7 +1504,7 @@ Item {
                                 visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
                                 Layout.fillWidth: true
                                 Label {
-                                    text: root.selectedPart.shape === "pyramid" ? "底面棱数" : "多边形边数"
+                                    text: root.selectedPart.shape === "pyramid" ? qsTr("底面棱数") : qsTr("多边形边数")
                                     color: Theme.secondary
                                     Layout.fillWidth: true
                                 }
@@ -1524,7 +1524,7 @@ Item {
                                 visible: root.selectedPart.shape === "stairs"
                                 Layout.fillWidth: true
                                 Label {
-                                    text: "台阶深度"
+                                    text: qsTr("台阶深度")
                                     color: Theme.secondary
                                     Layout.fillWidth: true
                                 }
@@ -1543,19 +1543,19 @@ Item {
                                 model: [
                                     {
                                         key: "position",
-                                        name: "位移",
+                                        name: qsTr("位移"),
                                         min: -4096,
                                         max: 4096
                                     },
                                     {
                                         key: "rotation",
-                                        name: "旋转 / 90°",
+                                        name: qsTr("旋转 / 90°"),
                                         min: -360,
                                         max: 360
                                     },
                                     {
                                         key: root.selectedPart.shape ? "shapeSize" : "scale",
-                                        name: root.selectedPart.shape ? "尺寸 / 格" : "缩放",
+                                        name: root.selectedPart.shape ? qsTr("尺寸 / 格") : qsTr("缩放"),
                                         min: 1,
                                         max: root.selectedPart.shape ? 512 : 16
                                     }
@@ -1625,7 +1625,7 @@ Item {
                                 editor: builder
                             }
                             ToolAction {
-                                text: "删除选中 · Delete"
+                                text: qsTr("删除选中 · Delete")
                                 enabled: (root.viewState.selection || []).length > 0
                                 onClicked: builder.command("remove")
                             }

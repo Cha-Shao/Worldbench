@@ -7,7 +7,7 @@ Window {
     id: progress
     objectName: "exportProgressWindow"
     flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
-    title: "Worldbench · 导出 Minecraft"
+    title: qsTr("Worldbench · 导出 Minecraft")
     width: 580; height: 390
     minimumWidth: 430; minimumHeight: 300
     color: Theme.window
@@ -27,22 +27,22 @@ Window {
         function onExportStarted(path, selection) {
             progress.cancelling = false
             progress.lastPercent = 0
-            progress.heading = selection ? "正在导出选区" : "正在导出整个场景"
+            progress.heading = selection ? qsTr("正在导出选区") : qsTr("正在导出整个场景")
             log.clear()
-            progress.appendLine("已创建场景快照 · Minecraft Java 1.20.1")
-            progress.appendLine("目标目录  " + path)
+            progress.appendLine(qsTr("已创建场景快照 · Minecraft Java 1.20.1"))
+            progress.appendLine(qsTr("目标目录  ") + path)
             progress.present()
         }
         function onExportAdvanced(chunks, total) {
             const percent = Math.floor(100 * chunks / total)
             if (percent >= progress.lastPercent + 10 || chunks === total) {
-                progress.appendLine("已处理 " + chunks + " / " + total + " 个区块")
+                progress.appendLine(qsTr("已处理 ") + chunks + " / " + total + qsTr(" 个区块"))
                 progress.lastPercent = percent
             }
-            if (chunks === total) progress.appendLine("正在完成存档写入…")
+            if (chunks === total) progress.appendLine(qsTr("正在完成存档写入…"))
         }
         function onExportFinished(success, message) {
-            progress.heading = success ? "导出完成" : progress.cancelling ? "导出已停止" : "导出失败"
+            progress.heading = success ? qsTr("导出完成") : progress.cancelling ? qsTr("导出已停止") : qsTr("导出失败")
             progress.appendLine(message)
         }
     }
@@ -77,15 +77,15 @@ Window {
             Item { Layout.fillWidth: true }
             WorkbenchButton {
                 visible: editor.exportBusy
-                text: progress.cancelling ? "正在取消…" : "取消导出"
+                text: progress.cancelling ? qsTr("正在取消…") : qsTr("取消导出")
                 enabled: !progress.cancelling
                 onClicked: {
                     progress.cancelling = true
-                    progress.appendLine("正在取消导出…")
+                    progress.appendLine(qsTr("正在取消导出…"))
                     editor.cancelExport()
                 }
             }
-            WorkbenchButton { text: editor.exportBusy ? "后台运行" : "关闭"; onClicked: progress.hide() }
+            WorkbenchButton { text: editor.exportBusy ? qsTr("后台运行") : qsTr("关闭"); onClicked: progress.hide() }
         }
     }
 }

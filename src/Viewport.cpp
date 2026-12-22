@@ -281,9 +281,18 @@ QVector3D Viewport::forward() const {
 QVector3D Viewport::right() const {
     return QVector3D::crossProduct(forward(), {0, 1, 0}).normalized();
 }
+// A ray is a direction. Keep translation and dynamic near/far distances
+// out of the inverse so even a long flight cannot shift the sky.
+QMatrix4x4 Viewport::skyRays() const {
+    QMatrix4x4 v, p;
+    v.lookAt({}, forward(), {0, 1, 0});
+    p.perspective(60, float(std::max(1., width()) / std::max(1., height())), 1.f, 2.f);
+    return (p * v).inverted();
+}
 QMatrix4x4 Viewport::viewProjection() const {
     QMatrix4x4 v, p;
-    v.lookAt(m_camera, m_camera + forward(), {0, 1, 0});
+    v.lookAt({}, forward(), {0, 1, 0});
+    v.translate(-m_camera);
     float nearPlane = std::clamp((m_camera.y() - wb::World::MaxY) * .002f, .15f, 64.f);
     float farPlane = 3000;
     if (m_editor && !m_editor->inspectionOnly()) {
@@ -1595,6 +1604,35 @@ QVariantList Viewport::creationOverlay() const {
             add(n.id,n.name,p+QVector3D(0,1,0),"road");
         }
     return objects;
+}
+QVariantMap Viewport::riverLines() const {
+    QVariantMap result;
+    if(!m_editor || m_editor->placementAsset()!="@water" || !m_showInstanceIcons)return result;
+    const auto &world=m_editor->world();
+    if(!world.generated || !world.generated->channels)return result;
+    const auto &lines=world.generated->channels->lines;
+    const auto transform=viewProjection();
+    int budget=2048;
+    const auto visible=boundingRect().adjusted(-48,-48,48,48);
+    for(const auto &edge:m_editor->renderCreation().waterEdges) {
+        auto it=lines.constFind(edge.id);
+        if(it==lines.cend() || budget<int(it->size()))continue;
+        auto project=[&](QVector3D v) {
+            auto p=transform*QVector4D(v,1);
+            return p.w()<=.15f ? QPointF(-100,-100) :
+                QPointF((p.x()/p.w()+1)*width()*.5,(1-p.y()/p.w())*height()*.5);
+        };
+        if(!visible.contains(project(it->front())) || !visible.contains(project(it->back())))continue;
+        QVariantList path;
+        for(size_t i=1;i+1<it->size();++i) {
+            const auto p=transform*QVector4D((*it)[i],1);
+            if(p.w()<=.15f) {path.clear();break;}
+            path.append(project((*it)[i]));
+        }
+        budget-=int(path.size());
+        if(!path.isEmpty())result.insert(edge.id,path);
+    }
+    return result;
 }
 QVariantList Viewport::waterfallHandles() const {
     QVariantList handles;

@@ -90,5 +90,4 @@ void addTerrainOps(QJsonArray &catalog);
 bool validateParams(const QString &type,QJsonObject &params,QString &error);
 bool landforms(const QString &type,const Op &op);
 bool filters(const QString &type,const Op &op);
-bool drainage(const QString &type,const Op &op);
 }

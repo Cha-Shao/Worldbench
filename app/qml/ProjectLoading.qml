@@ -39,7 +39,7 @@ Popup {
         reading = true
         restoring = false
         open()
-        advance(5, "读取工程文件与场景数据")
+        advance(5, qsTr("读取工程文件与场景数据"))
     }
     Connections {
         target: editor
@@ -54,7 +54,7 @@ Popup {
                 return
             }
             loading.enterScene()
-            if (!loading.restoring) loading.advance(75, "构建场景网格")
+            if (!loading.restoring) loading.advance(75, qsTr("构建场景网格"))
             monitor.start()
         }
         function onAssetProgressChanged() {
@@ -64,7 +64,7 @@ Popup {
         function onResourceLoadFinished(success) {
             if (!loading.restoring) return
             loading.restoring = false
-            loading.advance(75, success ? "构建场景网格" : "使用内置材质构建场景")
+            loading.advance(75, success ? qsTr("构建场景网格") : qsTr("使用内置材质构建场景"))
         }
     }
     Timer {
@@ -75,12 +75,12 @@ Popup {
             if (loading.restoring || editor.assetBusy) return
             if (editor.projectFrameReady()) {
                 stop()
-                loading.advance(100, "场景就绪")
+                loading.advance(100, qsTr("场景就绪"))
                 loading.close()
             } else if (editor.meshBusy) {
-                loading.advance(75 + Math.floor(editor.projectMeshProgress() * 0.23), "构建场景网格")
+                loading.advance(75 + Math.floor(editor.projectMeshProgress() * 0.23), qsTr("构建场景网格"))
             } else {
-                loading.advance(99, "准备场景画面")
+                loading.advance(99, qsTr("准备场景画面"))
             }
         }
     }
@@ -89,7 +89,7 @@ Popup {
         spacing: 14
         Label {
             Layout.fillWidth: true
-            text: "正在打开  " + loading.project
+            text: qsTr("正在打开  ") + loading.project
             textFormat: Text.PlainText
             font.pixelSize: 19
             font.bold: true
@@ -100,8 +100,8 @@ Popup {
             Label { Layout.fillWidth: true; text: loading.stage; color: Theme.secondary; elide: Text.ElideRight }
             Label { text: loading.progress + "%"; color: Theme.accent }
             WorkbenchButton {
-                visible: loading.reading && loading.project.startsWith("导入 Minecraft · ")
-                text:"取消";onClicked:editor.cancelMinecraftImport()
+                visible: loading.reading && loading.project.startsWith(qsTr("导入 Minecraft · "))
+                text:qsTr("取消");onClicked:editor.cancelMinecraftImport()
             }
         }
         BlueProgressBar { Layout.fillWidth: true; to: 100; value: loading.progress }

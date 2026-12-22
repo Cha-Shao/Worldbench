@@ -1,5 +1,6 @@
 #include "World.h"
 #include "Perlin.h"
+#include "Drainage.h"
 #include <QHash>
 #include <QSet>
 #include <algorithm>
@@ -119,60 +120,166 @@ bool validateWater(const CreationState &state,QString &error) {
     return true;
 }
 namespace {
-// Two scales of dynamic programming through a valley corridor. Candidate
-// coordinates always advance along the reach, so backtracking cannot cycle.
-// Each pass has a bounded state count independent of world area.
+// A bounded local watershed per reach. The grid includes both authored
+// endpoints exactly and can turn back along a side valley. Long reaches
+// use a coarse pass followed by overlapping-scale, block-level searches.
 int valleyRadius(double length,int meander) {
-    return std::min(512,qRound(std::min(512.,length*.56)*meander/100.));
+    if(!meander)return 0;
+    return std::clamp(qRound((.9*length+8.)*meander/100.),1,512);
 }
-template<class Ground> std::vector<double> valleyPath(int steps,int radius,int start,int end,
-            double x0,double z0,double dx,double dz,double nx,double nz,Ground ground,
-            const std::function<void()> &checkpoint) {
-    std::vector<double> trace(steps+1);
-    if(!radius)return trace;
-    const int scale=std::max(2,(radius+31)/32);
-    auto search=[&](int stride,int lateral,int spread) {
-        const int rows=(steps+stride-1)/stride,n=2*spread+1;
-        std::vector<unsigned char> parents(size_t(rows+1)*n);
-        std::vector<double> cost(n,1e30),next(n),before(n,start),heights(n);
-        auto pos=[&](int r){return std::min(steps,r*stride);};
-        auto shift=[&](int r,int j){return std::clamp(trace[pos(r)]+(j-spread)*lateral,-double(radius),double(radius));};
-        cost[spread]=0;
-        for(int r=1;r<=rows;++r) {
-            if((r&31)==1)checkpoint();
-            const double t=double(pos(r))/steps;
-            const double reference=std::lerp(double(start),double(end),t);
-            for(int j=0;j<n;++j) {
-                const double d=shift(r,j);
-                const double h=ground(x0+dx*t+nx*d,z0+dz*t+nz*d);
-                heights[j]=h;
-                const double cut=std::max(0.,h-reference),low=std::max(0.,reference-h);
-                const double base=.85*cut*cut+.06*low*low+.5*d*d/(radius*radius);
-                double best=1e30;
-                for(int p=std::max(0,j-3);p<=std::min(n-1,j+3);++p) {
-                    const double turn=(shift(r-1,p)-d)/stride,up=std::max(0.,h-before[p]);
-                    const double score=cost[p]+.18*turn*turn+up*up*1.8;
-                    if(score<best){parents[r*n+j]=uint8_t(p);best=score;}
-                }
-                next[j]=best+base;
-            }
-            before.swap(heights);next.swap(cost);
-        }
-        int j=spread;
-        std::vector<double> result(steps+1);
-        for(int r=rows;r>0;--r) {
-            const double current=shift(r,j);
-            j=parents[r*n+j];
-            const double last=shift(r-1,j);
-            for(int k=pos(r-1)+1;k<=pos(r);++k)
-                result[k]=std::lerp(last,current,double(k-pos(r-1))/(pos(r)-pos(r-1)));
-        }
-        trace.swap(result);
+using Course=std::vector<QPointF>;
+double span(QPointF v) {return std::hypot(v.x(),v.y());}
+
+Course riverRoute(const World &w,const WaterNode &a,const WaterNode &b,int meander,
+                  const std::function<void()> &checkpoint) {
+    using namespace terrain;
+    const QPointF start(a.position.x(),a.position.z()),finish(b.position.x(),b.position.z());
+    const double length=span(finish-start);
+    const int radius=valleyRadius(length,meander);
+    if(!radius||length<6)return {start,finish};
+    const QRect limits=QRect(QPoint(qRound(start.x()),qRound(start.y())),
+                             QPoint(qRound(finish.x()),qRound(finish.y()))).normalized()
+                       .adjusted(-radius,-radius,radius,radius)
+                       .intersected(QRect(w.originX,w.originZ,w.width,w.depth));
+    if(limits.isEmpty())return {start,finish};
+    // Adjacent bank probes revisit most columns of a short reach. Cache
+    // only this immutable height patch, never an entire map or a past edit.
+    const auto area=qint64(limits.width())*limits.height();
+    constexpr int16_t unknown=INT16_MIN;
+    std::vector<int16_t> samples(area<=262144 ? size_t(area) : 0,unknown);
+    auto elevation=[&](int x,int z) {
+        x=std::clamp(x,limits.left(),limits.right());
+        z=std::clamp(z,limits.top(),limits.bottom());
+        if(samples.empty())return int(w.heights[w.column(x,z)]);
+        auto &sample=samples[(z-limits.top())*limits.width()+x-limits.left()];
+        if(sample==unknown)sample=w.heights[w.column(x,z)];
+        return int(sample);
     };
-    search(scale,scale,(radius+scale-1)/scale);
-    search(1,1,std::min(24,scale*2));
-    for(int i=1;i<steps;++i)trace[i]=.25*(trace[i-1]+2*trace[i]+trace[i+1]);
-    return trace;
+    const int y0=waterLevel(w,a),y1=waterLevel(w,b);
+    const int shoulder=std::clamp((a.width+b.width+2)/4,1,12);
+    const double grade=std::clamp((y0-y1)/length+.12,.22,.95);
+    auto search=[&](QPointF from,QPointF to,QRect bounds,int step) -> Course {
+        checkpoint();
+        auto axis=[&](int low,int high,int p,int q) {
+            std::vector<int> v;
+            for(int k=low;k<=high;k+=step)
+                if(std::abs(k-p)>step/2 && std::abs(k-q)>step/2)v.push_back(k);
+            v.push_back(p);
+            if(q!=p)v.push_back(q);
+            std::sort(v.begin(),v.end());
+            return v;
+        };
+        const auto xs=axis(bounds.left(),bounds.right(),qRound(from.x()),qRound(to.x()));
+        const auto zs=axis(bounds.top(),bounds.bottom(),qRound(from.y()),qRound(to.y()));
+        const int cols=int(xs.size()),rows=int(zs.size()),n=cols*rows;
+        auto index=[&](QPointF p) {
+            return int(std::lower_bound(xs.begin(),xs.end(),qRound(p.x()))-xs.begin())+
+                   int(std::lower_bound(zs.begin(),zs.end(),qRound(p.y()))-zs.begin())*cols;
+        };
+        const int src=index(from),dst=index(to);
+        if(src==dst || n<3)return {from,to};
+        Grid ground(n),bank(n);
+        bool flat=true;
+        for(int z=0;z<rows;++z) {
+            if(!(z%32))checkpoint();
+            for(int x=0;x<cols;++x) {
+                const int i=z*cols+x,px=xs[x],pz=zs[z];
+                int h=elevation(px,pz);
+                // Route through lake interiors at their water level. Do not
+                // charge the lake outlet for climbing out of its submerged bed.
+                if(a.basin && h<y0 && std::hypot(px-start.x(),pz-start.y())<=a.width)h=y0;
+                if(b.basin && h<y1 && std::hypot(px-finish.x(),pz-finish.y())<=b.width)h=y1;
+                ground[i]=float(h);
+                flat=flat && ground[i]==ground[0];
+                const int left=elevation(px-shoulder,pz),right=elevation(px+shoulder,pz);
+                const int above=elevation(px,pz-shoulder),below=elevation(px,pz+shoulder);
+                const int top=std::max({left,right,above,below});
+                const int low=std::min({left,right,above,below});
+                bank[i]=float(std::min(80.,.08*sq(std::max(0,top-h-shoulder))+
+                                              .45*sq(std::max(0,h-low-shoulder))));
+            }
+        }
+        if(flat)return {from,to};
+        if(from==start)ground[src]=float(y0);
+        if(to==finish)ground[dst]=float(y1);
+        Drainage basin;
+        const std::atomic_bool stop{false};
+        if(!route(ground,cols,rows,nullptr,nullptr,nullptr,0,stop,basin,checkpoint))
+            throw std::runtime_error("局部汇流分析失败");
+        for(int i=0;i<n;++i) {
+            const double rise=std::max(0.f,ground[i]-y0),dip=std::max(0.f,y1-ground[i]);
+            // Drainage supplies a preference, not a requirement to flow to
+            // the edge of the analysis patch instead of the specified node.
+            const double runoff=std::min(1.,std::log1p(basin.flow[i])*.15);
+            bank[i]+=float(1.-.4*runoff+.32*rise*rise+.18*dip*dip+
+                           .4*std::min(20.f,basin.filled[i]-ground[i]));
+        }
+        using Entry=std::pair<double,int>;
+        std::priority_queue<Entry,std::vector<Entry>,std::greater<Entry>> pending;
+        std::vector<double> cost(n,1.e30);
+        std::vector<int> parent(n,-1);
+        auto remaining=[&](int i) {
+            return .5*std::hypot(xs[i%cols]-xs[dst%cols],zs[i/cols]-zs[dst/cols]);
+        };
+        cost[src]=0;
+        pending.emplace(remaining(src),src);
+        size_t popped=0;
+        while(!pending.empty()) {
+            if(!(popped++%2048))checkpoint();
+            const auto [score,i]=pending.top();pending.pop();
+            if(i==dst)break;
+            if(score>cost[i]+remaining(i))continue;
+            int x=i%cols,z=i/cols;
+            for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx) {
+                if(!(dx||dz)||x+dx<0||x+dx>=cols||z+dz<0||z+dz>=rows)continue;
+                int j=i+dx+dz*cols;
+                const double d=std::hypot(xs[x+dx]-xs[x],zs[z+dz]-zs[z]);
+                const double drop=ground[i]-ground[j];
+                const double up=std::max(0.,-drop);
+                // A large drop is expensive even downhill. A staircase of
+                // single-block steps and a side valley beat one vertical wall.
+                const double abrupt=std::max(0.,drop-std::max(1.,d*grade));
+                const double turn=parent[i]!=-1 && i-parent[i]!=j-i?.28:0.;
+                const double distance=d*(.5*(bank[i]+bank[j])+turn-(basin.down[i]==j?.09:0.));
+                const double candidate=cost[i]+distance+up*6.+(up*up*20.+abrupt*abrupt*12.)/d;
+                if(candidate>=cost[j])continue;
+                cost[j]=candidate;
+                parent[j]=i;
+                pending.emplace(candidate+remaining(j),j);
+            }
+        }
+        Course result;
+        for(int i=dst;i>=0;i=parent[i])result.emplace_back(xs[i%cols],zs[i/cols]);
+        std::reverse(result.begin(),result.end());
+        result.front()=from;result.back()=to;
+        return result;
+    };
+    // Bound analysis and refinement independently of world area.
+    int step=1;
+    while((limits.width()/step+3LL)*(limits.height()/step+3LL)>70000)++step;
+    Course coarse=search(start,finish,limits,step);
+    if(coarse.size()==2||step==1)return coarse;
+    Course fine{start};
+    int remainingCells=150000;
+    for(size_t i=0;i+1<coarse.size();) {
+        const size_t j=std::min(i+10,coarse.size()-1);
+        QRect rect;
+        for(size_t k=i;k<=j;++k)rect|=QRect(coarse[k].toPoint(),QSize(1,1));
+        const int pad=step*2;
+        rect=rect.adjusted(-pad,-pad,pad,pad).intersected(limits);
+        const int budget=std::max(32,remainingCells/int(1+(coarse.size()-2-i)/10));
+        int stride=1;
+        while((rect.width()/stride+3LL)*(rect.height()/stride+3LL)>budget)++stride;
+        if(stride>=step) {
+            fine.insert(fine.end(),coarse.begin()+i+1,coarse.begin()+j+1);
+        } else {
+            auto part=search(coarse[i],coarse[j],rect,stride);
+            fine.insert(fine.end(),part.begin()+1,part.end());
+            remainingCells-=(rect.width()/stride+3)*(rect.height()/stride+3);
+        }
+        i=j;
+    }
+    return fine;
 }
 
 }
@@ -206,9 +313,13 @@ QRect waterFootprint(const CreationState &s, const QRect &area, const CreationSt
         if (!e.enabled || !a || !b) continue;
         const auto *old = oldEdges.value(e.id);
         if (old && *old == e && !changed.contains(e.from) && !changed.contains(e.to)) continue;
-        const int r = std::max(a->width, b->width) / 2 + std::max({a->bank, b->bank, 1})
-                      + (e.mode=="natural"?valleyRadius(std::hypot(a->position.x()-b->position.x(),a->position.z()-b->position.z()),e.meander):
-                         qRound(32. * e.meander / 100.)) + 3;
+        // A brush inside the search area can change the selected valley.
+        // For a water edit, generateCreation expands the repaint hint to the
+        // actual changed columns, including both the old and new meanders.
+        const int search = other ? 0 : (e.mode=="natural"||e.mode=="auto") ?
+            valleyRadius(std::hypot(a->position.x()-b->position.x(),a->position.z()-b->position.z()),e.meander) :
+            qRound(32. * e.meander / 100.);
+        const int r = std::max(a->width, b->width) / 2 + std::max({a->bank, b->bank, 1}) + search + 3;
         include(QRect(center(*a), center(*b)).normalized().adjusted(-r, -r, r, r));
     }
     return result;
@@ -296,9 +407,7 @@ void gradeOutlet(const World &w,std::unordered_map<int,ChannelHit> &hits,const O
         }
     }
 }
-// Route along a corridor perpendicular to the chord. A bounded dynamic program
-// scores elevation, excavation and changes of direction; a final smoothing
-// pass removes grid zigzags without shifting either endpoint.
+// Resample by travelled distance for width, depth, splits and cooling.
 std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
                          const WaterEdge &edge,const std::function<void()> &checkpoint) {
     const double dx=b.position.x()-a.position.x(),dz=b.position.z()-a.position.z();
@@ -314,21 +423,9 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
         return w.contains(i,0,j)?int(w.heights[w.column(i,j)]):World::MaxY+1000;
     };
     std::vector<double> offset(steps+1);
-    const bool natural=edge.mode=="natural";
-    if(natural) {
-        // Sample the shoulders as well as the centreline. Leave clearance
-        // when smoothing the corners between the three-block stations.
-        const double margin=std::clamp(std::max(first.width,last.width)*.5+1.,2.,12.);
-        auto clearance=[&](double x,double z) {
-            int height=ground(x,z);
-            for(int side:{-1,1}) {
-                height=std::max(height,ground(x+side*nx*margin,z+side*nz*margin));
-                height=std::max(height,ground(x-side*nz*1.5,z+side*nx*1.5));
-            }
-            return height;
-        };
-        offset=valleyPath(steps,valleyRadius(length,edge.meander),y0,y1,a.position.x(),a.position.z(),dx,dz,nx,nz,clearance,checkpoint);
-    }
+    const bool natural=edge.mode=="natural"||edge.mode=="auto";
+    Course course;
+    if(natural)course=riverRoute(w,a,b,edge.meander,checkpoint);
     else if(reach) {
         std::vector<double> prev(n,1e30),cost(n);
         std::vector<unsigned char> parent((steps+1)*n);
@@ -365,23 +462,28 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
     int count=int(std::ceil(length*1.5));
     std::vector<double> arc;
     if(natural) {
-        arc.resize(steps+1);
-        for(int i=1;i<=steps;++i)arc[i]=arc[i-1]+std::hypot(length/steps,offset[i]-offset[i-1]);
+        arc.resize(course.size());
+        for(size_t i=1;i<course.size();++i)arc[i]=arc[i-1]+span(course[i]-course[i-1]);
+        if(arc.back()>120000.)throw std::runtime_error("自然河道绕行过长，请插入控制点");
         count=int(std::ceil(arc.back()*1.5));
-        if(count>180000)throw std::runtime_error("自然河道绕行过长，请插入控制点");
     }
-    int segment=0;
+    size_t segment=0;
     result.reserve(count+1);
     for(int i=0;i<=count;++i) {
-        double t=double(i)/count;
+        const double t=double(i)/count;
+        double x,z;
         if(natural) {
             const double d=t*arc.back();
-            while(segment+1<steps && arc[segment+1]<d)++segment;
-            t=(segment+(d-arc[segment])/(arc[segment+1]-arc[segment]))/steps;
+            while(segment+2<arc.size() && arc[segment+1]<d)++segment;
+            const auto delta=course[segment+1]-course[segment];
+            const auto p=course[segment]+delta*((d-arc[segment])/(arc[segment+1]-arc[segment]));
+            x=p.x();z=p.y();
+        } else {
+            const int k=std::min(steps-1,int(t*steps));
+            const double d=std::lerp(offset[k],offset[k+1],t*steps-k);
+            x=a.position.x()+dx*t+nx*d;
+            z=a.position.z()+dz*t+nz*d;
         }
-        const int k=std::min(steps-1,int(t*steps));
-        const double d=std::lerp(offset[k],offset[k+1],t*steps-k);
-        const double x=a.position.x()+dx*t+nx*d,z=a.position.z()+dz*t+nz*d;
         // An even number of blocks is centred between columns. Interpolate
         // that half-cell offset too so a two-wide reach never becomes one.
         const double shift=std::lerp(first.width%2?0.:.5,last.width%2?0.:.5,t);
@@ -393,16 +495,25 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
     int previous=y0;
     for(int i=0;i<=count;++i) {
         auto &p=result[i];
-        // Auto follows every terrain step. Explicit falls and ramps may
-        // cut deeper into an uphill section but never build an embankment.
-        if (edge.mode=="auto") p.level=std::clamp(p.ground,World::MinY+2,World::MaxY-2);
-        else if(natural)p.level=std::clamp(p.ground,y1,previous);
+        // Follow actual terrain, carve short counter-slopes. Authoring
+        // a drop remains an explicit action, regardless of total fall.
+        if(natural)p.level=std::clamp(p.ground,y1,previous);
         else if(edge.mode=="falls") p.level=i<lip?y0:y1;
         else if(i>0 && i<count) {
             const int local=std::clamp(p.ground,p.level-2,p.level+2);
             p.level=std::clamp(qRound(std::lerp(double(p.level),double(local),.55)),y1,previous);
         }
         previous=p.level;
+    }
+    if(natural && edge.meander) {
+        // Approach isolated ledges from upstream. Limit excavation so a
+        // genuine unbroken cliff still drains at the lip, not in mid-air.
+        for(int i=count-1;i>0;--i) {
+            auto &p=result[i];
+            const int allowance=std::min(edge.maxCut,std::max(2,p.depth*2));
+            const int floor=std::max(y1,p.ground-allowance);
+            p.level=std::min(p.level,std::max(floor,result[i+1].level+1));
+        }
     }
     return result;
 }
@@ -577,7 +688,7 @@ bool splitWater(const World &w,CreationState &s,const QString &id,const QString 
     return true;
 }
 
-WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,WaterfallGuides *guides,QHash<QString,int> *cuts) {
+WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,WaterfallGuides *guides,QHash<QString,int> *cuts,RiverLines *lines) {
     const auto &s=w.creation;
     const auto resolved=resolvedWaterNodes(s);
     QHash<QString,const RiverProfile *> profiles;
@@ -684,15 +795,15 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         // Inside a lake the lake owns both the water plane and the bed.
         // Blend the approach up to the actual shore rather than the node.
         auto line=path(w,*a,*b,edge,checkpoint);
-        if(edge.mode=="natural") {
+        if(edge.mode=="natural"||edge.mode=="auto") {
             int cut=0;
             for(const auto &p:line)cut=std::max(cut,p.ground-p.level);
             if(cuts)cuts->insert(edge.id,cut);
-            if(cut>edge.maxCut)
+            if(edge.mode=="natural" && cut>edge.maxCut)
                 throw std::runtime_error(QString("自然河道预计下切 %1 格，超过上限 %2 格。请绕过山脊、插入控制点或调整下切上限。").arg(cut).arg(edge.maxCut).toUtf8().constData());
         }
         bool hasFall=edge.mode=="falls";
-        if (edge.mode=="auto") for (size_t j=1;j<line.size();++j)
+        if (edge.mode=="auto" || edge.mode=="natural") for (size_t j=1;j<line.size();++j)
             if (line[j-1].level-line[j].level>=4) hasFall=true;
         int begin=0, finish=int(line.size())-1;
         auto align=[&](const WaterNode &node,bool start) {
@@ -766,10 +877,18 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         if (dryLake(*a) || dryLake(*b)) continue;
         align(*a,true);
         align(*b,false);
-        if (guides && edge.mode!="river" && line.front().level>line.back().level) {
-            int percent=edge.mode=="falls"?edge.fallAt:0;
-            for(size_t i=1;!percent && i<line.size();++i)
-                if(line[i-1].level-line[i].level>=4)percent=std::clamp(qRound(line[i].t*100),5,95);
+        if(lines && (edge.mode=="auto" || edge.mode=="natural")) {
+            // Store a small, camera-independent polyline, never the full set of stamps.
+            auto &points=(*lines)[edge.id];
+            const int segments=std::clamp(int(line.size()/6),2,56);
+            for(int i=0;i<=segments;++i) {
+                const auto &p=line[(line.size()-1)*i/segments];
+                points.emplace_back(float(p.x+.5),float(p.level+1),float(p.z+.5));
+            }
+            if(edge.from!=a->id)std::reverse(points.begin(),points.end());
+        }
+        if (guides && edge.mode=="falls" && line.front().level>line.back().level) {
+            const int percent=edge.fallAt;
             if(percent) {
                 auto &guide=(*guides)[edge.id];
                 guide.percent=percent;

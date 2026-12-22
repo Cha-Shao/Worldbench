@@ -12,7 +12,7 @@ Item {
   if(placingWater){viewport.showInstanceIcons=true;viewport.gizmoMode=0;viewport.forceActiveFocus()}
   else reachMenu.close()
  }
- Label {anchors.top:parent.top;anchors.topMargin:16;anchors.left:parent.left;anchors.leftMargin:12;visible:!!editor.placementAsset && !root.placingWater;text:editor.roadPlacement?"点击地表放置道路节点 · Esc 结束":"点击地表放置资产 · Esc 取消";color:"#ddf2e9";padding:8;background:Rectangle{color:"#d0344b4b";radius:4}}
+ Label {anchors.top:parent.top;anchors.topMargin:16;anchors.left:parent.left;anchors.leftMargin:12;visible:!!editor.placementAsset && !root.placingWater;text:editor.roadPlacement?qsTr("点击地表放置道路节点 · Esc 结束"):qsTr("点击地表放置资产 · Esc 取消");color:"#ddf2e9";padding:8;background:Rectangle{color:"#d0344b4b";radius:4}}
  // Ports sit clear of the transform origin. A single grab owner survives
  // projection changes and fresh model lists while dragging.
  readonly property bool showPorts:viewport.showInstanceIcons && (editor.tool===-1 || !!editor.placementAsset)
@@ -25,46 +25,57 @@ Item {
  readonly property var links:{
   if(!placingWater || !showPorts)return []
   const byId=new Map(),result=[]
+  const projected=viewport.gizmoOverlay.dragging?{}:viewport.riverLines
   for(const n of nodes)byId.set(n.id,n)
   for(const e of editor.waterEdges){
    const a=byId.get(e.from),b=byId.get(e.to)
    if(!a||!b||!e.enabled)continue
-   result.push({edge:e,a:a,b:b})
+   const points=projected[e.id]||[]
+   result.push({edge:e,a:a,b:b,points:points})
   }
   return result
  }
+ readonly property var segments:{
+  const pieces=[]
+  for(const link of links){
+   let a=link.a
+   for(let i=0;i<=link.points.length;++i){
+    const b=i<link.points.length?link.points[i]:link.b
+    if(Math.hypot(b.x-a.x,b.y-a.y)>.25)pieces.push({a:a,b:b,link:link})
+    a=b
+   }
+  }
+  return pieces
+ }
  function linkAt(p) {
   let closest=null,dist=7
-  for(const link of links){
-   const a=link.a,b=link.b,dx=b.x-a.x,dy=b.y-a.y
-   const len=Math.hypot(dx,dy)
-   if(len<28)continue
-   const t=((p.x-a.x)*dx+(p.y-a.y)*dy)/(len*len)
-   if(t*len<13 || (1-t)*len<13)continue
-   const d=Math.abs((p.y-a.y)*dx-(p.x-a.x)*dy)/len
+  for(const part of segments){
+   const link=part.link,a=part.a,b=part.b,dx=b.x-a.x,dy=b.y-a.y
+   if(Math.hypot(p.x-link.a.x,p.y-link.a.y)<13||Math.hypot(p.x-link.b.x,p.y-link.b.y)<13)continue
+   const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy)))
+   const d=Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
    if(d<dist){closest=link;dist=d}
   }
   return closest
  }
- // Keep the geometry in the scene graph instead of uploading a full
- // viewport-sized canvas on every camera change.
  Item {
   id:wires;anchors.fill:parent;objectName:"waterLinks";clip:true
   readonly property int linkCount:root.links.length
   Repeater {
-   model:wires.linkCount
+   model:root.segments.length
    delegate:Rectangle {
     required property int index
-    readonly property var link:root.links[index]||null
-    readonly property real dx:link?link.b.x-link.a.x:0
-    readonly property real dy:link?link.b.y-link.a.y:0
+    readonly property var part:root.segments[index]||null
+    readonly property var link:part?.link||null
+    readonly property real dx:part?part.b.x-part.a.x:0
+    readonly property real dy:part?part.b.y-part.a.y:0
     readonly property bool hot:!!link && (link.a.selected||link.b.selected||root.systemMembers?.has(link.a.id)||
         reachMenu.visible && link.edge.id===reachMenu.edge.id)
-    x:link?link.a.x:0;y:(link?link.a.y:0)-height/2
-    width:Math.hypot(dx,dy);height:hot?4.5:3.5
+    x:part?part.a.x:0;y:(part?part.a.y:0)-height/2
+    width:Math.hypot(dx,dy)+1;height:hot?4.5:3.5
     transformOrigin:Item.Left;rotation:Math.atan2(dy,dx)*180/Math.PI
     antialiasing:true;color:"#a0142833"
-    Rectangle {anchors.fill:parent;anchors.margins:1;color:parent.hot?"#ffd472":"#8deaff";antialiasing:true}
+    Rectangle {anchors.fill:parent;anchors.topMargin:1;anchors.bottomMargin:1;color:parent.hot?"#ffd472":"#8deaff";antialiasing:true}
    }
   }
  }
@@ -82,7 +93,7 @@ Item {
    RowLayout {
     Layout.fillWidth:true
     Repeater {
-     model:[["auto","自动","water"],["river","河流","river"],["falls","瀑布","falls"]]
+     model:[["auto",qsTr("自动"),"water"],["river",qsTr("河流"),"river"],["falls",qsTr("瀑布"),"falls"]]
      delegate:WorkbenchButton {
       required property var modelData
       objectName:"waterMode_"+modelData[0]
@@ -96,24 +107,20 @@ Item {
      }
     }
    }
-   WorkbenchCheckBox {
-    objectName:"lockWaterReach";visible:!!reachMenu.edge.automatic
-    text:"锁定此河段与端点";checked:!!reachMenu.edge.locked
-    onToggled:reachMenu.patch({locked:checked})
-   }
    WorkbenchButton {
-    objectName:"waterMode_natural";text:"自然连线 · 顺山谷";checked:reachMenu.edge.mode==="natural"
+    objectName:"waterMode_natural";text:qsTr("沿谷寻路并限制下切");checked:reachMenu.edge.mode==="natural"
     Layout.fillWidth:true;onClicked:reachMenu.patch({mode:"natural"})
    }
    RowLayout {
-    Label {text:reachMenu.edge.mode==="natural"?"下切 "+(reachMenu.edge.cut??0)+" 格 · 上限":"自然连线下切上限";Layout.fillWidth:true}
-    WorkbenchSpinBox {from:0;to:384;value:reachMenu.edge.maxCut??32;Layout.preferredWidth:102
+     visible:reachMenu.edge.mode==="auto"||reachMenu.edge.mode==="natural"
+    Label {text:reachMenu.edge.mode==="auto"?qsTr("沿谷下切 ")+(reachMenu.edge.cut??0)+qsTr(" 格"):(qsTr("下切 ")+(reachMenu.edge.cut??0)+qsTr(" 格 · 上限"));Layout.fillWidth:true}
+    WorkbenchSpinBox {visible:reachMenu.edge.mode==="natural";from:0;to:384;value:reachMenu.edge.maxCut??32;Layout.preferredWidth:102
      onValueModified:if(!scrubbing)reachMenu.patch({maxCut:value})
      onScrubFinished:cancelled=>{if(!cancelled)reachMenu.patch({maxCut:value})}
     }
    }
    RowLayout {
-    Label {text:"顺应地形 %";Layout.fillWidth:true}
+    Label {text:qsTr("顺应地形 %");Layout.fillWidth:true}
     WorkbenchSpinBox {from:0;to:100;value:reachMenu.edge.meander??55;Layout.preferredWidth:110
      onValueModified:if(!scrubbing)reachMenu.patch({meander:value})
      onScrubFinished:cancelled=>{if(!cancelled)reachMenu.patch({meander:value})}
@@ -121,7 +128,7 @@ Item {
    }
    RowLayout {
     visible:reachMenu.edge.mode==="falls"
-    Label {text:"落差位置 %";Layout.fillWidth:true}
+    Label {text:qsTr("落差位置 %");Layout.fillWidth:true}
     WorkbenchSpinBox {from:5;to:95;value:reachMenu.edge.fallAt??50;Layout.preferredWidth:110
      onValueModified:if(!scrubbing)reachMenu.patch({fallAt:value})
      onScrubFinished:cancelled=>{if(!cancelled)reachMenu.patch({fallAt:value})}
@@ -129,9 +136,9 @@ Item {
    }
    RowLayout {
     Layout.fillWidth:true
-    WorkbenchButton {objectName:"splitWater";text:"＋ 插入节点";Layout.fillWidth:true
+    WorkbenchButton {objectName:"splitWater";text:qsTr("＋ 插入节点");Layout.fillWidth:true
      onClicked:{reachMenu.close();editor.creationEdit("splitWater",{id:reachMenu.edge.id})}}
-    WorkbenchButton {objectName:"disconnectWater";text:"断开";Layout.fillWidth:true
+    WorkbenchButton {objectName:"disconnectWater";text:qsTr("断开");Layout.fillWidth:true
      onClicked:{reachMenu.close();editor.creationEdit("remove",{kind:"waterEdges",id:reachMenu.edge.id})}}
    }
   }
@@ -167,11 +174,11 @@ Item {
    x:center.x-13;y:center.y-13;width:26;height:26;radius:13
    color:moving?Theme.accent:"#153849";border.color:moving?"#ffdf77":"#ace0f4"
    WorkbenchGlyph {anchors.centerIn:parent;kind:"falls";ink:"#d7f4ff"}
-   Accessible.name:"拖动瀑布位置"
+   Accessible.name:qsTr("拖动瀑布位置")
    Label {
     visible:handle.moving||hover.hovered
     anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.top;anchors.bottomMargin:5
-    text:handle.moving?"落差位置 "+handle.at+"%":"沿河拖动瀑布 · "+handle.at+"%"
+    text:handle.moving?qsTr("落差位置 ")+handle.at+"%":qsTr("沿河拖动瀑布 · ")+handle.at+"%"
     color:Theme.text;padding:5;background:Rectangle{radius:3;color:Theme.field}
    }
    HoverHandler{id:hover;cursorShape:Qt.OpenHandCursor}

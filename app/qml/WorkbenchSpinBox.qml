@@ -49,7 +49,7 @@ SpinBox {
   property bool invalid:activeFocus&&text.length>0&&!isFinite(Arithmetic.calculate(text))
   color:invalid?"#ff967f":control.palette.text
   ToolTip.visible:invalid
-  ToolTip.text:"请输入四则表达式，例如 (256+128)/2；不能除以零"
+  ToolTip.text:qsTr("请输入四则表达式，例如 (256+128)/2；不能除以零")
   onActiveFocusChanged:if(activeFocus)Qt.callLater(function(){if(!mouse.pressed)input.selectAll()})
   Keys.onEscapePressed:{if(control.scrubbing)mouse.finish(true);text=Qt.binding(function(){return control.displayText});focus=false}
   MouseArea {

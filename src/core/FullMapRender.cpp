@@ -412,7 +412,7 @@ struct Renderer {
                     std::pow(color.z() / (1 + color.z()), 1 / 2.2f)};
         }
         if (e.clouds && e.sky && ray.y() > 0) {
-            const float drift = float(options.time) * std::lerp(.35f, 1.f, e.cloudSpeed / 100.f);
+            const float drift = float(options.time) * (e.cloudSpeed / 100.f);
             const float scale = 3.3f / (ray.y()+.135f);
             const float x = ray.x()*scale+drift*.003f+11.7f, y = ray.z()*scale-drift*.0018f+7.4f;
             const float field = noise(x,y)*.62f + noise(x*2.07f+17.2f,y*2.07f-8.4f)*.28f +

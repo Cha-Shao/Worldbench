@@ -152,6 +152,7 @@ int main(int argc, char **argv) {
     qmlRegisterType<Viewport>("Worldbench", 1, 0, "VoxelViewport");
     qmlRegisterUncreatableType<Editor>("Worldbench", 1, 0, "WorldEditor",
                                        "Use the application editor instance");
+    Language startupLanguage;
     std::optional<Editor> editorStorage;
     UpdateService updater;
     QQmlApplicationEngine engine;
@@ -170,9 +171,11 @@ int main(int argc, char **argv) {
         app.processEvents(QEventLoop::ExcludeUserInputEvents);
     };
     stage(0);
+    QCoreApplication::removeTranslator(&startupLanguage);
     Editor &editor = editorStorage.emplace();
     editor.setTool(-1);
     stage(1);
+    QObject::connect(&editor,&Editor::languageChanged,&engine,&QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("editor", &editor);
     engine.rootContext()->setContextProperty("updater", &updater);
     engine.setInitialProperties({{"checkUpdatesOnStartup", !isolatedAutomation &&

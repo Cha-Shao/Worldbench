@@ -1,4 +1,5 @@
 <RCC><qresource prefix="/">
+<file alias="languages/en.json">../languages/en.json</file>
 <file alias="worldbench.ico">icons/worldbench.ico</file>
 <file alias="worldbench.png">icons/worldbench.png</file>
   <file alias="landscape.png">icons/landscape.png</file>
@@ -15,6 +16,8 @@
 <file alias="HelpIcon.qml">qml/HelpIcon.qml</file>
 <file alias="PanelHeading.qml">qml/PanelHeading.qml</file>
 <file alias="ViewportGlyph.qml">qml/ViewportGlyph.qml</file>
+<file alias="NodeGlyph.qml">qml/NodeGlyph.qml</file>
+<file alias="NodePaths.js">qml/NodePaths.js</file>
 <file alias="WorkbenchGlyph.qml">qml/WorkbenchGlyph.qml</file>
 <file alias="MenuSurface.qml">qml/MenuSurface.qml</file>
 <file alias="MenuHighlight.qml">qml/MenuHighlight.qml</file>

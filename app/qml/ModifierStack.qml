@@ -85,14 +85,14 @@ ColumnLayout {
         spacing: 4
         Label {
             Layout.fillWidth: true
-            text: "修改器  " + stack.items.length + "/8"
+            text: qsTr("修改器  ") + stack.items.length + "/8"
             font.bold: true
             color: stack.items.length === 8 ? Theme.warning : Theme.text
         }
         WorkbenchButton {
             id: addButton
             objectName: "builderAddModifier"
-            text: "＋ 添加"
+            text: qsTr("＋ 添加")
             enabled: stack.items.length < 8
             checked: choices.visible
             onClicked: choices.open()
@@ -107,17 +107,17 @@ ColumnLayout {
                 ModifierChoice {
                     objectName: "builderAddArrayModifier"
                     kind: "array"
-                    text: "阵列"
+                    text: qsTr("阵列")
                 }
                 ModifierChoice {
                     objectName: "builderAddMirrorModifier"
                     kind: "mirror"
-                    text: "镜像"
+                    text: qsTr("镜像")
                 }
-                ModifierChoice { objectName: "builderAddHollow"; kind: "hollow"; text: "空心"; enabled: stack.canShell }
-                ModifierChoice { objectName: "builderAddFrame"; kind: "frame"; text: "框架"; enabled: stack.canShell }
-                ModifierChoice { objectName: "builderAddSubtract"; kind: "subtract"; text: "减去"; enabled: stack.canOperate }
-                ModifierChoice { objectName: "builderAddReplace"; kind: "replace"; text: "替换"; enabled: stack.canOperate }
+                ModifierChoice { objectName: "builderAddHollow"; kind: "hollow"; text: qsTr("空心"); enabled: stack.canShell }
+                ModifierChoice { objectName: "builderAddFrame"; kind: "frame"; text: qsTr("框架"); enabled: stack.canShell }
+                ModifierChoice { objectName: "builderAddSubtract"; kind: "subtract"; text: qsTr("减去"); enabled: stack.canOperate }
+                ModifierChoice { objectName: "builderAddReplace"; kind: "replace"; text: qsTr("替换"); enabled: stack.canOperate }
             }
         }
     }
@@ -168,7 +168,7 @@ ColumnLayout {
                             objectName: "modifierFold_" + row.index
                             glyph: "collapse"
                             rotation: row.expanded ? -90 : 180
-                            hint: row.expanded ? "折叠" : "展开"
+                            hint: row.expanded ? qsTr("折叠") : qsTr("展开")
                             onClicked: {
                                 let next = Object.assign({}, stack.folded)
                                 next[row.entry.id] = row.expanded
@@ -186,20 +186,20 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             elide: Text.ElideRight
-                            text: row.shell ? (row.entry.type === "frame" ? "框架" : "空心") : row.operation ? (row.entry.type === "replace" ? "替换" : "减去") : row.mirror ? "镜像  " + (row.entry.axis || "x").toUpperCase() : "阵列 ×" + (row.entry.count || 2)
+                            text: row.shell ? (row.entry.type === "frame" ? qsTr("框架") : qsTr("空心")) : row.operation ? (row.entry.type === "replace" ? qsTr("替换") : qsTr("减去")) : row.mirror ? qsTr("镜像  ") + (row.entry.axis || "x").toUpperCase() : qsTr("阵列 ×") + (row.entry.count || 2)
                             color: row.entry.enabled ? Theme.text : Theme.muted
                             font.pixelSize: 12
                             font.bold: true
                         }
                         StackButton {
                             glyph: row.entry.enabled ? "eye" : "eyeOff"
-                            hint: row.entry.enabled ? "停用修改器" : "启用修改器"
+                            hint: row.entry.enabled ? qsTr("停用修改器") : qsTr("启用修改器")
                             onClicked: row.change({ enabled: !row.entry.enabled })
                         }
                         StackButton {
                             glyph: "collapse"
                             rotation: 90
-                            hint: "上移"
+                            hint: qsTr("上移")
                         enabled: (row.arrayMode || row.mirror) && row.index > 0 &&
                                  ["array","mirror"].includes(stack.items[row.index-1]?.type)
                             opacity: enabled ? 1 : 0.28
@@ -208,7 +208,7 @@ ColumnLayout {
                         StackButton {
                             glyph: "collapse"
                             rotation: -90
-                            hint: "下移"
+                            hint: qsTr("下移")
                         enabled: (row.arrayMode || row.mirror) &&
                                  ["array","mirror"].includes(stack.items[row.index+1]?.type)
                             opacity: enabled ? 1 : 0.28
@@ -216,14 +216,14 @@ ColumnLayout {
                         }
                         StackButton {
                             glyph: "duplicate"
-                            hint: "复制修改器"
+                            hint: qsTr("复制修改器")
                             enabled: stack.items.length < 8 && (row.arrayMode || row.mirror)
                             opacity: enabled ? 1 : 0.28
                             onClicked: row.change({operation: "duplicate"})
                         }
                         StackButton {
                             glyph: "close"
-                            hint: "移除修改器"
+                            hint: qsTr("移除修改器")
                             onClicked: row.change({operation: "remove"})
                         }
                     }
@@ -236,8 +236,8 @@ ColumnLayout {
                     RowLayout {
                         Layout.fillWidth: true
                         Label {
-                            text: row.operation ? (row.entry.type === "replace" ? "只替换前面部件的相交方块" : "挖去前面部件的相交方块") :
-                                  row.shell ? (row.entry.type === "frame" ? "粗细 / 格" : "壁厚 / 格") : row.mirror ? "镜像轴" : "数量"
+                            text: row.operation ? (row.entry.type === "replace" ? qsTr("只替换前面部件的相交方块") : qsTr("挖去前面部件的相交方块")) :
+                                  row.shell ? (row.entry.type === "frame" ? qsTr("粗细 / 格") : qsTr("壁厚 / 格")) : row.mirror ? qsTr("镜像轴") : qsTr("数量")
                             wrapMode: Text.Wrap
                             color: Theme.secondary
                             Layout.fillWidth: true
@@ -250,7 +250,7 @@ ColumnLayout {
                                 checked: row.entry.axis === modelData
                                 Layout.preferredWidth: 40
                                 ToolTip.visible: hovered
-                                ToolTip.text: "沿局部 " + text + " 轴正向边界镜像"
+                                ToolTip.text: qsTr("沿局部 ") + text + qsTr(" 轴正向边界镜像")
                                 onClicked: row.change({axis: modelData})
                             }
                         }
@@ -278,11 +278,11 @@ ColumnLayout {
                         }
                         WorkbenchButton {
                             objectName: row.shell ? "builderApplyShellModifier" : row.mirror ? "builderApplyMirrorModifier" : "builderApplyArrayModifier"
-                            text: "应用"
+                            text: qsTr("应用")
                             visible: !row.operation
                             enabled: !!row.entry.enabled
                             ToolTip.visible: hovered
-                            ToolTip.text: "将本项及上方启用的效果写入方块并移除这些层，原形状转为普通部件。可撤销。"
+                            ToolTip.text: qsTr("将本项及上方启用的效果写入方块并移除这些层，原形状转为普通部件。可撤销。")
                             onClicked: row.change({operation: "apply"})
                         }
                     }
@@ -296,7 +296,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
                             WorkbenchCheckBox {
-                                text: offset.index === 0 ? "相对偏移  × 尺寸" : "固定偏移  / 格"
+                                text: offset.index === 0 ? qsTr("相对偏移  × 尺寸") : qsTr("固定偏移  / 格")
                                 checked: !!row.entry[offset.flag]
                                 onToggled: {
                                     let data = {}

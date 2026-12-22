@@ -20,10 +20,13 @@
 #include <set>
 class McpServer;
 #include "StructureEditor.h"
+#include "Language.h"
 
 class Editor : public QObject {
     Q_OBJECT
     friend class StructureEditor;
+    Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
+    Q_PROPERTY(QVariantList languages READ languages CONSTANT)
     Q_PROPERTY(StructureEditor *structureEditor READ structureEditor CONSTANT)
     Q_PROPERTY(bool shortcutRecording READ shortcutRecording WRITE setShortcutRecording NOTIFY shortcutRecordingChanged)
     Q_PROPERTY(int tool READ tool WRITE setTool NOTIFY changed)
@@ -282,7 +285,7 @@ class Editor : public QObject {
     Q_INVOKABLE bool terrainPending(const QString &id) const;
     Q_INVOKABLE void generateTerrain(const QString &id, const QVariantMap &graph, int style = 0,int edge=0);
     Q_INVOKABLE void cancelTerrainGeneration();
-    Q_INVOKABLE void chooseTerrainBitmap(const QString &id,const QString &node,const QUrl &file);
+    Q_INVOKABLE void chooseTerrainBitmap(const QString &id,const QString &node,const QUrl &file,bool embed=false);
     Q_INVOKABLE void exportTerrainBitmap(const QString &id,const QString &node,const QUrl &file,int mode);
     Q_INVOKABLE bool exportTerrainImage(const QString &id, const QUrl &url);
     Q_INVOKABLE bool createLandscapeMaterial(int style);
@@ -352,6 +355,9 @@ class Editor : public QObject {
     Q_INVOKABLE QString shortcut(const QString &action) const;
     Q_INVOKABLE void setShortcut(const QString &action, const QString &sequence);
     Q_INVOKABLE void resetShortcuts();
+    QString language() const {return m_language.current();}
+    QVariantList languages() const {return m_language.menu();}
+    void setLanguage(const QString &code) {if(m_language.select(code))emit languageChanged();}
     bool shortcutRecording() const { return m_shortcutRecording; }
     void setShortcutRecording(bool recording);
     bool eventFilter(QObject *object, QEvent *event) override;
@@ -431,6 +437,7 @@ class Editor : public QObject {
     void changed();
     void placementChanged();
     void shortcutsChanged();
+    void languageChanged();
     void shortcutRecordingChanged();
     void shortcutCaptured(const QString &sequence);
     void sceneChanged();
@@ -465,6 +472,7 @@ class Editor : public QObject {
     QFutureWatcher<wb::FullMapRenderResult> m_fullRenderWatcher;
     QTimer m_fullRenderTimer;
     QVariantMap m_fullRenderInfo{{"state", "idle"}, {"busy", false}, {"progress", 0}};
+    Language m_language;
     bool m_shortcutRecording = false;
     bool m_finishingStroke = false;
     bool startHeightRegion(const QRect &area, int offset, QString &error);

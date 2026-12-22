@@ -1,7 +1,7 @@
 param(
     [string]$QtRoot = 'E:\AppProject\.worldbench-tools\Qt\6.8.3\msvc2022_64',
     [string]$DockSource = '',
-    [string]$Version = '1.1.0-pre.57',
+    [string]$Version = '1.1.0-pre.58',
     [switch]$Clean,
     [switch]$SkipTests,
     [switch]$Package
@@ -64,6 +64,7 @@ if ($Package) {
     # in by windeployqt when only the GUI target is scanned.
     & "$QtRoot\bin\windeployqt.exe" --release --no-translations --no-opengl-sw "$dist\WorldbenchMcp.exe"
     if ($LASTEXITCODE) { throw 'MCP Qt deployment failed.' }
+    Copy-Item -LiteralPath "$root\languages" -Destination $dist -Recurse -Force
     Copy-Item -LiteralPath "$root\licenses" -Destination $dist -Recurse -Force
     Copy-Item -LiteralPath "$root\examples" -Destination $dist -Recurse -Force
     $exeHash = (Get-FileHash -LiteralPath "$dist\Worldbench.exe" -Algorithm SHA256).Hash.ToLowerInvariant()

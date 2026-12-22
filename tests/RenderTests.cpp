@@ -178,6 +178,19 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--display-options")) {
             check(editor.createWorld(128, 42, 24, 0, -60, true, 128), "create filter fixture");
             settle();
+            check(editor.setEnvironment({{"enabled",true},{"cloudSpeed",0},{"clouds",true},{"sky",true}}),
+                  "stationary clouds for translation regression");
+            auto skyAt=[&](double x,double y,double z,double yaw) {
+                v->applyCamera({{"position",QJsonArray{x,y,z}},{"yaw",yaw},{"pitch",48}});
+                settle();
+                return window.grabWindow().copy(160,100,920,520);
+            };
+            const auto reference=skyAt(.5,120,.5,31.73);
+            const auto directions=v->skyRays();
+            const auto shifted=skyAt(7240.625,1890,-6131.375,31.73);
+            check(!reference.isNull() && v->camera().x()>7000 && v->skyRays()==directions && reference==shifted,
+                  "same sky pixels during translation and clipping distance changes");
+            check(reference!=skyAt(7240.625,1890,-6131.375,83.4),"sky responds to yaw");
             QImage tile(32,32,QImage::Format_RGBA8888);
             for(int y=0;y<32;++y)for(int x=0;x<32;++x)
                 tile.setPixelColor(x,y,((x+y)%2)?QColor(220,220,220):QColor(30,30,30));

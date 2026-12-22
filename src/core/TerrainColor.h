@@ -16,6 +16,8 @@ inline bool isRgb(const QString &id,const QJsonObject &p) {
     return ((id=="palette"||id=="image_input")&&p.value("component").toInt(id=="palette"?1:0)==1) ||
         (id=="switch" && p.value("rgb").toInt()==1);
 }
-QString bindBitmap(const QString &path,QString &error);
+constexpr int MaxEmbeddedPng=512*1024;
+bool validBitmap(const QString &token);
+QString bindBitmap(const QString &path,QString &error,bool embed=false);
 bool colorFields(const QString &type,const Op &o);
 }

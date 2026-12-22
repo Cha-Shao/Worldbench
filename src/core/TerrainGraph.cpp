@@ -1,11 +1,13 @@
 #include "Heightmap.h"
 #include "TerrainOps.h"
+#include "Drainage.h"
 #include "TerrainColor.h"
 #include <QColorSpace>
 #include "Perlin.h"
 #include "GpuPerlin.h"
 #include "WorldCreation.h"
 #include <QBuffer>
+#include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <list>
@@ -216,6 +218,7 @@ struct Raster {
     QStringList order;
     std::array<QString,5> channels{};
     TerrainProgress progress;
+    TerrainAudit audit;
     uint64_t budget=std::min<uint64_t>(12ull<<30,terrainMemoryBudget(physicalMemoryBytes(),45));
     bool fail(QString reason) { error=reason; return false; }
     bool visit(const QString &id) {
@@ -278,7 +281,7 @@ struct Raster {
         QSet<QString> usesSource;
         const auto bytes=uint64_t(w)*h*sizeof(float);
         auto &cache=fieldCache();
-        if (bytes<=cache.limit/2 && w*h>=4096) {
+        if (!audit && bytes<=cache.limit/2 && w*h>=4096) {
             // Hash by operation and upstream content, never by graph/node ID or
             // layout. Moving a card, adding an idle branch or editing a different
             // instance leaves all unaffected computations reusable.
@@ -319,6 +322,17 @@ struct Raster {
         const auto keep=[&](const QString &key){return key==target || key==second || (build && key==coverage) ||
             (build && std::find(channels.begin(),channels.end(),key)!=channels.end());};
 
+        // Only keep one topology inside this evaluation. IDs refer to immutable
+        // fields within the graph, even when a field allocation gets recycled.
+        terrain::Drainage topology;
+        QString topoHeight,topoPreserve;
+        auto isHydro=[](const QString &type) {
+            return type=="drainage" || type=="waterways" || type=="moisture";
+        };
+        QHash<QString,int> pending;
+        for(const auto &key:order)if(needed.contains(key)&&!fields.contains(key)&&
+                isHydro(nodes.value(key)["type"].toString()))
+            ++pending[inputs.value(key).value("value")];
         int done=0;
         for (const auto &id:order) {
             if (!needed.contains(id)) continue;
@@ -329,9 +343,16 @@ struct Raster {
             if(progress)progress(3+88*done++/std::max(1,int(needed.size())),
                 (reused?QString("复用 · "):QString{})+specs.value(op)["name"].toString());
             if(reused) continue;
+            QElapsedTimer elapsed;
+            if(audit)elapsed.start();
             auto publish=[&](const ReadyField &result) {
+                if(audit) {
+                    const auto links=inputs.value(id);
+                    auto primary=fields.value(links.value("value",links.value("a")));
+                    audit(id,op,*result,primary.get(),elapsed.nsecsElapsed()/1.e6);
+                }
                 fields.insert(id,result);
-                if(!keys.isEmpty() && !stop.load())
+                if(!keys.isEmpty() && !op.startsWith("output_") && !stop.load())
                     cache.save(keys.value(id),usesSource.contains(id)?source:Image{},result);
                 for(auto dep:inputs.value(id)) if(--uses[dep]==0 && !keep(dep)) fields.remove(dep);
             };
@@ -343,18 +364,36 @@ struct Raster {
             // Output nodes are identity references. Keep the input shared instead of
             // copying a GiB for every terminal at 16K.
             if(op.startsWith("output_") && v) {
-                fields.insert(id,fields.value(inputs.value(id).value("value")));
-                for(auto dep:inputs.value(id)) if(--uses[dep]==0&&!keep(dep))fields.remove(dep);
+                publish(fields.value(inputs.value(id).value("value")));
                 continue;
             }
             QSet<const Field*> live;
             for(const auto &f:std::as_const(fields))live.insert(f.get());
             if(bytes*(live.size()+1)>budget)return fail("地形工作内存不足，请减少并行分支或降低构建分辨率");
+            const bool hydro=isHydro(op);
+            const auto valueId=inputs.value(id).value("value"),preserveId=inputs.value(id).value("preserve");
+            // Drop a speculative reuse before any other operation could run
+            // out of scratch space. Retained topology occupies four fields.
+            const auto available=budget-bytes*(live.size()+1);
+            if(!topology.order.empty() && (hydro ?
+                valueId!=topoHeight || preserveId!=topoPreserve : available<bytes*10))
+                topology={};
             auto result=std::make_shared<Field>(w*h);
             auto guide=get("guide"), mask=get("mask");
             const terrain::Op operation{w,h,stop,p,get,v,mask,*result,
-                budget-bytes*(live.size()+1),error,low,high,sea};
-            if(terrain::colorFields(op,operation)||terrain::landforms(op,operation)||terrain::filters(op,operation)||terrain::drainage(op,operation)) {
+                available-(!hydro && !topology.order.empty()?bytes*4:0),error,low,high,sea};
+            if(hydro) {
+                if(!terrain::drainage(op,operation,topology)||stop.load()||!error.isEmpty())return false;
+                topoPreserve=preserveId;
+                --pending[valueId];
+                // Re-flooding the filled surface gives the same discovery
+                // order. The outlet heights and the FIFO comparisons agree.
+                topoHeight=op=="drainage" && int(num("field"))==0 && pending.value(id)>0?id:valueId;
+                if(!pending.value(topoHeight))topology={};
+                publish(result);
+                continue;
+            }
+            if(terrain::colorFields(op,operation)||terrain::landforms(op,operation)||terrain::filters(op,operation)) {
                 if(stop.load() || !error.isEmpty())return false;
                 publish(result);
                 continue;
@@ -851,7 +890,7 @@ bool validateDraft(const QJsonObject &g,QString &error) {
     error=r.error; return false;
 }
 bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const std::atomic_bool &stop,
-                 int edge,const TerrainProgress &progress,int sea,uint64_t memoryLimit) {
+                 int edge,const TerrainProgress &progress,int sea,uint64_t memoryLimit,const TerrainAudit &audit) {
     error.clear();
     if(stop.load())return false;
     if(!validImage(i.image)||!validImage(i.original)) {error="高度图尺寸或数据无效";return false;}
@@ -866,6 +905,7 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     if (!r.prepare(g)) {error=r.error;return false;}
     if(memoryLimit)r.budget=std::min(memoryLimit,r.budget);
     r.progress=progress;
+    r.audit=audit;
     bool extra=false;
     for(auto &ch:r.channels)if(!ch.isEmpty()) {
         extra=true;
@@ -881,7 +921,7 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     }
     if (stop.load()) return false;
     Image image,region,coverage;
-    if (!extra && source && w==source->width && h==source->depth && r.nodes.value(input)["type"]=="grayscale" && r.region.isEmpty() && r.coverage.isEmpty()) image=source;
+    if (!audit && !extra && source && w==source->width && h==source->depth && r.nodes.value(input)["type"]=="grayscale" && r.region.isEmpty() && r.coverage.isEmpty()) image=source;
     else {
         const auto outputs=1+!r.region.isEmpty()+!r.coverage.isEmpty()+
             std::count_if(r.channels.begin(),r.channels.end(),[](const auto &id){return !id.isEmpty();});

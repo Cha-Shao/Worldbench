@@ -33,7 +33,7 @@ ColumnLayout {
         id: search
         objectName: "materialSearch"
         Layout.fillWidth: true
-        placeholderText: "中文 / 拼音 / 首字母 / ID"
+        placeholderText: qsTr("中文 / 拼音 / 首字母 / ID")
         selectByMouse: true
         onTextEdited: searchTimer.restart()
     }
@@ -43,7 +43,7 @@ ColumnLayout {
         onTriggered: root.refresh()
     }
     Label {
-        text: root.catalog.length + " 个匹配方块"
+        text: root.catalog.length + qsTr(" 个匹配方块")
         color: Theme.muted
         font.pixelSize: 11
         Layout.leftMargin: 12
@@ -78,7 +78,7 @@ ColumnLayout {
             color: Theme.secondary
             font.pixelSize: 11
         }
-        HelpIcon { hint: "模型按所选状态放置。门的上下半、栅栏连接需分别指定，当前不模拟游戏邻居更新。" }
+        HelpIcon { hint: qsTr("模型按所选状态放置。门的上下半、栅栏连接需分别指定，当前不模拟游戏邻居更新。") }
     }
     Repeater {
         model: root.selectedMaterial === controller.structureMaterial ? controller.materialProperties : []

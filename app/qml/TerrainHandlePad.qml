@@ -20,7 +20,7 @@ Canvas {
     readonly property var list: draft||figures
     readonly property int current: Math.min(selected,list.length-1)
     readonly property var figure: list[current]||{}
-    readonly property var names:["多边形","闭合样条","开放路径","圆","矩形"]
+    readonly property var names:[qsTr("多边形"),qsTr("闭合样条"),qsTr("开放路径"),qsTr("圆"),qsTr("矩形")]
     property string identity: item?.id||""
     onIdentityChanged:{selected=0;draft=null}
     onListChanged:requestPaint()
@@ -30,7 +30,7 @@ Canvas {
     function save(a) {
         if(!visible)return
         if(shapes && (a.length>32 || a.reduce((n,s)=>n+s.points.length,0)>256)) {
-            host.message="每个节点最多 32 个形状，共 256 个控制点"
+            host.message=qsTr("每个节点最多 32 个形状，共 256 个控制点")
             return
         }
         host.patchParam(shapes?"shapes":"points",shapes?a:a[0].points)

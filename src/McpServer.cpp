@@ -35,7 +35,7 @@ QJsonArray toolList() {
         "Coordinates are Minecraft XYZ; Y is up.",
         {}, {}, true);
     add("creation",
-        "Inspect or edit the shared PCG/asset/road/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], rivers ignore y and cut into terrain, width, depth, bed, bedLayers 1-16, side, sideWidth 0-32, bank, shore, bedGraph, shoreGraph, basin=true fills an enclosed depression to position Y, excludeSea=true instead removes automatic sea water in a closed depression below sea level while preserving rivers and lakes, no edges allowed) and waterEdges (from, to, mode auto/river/falls/natural, fallAt, meander, maxCut, locked). River profiles use riverProfiles, profileId and useProfile. For automatic drainage use edit operation createWater (area, streams, optional source node id, lakes, wetness), which starts an asynchronous build. For an entire system use edit operation fluid with data.id and changes.kind water/lava, speed, viscosity, cooling, crust, accretion, glow and contact. For shared style use edit operation waterStyle with data.id water-system:<first node id>, basin and changes. For local settings use node id with changes.individual=true first. Use edit operation splitWater with data.id of a reach to insert a bend node. "
+        "Inspect or edit the shared PCG/asset/road/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], rivers ignore y and cut into terrain, width, depth, bed, bedLayers 1-16, side, sideWidth 0-32, bank, shore, bedGraph, shoreGraph, basin=true fills an enclosed depression to position Y, excludeSea=true instead removes automatic sea water in a closed depression below sea level while preserving rivers and lakes, no edges allowed) and waterEdges (from, to, mode auto/river/falls/natural, fallAt, meander, maxCut). Auto routes between the supplied nodes using local runoff and slope. Use falls for a deliberate drop. River profiles use riverProfiles, profileId and useProfile. For an entire system use edit operation fluid with data.id and changes.kind water/lava, speed, viscosity, cooling, crust, accretion, glow and contact. For shared style use edit operation waterStyle with data.id water-system:<first node id>, basin and changes. For local settings use node id with changes.individual=true first. Use edit operation splitWater with data.id of a reach to insert a bend node. "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/road_node/"
         "edit/file/"
         "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem "
@@ -158,7 +158,7 @@ QJsonArray toolList() {
         "Inspect loaded terrain assets and node_types or pass id to read its editable graph. "
         "Use expected_revision with stage (id and graph), build (id, uses latest draft) or create "
         "(preset 1-10, including 7 shelf, 8 islands, 9 basalt, 10 lava rift). Optional edge 32-16384. "
-        "Build/create return job_id. Use status/cancel with that job_id for terrain or creation createWater. "
+        "Build/create return job_id. Use status/cancel with that job_id for terrain builds. "
         "Check state=completed and re-read revision before editing. Cancel preserves the last successful build.",
         {{"action",str},{"id",str},{"job_id",str},{"preset",integer},{"edge",integer},
          {"graph",QJsonObject{{"type","object"}}},{"expected_revision",revision}},{"action"},false);

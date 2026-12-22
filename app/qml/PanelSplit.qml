@@ -159,6 +159,6 @@ Item {
         width:parent.width*(["left","right"].includes(host.candidate)? .5:1)
         height:parent.height*(["top","bottom"].includes(host.candidate)? .5:1)
         color:"#334d96e8";border.color:Theme.accent;border.width:2
-        Label {anchors.centerIn:parent;text:host.candidate==="float"?"松开以创建独立窗口":host.candidate==="home"?"松开以还原":"松开以分屏";color:"white";padding:9;background:Rectangle{color:Theme.selection;radius:4}}
+        Label {anchors.centerIn:parent;text:host.candidate==="float"?qsTr("松开以创建独立窗口"):host.candidate==="home"?qsTr("松开以还原"):qsTr("松开以分屏");color:"white";padding:9;background:Rectangle{color:Theme.selection;radius:4}}
     }
 }

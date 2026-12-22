@@ -127,6 +127,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantList creationOverlay() const;
     Q_PROPERTY(QVariantList waterfallHandles READ waterfallHandles NOTIFY cameraChanged)
     QVariantList waterfallHandles() const;
+    Q_PROPERTY(QVariantMap riverLines READ riverLines NOTIFY cameraChanged)
+    QVariantMap riverLines() const;
     Q_INVOKABLE bool dropAsset(const QString &id, double x, double y);
     int gizmoMode() const;
     bool auxiliaryGizmo() const;
@@ -151,6 +153,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE void focusTarget();
     Q_INVOKABLE void jumpTo(int x, int z);
     QMatrix4x4 viewProjection() const;
+    QMatrix4x4 skyRays() const;
     QVector3D camera() const { return m_camera; }
     QVector3D orbitPivot() const { return m_pivot; }
     wb::Hit hit() const { return m_hit; }

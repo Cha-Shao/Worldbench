@@ -1,5 +1,7 @@
 #include "TerrainColor.h"
 #include <QFileInfo>
+#include <QFile>
+#include <QBuffer>
 #include <QImageReader>
 #include <QSettings>
 #include <QUuid>
@@ -14,11 +16,23 @@ struct BitmapCache {
     QImage read(const QString &token,QString &error) {
         std::lock_guard lock(mutex);
         if(!token.isEmpty()&&token==key)return image;
-        const auto path=QSettings().value("TerrainBitmaps/"+token).toString();
-        if(path.isEmpty() || token.isEmpty() || !QFileInfo(path).isFile()) {
-            error="找不到节点的图像，请重新选择 PNG";return {};
+        if(!validBitmap(token)){error="图像引用无效，请重新选择 PNG";return {};}
+        QBuffer bytes;
+        QImageReader reader;
+        if(token.startsWith("png:")) {
+            auto raw=QByteArray::fromBase64(token.mid(4).toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+            if(raw.isEmpty() || raw.size()>MaxEmbeddedPng) {error="嵌入的 PNG 无效";return {};}
+            bytes.setData(raw);
+            bytes.open(QIODevice::ReadOnly);
+            reader.setDevice(&bytes);
+        } else {
+            const auto path=QSettings().value("TerrainBitmaps/"+token).toString();
+            if(path.isEmpty() || !QFileInfo(path).isFile()) {
+                error="找不到节点的图像，请重新选择 PNG";return {};
+            }
+            reader.setFileName(path);
         }
-        QImageReader reader(path,"png");
+        reader.setFormat("png");
         reader.setAutoDetectImageFormat(false);
         auto size=reader.size();
         if(!size.isValid()||size.isEmpty()||size.width()>8192||size.height()>8192||
@@ -36,8 +50,24 @@ struct BitmapCache {
 };
 BitmapCache &bitmapCache() {static BitmapCache cache;return cache;}
 }
-QString bindBitmap(const QString &path,QString &error) {
-    // A project stores only the random identifier of a locally selected PNG.
+bool validBitmap(const QString &id) {
+    if(id.startsWith("png:"))
+        return id.startsWith("png:iVBORw0KGgo") && id.size()<=4+4*((MaxEmbeddedPng+2)/3) && id.size()%4==0;
+    return id.size()==32 && std::all_of(id.begin(),id.end(),[](QChar c){
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+    });
+}
+QString bindBitmap(const QString &path,QString &error,bool embed) {
+    if(embed) {
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly)) {error=file.errorString();return {};}
+        const auto raw=file.read(MaxEmbeddedPng+1);
+        if(raw.size()>MaxEmbeddedPng) {error="嵌入的 PNG 不能超过 512 KiB，请改用本地引用";return {};}
+        const auto token="png:"+QString::fromLatin1(raw.toBase64());
+        if(bitmapCache().read(token,error).isNull())return {};
+        return token;
+    }
+    // By default store only a random identifier for a locally selected PNG.
     // An imported or shared graph cannot nominate an arbitrary path to open.
     auto token=QUuid::createUuid().toString(QUuid::Id128);
     QSettings settings;

@@ -70,8 +70,11 @@ QJsonArray terrainCatalog();
 void upgradeTerrainGraph(TerrainInstance &);
 using TerrainProgress = std::function<void(int,QString)>;
 bool validateDraft(const QJsonObject &,QString &);
+// Optional diagnostics inspect a completed field before its inputs are released.
+using TerrainAudit = std::function<void(const QString &,const QString &,const std::vector<float> &,
+                                        const std::vector<float> *,double)>;
 bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &error, const std::atomic_bool &stop,
-                 int edge=0, const TerrainProgress &progress={}, int sea=12, uint64_t memoryLimit=0);
+                 int edge=0, const TerrainProgress &progress={}, int sea=12, uint64_t memoryLimit=0,const TerrainAudit &audit={});
 uint64_t terrainCacheBytes();
 void clearTerrainCache();
 std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, const QJsonObject &,

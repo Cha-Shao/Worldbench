@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.57" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.58" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -186,6 +186,8 @@ target_link_libraries(worldbench_creation_ui_tests PRIVATE worldbench_core Qt6::
 qt_add_shaders(worldbench_creation_ui_tests creation_ui_shaders GLSL "300es,150" PREFIX /shaders BASE shaders FILES shaders/voxel.vert shaders/voxel.frag shaders/sky.vert shaders/sky.frag shaders/shadow.vert shaders/shadow.frag shaders/water.frag shaders/selection.frag shaders/occlusion.frag shaders/building-outline.frag shaders/outline.vert shaders/outline.frag shaders/bounds.vert shaders/bounds.frag)
 add_test(NAME worldbench_creation_ui COMMAND worldbench_creation_ui_tests)
 add_test(NAME worldbench_terrain_design_ui COMMAND worldbench_creation_ui_tests --terrain-design)
+add_test(NAME worldbench_continents COMMAND worldbench_stability_core_tests --continents "${CMAKE_CURRENT_BINARY_DIR}/continent-evidence")
+set_tests_properties(worldbench_continents PROPERTIES TIMEOUT 120 LABELS "performance" RUN_SERIAL TRUE)
 add_test(NAME worldbench_terrain_stress COMMAND worldbench_stability_core_tests --terrain-stress)
 set_tests_properties(worldbench_terrain_design_ui PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 set_tests_properties(worldbench_terrain_stress PROPERTIES TIMEOUT 240 LABELS "performance" RUN_SERIAL TRUE)

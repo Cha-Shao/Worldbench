@@ -10,7 +10,7 @@ Item {
     implicitWidth: 28
     implicitHeight: 28
     Accessible.role: Accessible.StaticText
-    Accessible.name: "说明"
+    Accessible.name: qsTr("说明")
     Accessible.description: hint
     HoverHandler { id: hover }
     WorkbenchGlyph {

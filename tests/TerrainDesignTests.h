@@ -30,6 +30,43 @@ void terrainDesignChecks() {
         preserve[10*33+12]=1;rain[10*33+13]=1;
         check(route(height,33,21,&preserve,&rain,nullptr,0,stop,d)&&
             d.filled[10*33+12]==.2f&&d.flow[10*33+12]==1,"protected sink receives only the local rainfall");
+        // Verify fill depth against independent iterative outlet relaxation on
+        // terraced noise, including a preserved interior sink and negative pits.
+        for(int seed=0;seed<5;++seed) {
+            Grid ref(height.size(),2.f),sources(height.size());
+            double incoming=0;
+            for(int k=0;k<int(height.size());++k) {
+                height[k]=float(int(randomAt(k,seed,47)*12)-5)*.125f;
+                rain[k]=float((k+seed)%4)*.25f;
+                sources[k]=(k+seed)%129==0?1.f:0.f;
+                incoming+=rain[k]+sources[k]*7;
+                if(k%33==0||k%33==32||k<33||k>=33*20||preserve[k])ref[k]=height[k];
+            }
+            bool more=true;
+            while(more) {
+                more=false;
+                for(int z=1;z<20;++z)for(int x=1;x<32;++x) {
+                    int k=z*33+x;
+                    for(int step:{-34,-33,-32,-1,1,32,33,34}) {
+                        float level=std::max(height[k],ref[k+step]);
+                        if(level<ref[k]){more=true;ref[k]=level;}
+                    }
+                }
+            }
+            check(route(height,33,21,&preserve,&rain,&sources,7,stop,d)&&d.filled==ref,"spill levels match independent solver");
+            std::vector<bool> visited(height.size());
+            double outlets=0;
+            for(int k:d.order) {
+                int b=d.down[k];
+                if(visited[k]||(b>=0&&(!visited[b]||ref[b]>ref[k])))throw std::runtime_error("invalid drainage order");
+                visited[k]=true;
+                if(b<0)outlets+=d.flow[k];
+            }
+            check(d.order.size()==ref.size()&&outlets==incoming,"source and rainfall conservation on terraces");
+            Drainage rerouted;
+            check(route(ref,33,21,&preserve,&rain,&sources,7,stop,rerouted) && rerouted.order==d.order &&
+                  rerouted.down==d.down && rerouted.flow==d.flow,"filled surface preserves reusable topology");
+        }
         stop=true;
         check(!route(height,33,21,nullptr,nullptr,nullptr,0,stop,d),"hydrology cancellation");
         stop=false;
@@ -125,6 +162,14 @@ void terrainDesignChecks() {
         auto input=graph("image_input",{{"component",0},{"bitmap",token}},false);
         check(!token.isEmpty() && bakeTerrain(t,input.toJson(),error,stop)&&*t.image==*image,"16-bit PNG roundtrip");
         check(!QJsonDocument(input.toJson()).toJson().contains(path.toUtf8()),"graph stores no local path");
+        auto embedded=bindBitmap(path,error,true);
+        check(embedded.startsWith("png:") && QFile::remove(path),"detach embedded source PNG");
+        clearTerrainCache();
+        auto portable=graph("image_input",{{"component",0},{"bitmap",embedded}},false);
+        check(bakeTerrain(t,portable.toJson(),error,stop)&&*t.image==*image,"embedded PNG without local file");
+        portable.nodes[1].parameters["bitmap"]="png:iVBORw0KGgo!";
+        check(!bakeTerrain(t,portable.toJson(),error,stop)&&*t.image==*image,"invalid embedded PNG leaves relief intact");
+        error.clear();
         auto missing=graph("image_input",{{"bitmap",QString(32,'0')}},false);
         auto before=t.image;
         check(!bakeTerrain(t,missing.toJson(),error,stop)&&t.image==before,"missing bitmap preserves relief");
@@ -210,37 +255,52 @@ void terrainWaterChecks() {
     for(int z=-127;z<42;++z)for(int x=-8;x<=8;++x)w.heights.set(w.column(x,z),90);
     auto &s=w.creation;
     {
-        auto valley=World::create(opts);
-        std::atomic_bool cancelled=false;
-        check(!createWaterNetwork(valley,valley.creation,.002,6,cancelled,error) &&
-              valley.creation.waterNodes.empty(),"flat terrain does not invent drainage channels");
-        for(int z=-128;z<128;++z)for(int x=-128;x<128;++x)
-            valley.heights.set(valley.column(x,z),40+(128-z)/4+std::abs(x)/3);
-        auto &network=valley.creation;
-        network.waterNodes.push_back({"p","Source",{2,90,-90},5,2});
-        check(createWaterNetwork(valley,network,.002,6,cancelled,error,"p")&&!network.waterEdges.empty(),"convert catchment from manual source");
-        check(valley.rebuildCreation(error),"editable river network builds");
-        network.waterEdges.front().locked=true;
-        const auto trunk=network.waterEdges.front();
-        check(createWaterNetwork(valley,network,.002,6,cancelled,error)&&
-              std::find(network.waterEdges.begin(),network.waterEdges.end(),trunk)!=network.waterEdges.end(),
-              "regenerate tributaries while retaining locked reach");
-        auto saved=network;cancelled=true;
-        check(!createWaterNetwork(valley,network,.002,6,cancelled,error)&&saved==network,"cancel keeps network");
-        cancelled=false;
-        check(createWaterNetwork(valley,network,.002,6,cancelled,error)&&valley.rebuildCreation(error),
-              "new drainage analysis succeeds immediately after cancel");
-        check(loadCreation(saveCreation(network),saved,error)&&saved==network,"automatic tags and locks persist");
-        WaterNode hot{"molten1","Source",{-110,40,-100},5,2};
-        hot.lava=hot.automatic=true;
-        network.waterNodes.push_back(hot);
-        hot.id="molten2";hot.position.setZ(-80);
-        network.waterNodes.push_back(hot);
-        WaterEdge fire{"hotReach","molten1","molten2","river",0};
-        fire.automatic=true;network.waterEdges.push_back(fire);
-        check(createWaterNetwork(valley,network,.002,6,cancelled,error)&&
-            std::find(network.waterEdges.begin(),network.waterEdges.end(),fire)!=network.waterEdges.end(),
-            "regenerating automatic water keeps converted lava systems");
+        auto gorge=World::create(opts);
+        // Straight across the scarp drops 72 blocks. The only gentle descent
+        // starts 48 blocks to the side, beyond the old 32-block search.
+        for(int z=-128;z<128;++z)for(int x=-128;x<128;++x) {
+            int h=x<0?98:26;
+            if(z>=48 && z<=72)h=std::clamp(62-x/2,26,98);
+            gorge.heights.set(gorge.column(x,z),h);
+        }
+        auto &water=gorge.creation;
+        water.waterNodes={{"a","A",{-102,98,0},5,2},{"b","B",{102,26,0},5,2}};
+        water.waterEdges={{"r","a","b"}};
+        check(gorge.rebuildCreation(error),"ordinary drag builds a downhill channel");
+        auto first=gorge.generated->channels;
+        const auto points=first->lines.value("r");
+        int drop=0,rise=0;
+        bool valley=false;
+        for(const auto &[i,c]:first->surface)if(c.level>c.bed && c.owner=="r") {
+            drop=std::max(drop,c.curtain-c.level);
+            valley|=i%256==128 && i/256>=176;
+        }
+        for(size_t i=1;i<points.size();++i)rise+=points[i].y()>points[i-1].y();
+        std::cout<<"auto river: maximum curtain "<<drop<<", route points "<<points.size()<<std::endl;
+        check(points.size()>10 && valley && drop<4 && !rise && !first->guides.contains("r") &&
+              !gorge.channel(gorge.column(0,0)),"side valley avoids cliff, routes downhill without a forced fall");
+        auto divided=water;
+        check(splitWater(gorge,divided,"r","c","s",error) && divided.waterNodes.back().position.z()>=48,
+              "new bend sits on the actual curved reach");
+        std::swap(water.waterEdges.front().from,water.waterEdges.front().to);
+        check(gorge.rebuildCreation(error)&&first->top==gorge.generated->channels->top,
+              "reverse drawing produces identical water");
+        water.waterEdges.front().automatic=true;
+        water.waterEdges.front().locked=true;
+        CreationState saved;
+        check(loadCreation(saveCreation(water),saved,error)&&saved==water,"pre57 network stays editable");
+        int calls=0;bool aborted=false;
+        try {carveWater(gorge,[&]{if(++calls==6)throw std::runtime_error("stop");});}
+        catch(const std::exception &){aborted=true;}
+        check(aborted && calls==6,"local drainage can be interrupted");
+        for(int z=48;z<=72;++z)for(int x=-128;x<128;++x)
+            gorge.heights.set(gorge.column(x,z),x<0?98:26);
+        check(gorge.rebuildCreation(error) && !gorge.generated->channels->guides.contains("r") &&
+              gorge.block(-16,98,0)==Water && gorge.block(16,26,0)==Water,
+              "unavoidable cliff remains at its real position without an automatic waterfall tool");
+        water.waterEdges.front().mode="falls";
+        check(gorge.rebuildCreation(error)&&gorge.generated->channels->guides.contains("r"),
+              "explicit waterfall retains its handle");
     }
     s.waterNodes={{"a","A",{-102,26,0},5,2},{"b","B",{102,26,0},5,2}};
     s.waterEdges={{"river","a","b","natural",95}};

@@ -54,7 +54,7 @@ void main(){
     }
     if(u.skyEffects.w>.5 && u.skyTextureEnabled<.5 && ray.y>0.0){
         // Project onto a shallow dome. Cloud banks shrink towards the horizon.
-        vec2 drift=u.water.x*mix(.35,1.0,u.shadowData.w)*vec2(.003,-.0018);
+        vec2 drift=u.shadowData.w*vec2(.003,-.0018);
         vec2 p=ray.xz*(3.3/(ray.y+.135))+drift+vec2(11.7,7.4);
         float field=cloudField(p)+.045*(cloudNoise(p*9.6)-.5);
         float density=clamp(u.shadowData.z,0.0,1.0);
