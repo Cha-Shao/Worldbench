@@ -1252,7 +1252,7 @@ void Viewport::tick() {
     if (m_ghostUntilRevision && m_metrics->renderedSourceRevision.load() >= m_ghostUntilRevision)
         clearAssetPreview();
     // Animate shader normals without dirtying the world or rebuilding geometry.
-    if (m_editor && isVisible() && window() && window()->isVisible() &&
+    if (m_editor && isVisible() && window() && window()->isVisible() && window()->isActive() &&
         window()->visibility() != QWindow::Minimized && m_editor->scene()->waterVertices &&
         m_metrics->visibleWater && m_editor->world().environment.water &&
         m_editor->world().environment.waterWaves && m_editor->world().environment.waveStrength > 0)

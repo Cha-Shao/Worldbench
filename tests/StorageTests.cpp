@@ -136,6 +136,11 @@ int main(int argc, char **argv) {
         check(wb::loadEnvironment(oldEnvironment, day, envError) && !day.night &&
               day.lighting().sunIntensity > world.environment.lighting().sunIntensity,
               "legacy sky is daylight and night derives weaker moonlight");
+        const auto moon = world.environment.lighting();
+        check(moon.waterFogColor != day.waterFogColor && moon.waterFoamColor != day.waterFoamColor &&
+              moon.waterSurfaceColor != day.waterSurfaceColor &&
+              day.lighting().waterFogColor == world.environment.waterFogColor,
+              "moonlight darkens water without overwriting user colors");
         check(!wb::patchEnvironment(day, {{"night", 2}}, day, envError), "night requires a boolean");
         QElapsedTimer timer;
         timer.start();

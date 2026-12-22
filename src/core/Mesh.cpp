@@ -46,6 +46,97 @@ std::set<int> editedTerrainChunks(const World &w, std::set<int> *overlays) {
         for (int id : ids) overlays->erase(id);
     return ids;
 }
+namespace {
+// Each chunk solves its own halo. No cross-thread writes and no dependence on
+// which neighbouring chunks happen to be resident in the viewport.
+struct LavaField {
+    static constexpr int power = World::LavaReach, side = 16 + 2 * power, plane = side * side;
+    const int x0, z0;
+    std::vector<uint8_t> levels;
+
+    float sample(int x, int y, int z) const {
+        if (levels.empty() || y < World::MinY || y >= World::MaxY) return 0;
+        const auto v = levels[(y - World::MinY) * plane + (z - z0) * side + x - x0];
+        return v > power ? 0 : float(v) / power;
+    }
+    void build(const World &w) {
+        std::vector<bool> lava(w.palette.size());
+        bool any = false;
+        for (Block b = 0; b < w.palette.size(); ++b)
+            if (w.palette[b].name == "minecraft:lava") lava[b] = any = true;
+        if (!any) return;
+
+        std::vector<int> queue;
+        int heights[plane];
+        const int left = std::max(x0, w.originX), right = std::min(x0 + side, w.originX + w.width);
+        const int front = std::max(z0, w.originZ), back = std::min(z0 + side, w.originZ + w.depth);
+        auto seed = [&](int x, int y, int z, int h) {
+            if (!w.contains(x,y,z) || !lava[w.blockAtHeight(x,y,z,h)]) return;
+            if (levels.empty()) levels.resize(plane * (World::MaxY - World::MinY));
+            const int i = (y - World::MinY) * plane + (z - z0) * side + x - x0;
+            if (levels[i]) return;
+            levels[i] = power;
+            queue.push_back(i);
+        };
+        if (w.imported && w.heights.dense)
+            for (int z = front; z < back; ++z)
+                for (int x = left; x < right; ++x) {
+                    const int i = w.column(x,z);
+                    const auto &col = w.imported->columns[i];
+                    int bottom = World::MinY;
+                    for (unsigned j = 0; j < col.count; ++j) {
+                        const auto &run = w.imported->runs[col.start+j];
+                        if (lava[run.block]) {
+                            const int h = w.height(x,z), shift = h - (*w.heights.dense)[i];
+                            for (int y = bottom; y <= run.top; ++y) seed(x,y+shift,z,h);
+                        }
+                        bottom = run.top + 1;
+                    }
+                }
+        auto gather = [&](const auto &store) {
+            if (store.empty()) return;
+            for (int cz = (front-w.originZ)/16; cz <= (back-1-w.originZ)/16; ++cz)
+                for (int cx = (left-w.originX)/16; cx <= (right-1-w.originX)/16; ++cx)
+                    if (const auto *page = store.page(cz*w.chunksX()+cx))
+                        for (const auto &[key, block] : *page) {
+                            if (!lava[block]) continue;
+                            int x,y,z;
+                            w.decode(key,x,y,z);
+                            if (x >= left && x < right && z >= front && z < back)
+                                seed(x,y,z,w.height(x,z));
+                        }
+        };
+        gather(w.overrides);
+        gather(w.layerCells);
+        if (w.generated) gather(w.generated->cells);
+        if (queue.empty()) return;
+        for (int z = front; z < back; ++z)
+            for (int x = left; x < right; ++x)
+                heights[(z-z0)*side+x-x0] = w.height(x,z);
+        for (size_t head = 0; head < queue.size(); ++head) {
+            const int i = queue[head], next = levels[i]-1;
+            if (!next) continue;
+            const int x = i%side+x0, z = i%plane/side+z0, y = i/plane+World::MinY;
+            auto propagate = [&](int j, int nx, int ny, int nz) {
+                if (levels[j]) return; // BFS visits the strongest path first.
+                const Block b = w.blockAtHeight(nx,ny,nz,heights[j%plane]);
+                if (!w.isAir(b) && !w.models[b]->translucent && w.models[b]->full) {
+                    levels[j] = 255;
+                    return;
+                }
+                levels[j] = uint8_t(next);
+                queue.push_back(j);
+            };
+            if (x > left) propagate(i-1,x-1,y,z);
+            if (x+1 < right) propagate(i+1,x+1,y,z);
+            if (z > front) propagate(i-side,x,y,z-1);
+            if (z+1 < back) propagate(i+side,x,y,z+1);
+            if (y > World::MinY) propagate(i-plane,x,y-1,z);
+            if (y+1 < World::MaxY) propagate(i+plane,x,y+1,z);
+        }
+    }
+};
+} // namespace
 MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creationOnly, bool isolatedAsset,
                        bool omitObjects, bool overlayOnly) {
     auto mesh = std::make_shared<ChunkMesh>();
@@ -58,6 +149,8 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
     const auto waterColor = surfaceColor(w, Water);
     const bool distantPatch = creationOnly && omitObjects && !isolatedAsset && w.generated;
     std::unordered_map<Block, QVector4D> distantColors;
+    LavaField light{cx*16 - LavaField::power, cz*16 - LavaField::power, {}};
+    if (!isolatedAsset) light.build(w);
     // Evaluate procedural heights once for this chunk and its face-neighbour border.
     int heights[18][18];
     for (int z = 0; z < 18; ++z)
@@ -219,6 +312,12 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                         color = w.grassColor(color,x,z);
                     if (b != Water)
                         color.setW(molten ? Vertex::ExposedLava : Vertex::material(m, face));
+                    if (!light.levels.empty() && face.cull >= 0 && b != Water &&
+                        !m.translucent && !m.emission && !face.doubleSided) {
+                        const auto &dir = normals[face.cull];
+                        const float warm = light.sample(x+dir[0],y+dir[1],z+dir[2]);
+                        if (warm > 0) color.setW(Vertex::LavaLight + warm);
+                    }
                     const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
                     for (int t : tri) {
                         const auto &p = face.points[t];

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.55" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.56" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -40,7 +40,7 @@ FetchContent_Declare(meshoptimizer
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(meshoptimizer)
 add_library(worldbench_core STATIC
-  src/core/Watercourse.cpp src/core/GraphMacro.cpp
+  src/core/Watercourse.cpp src/core/GraphMacro.cpp src/core/GpuPerlin.cpp
   src/core/SharedLibrary.cpp src/core/MemoryBudget.cpp
   src/core/AssetCache.cpp
   src/core/AssetIndex.cpp src/core/CreationMesh.cpp
@@ -53,7 +53,7 @@ add_library(worldbench_core STATIC
 target_include_directories(worldbench_core PUBLIC src)
 target_link_libraries(worldbench_core PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate meshoptimizer)
 if(WIN32)
-  target_link_libraries(worldbench_core PRIVATE bcrypt)
+  target_link_libraries(worldbench_core PRIVATE bcrypt d3d11 d3dcompiler)
 endif()
 qt_add_resources(worldbench_core block_names PREFIX /translations BASE src/core/resources FILES src/core/resources/zh_cn_blocks_1.20.1.json src/core/resources/pinyin_search.json src/core/resources/legacy_blockstates.json src/core/resources/block_properties_1.20.1.json)
 qt_add_executable(Worldbench WIN32 src/main.cpp src/Editor.cpp src/EditorTools.cpp src/EditorCreation.cpp src/StructureEditor.cpp src/BuildingAudio.cpp src/EditorSharedLibrary.cpp src/AssetThumbnails.cpp src/EditorTerrain.cpp src/EditorTheme.cpp src/EditorEnvironment.cpp src/EditorFullRender.cpp src/McpServer.cpp src/UpdateService.cpp src/Viewport.cpp src/ViewportRenderer.cpp src/ViewportGizmo.cpp src/ViewportBuilder.cpp app/resources.qrc app/worldbench.rc)

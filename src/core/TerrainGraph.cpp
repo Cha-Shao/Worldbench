@@ -1,5 +1,6 @@
 #include "Heightmap.h"
 #include "Perlin.h"
+#include "GpuPerlin.h"
 #include "WorldCreation.h"
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -492,6 +493,23 @@ struct Raster {
             const double dirX=std::cos(direction),dirZ=std::sin(direction);
             const double distance=std::clamp(num("distance"),-4096.,4096.);
             const double inMin=num("inMin"),inSpan=num("inMax")-inMin,outMin=num("outMin"),outMax=num("outMax");
+            if (isPerlin && !warp && int64_t(w)*h >= 65536) {
+                bool ok = true;
+                const int strip = std::max(1,1048576/w);
+                for (int z=0;z<h && ok;z+=strip) {
+                    if (stop.load()) return false;
+                    ok = computePerlin({0,z,w,std::min(strip,h-z),512.f/std::max(1,w-1),
+                        512.f/std::max(1,h-1),float(1/scale),2.07f,.51f,seed,uint32_t(layers)},
+                        result->data()+size_t(z)*w);
+                }
+                if (ok) {
+                    if (mask && v)
+                        for (size_t k=0;k<result->size();++k)
+                            (*result)[k]=std::lerp((*v)[k],(*result)[k],std::clamp((*mask)[k],0.f,1.f));
+                    publish(result);
+                    continue;
+                }
+            }
             // Each row writes a disjoint slice. Sample neighbouring rows from the
             // full upstream field, including across project chunk boundaries.
             bandsFor(w,h,[&](int first,int end) {

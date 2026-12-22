@@ -55,8 +55,9 @@ int main(int argc, char **argv) {
         return 4;
     const auto &w = editor.world();
     const int x0 = w.originX + w.width / 2 - 400, z0 = w.originZ + w.depth / 2;
-    auto camera = [&](int x) {
-        v->applyCamera({{"position", QJsonArray{x, w.height(x, z0) + 35, z0}}, {"yaw", 90}, {"pitch", -20}});
+    const bool turn = app.arguments().contains("--turn");
+    auto camera = [&](int x, int yaw = 90) {
+        v->applyCamera({{"position", QJsonArray{x, w.height(x, z0) + 35, z0}}, {"yaw", yaw}, {"pitch", -20}});
     };
     camera(x0);
     if (!settle())
@@ -87,7 +88,8 @@ int main(int argc, char **argv) {
     QObject::connect(&cameraTimer, &QTimer::timeout, &navigation, [&] {
         QElapsedTimer call;
         call.start();
-        camera(x0 + step * 2);
+        if (turn) camera(x0,90+step*4);
+        else camera(x0 + step * 2);
         calls.append(double(call.nsecsElapsed()) / 1e6);
         gpu.append(v->renderMetrics()->gpuMicros.load() / 1000.);
         submit.append(v->renderMetrics()->submitMicros.load() / 1000.);
@@ -130,6 +132,7 @@ int main(int argc, char **argv) {
     };
     QJsonObject report{
         {"method", "240 camera updates at 16ms timer cadence; native event loop"},
+        {"path", turn ? "turn 4 degrees/step" : "fly 2 blocks/step"},
         {"width", w.width},
         {"depth", w.depth},
         {"instances", int(w.heights.instances.size())},

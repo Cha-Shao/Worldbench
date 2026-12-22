@@ -1,4 +1,6 @@
 #include "core/Mesh.h"
+#include "core/GpuPerlin.h"
+#include "core/Perlin.h"
 #include "core/MinecraftExport.h"
 #include "core/NbtPayload.h"
 #include "core/Project.h"
@@ -132,6 +134,30 @@ int main(int argc, char **argv) {
             check(!saved["pcgAssets"].toArray().first().toObject().contains("assets") &&
                       loadCreation(saved, original, error) && original == indexed,
                   "project round trip contains each dependency once");
+        }
+        {
+            const PerlinStrip strip{-531,-12,513,137,1,1,1.f/46.f,2,.5f,193,4};
+            std::vector<float> field(strip.width*strip.rows);
+            const bool gpu=computePerlin(strip,field.data());
+            std::cout << "Perlin compute " << (gpu ? "D3D11" : "CPU fallback") << std::endl;
+            if (gpu) {
+                double worst=0;
+                for (int z=0; z<strip.rows; ++z)
+                    for (int x=0; x<strip.width; ++x) {
+                        double ref=0,total=0,weight=1;
+                        for (unsigned i=0;i<strip.octaves;++i) {
+                            ref+=weight*perlin2D((x+strip.x)/46.*(1<<i),(z+strip.z)/46.*(1<<i),strip.seed+i*7919);
+                            total+=weight;
+                            weight*=.5;
+                        }
+                        const float sample=field[z*strip.width+x];
+                        check(std::isfinite(sample),"GPU noise is finite");
+                        worst=std::max(worst,std::abs(ref/total-sample));
+                    }
+                std::cout << "maximum noise delta " << worst << std::endl;
+                check(worst<.0001,"GPU noise near CPU reference across negative coordinates");
+            }
+            check(!computePerlin(strip,nullptr),"missing compute destination falls back");
         }
         check(graph.validate(error), "graph validation");
         check(graph.evaluate(0, 0, 24, 0, 1) == 1, "output evaluation");
@@ -930,6 +956,41 @@ int main(int argc, char **argv) {
             check(it != w.generated->scatterPoints.end(), "tree canopy crosses chunk boundary");
             const auto root = *it;
             const int x = int(root.x()), z = int(root.z());
+            {
+                auto river = w;
+                river.creation.waterNodes = {{"in","Source",{0,24,-60}}, {"out","Outlet",{0,24,60}}};
+                river.creation.waterEdges = {{"channel","in","out","river",0}};
+                if (!river.rebuildCreation(error)) throw std::runtime_error(error.toStdString());
+                const auto start = river.generated;
+                MeshScene prior;
+                prior.worldArea = QRect(river.originX,river.originZ,river.width,river.depth);
+                prior.assets = river.assets;
+                prior.generated = river.generated;
+                prior.objects = buildCreationMeshes(river, 1);
+                bool changed = false;
+                const auto firstMesh = prior.objects.front().mesh;
+                for (int offset : {16, -23, 7, 0}) {
+                    river.creation.waterNodes.front().position.setX(offset);
+                    check(river.rebuildCreation(error,{},false,false,QRect(-35,-74,66,148)) &&
+                          river.generated->sampledScatterColumns < 500,
+                          "moving river only resamples nearby vegetation");
+                    changed |= river.generated->scatterPoints != start->scatterPoints;
+                    verify(river);
+                    const auto reused = buildCreationMeshes(river, 2, nullptr, &prior);
+                    const auto fresh = buildCreationMeshes(river, 3);
+                    check(reused.size() == fresh.size(), "all trees remain after updating the river");
+                    for (size_t i=0; i<fresh.size(); ++i)
+                        check(reused[i].id == fresh[i].id && *reused[i].shape == *fresh[i].shape &&
+                              reused[i].mesh->center + reused[i].meshOffset ==
+                                  fresh[i].mesh->center + fresh[i].meshOffset,
+                              "reused riverbank trees match fresh meshes at their final positions");
+                    check(reused.front().mesh == firstMesh, "unchanged bank trees keep the original GPU mesh");
+                    prior.objects = reused;
+                    prior.generated = river.generated;
+                }
+                check(changed && river.generated->scatterPoints == start->scatterPoints,
+                      "river replay removes, restores and reorders vegetation exactly");
+            }
             w.heights.set(w.column(x,z), 27);
             check(w.rebuildCreation(error,{},false,false,QRect(x,z,1,1)) &&
                   w.generated->sampledScatterColumns < 30 && w.generated->evaluatedSurfaceColumns <= 16384,

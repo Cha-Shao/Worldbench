@@ -1,5 +1,6 @@
 #include "Environment.h"
 #include <QRegularExpression>
+#include <QColor>
 #include <QtMath>
 #include <cmath>
 
@@ -16,6 +17,19 @@ Environment Environment::lighting() const {
         effective.groundColor = "#151b30";
         effective.sunColor = "#b8d5ff";
         effective.sunIntensity = int(std::lround(sunIntensity * .20));
+        // The fog is composited after surface lighting (including on the
+        // submerged terrain). Apply moonlight to these unlit colors here so
+        // the viewport, reflections, and full-map renderer agree.
+        if (enabled) {
+            auto moonlit = [](const QString &value, float scale) {
+                const QColor c(value);
+                return QColor::fromRgbF(c.redF() * scale * .68f, c.greenF() * scale * .82f,
+                                        c.blueF() * scale).name();
+            };
+            effective.waterFogColor = moonlit(waterFogColor, .32f);
+            effective.waterFoamColor = moonlit(waterFoamColor, .25f);
+            effective.waterSurfaceColor = moonlit(waterSurfaceColor, .60f);
+        }
     }
     return effective;
 }

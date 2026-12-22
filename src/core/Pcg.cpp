@@ -376,7 +376,8 @@ std::vector<double> PcgPlan::evaluateValues(const PcgSample &s) const {
     evaluateValues(s, values);
     return values;
 }
-void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values) const {
+void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
+                             const std::vector<std::vector<float>> *fields, size_t column) const {
     using Op = PcgInstruction::Op;
     values.resize(instructions.size());
     size_t index = 0;
@@ -435,6 +436,10 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values) co
         case Op::Seed: r = s.seed; break;
         case Op::Perlin:
         case Op::Noise: {
+            if (fields && !(*fields)[index].empty()) {
+                r = (*fields)[index][column] * p[2] + p[3];
+                break;
+            }
             double weight = 1, total = 0, scale = p[0];
             for (int i = 0; i < int(p[1]); ++i) {
                 const auto seed = s.seed + uint32_t(i) * 7919;

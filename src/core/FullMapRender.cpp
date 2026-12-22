@@ -130,7 +130,7 @@ struct Contact {
     bool valid = false, water = false;
     float distance = 1e30f;
     QVector3D point, normal, color;
-    float alpha = 1, emission = 0;
+    float alpha = 1, emission = 0, warmth = 0;
 };
 struct Renderer {
     const World &world;
@@ -314,7 +314,8 @@ struct Renderer {
                                 {t.a->r * w + t.b->r * u + t.c->r * v, t.a->g * w + t.b->g * u + t.c->g * v,
                                  t.a->b * w + t.b->b * u + t.c->b * v});
                 hit.alpha = material < 0 ? 1.f : alpha;
-                hit.emission = std::clamp(std::abs(material) - 1.f, 0.f, 1.f);
+                hit.warmth = std::max(0.f, material - Vertex::LavaLight);
+                hit.emission = material > 4.5f ? 0.f : std::clamp(std::abs(material) - 1.f, 0.f, 1.f);
             }
         }
     }
@@ -486,7 +487,8 @@ struct Renderer {
                             throw std::runtime_error("阴影穿过超过64层透明面，未输出不完整图片");
                     }
                 }
-                shaded = (mul(hit.color, ambient + sunColor * light) +
+                shaded = (mul(hit.color, ambient + sunColor * light +
+                                      QVector3D(1.65f,.51f,.11f) * (hit.warmth * hit.warmth)) +
                           hit.color * (1.45f * hit.emission)) * exposure;
                 if (e.atmosphere) {
                     const float haze = e.haze / 100.f, density = (haze + 63 * std::pow(haze, 4.f)) / 16000;
@@ -500,6 +502,8 @@ struct Renderer {
                 shaded = hit.color *
                          (.52f + .48f * hit.emission + .48f * std::max(0.f, QVector3D::dotProduct(
                                                           n, QVector3D(-.45f, .85f, .3f).normalized())));
+            if (!e.enabled && hit.warmth > 0)
+                shaded += mul(hit.color, QVector3D(1.65f,.51f,.11f)) * (.5f * hit.warmth * hit.warmth);
             accumulated += shaded * (transmission * hit.alpha);
             transmission *= 1 - hit.alpha;
             if (transmission <= .005f)

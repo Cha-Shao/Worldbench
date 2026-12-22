@@ -119,21 +119,23 @@ bool World::isAir(Block b) const {
 std::set<int> affectedChunks(const World &w, const Command &command) {
     std::set<int> chunks;
     const int n = w.chunksX();
+    const int radius = std::any_of(w.palette.begin(), w.palette.end(), [](const BlockState &b) {
+        return b.name == "minecraft:lava";
+    }) ? World::LavaReach : 1;
     if ((command.deltaAfter || command.editsAfter) && command.heightArea.isValid()) {
-        const auto area = command.heightArea.adjusted(-1, -1, 1, 1)
+        const auto area = command.heightArea.adjusted(-radius, -radius, radius, radius)
                               .intersected(QRect(w.originX, w.originZ, w.width, w.depth));
         for (int z = (area.top() - w.originZ) / 16; z <= (area.bottom() - w.originZ) / 16; ++z)
             for (int x = (area.left() - w.originX) / 16; x <= (area.right() - w.originX) / 16; ++x)
                 chunks.insert(z * n + x);
     }
     auto add = [&](int x, int z) {
-        // Include adjacent columns for face visibility at chunk boundaries.
-        for (int dz = -1; dz <= 1; ++dz)
-            for (int dx = -1; dx <= 1; ++dx) {
-                const int cx = floorDiv(x + dx - w.originX, 16), cz = floorDiv(z + dz - w.originZ, 16);
-                if (cx >= 0 && cz >= 0 && cx < n && cz < w.chunksZ())
-                    chunks.insert(cz * n + cx);
-            }
+        // A source or an occluder can affect light across a chunk boundary.
+        for (int cz = std::max(0, floorDiv(z-radius-w.originZ,16));
+             cz <= std::min(w.chunksZ()-1, floorDiv(z+radius-w.originZ,16)); ++cz)
+            for (int cx = std::max(0, floorDiv(x-radius-w.originX,16));
+                 cx <= std::min(n-1, floorDiv(x+radius-w.originX,16)); ++cx)
+                chunks.insert(cz * n + cx);
     };
     for (const auto &h : command.heights)
         add(h.index % w.width + w.originX, h.index / w.width + w.originZ);

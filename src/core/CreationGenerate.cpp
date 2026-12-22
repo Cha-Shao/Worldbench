@@ -1,4 +1,5 @@
 #include "StructureModel.h"
+#include "GpuPerlin.h"
 #include "NbtPayload.h"
 #include "World.h"
 #include "WorldCreation.h"
@@ -272,9 +273,8 @@ CaveAnalysis analyzeAssetCave(const StructureAsset &a, const std::vector<CaveMar
     return r;
 }
 namespace {
-// Ordered replay still visits every candidate. Reuse only previous winners:
-// an unchanged winner can lose only to changed terrain or an earlier new
-// winner. Previously rejected candidates are always retested in order.
+// Replay in raster order. Reconsider a previous rejection whenever the
+// edited ground or a changed winner could affect its footprint.
 struct ScatterReplay {
     const GeneratedCreation *base = nullptr;
     QRect dirty;
@@ -336,16 +336,21 @@ struct ScatterReplay {
         ++out.reusedScatterObjects;
         return true;
     }
+    bool skipRejected(const World &w, const QRect &r) const {
+        return !dirty.intersects(r) && !pages(w,r,[&](int id){return changedPages.contains(id);});
+    }
     void restore(GeneratedCreation &out, const std::function<void()> &checkpoint) const {
         if (!base) return;
         size_t count = 0;
+        const bool unchanged = out.reusedScatterObjects == remap.size() &&
+            out.objects.size() == remap.size() && std::is_sorted(remap.begin(), remap.end());
         for (const auto &[id, page] : base->objectCells.pages()) {
             if (!(++count % 128)) checkpoint();
             bool same = true;
             bool whole = !out.cells.page(id) && !out.geometryCells.page(id) &&
                          base->cells.page(id)->size() == page->size() &&
                          base->geometryCells.page(id)->size() == page->size();
-            if (whole)
+            if (whole && !unchanged)
                 for (const auto &[key, old] : *page) {
                     if (remap[old] < 0) { whole = false; break; }
                     same &= size_t(remap[old]) == old;
@@ -775,6 +780,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             *out = *base;
             out->procedural = base;
             out->geometryIdentity = std::make_shared<const char>(0);
+            out->objectIdentity = std::make_shared<const char>(0);
             out->evaluatedSurfaceColumns = out->sampledScatterColumns = 0;
         } else {
             if (!w.creation.waterNodes.empty()) {
@@ -1199,6 +1205,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 }
                 return true;
             };
+            size_t savedRequests = 0;
             for (int phase = 0; phase < 2; ++phase) {
                 if (phase == 1 && canShare && repaintOnly) break;
                 if (phase == 1 && !probe && localMaterials && !reuseMaterials && !repaintOnly &&
@@ -1206,6 +1213,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     w.generated->materialRuns->empty() && out->materialRuns->empty() &&
                     int64_t(scatterDirty.width()) * scatterDirty.height() <= 1048576)
                     replay.prepare(w, scatterDirty);
+                // Removed winners can unblock a previously rejected candidate,
+                // including one whose own root lies outside the edit.
+                if (phase == 1 && replay.base)
+                    for (const auto &r : replay.bounds)
+                        if (r.intersects(scatterDirty)) replay.changed(w,r);
                 for (auto &volume : w.creation.volumes)
                     if (volume.enabled && volume.visible) {
                         auto graph = std::find_if(w.creation.graphs.begin(), w.creation.graphs.end(),
@@ -1239,6 +1251,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                   z0 = std::max(w.originZ, int(std::floor(footprint.top()))),
                                   x1 = std::min(w.originX + w.width, int(std::ceil(footprint.right()))),
                                   z1 = std::min(w.originZ + w.depth, int(std::ceil(footprint.bottom())));
+                        const bool denseField = int64_t(x1-x0)*(z1-z0) >= 262144;
                         if (phase == 1 && probe) {
                             x0 = std::max(x0, probeArea.left()); z0 = std::max(z0, probeArea.top());
                             x1 = std::min(x1, probeArea.right()+1); z1 = std::min(z1, probeArea.bottom()+1);
@@ -1258,18 +1271,23 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 scatterBudget+=size_t((x1-x0)/o.spacing+2)*((z1-z0)/o.spacing+2);
                             if(scatterBudget>8388608) throw std::runtime_error("散点采样超过 838 万次，请增大采样格距");
                         }
+                        const auto cachedList = phase == 1 && replay.base
+                            ? replay.base->scatterLists.value(volume.id) : nullptr;
                         std::vector<std::vector<int>> candidates;
                         if (phase == 1) {
                             candidates.resize(z1 - z0);
                             for (const auto &o : outputs) {
                                 int step = o.spacing;
-                                for (int gz = floorDiv(z0, step); gz <= floorDiv(z1 - 1, step); ++gz)
-                                    for (int gx = floorDiv(x0, step); gx <= floorDiv(x1 - 1, step); ++gx) {
+                                QRect region(x0,z0,x1-x0,z1-z0);
+                                if (cachedList) region &= scatterDirty;
+                                if (region.isEmpty()) continue;
+                                for (int gz = floorDiv(region.top(), step); gz <= floorDiv(region.bottom(), step); ++gz)
+                                    for (int gx = floorDiv(region.left(), step); gx <= floorDiv(region.right(), step); ++gx) {
                                         int x = gx * step + step / 4 +
                                                 int(random01(gx, gz, o.seed + 5) * step * .5);
                                         int z = gz * step + step / 4 +
                                                 int(random01(gx, gz, o.seed + 7) * step * .5);
-                                        if (x >= x0 && x < x1 && z >= z0 && z < z1)
+                                        if (region.contains(x,z))
                                             candidates[z - z0].push_back(x);
                                     }
                             }
@@ -1374,6 +1392,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             }
                             struct Hit { int x, z, h, output, choice; };
                             const int width = x1-x0;
+                            std::vector<std::vector<float>> fields(plan.instructions.size());
+                            int stripOrigin = 0;
                             auto rows = [&](int begin,int end) {
                                 std::vector<Hit> hits;
                                 std::vector<double> values;
@@ -1396,7 +1416,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
                                         if (useChannels) sample.channels=terrainChannelsAt(w.heights.instances,x,z,volume.sourceId);
                                         sample.parameters = &volume.overrides;
-                                        plan.evaluateValues(sample, values);
+                                        plan.evaluateValues(sample, values, &fields,
+                                                            size_t(z-stripOrigin)*width + (x-x0));
                                         for (int i=0; i<int(outputs.size()); ++i) {
                                             const auto &o = outputs[i];
                                             const auto &m = paint[i];
@@ -1446,6 +1467,22 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             for (int z=z0; z<z1; z+=strip) {
                                 checkpoint(10+(z-z0)*70/(z1-z0),"计算地表字段");
                                 const int last = std::min(z1,z+strip);
+                                stripOrigin = z;
+                                // At most eight fields per strip. Other nodes, sparse
+                                // sampling and device failures use the CPU evaluator.
+                                if (denseField) {
+                                    int remaining=8;
+                                    for (size_t j=0;j<fields.size() && remaining;++j) {
+                                        const auto &n=plan.instructions[j];
+                                        if (n.op!=PcgInstruction::Op::Perlin || n.args[0]<1) continue;
+                                        --remaining;
+                                        fields[j].resize(size_t(width)*(last-z));
+                                        const uint32_t seed=volume.seed+uint32_t(int64_t(n.args[4]));
+                                        if (!computePerlin({x0,z,width,last-z,1,1,float(1/n.args[0]),
+                                                            2,.5f,seed,uint32_t(n.args[1])},fields[j].data()))
+                                            fields[j].clear();
+                                    }
+                                }
                                 const int count = std::min({workers,last-z,std::max(1,(last-z)*width/8192)});
                                 if (count == 1) commit(rows(z,last));
                                 else {
@@ -1461,8 +1498,40 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             continue;
                         }
                         std::vector<double> values;
+                        auto list = std::make_shared<GeneratedCreation::ScatterList>();
+                        auto submit = [&](const AssetPreset &p, int embed,
+                                          const GeneratedCreation::ScatterFootprint *oldFootprint) {
+                            const size_t slot = out->scatterFootprints.size();
+                            if (oldFootprint && oldFootprint->owner < 0 && out->footprintsComplete &&
+                                slot < 200000 && replay.skipRejected(w, oldFootprint->bounds)) {
+                                out->scatterFootprints.push_back(*oldFootprint);
+                            } else {
+                                const bool retained = replay.keep(w, *out, p);
+                                if (retained || place(p, true, embed, volume.id)) {
+                                    out->scatterPoints.push_back(p.position);
+                                    if (!retained && replay.base && out->footprintsComplete)
+                                        replay.changed(w, out->scatterFootprints.back().bounds);
+                                } else if (oldFootprint && oldFootprint->owner >= 0)
+                                    replay.changed(w,oldFootprint->bounds);
+                            }
+                            // Ignore/cave graphs and over-budget lists use ordinary replay.
+                            if (list && (++savedRequests > 200000 || !out->footprintsComplete ||
+                                         out->scatterFootprints.size() != slot+1)) list.reset();
+                            if (list) list->push_back({p,embed,slot});
+                        };
+                        size_t cursor = 0;
+                        auto drain = [&](int z, int x) {
+                            while (cachedList && cursor < cachedList->size()) {
+                                const auto &req = cachedList->at(cursor);
+                                const auto &pos = req.placement.position;
+                                if (pos.z() > z || (pos.z() == z && pos.x() >= x)) break;
+                                ++cursor;
+                                if (!scatterDirty.contains(int(pos.x()),int(pos.z())))
+                                    submit(req.placement,req.embed,&replay.base->scatterFootprints.at(req.footprint));
+                            }
+                        };
                         auto sampleCache = std::make_shared<GeneratedCreation::ScatterSamples>();
-                        if (phase == 1 && !scatterDirty.isEmpty() && w.generated) {
+                        if (phase == 1 && !cachedList && !scatterDirty.isEmpty() && w.generated) {
                             const auto old = w.generated->scatterSamples.value(volume.id);
                             if (old) *sampleCache = *old;
                         }
@@ -1470,9 +1539,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         for (int z = z0; z < z1; ++z) {
                             checkpoint(10 + (z - z0) * 70 / std::max(1, z1 - z0),
                                        phase == 0 ? "计算地表字段" : "计算植被分布");
+                            drain(z,x0);
                             const int count = int(candidates[z - z0].size());
                             for (int k = 0; k < count; ++k) {
                                 const int x = candidates[z - z0][k];
+                                drain(z,x);
                                 const int index = w.column(x, z);
                                 const auto oldSample = sampleCache->find(index);
                                 const bool reuse = !scatterDirty.contains(x,z) && oldSample != sampleCache->end();
@@ -1541,16 +1612,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             requests.push_back({std::move(instance), embed});
                                             continue;
                                         }
-                                        const bool retained = replay.keep(w, *out, instance);
-                                        if (retained || place(instance, true, embed, volume.id)) {
-                                            out->scatterPoints.push_back(instance.position);
-                                            if (!retained && replay.base && out->footprintsComplete)
-                                                replay.changed(w, out->scatterFootprints.back().bounds);
-                                        }
+                                        submit(instance,embed,nullptr);
                                     }
                                 }
                             }
                         }
+                        drain(z1,x0);
+                        if (!probe && list) out->scatterLists[volume.id] = std::move(list);
                         if (phase == 1) out->scatterSamples[volume.id] = std::move(sampleCache);
                     }
                 if (phase == 1 && probe && !updateContacts()) {
@@ -1563,6 +1631,19 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 }
             }
             replay.restore(*out, [&]{checkpoint(85, "复用未受影响的植被");});
+            // The previous scene may have manual placements over its generated
+            // layer. Only reuse geometry from an unobstructed scatter pass.
+            if (replay.base && w.creation.presets.empty()) {
+                out->replaySource = replay.base->objectIdentity;
+                out->replayOwners = std::move(replay.remap);
+            }
+            // Plain place assets have immutable shapes for a given placement.
+            if (replay.base && out->replaySource && out->objects.size() == replay.base->objects.size() &&
+                std::equal(out->objects.begin(),out->objects.end(),replay.base->objects.begin(),
+                           [](const auto &a,const auto &b){
+                               return a.ownerId == b.ownerId && a.placement == b.placement;
+                           }))
+                out->objectIdentity = replay.base->objectIdentity;
             if (canShare && (repaintOnly || probe)) {
                 auto old = w.generated;
                 auto replacePaint = [&](const auto &previous) {
@@ -1583,9 +1664,15 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 }
                 out = replacePaint(shifted);
                 out->geometryIdentity = std::make_shared<const char>(0);
+                out->objectIdentity = std::make_shared<const char>(0);
+                out->replaySource.reset();
+                out->replayOwners.clear();
+                out->scatterLists.clear();
             } else {
-                for (const auto &[id, page] : out->cells.pages())
-                    collectHoles(w, *out, id);
+                for (const auto &[id, page] : out->cells.pages()) {
+                    const auto *objects = out->objectCells.page(id);
+                    if (!objects || objects->size() != page->size()) collectHoles(w, *out, id);
+                }
             }
             out->procedural = std::make_shared<const GeneratedCreation>(*out);
         }

@@ -320,6 +320,26 @@ int main(int argc, char **argv) {
                 check(std::any_of(mesh->opaque.begin(), mesh->opaque.end(),
                                   [](const auto &v) { return v.y == 30 && v.a == wb::Vertex::ExposedLava; }),
                       "preview and exact mesh retain the elevated emitting lava surface");
+            auto topLight = [](const auto &mesh, int x, int z, int y) {
+                float best = 0;
+                for (const auto &v : mesh->opaque)
+                    if (v.ny > .9f && v.y == y && v.x >= x && v.x < x+1 && v.z >= z && v.z < z+1)
+                        best = std::max(best, v.a - wb::Vertex::LavaLight);
+                return best;
+            };
+            check(topLight(exact,5,0,25) > topLight(exact,9,0,25) && topLight(exact,9,0,25) > 0 &&
+                  topLight(exact,15,15,25) == 0, "warmth decays away from an imported lava bank");
+            const auto bank = page.mesh->surfaceColors.pixelColor(22,17);
+            check(bank.alpha() < 255 && bank.alpha() > 51, "far bank receives light without becoming lava");
+            auto blocks = wb::World::create({32, 7, -30, 24, 0, true, 32});
+            auto source = blocks.intern({"minecraft:lava", {{"level", "0"}}});
+            blocks.setBlock(-2,25,0,source);
+            check(topLight(wb::buildChunkMesh(blocks,0,0,5),1,0,25) > 0,
+                  "warmth crosses the local chunk boundary");
+            for (int z = -12; z <= 12; ++z)
+                for (int y = 25; y < 38; ++y) blocks.setBlock(-1,y,z,wb::Stone);
+            check(topLight(wb::buildChunkMesh(blocks,0,0,6),1,0,25) == 0,
+                  "a solid wall occludes lava across chunks");
             // A submerged light is still emissive, but must not disable the water fog.
             map->runs.push_back({30, wb::Water});
             map->columns[imported.column(0, 0)] = {0, 3, 30, 0};

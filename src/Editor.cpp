@@ -1512,6 +1512,8 @@ void Editor::rememberGeneration(uint64_t state, const std::shared_ptr<const wb::
     if (g->channels) cost += g->channels->surface.size() * (sizeof(wb::WaterColumn)+48ull);
     for (const auto &[id, page] : g->paint)
         cost += sizeof(*page) + page->layers.capacity()*sizeof(wb::GeneratedCreation::PaintTile::Layer);
+    for (const auto &s : g->scatterLists)
+        cost += s->capacity() * sizeof(wb::GeneratedCreation::ScatterRequest);
     for (const auto &s : g->scatterSamples) cost += s->size()*192ull;
     if (cost > budget || !g->blockEntities.empty() || !g->entities.empty()) return;
     std::shared_ptr<const wb::MeshScene> scene;
@@ -2310,7 +2312,7 @@ void Editor::startMesh() {
                 return next;
             }
             if ((old->generated == snapshot.generated || (old->generated && snapshot.generated &&
-                 old->generated->geometryIdentity == snapshot.generated->geometryIdentity)) &&
+                 old->generated->objectIdentity == snapshot.generated->objectIdentity)) &&
                 old->assets == snapshot.assets && old->editedCells == snapshot.overrides &&
                 old->instanceCells == snapshot.layerCells && !allFar) {
                 next->objects = old->objects;

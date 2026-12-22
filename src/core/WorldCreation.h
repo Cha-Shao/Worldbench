@@ -372,7 +372,8 @@ struct PcgPlan {
     int output = -1;
     double evaluate(const PcgSample &sample) const;
     std::vector<double> evaluateValues(const PcgSample &sample) const;
-    void evaluateValues(const PcgSample &sample, std::vector<double> &values) const;
+    void evaluateValues(const PcgSample &sample, std::vector<double> &values,
+                        const std::vector<std::vector<float>> *fields = nullptr, size_t column = 0) const;
 };
 bool compileGraph(const PcgGraph &graph, PcgPlan &plan, QString &error);
 QJsonArray pcgNodeCatalog();
@@ -411,6 +412,16 @@ struct GeneratedCreation {
         int owner = -1;
     };
     std::vector<ScatterFootprint> scatterFootprints;
+    // Candidates that passed the graph, in raster order, including collisions.
+    // Local edits replace only roots in the changed region, before placement.
+    struct ScatterRequest { AssetPreset placement; int embed; size_t footprint; };
+    using ScatterList = std::vector<ScatterRequest>;
+    QHash<QString, std::shared_ptr<const ScatterList>> scatterLists;
+    // Water/terrain geometry can change without changing any object mesh.
+    std::shared_ptr<const char> objectIdentity = std::make_shared<const char>(0);
+    // For an immediate transition only. The token does not retain the previous world.
+    std::shared_ptr<const char> replaySource;
+    std::vector<int> replayOwners;
     bool footprintsComplete = true;
     std::set<int> placementPages;
     struct PlacementStamp {

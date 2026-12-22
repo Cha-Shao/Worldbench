@@ -614,6 +614,71 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
     mesh->center = (mesh->upper + mesh->lower) * .5f;
     return mesh;
 }
+// Far terrain is a heightfield. Approximate the near-volume light on the
+// surface, including a border of adjacent tiles. Alpha zero remains exclusive
+// to exposed lava and existing light sources retain their own emission.
+static bool lightSurface(const World &w, const QRect &r, QImage &page) {
+    if (!w.imported || !w.heights.dense ||
+        std::none_of(w.palette.begin(), w.palette.end(),
+                     [](const BlockState &b) { return b.name == "minecraft:lava"; })) return false;
+    constexpr int reach = World::LavaReach;
+    const QRect area = r.adjusted(-1,-1,2,2);
+    const QRect halo = area.adjusted(-reach,-reach,reach,reach)
+                           .intersected(QRect(w.originX,w.originZ,w.width,w.depth));
+    const int stride = halo.width();
+    std::vector<int> queue;
+    std::vector<uint8_t> light;
+    for (int z = halo.top(); z <= halo.bottom(); ++z)
+        for (int x = halo.left(); x <= halo.right(); ++x) {
+            const auto &col = w.imported->columns[w.column(x,z)];
+            if (!col.count || w.palette[w.imported->runs[col.start+col.count-1].block].name != "minecraft:lava")
+                continue;
+            const int h = w.height(x,z);
+            const auto b = overviewMaterial(w,x,z,h);
+            if (surfaceAlpha(w,b,x,z,h) != 0) continue;
+            const int i = (z-halo.top())*stride+x-halo.left();
+            if (light.empty()) light.resize(stride*halo.height());
+            light[i] = reach;
+            queue.push_back(i);
+        }
+    if (queue.empty()) return false;
+    auto top = [&](int x, int z) { return visibleHeight(w,x,z,w.height(x,z)); };
+    for (size_t head = 0; head < queue.size(); ++head) {
+        const int i = queue[head], level = light[i];
+        if (level <= 1) continue;
+        const int x = halo.left()+i%stride, z = halo.top()+i/stride;
+        const int y = top(x,z);
+        auto spread = [&](int j, int xx, int zz) {
+            if (light[j] >= level-1) return;
+            const int next = level-1-std::abs(top(xx,zz)-y);
+            if (next > light[j]) {
+                light[j] = uint8_t(next);
+                queue.push_back(j);
+            }
+        };
+        if (x > halo.left()) spread(i-1,x-1,z);
+        if (x < halo.right()) spread(i+1,x+1,z);
+        if (z > halo.top()) spread(i-stride,x,z-1);
+        if (z < halo.bottom()) spread(i+stride,x,z+1);
+    }
+    bool changed = false;
+    for (int z = 0; z < page.height(); ++z)
+        for (int x = 0; x < page.width(); ++x) {
+            const int wx = std::clamp(area.left()+x,halo.left(),halo.right());
+            const int wz = std::clamp(area.top()+z,halo.top(),halo.bottom());
+            const int level = light[(wz-halo.top())*stride+wx-halo.left()];
+            if (!level || level == reach) continue;
+            const auto c = page.pixelColor(x,z);
+            if (c.alpha() != 255) continue;
+            const int h = w.height(wx,wz);
+            if (overviewMaterial(w,wx,wz,h) == Water || w.blockAtHeight(wx,h+1,wz,h) == Water) continue;
+            const float t = float(level*level)/(reach*reach);
+            page.setPixelColor(x,z,QColor::fromRgbF(std::min(1.f,c.redF()*(1+.65f*t)),
+                c.greenF()*(1-.42f*t),c.blueF()*(1-.85f*t),1-.51f*t));
+            changed = true;
+        }
+    return changed;
+}
 static QImage surfaceColorPage(const World &w, const FarTile &tile, const SurfaceMaterials &in,
                                const SurfaceGrid *grid, const std::atomic_bool *cancelled,
                                SurfaceGrid *molten = nullptr) {
@@ -663,6 +728,7 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
             colors.setPixelColor(x + 1, z + 1, color);
         }
     }
+    if (lightSurface(w,r,colors)) uniformColor = false;
     // Flat grass/sand regions must not consume four bytes per column over an
     // entire 8K/16K map. A uniform page is represented exactly by one texel.
     if (uniformColor) {

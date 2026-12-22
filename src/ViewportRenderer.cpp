@@ -159,6 +159,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     QMatrix4x4 m_matrix, m_reflectedView, m_reflectionSample;
     std::array<QMatrix4x4, 2> m_shadowView, m_shadowSample;
     QVector3D m_camera, m_shadowSun;
+    QRectF m_shadowFootprint;
     wb::Hit m_hit;
     QRect m_selection;
     int m_radius = 4, m_tool = 0, m_brushShape = 0;
@@ -1027,7 +1028,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_objectTransforms.clear();
         int objectTriangles = 0, objectLods = 0;
         int batches = 0;
-        std::map<wb::MeshPtr, std::vector<QVector3D>> scatter;
+        struct Batch { wb::MeshPtr mesh; std::vector<QVector3D> offsets; };
+        std::unordered_map<const wb::ChunkMesh *, Batch> scatter;
         std::vector<bool> grouped(m_scene ? m_scene->objects.size() : 0);
         if (m_scene && !m_inspection)
             for (const auto &cluster : m_scene->clusters) {
@@ -1063,24 +1065,25 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (grouped[i])
                     continue;
                 const auto &object = m_scene->objects[i];
-                QMatrix4x4 transform = objectTransform(object);
+                QMatrix4x4 transform = object.instanced ? QMatrix4x4{} : objectTransform(object);
                 // The common case is a pure mesh offset. Test before adding
                 // the offset so QMatrix4x4 can use its identity flag.
                 const bool translated = transform.isIdentity();
-                transform.translate(object.meshOffset);
-                auto mesh = object.mesh;
+                if (!object.instanced) transform.translate(object.meshOffset);
+                const auto *chosen = &object.mesh;
+                const auto &original = object.mesh;
                 QVector3D lo, hi;
                 if (translated) {
                     const auto &offset = object.meshOffset;
-                    lo = mesh->lower + offset;
-                    hi = mesh->upper + offset;
+                    lo = original->lower + offset;
+                    hi = original->upper + offset;
                 } else {
                     // Use the closest point on each transformed section, including tilted instances.
                     lo = QVector3D(1e9f, 1e9f, 1e9f);
                     hi = -lo;
-                    for (float x : {mesh->lower.x(), mesh->upper.x()})
-                        for (float y : {mesh->lower.y(), mesh->upper.y()})
-                            for (float z : {mesh->lower.z(), mesh->upper.z()}) {
+                    for (float x : {original->lower.x(), original->upper.x()})
+                        for (float y : {original->lower.y(), original->upper.y()})
+                            for (float z : {original->lower.z(), original->upper.z()}) {
                                 const auto corner = transform.map(QVector3D(x, y, z));
                                 for (int axis = 0; axis < 3; ++axis) {
                                     lo[axis] = std::min(lo[axis], corner[axis]);
@@ -1101,17 +1104,20 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                 transform.column(1).toVector3D().length(),
                                                 transform.column(2).toVector3D().length()});
                 if (!exact && !object.lods.empty()) {
-                    mesh = object.lods.front();
+                    chosen = &object.lods.front();
                     for (const auto &lod : object.lods)
                         if (lod->surfaceError * pixels * scaling < std::clamp(distance / 120.f, 1.5f, 5.f))
-                            mesh = lod;
+                            chosen = &lod;
                 }
+                const auto &mesh = *chosen;
                 objectTriangles += int(mesh->opaqueIndices.empty() ? mesh->opaque.size() / 3
                                                                    : mesh->opaqueIndices.size() / 3);
                 objectTriangles += int((mesh->transparent.size() + mesh->water.size()) / 3);
                 objectLods += mesh != object.mesh;
                 if (object.instanced) {
-                    scatter[mesh].push_back(object.meshOffset);
+                    auto &batch = scatter[mesh.get()];
+                    if (!batch.mesh) batch.mesh = mesh;
+                    batch.offsets.push_back(object.meshOffset);
                     continue;
                 }
                 // Submit the same vertex/index buffers twice, with independent transforms.
@@ -1208,8 +1214,15 @@ class Renderer final : public QQuickRhiItemRenderer {
                 std::clamp((m_camera.y() - seaSurface()) / std::max(.1f, -forward.y()), 64.f, 20000.f);
             const auto focus = m_camera + forward * distance;
             const float radius = std::clamp(distance * .65f, 192.f, 4096.f);
-            shadowViews[0] = lightView(QRectF(focus.x() - radius, focus.z() - radius, 2 * radius, 2 * radius),
-                                       m_shadowSizes[0]);
+            // Keep a padded receiver box in world space. Small turns and steps
+            // reuse the same near shadow map instead of moving every texel.
+            const QRectF receiver(focus.x() - radius, focus.z() - radius, 2*radius, 2*radius);
+            if (!m_shadowReady || !m_shadowFootprint.contains(receiver) ||
+                m_shadowFootprint.width() > 2.6f * radius) {
+                const float margin = radius * .10f;
+                m_shadowFootprint = receiver.adjusted(-margin,-margin,margin,margin);
+            }
+            shadowViews[0] = lightView(m_shadowFootprint, m_shadowSizes[0]);
             shadowViews[1] = lightView(QRectF(m_scene->worldArea), m_shadowSizes[1]);
             updateShadow =
                 !m_shadowReady || m_shadowScene != m_scene || m_shadowSun != m_environment.sunDirection();
@@ -1307,17 +1320,34 @@ class Renderer final : public QQuickRhiItemRenderer {
         auto gather = [&](const wb::MeshPtr &mesh, const auto &positions, const QMatrix4x4 &view,
                           Ranges &runs, auto &list) {
             auto first = offsets.size();
-            for (const auto &position : positions) {
-                auto matrix = view;
-                matrix.translate(position);
-                if (wb::visibleMesh(*mesh, matrix))
-                    offsets.push_back({position.x(), position.y(), position.z()});
+            // Identical instances only translate. Fold each box's support
+            // vertex into the plane once per batch and pass.
+            std::array<QVector4D, 6> planes;
+            int j = 0;
+            for (int axis = 0; axis < 3; ++axis)
+                for (int sign : {-1,1}) {
+                    auto plane = view.row(3) + view.row(axis) * float(sign);
+                    float bias = plane.w();
+                    for (int k = 0; k < 3; ++k)
+                        bias += plane[k] * (plane[k] >= 0 ? mesh->upper[k] : mesh->lower[k]);
+                    plane.setW(bias);
+                    planes[j++] = plane;
+                }
+            for (const auto &p : positions) {
+                bool visible = true;
+                for (const auto &plane : planes)
+                    if (p.x()*plane.x()+p.y()*plane.y()+p.z()*plane.z()+plane.w() < -.001f) {
+                        visible = false;
+                        break;
+                    }
+                if (visible) offsets.push_back({p.x(),p.y(),p.z()});
             }
             if (offsets.size() == first) return;
             runs.emplace(mesh, InstanceRange{quint32(first * 12), quint32(offsets.size() - first)});
             list.push_back(mesh);
         };
-        for (const auto &[mesh, positions] : scatter) {
+        for (const auto &[key, batch] : scatter) {
+            const auto &[mesh,positions] = batch;
             if (!upload(mesh, updates)) {
                 if (m_metrics) m_metrics->uploadFailed = true;
                 continue;

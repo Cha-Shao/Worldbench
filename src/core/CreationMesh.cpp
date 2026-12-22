@@ -214,10 +214,46 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     if (!w.generated)
         return result;
     std::vector<std::vector<uint64_t>> keys(w.generated->objects.size());
+    std::vector<const MeshScene::Object *> retained(keys.size());
     if (onlyPlacement.isEmpty()) {
-        for (auto [key, owner] : w.generated->objectCells)
-            if (owner < keys.size() && !w.explicitOverride(key))
-                keys[owner].push_back(key);
+        // Retained scatter winners have exactly the same voxel ownership.
+        // The old draw list must correspond one-to-one with that pass. Fall
+        // back to shape reconstruction for manual edits or skipped scenes.
+        const auto &owners = w.generated->replayOwners;
+        bool indexed = false;
+        if (previousScene && previousScene->generated && w.creation.presets.empty() &&
+            previousScene->creation.presets.empty() && w.overrides.empty() && previousScene->editedCells.empty() &&
+            previousScene->assets == w.assets && w.generated->replaySource == previousScene->generated->objectIdentity &&
+            previousScene->objects.size() == owners.size() &&
+            previousScene->worldArea == QRect(w.originX,w.originZ,w.width,w.depth)) {
+            indexed = w.generated->footprintsComplete;
+            for (size_t i = 0; i < owners.size(); ++i) {
+                const auto &old = previousScene->objects[i];
+                if (!old.instanced || !old.shape || owners[i] < 0 || size_t(owners[i]) >= keys.size()) continue;
+                const auto &current = w.generated->objects[owners[i]];
+                if (old.id == current.id && old.ownerId == current.ownerId && old.placement == current.placement)
+                    retained[owners[i]] = &old;
+            }
+        }
+        auto gather = [&](const auto &cells) {
+            for (auto [key, owner] : cells)
+                if (owner < keys.size() && !retained[owner] && !w.explicitOverride(key))
+                    keys[owner].push_back(key);
+        };
+        if (indexed) {
+            // Every winning footprint covers all of that object's cells. A
+            // footprint can straddle several pages, so visit their union once.
+            std::set<int> pages;
+            for (const auto &f : w.generated->scatterFootprints) {
+                if (f.owner < 0 || retained[f.owner]) continue;
+                const auto &r = f.bounds;
+                for (int z = (r.top()-w.originZ)/16; z <= (r.bottom()-w.originZ)/16; ++z)
+                    for (int x = (r.left()-w.originX)/16; x <= (r.right()-w.originX)/16; ++x)
+                        pages.insert(z*w.chunksX()+x);
+            }
+            for (int id : pages)
+                if (const auto *page = w.generated->objectCells.page(id)) gather(*page);
+        } else gather(w.generated->objectCells);
     } else {
         for (int pageId : w.generated->placementPages)
             if (const auto *page = w.generated->objectCells.page(pageId))
@@ -278,7 +314,24 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     using Shape = std::vector<std::pair<int64_t, Block>>;
     std::map<QString, std::map<Shape, size_t>> prototypes;
     std::map<size_t, size_t> copies;
+    // A retained prototype may follow a new tree in raster order. Index
+    // these first to avoid accumulating another GPU buffer on every edit.
+    std::map<QString, std::map<Shape, const MeshScene::Object *>> existing;
+    std::set<const ChunkMesh *> charged;
+    for (const auto *entry : retained)
+        if (entry && charged.insert(entry->mesh.get()).second) {
+            account(entry->mesh);
+            for (const auto &lod : entry->lods) account(lod);
+            existing[entry->placement.assetId].emplace(*entry->shape, entry);
+        }
+    std::vector<size_t> kept;
+    result.reserve(keys.size());
     for (size_t i = 0; i < keys.size(); ++i) {
+        if (const auto *entry = retained[i]) {
+            kept.push_back(result.size());
+            result.push_back(*entry);
+            continue;
+        }
         if (keys[i].empty())
             continue;
         std::sort(keys[i].begin(), keys[i].end());
@@ -292,6 +345,17 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
             shape->emplace_back(int64_t(key) - origin, w.generated->cells.at(key));
         const bool scatter = object.ownerId != object.id;
         if (scatter) {
+            const auto &previous = existing[object.placement.assetId];
+            if (auto it = previous.find(*shape); it != previous.end()) {
+                auto entry = *it->second;
+                entry.meshOffset += root - entry.placement.position;
+                entry.id = object.id;
+                entry.ownerId = object.ownerId;
+                entry.placement = object.placement;
+                kept.push_back(result.size());
+                result.push_back(std::move(entry));
+                continue;
+            }
             const auto &variants = prototypes[object.placement.assetId];
             if (auto it = variants.find(*shape); it != variants.end()) {
                 const auto &source = result[it->second];
@@ -396,7 +460,12 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
     // spending the remaining preview budget on optional finer LOD transitions.
     constexpr std::array<float, 5> ratios{.28f, .14f, .07f, .032f, .012f};
     constexpr std::array<float, 5> tolerances{.027f, .05f, .10f, .20f, .42f};
+    auto nextKept = kept.begin();
     for (size_t i = 0; i < result.size(); ++i) {
+        if (nextKept != kept.end() && *nextKept == i) {
+            ++nextKept;
+            continue;
+        }
         auto &entry = result[i];
         if (auto copy = copies.find(i); copy != copies.end()) {
             entry.lods = result[copy->second].lods;
