@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.56",
+      "tag_name": "v1.1.0-pre.57",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.56",
-      "body": "请先保存所有窗口中的工程，再从「帮助 → 检查更新」升级到 1.1.0-pre.56。\n\n- 移动河道节点时局部更新河岸植被，复用未变化的树木和网格。3072×3072 含植被工程副本中，两组各四次移动至网格完成的耗时由 1.47–1.67 秒降至 0.24–0.34 秒。实际等待随水域和工程而异。\n- 减少飞行、快速转向时的实例裁剪和阴影开销。非活动窗口暂停水波主动刷新。\n- 夜晚的水雾、水色和泡沫随光照变暗。近处岩浆照亮周围方块，远处导入地形使用地表近似。\n- 大面积地形和地表材质中的部分柏林噪波开始使用 D3D11 GPU 计算。首次启动计算设备有额外成本，设备不支持时自动使用 CPU，阈值附近可能出现细微差异。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.56/TESTING.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.57",
+      "body": "请保存所有窗口的工程，再从「帮助 → 检查更新」升级到 1.1.0-pre.57。建议在副本体验新节点，避免用旧版覆盖新工程。\n\n- 「工具 → 新建节点地形」增加大陆架、破碎群岛、玄武岩台地和熔岩裂谷。可拖动 Shapes 轮廓，单独调节大陆架宽度和深度。\n- 新增晶格化、Voronoi、双轴位移、六种地貌生成器及自然化滤镜，支持三维叠加、图像和通道导出。外部 PNG 换机需重新指定。\n- 河段支持沿山谷自然连线和下切保护。水体工具可按地势创建可编辑的河网，重算保留手绘、锁定和已转为岩浆的河段。\n- 可将整条水系切换为岩浆，调节冷却、结壳、堆积和岸边照明，并导出到 Minecraft Java 1.20.1。\n- Voronoi 连续距离可用 GPU 分段计算，设备不可用时自动使用 CPU。大图水文分析和复杂河网提交仍有等待。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.57/TESTING.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.56-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.56/Worldbench-1.1.0-pre.56-setup.exe",
-          "size": 48938296,
-          "digest": "sha256:7e328c742363ad55ebcdde87de88cd051529c92b071514ddfe685226d2e092dc"
+          "name": "Worldbench-1.1.0-pre.57-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.57/Worldbench-1.1.0-pre.57-setup.exe",
+          "size": 49029296,
+          "digest": "sha256:d18c0c1ccae0821d0212deff1f35a265187305c33e8fa8673e7f97a8b0cd9024"
         },
         {
-          "name": "Worldbench-1.1.0-pre.56-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.56/Worldbench-1.1.0-pre.56-win-x64.zip",
-          "size": 63186004,
-          "digest": "sha256:2e9fc0210e026dc797ee0d8ff57eabbacae0df73483429ae9d3d80d866c6ac95"
+          "name": "Worldbench-1.1.0-pre.57-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.57/Worldbench-1.1.0-pre.57-win-x64.zip",
+          "size": 63319225,
+          "digest": "sha256:1ba962431dd48123e13ce7dbd9d0102608156ece9d53a34218804b830a7c266a"
         }
       ]
     }
