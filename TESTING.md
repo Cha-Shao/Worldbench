@@ -14,3 +14,5 @@
 | DO08 | 有四大陆样图时，分别在四块内陆飞行、急转、修改一张图的晶格或位移，取消后重新构建。也可用自己的大型工程移动河道、连续绘制 | 四大陆彼此隔海，各大陆内部有独立地貌。取消不覆盖上次成功构建。观察偶发慢帧、松手等待与内存回落，分别记录拖动中和松手后的表现 |
 
 构建基准为 [v1.1.0-pre.58](https://github.com/DanielFQZ/Worldbench/tree/v1.1.0-pre.58)。自动回归和限制见 [开发文档 §12.72](DEVELOPMENT.md)。反馈请注明 DO 编号、工程及构建尺寸、操作步骤、单开或双开。四大陆工程独立提供，未打入安装包。
+
+**发布验证已完成。** 源码 [788dd5c](https://github.com/DanielFQZ/Worldbench/commit/788dd5c85bc38cb5c39ebd059d67b2794bbad585)，更新清单 [06ba3fd](https://github.com/DanielFQZ/Worldbench/commit/06ba3fd38b0177cabf7b25e1c01755e8341e8400)。CTest 45/45 通过。已验证从 pre.57 隔离升级、安装版 stdio MCP、公开下载与软件内更新。安装版已逐块重建四张 4096² 地形图，保存后可重开。DO01–DO08 仍待用户验收。
