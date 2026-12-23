@@ -20,7 +20,7 @@ Rectangle {
     onAssetIdChanged:completed=""
     radius:3;color:material?(entry.color||Theme.field):Theme.field
     Connections {
-        target:editor
+        target:thumb.material ? null : (editor || null)
         function onAssetThumbnailReady(id,version,data) {
             if(id===thumb.assetId && version===thumb.key)thumb.completed=data
         }

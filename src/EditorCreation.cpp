@@ -175,7 +175,7 @@ QVariantMap Editor::creationState() const {
     data["pcgAssets"] = pcgAssets;
     data["generatedCells"] = m_world.generated ? int(m_world.generated->cells.size()) : 0;
     data["diagnostics"] =
-        m_world.generated ? QJsonArray::fromStringList(m_world.generated->diagnostics) : QJsonArray{};
+        QJsonArray::fromStringList(sceneWarnings());
     data["scatterCount"] = m_world.generated ? int(m_world.generated->scatterPoints.size()) : 0;
     data["library"] = QJsonArray::fromVariantList(libraryAssets());
     auto summary = data.toVariantMap();

@@ -49,13 +49,13 @@ Item {
     readonly property var entries:material||!visible?[]:options||controller.referenceAssets.filter(a=>
         a.id!==excludeId && (!filterKind||a.kind===filterKind) &&
         a.collection===(kind==="graph"?"graphs":kind==="road"?"roadStyles":kind==="riverProfile"?"riverProfiles":"assets"))
-    readonly property var active:material?swatch:(entries.find(a=>a.id===key)||{})
+    readonly property var active:(material?swatch:entries?.find(a=>a.id===key))||({})
     readonly property string caption:label||active.title||active.name||selected||
         (material?qsTr("选择材质"):kind==="graph"?qsTr("选择子图"):qsTr("选择结构"))
     signal chosen(string value)
     implicitHeight:compact?40:48
     implicitWidth:215
-    Connections {target:root.controller;function onCatalogChanged(){root.catalogRevision++;if(popup.visible)popup.load()}}
+    Connections {target:root.controller || null;function onCatalogChanged(){root.catalogRevision++;if(popup.visible)popup.load()}}
     function pick(value) {
         // Loading an asset or rebuilding a lake can run a nested event loop.
         // Let the option finish its click before the popup releases its delegates.
@@ -74,11 +74,11 @@ Item {
         background:Rectangle {color:button.hovered?Theme.hover:Theme.field;radius:3;border.color:popup.visible?Theme.accent:Theme.border}
         contentItem:RowLayout {
             spacing:8
-            ReferenceThumb {objectName:root.objectName+"Thumb";version:root.version;entry:root.active;material:root.material;imageName:root.thumbnailName;Layout.preferredWidth:root.compact?28:36;Layout.preferredHeight:root.compact?28:36}
+            ReferenceThumb {objectName:root.objectName+"Thumb";version:root.version;entry:root.active || ({});material:root.material;imageName:root.thumbnailName;Layout.preferredWidth:root.compact?28:36;Layout.preferredHeight:root.compact?28:36}
             ColumnLayout {
                 spacing:1;Layout.fillWidth:true
                 Label {text:root.caption;Layout.fillWidth:true;color:Theme.text;elide:Text.ElideRight}
-                Label {visible:!root.compact;text:root.active.subtitle||root.active.folder||root.selected||qsTr("点击搜索");elide:Text.ElideMiddle;color:Theme.muted;font.pixelSize:10;Layout.fillWidth:true}
+                Label {visible:!root.compact;text:root.active?.subtitle||root.active?.folder||root.selected||qsTr("点击搜索");elide:Text.ElideMiddle;color:Theme.muted;font.pixelSize:10;Layout.fillWidth:true}
             }
             Label {text:"▾";color:Theme.secondary;Layout.rightMargin:3}
         }

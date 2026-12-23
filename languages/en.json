@@ -1635,6 +1635,7 @@
     "导出预设…": "Export preset…",
     "已应用 ": "Applied ",
     "随距离缩小密集道路和河道节点": "Scale dense road and river nodes with distance",
-    "水体标记在水体工具中显示。密集区域的小标记可点选，选中后显示连接端口。": "Water markers appear in the water tool. Select a small marker to see its connection port."
+    "水体标记在水体工具中显示。密集区域的小标记可点选，选中后显示连接端口。": "Water markers appear in the water tool. Select a small marker to see its connection port.",
+    "场景警告（%1）": "Scene warnings (%1)"
   }
 }

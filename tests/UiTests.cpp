@@ -383,6 +383,71 @@ int main(int argc, char **argv) {
         v->setRawInput(false);
         check(QTest::qWaitFor([&] { return !editor.meshBusy() && v->frameCounter()->load() > 0; }, 15000),
               "initial GPU render");
+        auto verifyWarnings = [&](const QString &folder) {
+            auto *button=visualItem(win->contentItem(),"sceneWarningsButton");
+            auto *loader=visualItem(win->contentItem(),"assetWorkspaceLoader");
+            auto *panel=visualItem(win->contentItem(),"creationPanel");
+            check(button && button->isVisible() && button->property("count").toInt()==editor.sceneWarnings().size(),
+                  "footer reports every warning");
+            check(loader && panel && loader->height()>=panel->height()-1 && panel->height()>300,
+                  "scene warnings never consume editor height");
+            const auto geometry=loader->size();
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,
+                              button->mapToScene({button->width()/2,button->height()/2}).toPoint());
+            QTest::qWait(150);
+            auto *list=visualItem(win->contentItem(),"sceneWarningList");
+            check(list && list->isVisible() && list->property("count").toInt()==editor.sceneWarnings().size() &&
+                  list->height()>100 && list->height()<win->height()*.55 &&
+                  list->property("contentHeight").toReal()>list->height(),
+                  "warning details stay in a bounded scrollable list");
+            QMetaObject::invokeMethod(list,"positionViewAtEnd");
+            QTest::qWait(150);
+            check(list->property("contentY").toReal()>0 && loader->size()==geometry,
+                  "scrolling to last warning does not resize editor");
+            win->grabWindow().scaledToWidth(1120,Qt::SmoothTransformation).save(folder+"/scene-warnings.png");
+            QTest::keyClick(win,Qt::Key_Escape);
+            QTest::qWait(150);
+            check((!visualItem(win->contentItem(),"sceneWarningList") || !list->isVisible()) && loader->size()==geometry,
+                  "Esc closes warnings without changing workspace");
+        };
+        if (app.arguments().contains("--warning-workspaces")) {
+            const auto at=app.arguments().indexOf("--warning-workspaces");
+            const auto folder=app.arguments().value(at+2);
+            check(!folder.isEmpty() && QDir().mkpath(folder),"workspace evidence path");
+            check(editor.open(QUrl::fromLocalFile(app.arguments().value(at+1))),"open project copy");
+            win->setProperty("projectHubOpen",false);
+            win->resize(1434,890);
+            check(QTest::qWaitFor([&]{return !editor.meshBusy() && !editor.assetBusy();},180000),
+                  "8K project settles");
+            const int count=editor.world().generated ? int(editor.world().generated->diagnostics.size()) : 0;
+            std::cout<<"Scene warnings: "<<count<<std::endl;
+            check(count>20,"large warning set");
+            QMap<QString,QString> assets;
+            for (const auto &entry:editor.libraryAssets()) {
+                const auto asset=entry.toMap();
+                const auto kind=asset.value("kind").toString();
+                if (!kind.isEmpty() && !assets.contains(kind)) assets[kind]=asset.value("id").toString();
+            }
+            assets["road"]="@road";
+            check(assets.contains("closed") && assets.contains("open"),"both structure types present");
+            bool fit=true;
+            for(auto it=assets.cbegin();it!=assets.cend();++it) {
+                check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(it.value()))),"switch asset");
+                QTest::qWait(650);
+                auto *panel=visualItem(win->contentItem(),"creationPanel");
+                auto *loader=visualItem(win->contentItem(),"assetWorkspaceLoader");
+                check(panel && loader && panel->property("kind").toString()==it.key(),"correct editor active");
+                std::cout<<it.key().toStdString()<<" panel="<<panel->height()<<" editor="<<loader->height()
+                         <<" offset="<<loader->mapToItem(panel,{0,0}).y()<<std::endl;
+                win->grabWindow().scaledToWidth(1120,Qt::SmoothTransformation).save(folder+"/"+it.key()+".png");
+                fit &= loader->isVisible() && loader->height()>400 &&
+                       loader->height()>=panel->height()-1 && loader->mapToItem(panel,{0,0}).y()<=1;
+            }
+            check(fit,"all editor types retain the full panel height");
+            verifyWarnings(folder);
+            std::cout<<"PASS "<<assets.size()<<" asset types"<<std::endl;
+            return 0;
+        }
         if (app.arguments().contains("--water-macros")) {
             const auto folder=app.arguments().value(app.arguments().indexOf("--water-macros")+1);
             check(QDir().mkpath(folder),"evidence folder");
@@ -1311,6 +1376,24 @@ int main(int argc, char **argv) {
                       "manual mode also has a hard cap");
                 roads=saved;
                 v->setInstanceIconOptions(Viewport::DefaultIcons);
+            }
+            {
+                // Reproduce a large project's warning count in a small, isolated world.
+                auto &generation=const_cast<wb::World &>(editor.world()).generated;
+                auto savedGeneration=generation;
+                check(bool(savedGeneration),"road fixture has a generation");
+                auto synthetic=std::make_shared<wb::GeneratedCreation>(*savedGeneration);
+                synthetic->diagnostics.clear();
+                for(int i=0;i<64;++i)
+                    synthetic->diagnostics << QString("道路 %1 → 路口：贴地路相邻采样高差达 3 格").arg(i);
+                generation=synthetic;
+                emit editor.placementChanged();
+                check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant("@road"))),"open network editor");
+                QTest::qWait(250);
+                verifyWarnings(folder);
+                generation=savedGeneration;
+                emit editor.placementChanged();
+                check(!named("sceneWarningsButton")->isVisible(),"footer clears when scene warnings resolve");
             }
             std::cout<<"PASS road UI "<<checks<<std::endl;
             return 0;

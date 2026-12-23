@@ -88,6 +88,7 @@ class Editor : public QObject {
     Q_PROPERTY(int exactRadiusChunks READ exactRadiusChunks WRITE setExactRadiusChunks NOTIFY changed)
     Q_PROPERTY(bool exactPreviewEnabled READ exactPreviewEnabled NOTIFY changed)
     Q_PROPERTY(QVariantMap creationState READ creationState NOTIFY placementChanged)
+    Q_PROPERTY(QStringList sceneWarnings READ sceneWarnings NOTIFY placementChanged)
     Q_PROPERTY(QVariantMap creationDetails READ creationDetails NOTIFY placementChanged)
     Q_PROPERTY(QVariantList pcgNodeTypes READ pcgNodeTypes CONSTANT)
     Q_PROPERTY(QString placementAsset READ placementAsset NOTIFY changed)
@@ -298,6 +299,9 @@ class Editor : public QObject {
                                    const QString &volumeId = QString()) const;
     Q_INVOKABLE QVariantMap assetSlice(const QString &id, int y, bool classified = false);
     QVariantMap creationState() const;
+    QStringList sceneWarnings() const {
+        return m_world.generated ? m_world.generated->diagnostics : QStringList{};
+    }
     QVariantMap creationDetails() const;
     QVariantList pcgNodeTypes() const { return wb::pcgNodeCatalog().toVariantList(); }
     Q_INVOKABLE bool creationEdit(const QString &action, const QVariantMap &data);

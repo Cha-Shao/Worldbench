@@ -857,6 +857,48 @@ ApplicationWindow {
             Label { text: editor.mcpActivity; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.muted }
         }
     }
+    // Scene-wide warnings must never participate in an asset editor's layout.
+    Popup {
+        id: warningPopup
+        objectName: "sceneWarningPopup"
+        parent: Overlay.overlay
+        width: Math.min(640, win.width - 24)
+        height: Math.min(380, Math.round(win.height * 0.55), 66 + warningList.contentHeight)
+        x: win.width - width - 12
+        y: win.height - height - 32
+        padding: 10
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { color: Theme.panel; border.color: Theme.border; radius: Theme.radius }
+        contentItem: ColumnLayout {
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: warningButton.text; color: Theme.warning; font.bold: true; Layout.fillWidth: true }
+                WorkbenchButton { flat: true; text: qsTr("关闭"); onClicked: warningPopup.close() }
+            }
+            ListView {
+                id: warningList
+                objectName: "sceneWarningList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: warningPopup.visible ? editor.sceneWarnings : []
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Label {
+                    required property string modelData
+                    width: warningList.width - 16
+                    topPadding: 5
+                    bottomPadding: 5
+                    text: modelData
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.text
+                }
+            }
+        }
+    }
     footer: Rectangle {
         visible: !win.projectHubOpen
         height: visible ? 27 : 0; color: Theme.window
@@ -870,6 +912,24 @@ ApplicationWindow {
             WorkbenchButton {text:qsTr("取消生成");visible:editor.creationBusy && editor.creationCancellable;implicitHeight:28;onClicked:editor.cancelCreation()}
             BlueProgressBar {objectName:"regionProgressBar";visible:editor.regionBusy;from:0;to:100;value:editor.regionProgress;Layout.preferredWidth:140}
             WorkbenchButton {objectName:"cancelRegionButton";text:qsTr("取消区域操作");visible:editor.regionBusy;implicitHeight:28;onClicked:editor.cancelRegion()}
+            WorkbenchButton {
+                id: warningButton
+                objectName: "sceneWarningsButton"
+                readonly property int count: editor.sceneWarnings.length
+                visible: count > 0 && !win.projectHubOpen
+                onVisibleChanged: if (!visible && warningPopup.visible) warningPopup.close()
+                text: qsTr("场景警告（%1）").arg(count)
+                implicitHeight: 23
+                font.pixelSize: 11
+                flat: true
+                contentItem: Text {
+                    text: warningButton.text
+                    font: warningButton.font
+                    color: Theme.warning
+                    verticalAlignment: Text.AlignVCenter
+                }
+                onClicked: warningPopup.open()
+            }
             Label { objectName:"backgroundBuildStatus";text: editor.exportBusy ? qsTr("烘焙 ") + editor.exportProgress + "%" : editor.meshBusy ? qsTr("网格更新中") : qsTr("就绪"); color: Theme.accent; font.pixelSize: 11 }
             WorkbenchButton { text: qsTr("导出日志"); visible: editor.exportBusy; implicitHeight: 28; onClicked: exportProgress.present() }
         }

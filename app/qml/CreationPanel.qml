@@ -15,14 +15,11 @@ Pane {
  signal placeRequested()
  signal assetRequested(string id)
  background:Rectangle{color:Theme.panel}
- ColumnLayout {
-  anchors.fill:parent;spacing:0
-  Label{Layout.fillWidth:true;Layout.margins:8;visible:(editor.creationState.diagnostics||[]).length>0;text:(editor.creationState.diagnostics||[]).join("\n");color:Theme.warning;wrapMode:Text.WordWrap}
-  Loader {
-   Layout.fillWidth:true;Layout.fillHeight:true
-   sourceComponent:panel.kind==="riverProfile"?riverPage:panel.graph?graphPage:panel.kind==="terrain"?terrainPage:panel.kind==="road"?roadPage:
-                   ["open","closed"].includes(panel.kind)?structurePage:null
-  }
+ Loader {
+  objectName:"assetWorkspaceLoader"
+  anchors.fill:parent
+  sourceComponent:panel.kind==="riverProfile"?riverPage:panel.graph?graphPage:panel.kind==="terrain"?terrainPage:panel.kind==="road"?roadPage:
+                  ["open","closed"].includes(panel.kind)?structurePage:null
  }
  Component {id:riverPage;RiverEditor {assetId:panel.asset.id||""}}
  Component {
