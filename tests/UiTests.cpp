@@ -405,9 +405,13 @@ int main(int argc, char **argv) {
             check(list->property("contentY").toReal()>0 && loader->size()==geometry,
                   "scrolling to last warning does not resize editor");
             win->grabWindow().scaledToWidth(1120,Qt::SmoothTransformation).save(folder+"/scene-warnings.png");
+            win->requestActivate();
+            check(QTest::qWaitForWindowActive(win),"warning window receives keyboard input");
             QTest::keyClick(win,Qt::Key_Escape);
-            QTest::qWait(150);
-            check((!visualItem(win->contentItem(),"sceneWarningList") || !list->isVisible()) && loader->size()==geometry,
+            check(QTest::qWaitFor([&]{
+                auto *current=visualItem(win->contentItem(),"sceneWarningList");
+                return !current || !current->isVisible();
+            },2000) && loader->size()==geometry,
                   "Esc closes warnings without changing workspace");
         };
         if (app.arguments().contains("--warning-workspaces")) {

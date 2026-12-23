@@ -1804,7 +1804,12 @@ QVariantList Viewport::creationOverlay() const {
             if (item.terrain) {
                 if (!(c.x() > 16 && c.x() < width()-16 && c.y() > 55 && c.y() < height()-65)) continue;
             } else if (!boundingRect().contains(c)) continue;
-            item.occluded=item.priority!=0 && hidden(item.position,item.occluded);
+            // A composited terrain can bury its own editing pivot. Test
+            // visibility from its surface without moving the transform gizmo.
+            auto sight=item.position;
+            if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
+                sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+2)));
+            item.occluded=item.priority!=0 && hidden(sight,item.occluded);
             if (item.occluded) continue;
             candidates.push_back({&item,c,(item.position-m_camera).length()});
         }
