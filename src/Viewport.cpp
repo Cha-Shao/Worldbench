@@ -1766,13 +1766,13 @@ QVariantList Viewport::creationOverlay() const {
     const auto &world=m_editor->world();
     // Sample the terrain along the sight line. Use fixed distances from the
     // anchor, so a small camera move does not reshuffle the entire ray.
-    auto hidden = [&](QVector3D anchor, bool previouslyHidden) {
+    auto hidden = [&](QVector3D anchor, bool previouslyHidden, bool terrain) {
         const auto ray = m_camera-anchor;
         const float span=std::max(std::abs(ray.x()),std::abs(ray.z()));
         if(span<3.f)return false;
         const auto step=ray/span;
         const float end=std::min(span-1.f,step.y()>0 ? (wb::World::MaxY-anchor.y())/step.y() : span);
-        for(float d=2.f;d<end;d+=std::max(1.f,d*.075f)) {
+        for(float d=terrain?8.f:2.f;d<end;d+=std::max(1.f,d*.075f)) {
             const auto p=anchor+step*d;
             const int x=qFloor(p.x()),z=qFloor(p.z());
             if (!world.contains(x,0,z))continue;
@@ -1808,8 +1808,8 @@ QVariantList Viewport::creationOverlay() const {
             // visibility from its surface without moving the transform gizmo.
             auto sight=item.position;
             if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
-                sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+2)));
-            item.occluded=item.priority!=0 && hidden(sight,item.occluded);
+                sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7)));
+            item.occluded=item.priority!=0 && hidden(sight,item.occluded,item.terrain);
             if (item.occluded) continue;
             candidates.push_back({&item,c,(item.position-m_camera).length()});
         }
