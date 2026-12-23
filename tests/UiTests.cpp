@@ -1891,13 +1891,15 @@ int main(int argc, char **argv) {
         check(library && !library->property("expanded").toBool(), "asset library starts collapsed");
         check(library == browser && search->property("text") == "跨标签", "scene shares the same search");
         search->setProperty("text", "");
-        const auto fullHeight = v->height();
+        const auto sceneSize = v->size();
         library->setProperty("expanded", true);
-        QTest::qWait(80);
-        check(v->height() < fullHeight && v->height() > 250 && v->camera() == tabCamera,
-              "opening asset library reallocates viewport without changing camera");
+        QTest::qWait(260);
+        check(library->height() > 150 && v->size() == sceneSize && v->camera() == tabCamera,
+              "asset drawer opens over the scene without resizing or moving the camera");
         library->setProperty("expanded", false);
-        QTest::qWait(80);
+        QTest::qWait(260);
+        check(library->height() <= 31 && v->size() == sceneSize && v->camera() == tabCamera,
+              "closing the drawer keeps the same projection");
         v->forceActiveFocus();
         QTest::keyClick(win, Qt::Key_1);
         check(editor.tool() == 0, "first 1 selects raise");

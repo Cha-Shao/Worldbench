@@ -10,12 +10,75 @@
 #include <windows.h>
 #endif
 #include <QLocalSocket>
-#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <iostream>
 #include <string>
 #ifdef Q_OS_WIN
 #include <fcntl.h>
 #include <io.h>
+// A pipe client may stay idle or leave half a request in stdin forever.
+// A single bounded buffer gives backpressure. Input wakes the bridge immediately
+// (including cancellation from a second client), independent of socket probes.
+class PipeInput {
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    std::mutex mutex;
+    std::condition_variable changed;
+    char data[16384];
+    DWORD offset = 0, length = 0;
+    bool stop = false;
+    std::thread reader;
+
+    void run() {
+        std::unique_lock lock(mutex);
+        for (;;) {
+            changed.wait(lock,[this]{return stop || offset == length;});
+            if (stop) return;
+            lock.unlock();
+            DWORD count = 0;
+            const bool ok = ReadFile(input,data,sizeof(data),&count,nullptr);
+            lock.lock();
+            offset = 0;
+            length = count;
+            if (!ok || !count) stop = true;
+            changed.notify_one();
+        }
+    }
+  public:
+    PipeInput() {
+        if (GetFileType(input)==FILE_TYPE_PIPE)
+            reader = std::thread([this]{run();});
+    }
+    ~PipeInput() {
+        if (!reader.joinable()) return;
+        {
+            std::lock_guard lock(mutex);
+            stop = true;
+            changed.notify_one();
+        }
+        // Also cover teardown racing the interval just before ReadFile.
+        while (WaitForSingleObject(reader.native_handle(),10)==WAIT_TIMEOUT)
+            CancelSynchronousIo(reader.native_handle());
+        reader.join();
+    }
+    bool get(char &c, QLocalSocket &socket) {
+        if (!reader.joinable()) return bool(std::cin.get(c));
+        std::unique_lock lock(mutex);
+        while (!changed.wait_for(lock,std::chrono::milliseconds(100),
+                                 [this]{return stop || offset < length;})) {
+            lock.unlock();
+            socket.waitForReadyRead(0);
+            if (socket.state()!=QLocalSocket::ConnectedState) return false;
+            lock.lock();
+        }
+        if (stop) return false;
+        c = data[offset++];
+        if (offset == length) changed.notify_one();
+        return true;
+    }
+};
 #endif
 
 int main(int argc, char **argv) {
@@ -103,33 +166,8 @@ int main(int argc, char **argv) {
     std::string line;
     QByteArray pending;
 #ifdef Q_OS_WIN
-    // A client can keep stdin open indefinitely, even halfway through a request.
-    // Read only bytes already present. Pump the local connection while idle.
-    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-    const bool piped = GetFileType(input) == FILE_TYPE_PIPE;
-    char buffer[16384];
-    DWORD offset = 0, available = 0;
-    int idleWait = 2;
-    auto readByte = [&](char &c) {
-        if (!piped) return bool(std::cin.get(c));
-        while (offset == available) {
-            DWORD ready = 0;
-            if (!PeekNamedPipe(input,nullptr,0,nullptr,&ready,nullptr)) return false;
-            if (ready) {
-                offset = 0;
-                idleWait = 2;
-                if (!ReadFile(input,buffer,std::min<DWORD>(ready,sizeof(buffer)),&available,nullptr) || !available)
-                    return false;
-                break;
-            }
-            if (socket.state() != QLocalSocket::ConnectedState) return false;
-            if (socket.waitForReadyRead(idleWait)) pending += socket.readAll();
-            idleWait = std::min<int>(idleWait*2,80);
-            if (pending.size() > 16 * 1024 * 1024 || socket.state() != QLocalSocket::ConnectedState) return false;
-        }
-        c = buffer[offset++];
-        return true;
-    };
+    PipeInput input;
+    auto readByte = [&](char &c) { return input.get(c,socket); };
 #else
     auto readByte = [](char &c) { return bool(std::cin.get(c)); };
 #endif

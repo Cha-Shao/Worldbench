@@ -158,6 +158,11 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
               QFileInfo::exists(shared + "/地形/高山.wbasset") && editor.world().height(0, 0) == h,
           "project rename preserves placement and shared original");
     check(editor.save(), "save project with native asset");
+    // Let the 300 ms activation refresh from the error dialogs settle before
+    // simulating an external rename. Flush any outstanding catalog scan while
+    // disk and editor still agree, then sample the revision for MCP as usual.
+    QTest::qWait(400);
+    check(editor.refreshLibrary(), "catalog settled before external change");
     check(QFile::rename(content + "/地形/项目高山.wbasset", content + "/地形/外部改名.wbasset"),
           "rename in filesystem");
     mutate({{"action", "library_refresh"}});
