@@ -213,11 +213,12 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->undo();
     check(b->asset()->blocks.size() == 48, "one undo reverses right click");
     QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
-    QTest::qWait(300);
+    check(QTest::qWaitFor([&]{return viewport->cursor().shape()==Qt::BlankCursor;},1500),
+          "right hold enters navigation before the flight key");
     QTest::keyPress(window, Qt::Key_W);
-    QTest::qWait(120);
+    const bool moved=QTest::qWaitFor([&]{return viewport->viewProjection()!=cameraBeforeBlock;},1500);
     QTest::keyRelease(window, Qt::Key_W);
-    check(viewport->viewProjection() != cameraBeforeBlock, "right long hold enables camera flight");
+    check(moved && viewport->viewProjection()!=cameraBeforeBlock, "right long hold enables camera flight");
     QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, blockPoint);
     check(b->asset()->blocks.size() == 48, "right long hold navigates without placement");
     QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);

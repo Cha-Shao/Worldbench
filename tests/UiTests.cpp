@@ -1188,6 +1188,7 @@ int main(int argc, char **argv) {
             auto *shelf=named("assetShelf");
             shelf->setProperty("expanded",true);
             QTest::qWait(260);
+            const auto expandedDrawerHeight=shelf->height();
             auto *sourceCard=named("libraryPointer-"+style);
             check(sourceCard && sourceCard->isVisible() && v->size()==viewportSize,
                   "asset drawer opens over the unchanged viewport");
@@ -1197,13 +1198,14 @@ int main(int argc, char **argv) {
             QTest::mouseMove(win,targetPos);
             check(QTest::qWaitFor([&]{return shelf->property("temporarilyHidden").toBool();},1500),
                   "dragging over the viewport folds the drawer");
-            QTest::qWait(240);
+            check(QTest::qWaitFor([&]{return shelf->height()<=31;},1500),"drawer settles at toolbar");
             QTest::mouseMove(win,shelf->mapToScene({50,14}).toPoint());
-            check(!shelf->property("temporarilyHidden").toBool(),"return to drawer restores it");
-            QTest::qWait(240);
-            QTest::mouseMove(win,targetPos);
-            QTest::qWait(650);
-            check(shelf->property("temporarilyHidden").toBool(),"second hover folds the drawer again");
+            check(QTest::qWaitFor([&]{return !shelf->property("temporarilyHidden").toBool() &&
+                       shelf->height()>=expandedDrawerHeight-1;},1500),
+                  "return to drawer restores it");
+            QTest::mouseMove(win,targetPos,15);
+            check(QTest::qWaitFor([&]{return shelf->property("temporarilyHidden").toBool() &&
+                      shelf->height()<=31;},1500),"second hover folds the drawer again");
             QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,targetPos);
             QTest::qWait(260);
             check(!shelf->property("temporarilyHidden").toBool() && shelf->property("expanded").toBool()
