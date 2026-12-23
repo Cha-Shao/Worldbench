@@ -340,13 +340,24 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
     auto overlay = gizmoOverlay();
     const int axis = hitGizmo(p, overlay);
     if (duplicate && axis < 0) return false;
-    for (auto item : overlay["markers"].toList()) {
-        auto m = item.toMap();
-        // Transform handles take precedence over badges, including overlapping instances.
-        if (axis >= 0)
-            break;
-        if (QLineF(p, {m["x"].toDouble(), m["y"].toDouble()}).length() < 14) {
-            m_editor->setSelectedNode(m["id"].toString());
+    if (axis < 0) {
+        QString closest;
+        double best = 15;
+        auto consider = [&](QPointF c, const QString &id, double radius) {
+            const auto distance = QLineF(p,c).length();
+            if (distance < radius && distance < best) {
+                closest = id;
+                best = distance;
+            }
+        };
+        for (const auto &item : overlay["markers"].toList()) {
+            const auto m = item.toMap();
+            consider({m.value("x").toDouble(),m.value("y").toDouble()},m.value("id").toString(),
+                     2+12*m.value("scale",1.).toDouble());
+        }
+        for (const auto &[pos,id] : m_denseTargets) consider(pos,id, m_instanceIconOptions & CompactIcons ? 6 : 11);
+        if (!closest.isEmpty()) {
+            m_editor->setSelectedNode(closest);
             m_editor->setTool(-1);
             return true;
         }

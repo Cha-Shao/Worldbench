@@ -75,18 +75,18 @@ Rectangle {
         id:createMenu;objectName:"assetCreateMenu"
         ContextAction {glyph:"folder";objectName:"createFolderAction";text:qsTr("新建文件夹…");onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
         MenuSeparator {}
+        WorkbenchMenu {
+            icon.name:"terrain";title:qsTr("新建节点地形")
+            ContextAction {glyph:"terrain";text:qsTr("起伏丘陵");onTriggered:root.newTerrain(4)}
+            ContextAction {glyph:"terrain";text:qsTr("独立山体");onTriggered:root.newTerrain(5)}
+            ContextAction {glyph:"river";text:qsTr("河谷下切");onTriggered:root.newTerrain(6)}
+        }
         ContextAction {glyph:"open";text:qsTr("新建开放结构");onTriggered:root.created(editor.structureEditor.create(qsTr("新建开放结构"),"open"))}
         ContextAction {glyph:"closed";text:qsTr("新建封闭结构");onTriggered:root.created(editor.structureEditor.create(qsTr("新建封闭结构"),"closed"))}
         ContextAction {glyph:"graph";text:qsTr("新建 PCG 图");onTriggered:root.graphRequested(false)}
         ContextAction {glyph:"material";text:qsTr("新建地表材质");onTriggered:root.graphRequested(true)}
         ContextAction {glyph:"river";objectName:"createRiverProfileAction";text:qsTr("新建河道截面");onTriggered:{const id=editor.createRiverProfile(root.folder||"",{});if(id)root.editorRequested(id)}}
         ContextAction {glyph:"road";objectName:"createRoadAction";text:qsTr("新建路网资产");onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
-        WorkbenchMenu {
-            title:qsTr("新建节点地形")
-            ContextAction {glyph:"terrain";text:qsTr("起伏丘陵");onTriggered:root.newTerrain(4)}
-            ContextAction {glyph:"terrain";text:qsTr("独立山体");onTriggered:root.newTerrain(5)}
-            ContextAction {glyph:"river";text:qsTr("河谷下切");onTriggered:root.newTerrain(6)}
-        }
         MenuSeparator {}
         ContextAction {glyph:qsTr("输入");objectName:"importAssetAction";text:qsTr("导入资产…");onTriggered:root.importRequested()}
     }
@@ -123,9 +123,41 @@ Rectangle {
         }
     }
     property bool expanded:false
+    property bool temporarilyHidden:false
+    readonly property bool home:!!docking && docking.mode==="home"
+    // Keep the grid at its expanded size while the enclosing frame slides.
+    // Otherwise a reset of the grid can destroy the active pointer grab.
+    readonly property bool showingBody:expanded || (home && docking.homeHeight>30)
+    Timer {
+        id:foldDelay;interval:360
+        onTriggered:if(root.home && root.dragActive && root.viewport && root.expanded)
+                        root.temporarilyHidden=true
+    }
+    function endFold(){
+        foldDelay.stop()
+        temporarilyHidden=false
+    }
+    onDragActiveChanged:if(!dragActive)endFold()
+    onHomeChanged:endFold()
+    onViewportChanged:if(!viewport)endFold()
+    function inView(p) {
+        if(!viewport || !viewport.visible || p.x<0 || p.x>=viewport.width || p.y<0 || p.y>=viewport.height)return false
+        if(!home)return true
+        const q=viewport.mapToItem(docking,p.x,p.y)
+        return q.y < docking.height-docking.homeHeight
+    }
+    function dragTo(id,p){
+        if(!inView(p)){
+            endFold()
+            viewport.clearAssetPreview()
+            return
+        }
+        if(home && !temporarilyHidden && !foldDelay.running)foldDelay.start()
+        viewport.previewAsset(id,p.x,p.y)
+    }
     onExpandedChanged: {
         tooltipCard = null
-        if (!expanded && docking) docking.place("home")
+        if (!expanded && docking) {endFold();docking.place("home")}
     }
     signal editorRequested(string id)
     signal importRequested()
@@ -212,7 +244,9 @@ Rectangle {
     FileDialog{id:saveAsset;fileMode:FileDialog.SaveFile;defaultSuffix:"wbasset";nameFilters:[qsTr("Worldbench 资产 (*.wbasset)")];onAccepted:{editor.rememberDialogFolder("assetPresetSave",selectedFile);editor.creationFile("save_asset",root.saveId,selectedFile)}
         onRejected:editor.rememberDialogFolder("assetPresetSave",currentFolder,true)}
     ColumnLayout {
-        anchors.fill:parent;spacing:0
+        width:parent.width
+        height:root.home && root.showingBody ? root.docking.expandedHeight : parent.height
+        spacing:0
         Rectangle {
             Layout.fillWidth:true;Layout.preferredHeight:30;color:Theme.panel
             RowLayout {
@@ -289,7 +323,7 @@ Rectangle {
         }
         RowLayout {
             spacing:0
-            visible:root.expanded;Layout.fillWidth:true;Layout.fillHeight:true
+            visible:root.showingBody;Layout.fillWidth:true;Layout.fillHeight:true
             Rectangle {
                 Layout.preferredWidth:root.width<530?120:168;Layout.fillHeight:true;color:Theme.panel
                 ColumnLayout {
@@ -340,7 +374,7 @@ Rectangle {
                 id:grid;objectName:"assetShelfGrid";anchors.top:crumbs.bottom;anchors.bottom:parent.bottom;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:8
                 clip:true;cellWidth:150;cellHeight:142
                 onContentYChanged: root.tooltipCard = null
-                model:root.expanded?root.items():[]
+                model:root.showingBody?root.items():[]
                 ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate:Rectangle {
                     id:card;required property var modelData;objectName:"libraryCard-"+modelData.id
@@ -381,7 +415,11 @@ Rectangle {
                             }
                         }
                         Text {text:card.modelData.name;width:parent.width;elide:Text.ElideRight;color:Theme.text;font.pixelSize:12}
-                        Text {text:card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(["road","riverProfile"].includes(card.modelData.kind)?" · "+card.modelData.width+qsTr(" 格"):card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
+                        Item {
+                            width:parent.width;height:16
+                            WorkbenchGlyph {anchors.verticalCenter:parent.verticalCenter;width:14;height:14;kind:card.modelData.isFolder?"folder":card.modelData.kind;ink:Theme.accent}
+                            Text {leftPadding:19;anchors.verticalCenter:parent.verticalCenter;text:card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(["road","riverProfile"].includes(card.modelData.kind)?" · "+card.modelData.width+qsTr(" 格"):card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
+                        }
                     }
                     MouseArea {
                         id:drag;objectName:"libraryPointer-"+card.modelData.id;anchors.fill:parent;hoverEnabled:true;preventStealing:true
@@ -395,20 +433,22 @@ Rectangle {
                         onPressed:function(mouse){root.tooltipCard=null;if(mouse.button===Qt.RightButton){if(card.modelData.isFolder){folderMenu.path=card.modelData.path;folderMenu.popup()}else{assetMenu.assetId=card.modelData.id;assetMenu.collection=card.modelData.collection;assetMenu.popup()}return;}root.dragCancelled=false;startPoint=Qt.point(mouse.x,mouse.y);dragging=false}
                         onPositionChanged:function(mouse){
                             if(!pressedButtons) root.tooltipCard=card
-                            if((pressedButtons&Qt.LeftButton)&&Math.hypot(mouse.x-startPoint.x,mouse.y-startPoint.y)>8){dragging=true;root.dragActive=true}
-                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.modelData.isFolder){let p=root.viewPoint(drag,mouse);root.viewport.previewAsset(card.modelData.id,p.x,p.y)}
+                            if(!root.dragCancelled&&(pressedButtons&Qt.LeftButton)&&Math.hypot(mouse.x-startPoint.x,mouse.y-startPoint.y)>8){dragging=true;root.dragActive=true}
+                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.modelData.isFolder){let p=root.viewPoint(drag,mouse);root.dragTo(card.modelData.id,p)}
                         }
                         onReleased:function(mouse){
                             const shouldDrop=dragging&&!root.dragCancelled
                             const p=root.viewport?root.viewPoint(drag,mouse):Qt.point(-1,-1)
                             const assetId=card.modelData.id
-                            const dropFolder=root.folderUnderPoint(mapToItem(root,mouse.x,mouse.y))
+                            const inside=root.inView(p)
+                            const local=mapToItem(root,mouse.x,mouse.y)
+                            const dropFolder=!inside && root.contains(local)?root.folderUnderPoint(local):undefined
                             const sourceFolder=card.modelData.isFolder?card.modelData.path:undefined
                             // Committing can replace this delegate. Release the
                             // library's Escape shortcut before changing models.
                             dragging=false;root.dragActive=false
                             if(shouldDrop&&dropFolder!==undefined){if(root.viewport)root.viewport.clearAssetPreview();if(sourceFolder!==undefined){editor.renameAssetFolder(sourceFolder,(dropFolder?dropFolder+"/":"")+sourceFolder.split("/").pop())}else editor.moveLibraryAsset(assetId,dropFolder);return}
-                            if(shouldDrop&&root.viewport&&sourceFolder===undefined){if(p.x>=0&&p.x<root.viewport.width&&p.y>=0&&p.y<root.viewport.height){root.viewport.forceActiveFocus();root.viewport.dropAsset(assetId,p.x,p.y)}else root.viewport.clearAssetPreview()}
+                            if(shouldDrop&&root.viewport&&sourceFolder===undefined){if(inside){root.viewport.forceActiveFocus();root.viewport.dropAsset(assetId,p.x,p.y)}else root.viewport.clearAssetPreview()}
                         }
                         onCanceled:{dragging=false;root.dragActive=false;if(root.viewport)root.viewport.clearAssetPreview()}
                         onDoubleClicked:{if(card.modelData.isFolder)root.folder=card.modelData.path;else root.editorRequested(card.modelData.id)}

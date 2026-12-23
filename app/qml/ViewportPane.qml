@@ -72,7 +72,7 @@ Rectangle {
                                     Label {text:qsTr("实例图标");font.bold:true;leftPadding:4;bottomPadding:4}
                                     Repeater {
                                         model:[
-                                            [VoxelViewport.CompactIcons,qsTr("自动减少远处和重叠图标")],
+                                            [VoxelViewport.CompactIcons,qsTr("随距离缩小密集道路和河道节点")],
                                             [VoxelViewport.SelectedIconsOnly,qsTr("只显示选中项")],
                                             [VoxelViewport.TerrainIcons,qsTr("地形实例")],
                                             [VoxelViewport.VolumeIcons,qsTr("PCG 范围")],
@@ -99,7 +99,7 @@ Rectangle {
                                     }
                                     Label {
                                         width:parent.width;wrapMode:Text.Wrap
-                                        text:qsTr("水体标记在水体工具中显示。关闭自动精简时最多显示 512 个图标。")
+                                        text:qsTr("水体标记在水体工具中显示。密集区域的小标记可点选，选中后显示连接端口。")
                                         font.pixelSize:11;color:Theme.muted;leftPadding:4;bottomPadding:6
                                     }
                                     WorkbenchButton {

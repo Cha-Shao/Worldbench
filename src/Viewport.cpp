@@ -2,6 +2,8 @@
 #include "ViewportRenderer.h"
 #include <QCoreApplication>
 #include <QCursor>
+#include <QSGGeometryNode>
+#include <QSGVertexColorMaterial>
 #include <QJsonArray>
 #include <QKeySequence>
 #include <QSettings>
@@ -23,6 +25,46 @@
 #include <rhi/qrhi.h>
 
 namespace {
+// One scene graph batch for very dense networks. Every projected point
+// remains selectable without allocating a QML control per distant node.
+class NetworkDots final : public QQuickItem {
+  public:
+    explicit NetworkDots(QQuickItem *parent) : QQuickItem(parent) {
+        setFlag(ItemHasContents);
+        setClip(true);
+    }
+    struct Dot { QPointF pos; float radius; bool road; };
+    std::vector<Dot> dots;
+  protected:
+    QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override {
+        if (dots.empty()) { delete old; return nullptr; }
+        auto *node = static_cast<QSGGeometryNode *>(old);
+        if (!node) {
+            node = new QSGGeometryNode;
+            auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(),0);
+            geometry->setDrawingMode(QSGGeometry::DrawTriangles);
+            node->setGeometry(geometry);
+            node->setFlag(QSGNode::OwnsGeometry);
+            node->setMaterial(new QSGVertexColorMaterial);
+            node->setFlag(QSGNode::OwnsMaterial);
+        }
+        auto *geometry = node->geometry();
+        geometry->allocate(int(dots.size())*12);
+        auto *v = geometry->vertexDataAsColoredPoint2D();
+        for (const auto &d : dots) {
+            for (int pass=0;pass<2;++pass) {
+                const float r=d.radius-pass;
+                for (auto offset : {QPointF(-r,0),QPointF(0,-r),QPointF(r,0),QPointF(r,0),QPointF(0,r),QPointF(-r,0)}) {
+                    const auto p=d.pos+offset;
+                    (v++)->set(float(p.x()),float(p.y()),pass?(d.road?239:95):28,
+                               pass?(d.road?193:218):42,pass?(d.road?125:255):57,255);
+                }
+            }
+        }
+        node->markDirty(QSGNode::DirtyGeometry);
+        return node;
+    }
+};
 bool matchesShortcut(const QKeyEvent *event, const QString &sequence) {
     if (sequence.isEmpty())
         return false;
@@ -33,6 +75,14 @@ bool matchesShortcut(const QKeyEvent *event, const QString &sequence) {
 } // namespace
 
 Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
+    auto *dots = new NetworkDots(this);
+    m_dotLayer = dots;
+    connect(this,&Viewport::iconProjectionChanged,dots,[this,dots] {
+        dots->setSize(size());
+        dots->dots.clear();
+        creationOverlay();
+        dots->update();
+    });
     initializeBuildingPreview();
     m_textureAnisotropy = QSettings().value("rendering/textureAnisotropy", 8).toInt();
     if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8)
@@ -170,6 +220,7 @@ void Viewport::refreshIcons(bool force) {
     m_iconGhost = ghost;
     m_iconDragging = m_gizmoDragging;
     m_iconsDirty = true;
+    m_denseTargets.clear();
     m_iconRevision = (m_iconRevision == std::numeric_limits<int>::max()) ? 0 : m_iconRevision + 1;
     emit iconProjectionChanged();
 }
@@ -1490,6 +1541,9 @@ bool Viewport::dropAsset(const QString &id, double x, double y) {
     pick({x, y});
     const auto preview = ghostMesh();
     const auto transform = m_ghostTransform;
+    // Box-only previews have no mesh upload to wait for (e.g. a road point).
+    // Retire their marker before placement publishes the real node.
+    if (m_ghostVolume && !preview) clearAssetPreview();
     const bool ok = m_hit.valid && m_editor->placeAssetInstance(id, m_hit.x, m_hit.y + 1, m_hit.z);
     if (ok) {
         // Publishing a new catalog can clear the drag during placement.
@@ -1697,7 +1751,7 @@ void Viewport::rebuildMarkerGroups() const {
     if (opts & RoadIcons) for (const auto &n : creation.roadNodes)
         if (n.enabled) add(n.id, n.name, roadAnchor(n), "road", RoadIcons);
 
-    m_reduceIcons = (opts & CompactIcons) && count > 24;
+    m_reduceIcons = (opts & CompactIcons) && count > 2;
     m_anchorsDirty = false;
 }
 
@@ -1709,7 +1763,7 @@ QVariantList Viewport::creationOverlay() const {
     const auto transform = viewProjection();
     const int opts = m_instanceIconOptions;
     const bool compact = opts & CompactIcons, reduce = m_reduceIcons;
-    const float farDepth = float(std::max(1024., height() * 3.));
+
     const float clipX = (transform.row(3)+transform.row(0)).toVector3D().length();
     const float clipY = (transform.row(3)+transform.row(1)).toVector3D().length();
     struct Candidate {
@@ -1722,13 +1776,12 @@ QVariantList Viewport::creationOverlay() const {
         if (&group != &m_markerGroups.front()) {
             const auto q = transform * QVector4D(group.center, 1);
             const auto r = group.radius;
-            if (q.w()+r < .15f || (reduce && q.w()-r > farDepth) ||
+            if (q.w()+r < .15f ||
                 std::abs(q.x()) > q.w()+r*clipX || std::abs(q.y()) > q.w()+r*clipY) continue;
         }
         for (const auto &item : group.items) {
             const auto q = transform * QVector4D(item.position, 1);
             if (!(q.w() > .15f && q.z() > -q.w() && q.z() < q.w())) continue;
-            if (reduce && item.priority > 1 && !item.terrain && q.w() > farDepth) continue;
             const QPointF c((q.x()/q.w()+1)*width()*.5, (1-q.y()/q.w())*height()*.5);
             if (item.terrain) {
                 if (!(c.x() > 16 && c.x() < width()-16 && c.y() > 55 && c.y() < height()-65)) continue;
@@ -1736,7 +1789,7 @@ QVariantList Viewport::creationOverlay() const {
             candidates.push_back({&item, c, q.w()});
         }
     }
-    // Materialize only the visible rows, with selection first in dense scenes.
+    // Reserve full controls for selection and nearby network nodes.
     if (reduce || candidates.size() > 512)
         std::stable_sort(candidates.begin(), candidates.end(), [](const auto &a, const auto &b) {
             return a.marker->priority == b.marker->priority ? a.depth < b.depth :
@@ -1744,27 +1797,40 @@ QVariantList Viewport::creationOverlay() const {
         });
     const int limit = compact ? 96 : 512;
     const int pitch = (opts & PortIcons) ? 52 : 32;
-    const int stride = int(width()/pitch) + 3;
-    QMultiHash<int, QPointF> occupied;
+    const int stride = int(width()/pitch)+3;
+    QHash<int, int> density;
+    auto cell = [&](QPointF p){ return int(p.x()/pitch) + stride*int(p.y()/pitch); };
+    auto network = [](const MarkerAnchor &m) {
+        return !std::strcmp(m.kind,"road") || !std::strcmp(m.kind,"water");
+    };
+    if (reduce) for (const auto &c : candidates)
+        if (network(*c.marker)) ++density[cell(c.pos)];
+    auto *layer = static_cast<NetworkDots *>(m_dotLayer);
+    layer->dots.clear();
+    m_denseTargets.clear();
     m_visibleMarkers.clear();
+    int detailed = 0;
     for (const auto &item : candidates) {
-        if (m_visibleMarkers.size() >= limit) break;
-        if (reduce) {
-            const int key = int(item.pos.x()/pitch) + stride * int(item.pos.y()/pitch);
-            bool overlap = false;
-            for (int dy = -1; dy <= 1 && !overlap; ++dy)
-                for (int dx = -1; dx <= 1 && !overlap; ++dx) {
-                    auto [it, end] = occupied.equal_range(key + dx + stride * dy);
-                    for (; it != end; ++it) {
-                        const auto d = *it - item.pos;
-                        if (QPointF::dotProduct(d,d) < pitch*pitch) { overlap = true; break; }
-                    }
-                }
-            if (overlap) continue;
-            occupied.insert(key, item.pos);
+        const bool networkNode = network(*item.marker);
+        float scale = 1.f;
+        if (reduce && networkNode && item.marker->priority>1) {
+            const int key = cell(item.pos);
+            int neighbors = -1;
+            for (int y=-1;y<=1;++y)
+                for (int x=-1;x<=1;++x) neighbors += density.value(key+x+y*stride);
+            const float distance = std::clamp((item.depth-28.f)/220.f,0.f,1.f);
+            const float crowd = std::clamp((neighbors-1)/3.f,0.f,1.f);
+            scale = 1.f-crowd*(.18f+.51f*distance);
         }
+        if (networkNode && detailed>=limit && item.marker->priority!=0) {
+            layer->dots.push_back({item.pos,compact?std::clamp(scale*6.f,3.f,6.f):10.f,
+                                   !std::strcmp(item.marker->kind,"road")});
+            m_denseTargets.push_back({item.pos,item.marker->id});
+            continue;
+        }
+        if (networkNode) ++detailed;
         m_visibleMarkers << QVariantMap{{"id", item.marker->id}, {"name", item.marker->name},
-            {"x", item.pos.x()}, {"y", item.pos.y()}, {"w", item.depth},
+            {"x", item.pos.x()}, {"y", item.pos.y()}, {"w", item.depth},{"scale",scale},
             {"selected", item.marker->priority <= 1}, {"enabled", item.marker->enabled}, {"kind", QString::fromLatin1(item.marker->kind)}};
     }
     m_iconsDirty = false;

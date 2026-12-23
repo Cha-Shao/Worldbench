@@ -20,6 +20,19 @@ Item {
     property int shortcutRevision: 0
     Connections {target:editor;function onShortcutsChanged(){panel.shortcutRevision++}}
     function binding(action){shortcutRevision;return editor.shortcut(action)}
+    FileDialog {
+        id:readPreset
+        title:qsTr("导入快捷键预设")
+        nameFilters:["JSON (*.json)"]
+        onAccepted:if(editor.importShortcuts(selectedFile))presetStatus.text=qsTr("已导入快捷键")
+    }
+    FileDialog {
+        id:writePreset
+        fileMode:FileDialog.SaveFile
+        title:qsTr("导出快捷键预设")
+        nameFilters:["JSON (*.json)"];defaultSuffix:"json"
+        onAccepted:if(editor.exportShortcuts(selectedFile))presetStatus.text=qsTr("已导出快捷键")
+    }
     function recordShortcut(action,label){
         capture.action=action;capture.actionLabel=label;capture.candidate=editor.shortcut(action)
         capture.conflicts=[];capture.open()
@@ -202,6 +215,24 @@ Item {
                         Layout.topMargin: 20
                         Label { text: qsTr("快捷键绑定"); font.pixelSize: 19; color: Theme.text }
                         HelpIcon { hint: qsTr("点击绑定按钮后按下组合键，再保存。冲突时确认可解除原功能绑定，取消则不修改。录制时不会执行快捷键；支持清空绑定。") }
+                    }
+                    SettingRow {
+                        Label {text:qsTr("快捷键预设");color:Theme.secondary}
+                        WorkbenchComboBox {
+                            id:presets;objectName:"shortcutPresets"
+                            Layout.fillWidth:true;Layout.minimumWidth:80
+                            model:editor.shortcutPresets();textRole:"name";valueRole:"url"
+                        }
+                        WorkbenchButton {
+                            text:qsTr("应用");enabled:presets.currentIndex>=0
+                            onClicked:if(editor.importShortcuts(presets.currentValue))presetStatus.text=qsTr("已应用 ")+presets.currentText
+                        }
+                    }
+                    SettingRow {
+                        WorkbenchButton {text:qsTr("导入预设…");onClicked:readPreset.open()}
+                        WorkbenchButton {text:qsTr("导出预设…");onClicked:writePreset.open()}
+                        Label {id:presetStatus;Layout.fillWidth:true;color:Theme.accent;elide:Text.ElideRight}
+                        Connections {target:editor;function onShortcutsChanged(){presetStatus.text=""}}
                     }
                     ListModel { id: shortcutModel
                         ListElement { action: "save"; label: "保存全部…" }

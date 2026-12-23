@@ -27,6 +27,7 @@ Item {
    objectName:"instanceBadge"+index
    visible:index<root.markerCount
    readonly property var badge:root.badges[index]||({x:-60,y:-60})
+   scale:badge.scale||1;z:badge.selected?1:0
    x:badge.x-12;y:badge.y-12;width:24;height:24;radius:12
    color:badge.selected?"#27586c":"#202c3b"
    border.color:badge.enabled?"#82cfdd":"#74818d";border.width:badge.selected?2:1

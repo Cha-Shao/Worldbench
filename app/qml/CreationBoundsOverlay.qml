@@ -224,10 +224,10 @@ Item {
  readonly property var first:origin?nodes.find(n=>n.id===origin):null
  readonly property var hoverTarget:first?target(tip):null
  function socket(p) {
-  return nodes.find(n=>Math.hypot(n.x+24-p.x,n.y-24-p.y)<=10)
+  return nodes.find(n=>Math.hypot(n.x+24*n.scale-p.x,n.y-24*n.scale-p.y)<=10*n.scale)
  }
  function target(p) {
-  return nodes.find(n=>n.id!==origin && (n.kind==="road")===(first?.kind==="road") && (Math.hypot(n.x-p.x,n.y-p.y)<=17 || Math.hypot(n.x+24-p.x,n.y-24-p.y)<=12))
+  return nodes.find(n=>n.id!==origin && (n.kind==="road")===(first?.kind==="road") && (Math.hypot(n.x-p.x,n.y-p.y)<=17*n.scale || Math.hypot(n.x+24*n.scale-p.x,n.y-24*n.scale-p.y)<=12*n.scale))
  }
  onFirstChanged:if(!first)origin=""
  onVisibleChanged:if(!visible){origin="";draggingFall=null}
@@ -238,7 +238,8 @@ Item {
    required property int index
    readonly property var modelData:root.nodes[index]||({x:-50,y:-50})
    objectName:(modelData.kind==="road"?"road":"water")+"Socket_"+modelData.id
-   x:modelData.x+14;y:modelData.y-34;width:20;height:20;radius:10
+   scale:modelData.scale||1
+   x:modelData.x+24*scale-10;y:modelData.y-24*scale-10;width:20;height:20;radius:10
    border.width:1;border.color:"#96d7df"
    color:root.origin===modelData.id||root.hoverTarget?.id===modelData.id?Theme.accent:modelData.kind!=="road"?"#146885":"#213b46"
    HoverHandler {cursorShape:Qt.PointingHandCursor}
@@ -248,7 +249,7 @@ Item {
  Rectangle {
   visible:!!root.first
   readonly property var end:root.hoverTarget
-  x:root.first?root.first.x+24:0;y:root.first?root.first.y-24:0
+  x:root.first?root.first.x+24*root.first.scale:0;y:root.first?root.first.y-24*root.first.scale:0
   readonly property real dx:(end?end.x:root.tip.x)-x
   readonly property real dy:(end?end.y:root.tip.y)-y
   transformOrigin:Item.Left;rotation:Math.atan2(dy,dx)*180/Math.PI

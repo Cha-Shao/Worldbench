@@ -66,11 +66,11 @@ ApplicationWindow {
         }
     }
     function openAsset(id) {
-        const asset = id === "@road" ? {id:id,name:qsTr("道路网络")} : editor.libraryAssets.find(a => a.id === id)
+        const asset = id === "@road" ? {id:id,kind:"road",name:qsTr("道路网络")} : editor.libraryAssets.find(a => a.id === id)
         if (!asset || (id !== "@road" && !editor.prepareLibraryAsset(id))) return
         for (let i=0; i<openTabs.count; ++i)
             if (openTabs.get(i).assetId === id) { activate(id); tabStrip.positionViewAtIndex(i,ListView.Contain); return }
-        openTabs.append({assetId:id,caption:asset.name})
+        openTabs.append({assetId:id,caption:asset.name,assetKind:asset.kind||"open"})
         activate(id)
         tabStrip.positionViewAtEnd()
     }
@@ -416,6 +416,8 @@ ApplicationWindow {
             anchors.fill:parent; spacing:0
             WorkbenchButton {
                 objectName:"sceneTab";text:qsTr("场景");flat:true;background:Rectangle{color:Theme.window;Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:2;color:win.inScene?Theme.accent:Theme.divider}}
+                leftPadding:30
+                WorkbenchGlyph {anchors.left:parent.left;anchors.leftMargin:10;anchors.verticalCenter:parent.verticalCenter;width:16;height:16;kind:"scene";ink:Theme.accent}
                 checked:win.inScene;Layout.preferredWidth:84;Layout.fillHeight:true
                 onClicked:win.activate("")
             }
@@ -423,7 +425,7 @@ ApplicationWindow {
                 id:tabStrip;objectName:"workspaceTabs";Layout.fillWidth:true;Layout.fillHeight:true
                 orientation:ListView.Horizontal;clip:true;model:openTabs
                 delegate:Rectangle {
-                    id:tab;required property string assetId;required property string caption
+                    id:tab;required property string assetId;required property string caption;required property string assetKind
                     width:Math.min(235,Math.max(130,label.implicitWidth+48));height:tabStrip.height
                     color:label.hovered || closeButton.hovered ? Theme.hover : win.activeId===assetId ? Theme.raised : Theme.window
                     RowLayout {
@@ -431,6 +433,8 @@ ApplicationWindow {
                         WorkbenchButton {
                             id:label;objectName:"openTab-"+tab.assetId;text:(editor.structureEditor.anyModified&&editor.structureEditor.isModified(tab.assetId)?"● ":"")+tab.caption;background:Item{}
                             flat:true;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true
+                            leftPadding:32
+                            WorkbenchGlyph {anchors.left:parent.left;anchors.leftMargin:10;anchors.verticalCenter:parent.verticalCenter;width:16;height:16;kind:tab.assetKind;ink:Theme.accent}
                             onClicked:win.activate(tab.assetId)
                             DragHandler {
                                 id:tabDrag;target:null
@@ -508,7 +512,7 @@ ApplicationWindow {
         else if (action === "open") { openDialog.currentFolder=editor.dialogFolder("openProject"); openDialog.open() }
         else if (action === "drop") { const url = pendingProject; pendingProject=""; editor.rememberDialogFolder("openProject",url); win.openProject(url) }
         else if (action === "installUpdate") updater.applyUpdate()
-        else if (action === "close") { allowClose = true; win.close() }
+        else if (action === "close") { allowClose = true; Qt.callLater(function(){win.close()}) }
     }
     function chooseResources(overlay) {
         resourceDialog.overlay=overlay
@@ -523,7 +527,9 @@ ApplicationWindow {
     }
     onClosing: function(close) {
         if (saveSelection.visible) { close.accepted = false; return }
-        if (!allowClose) { close.accepted = false; requestAction("close") }
+        if (!allowClose) { close.accepted = false; requestAction("close"); return }
+        // Floating tools must not keep a closed editor session alive.
+        Qt.callLater(function(){if(!win.visible && win.allowClose)Qt.quit()})
     }
     SaveSelectionDialog { id: saveSelection; onPathRequested: win.chooseSave() }
     Window {
@@ -668,7 +674,9 @@ ApplicationWindow {
             persistentCentralItemComponent: PanelSplit {
                 id:shelfHost;objectName:"shelfHost";anchors.fill:parent
                 browser:true;title:qsTr("资产浏览器");shortcutRevision:win.shortcutRevision
-                homeHeight:assetShelf.expanded?Math.min(260,Math.round(height*.36)):30
+                homeHeight:assetShelf.expanded&&!assetShelf.temporarilyHidden?expandedHeight:30
+                readonly property real expandedHeight:Math.min(260,Math.max(30,Math.round(height*.36)))
+                Behavior on homeHeight {enabled:shelfHost.mode==="home";NumberAnimation{duration:195;easing.type:Easing.OutCubic}}
                 onPlacing:edge=>{if(edge!=="home")assetShelf.expanded=true}
                 onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
                 Component.onCompleted:win.browserSplit=shelfHost

@@ -103,6 +103,28 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                       "multiple editors require explicit PID instead of choosing one")
                 other=Bridge({"command":configuration["command"],"args":["--pid",str(second.pid)]})
                 check("result" in other.request("ping",{}),"explicit PID connects with two editors open")
+                # Hold the client's stdin open with an incomplete request during a normal close.
+                if sys.platform == "win32":
+                    import ctypes
+                    from ctypes import wintypes
+                    api = ctypes.windll.user32
+                    windows = []
+                    @ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+                    def collect(handle, unused):
+                        pid = wintypes.DWORD()
+                        api.GetWindowThreadProcessId(handle,ctypes.byref(pid))
+                        if pid.value==second.pid and api.IsWindowVisible(handle):
+                            title = ctypes.create_unicode_buffer(400)
+                            api.GetWindowTextW(handle,title,400)
+                            if "Worldbench" in title.value: windows.append(handle)
+                        return True
+                    api.EnumWindows(collect,0)
+                    check(len(windows)==1,"isolated editor has a main window")
+                    other.process.stdin.write('{"jsonrpc":')
+                    other.process.stdin.flush()
+                    check(api.PostMessageW(windows[0],16,0,0),"request window close")
+                    check(second.wait(timeout=15)==0,"clean editor shutdown")
+                    check(other.process.wait(timeout=6)==0,"idle MCP exits after editor close")
                 other.stop()
                 explicit=Bridge(configuration)
                 check("result" in explicit.request("ping",{}),"legacy manual configuration stays compatible")
@@ -110,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             finally:
                 # Termination can outlast startup while D3D releases resources.
                 # Keep the log alive until the child actually exits.
-                second.terminate()
+                if second.poll() is None: second.terminate()
                 second.wait(timeout=45)
             bridge = Bridge(selected)
             tools = bridge.request("tools/list", {})["result"]["tools"]

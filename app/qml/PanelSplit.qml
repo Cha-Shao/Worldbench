@@ -68,7 +68,7 @@ Item {
         x:host.split && host.first && host.side ? host.extent+5 : 0
         y:host.split && host.first && !host.side ? host.extent+5 : 0
         width:Math.max(0,host.width-(host.split&&host.side?host.extent+5:0))
-        height:Math.max(0,host.height-(host.split&&!host.side?host.extent+5:host.browser&&host.mode==="home"?host.homeHeight:0))
+        height:Math.max(0,host.height-(host.split&&!host.side?host.extent+5:host.browser&&host.mode==="home"?30:0))
         clip:true
     }
     Window {
@@ -107,6 +107,10 @@ Item {
             host.browser&&host.mode==="home"?host.homeHeight:host.height
         clip:true
         Rectangle {anchors.fill:parent;color:Theme.panel}
+        MouseArea {
+            anchors.fill:parent;enabled:host.browser && host.mode==="home"
+            acceptedButtons:Qt.AllButtons;onWheel:event=>event.accepted=true
+        }
         RowLayout {
             id:strip;visible:!host.browser && host.mode!=="home";height:visible?28:0;spacing:1
             anchors {left:parent.left;right:parent.right;top:parent.top}

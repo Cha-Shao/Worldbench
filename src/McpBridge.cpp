@@ -10,6 +10,7 @@
 #include <windows.h>
 #endif
 #include <QLocalSocket>
+#include <algorithm>
 #include <iostream>
 #include <string>
 #ifdef Q_OS_WIN
@@ -101,18 +102,48 @@ int main(int argc, char **argv) {
     // stdio transport: one UTF-8 JSON-RPC message per line; stdout contains protocol only.
     std::string line;
     QByteArray pending;
+#ifdef Q_OS_WIN
+    // A client can keep stdin open indefinitely, even halfway through a request.
+    // Read only bytes already present. Pump the local connection while idle.
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    const bool piped = GetFileType(input) == FILE_TYPE_PIPE;
+    char buffer[16384];
+    DWORD offset = 0, available = 0;
+    int idleWait = 2;
+    auto readByte = [&](char &c) {
+        if (!piped) return bool(std::cin.get(c));
+        while (offset == available) {
+            DWORD ready = 0;
+            if (!PeekNamedPipe(input,nullptr,0,nullptr,&ready,nullptr)) return false;
+            if (ready) {
+                offset = 0;
+                idleWait = 2;
+                if (!ReadFile(input,buffer,std::min<DWORD>(ready,sizeof(buffer)),&available,nullptr) || !available)
+                    return false;
+                break;
+            }
+            if (socket.state() != QLocalSocket::ConnectedState) return false;
+            if (socket.waitForReadyRead(idleWait)) pending += socket.readAll();
+            idleWait = std::min<int>(idleWait*2,80);
+            if (pending.size() > 16 * 1024 * 1024 || socket.state() != QLocalSocket::ConnectedState) return false;
+        }
+        c = buffer[offset++];
+        return true;
+    };
+#else
+    auto readByte = [](char &c) { return bool(std::cin.get(c)); };
+#endif
     while (true) {
         line.clear();
-        char c;
-        while (std::cin.get(c) && c != '\n') {
+        char c = 0;
+        while (readByte(c) && c != '\n') {
             if (line.size() >= 8 * 1024 * 1024) {
                 std::cerr << "Message exceeds 8 MiB\n";
                 return 4;
             }
             line.push_back(c);
         }
-        if (line.empty() && !std::cin)
-            break;
+        if (c != '\n') break;
         QJsonParseError error;
         auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(line), &error);
         if (error.error != QJsonParseError::NoError || !doc.isObject()) {

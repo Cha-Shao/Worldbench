@@ -1092,7 +1092,7 @@ int main(int argc, char **argv) {
             } else QTest::keyClick(win,Qt::Key_Escape);
             if(!named("assetShelfSearch")->isVisible())clickItem("assetShelfToggle");
             named("assetShelfSearch")->setProperty("text","no-matches-36");
-            QTest::qWait(150);
+            QTest::qWait(300);
             auto *grid=named("assetShelfGrid");
             QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,grid->mapToScene({45,50}).toPoint());
             QTest::qWait(250);
@@ -1118,7 +1118,36 @@ int main(int argc, char **argv) {
                 check(v->dropAsset(style,v->width()*u,v->height()*t),"drop road asset on ground");
                 return editor.selectedNode();
             };
-            const auto first=drop(.37,.45),second=drop(.63,.56);
+            QTest::qWait(240);
+            const auto viewportSize=v->size();
+            auto *shelf=named("assetShelf");
+            shelf->setProperty("expanded",true);
+            QTest::qWait(260);
+            auto *sourceCard=named("libraryPointer-"+style);
+            check(sourceCard && sourceCard->isVisible() && v->size()==viewportSize,
+                  "asset drawer opens over the unchanged viewport");
+            const auto sourcePos=sourceCard->mapToScene({sourceCard->width()*.5,sourceCard->height()*.5}).toPoint();
+            const auto targetPos=v->mapToScene({v->width()*.37,v->height()*.45}).toPoint();
+            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,sourcePos);
+            QTest::mouseMove(win,targetPos);
+            check(QTest::qWaitFor([&]{return shelf->property("temporarilyHidden").toBool();},1500),
+                  "dragging over the viewport folds the drawer");
+            QTest::qWait(240);
+            QTest::mouseMove(win,shelf->mapToScene({50,14}).toPoint());
+            check(!shelf->property("temporarilyHidden").toBool(),"return to drawer restores it");
+            QTest::qWait(240);
+            QTest::mouseMove(win,targetPos);
+            QTest::qWait(650);
+            check(shelf->property("temporarilyHidden").toBool(),"second hover folds the drawer again");
+            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,targetPos);
+            QTest::qWait(260);
+            check(!shelf->property("temporarilyHidden").toBool() && shelf->property("expanded").toBool()
+                  && v->size()==viewportSize && editor.world().creation.roadNodes.size()==1,
+                  "dropping commits once and restores the drawer");
+            const auto first=editor.selectedNode();
+            shelf->setProperty("expanded",false);
+            QTest::qWait(230);
+            const auto second=drop(.63,.56);
             check(first!=second && editor.world().creation.roadNodes.size()==2,"two independent nodes");
             wait();
             auto port=[&](const QString &id){
@@ -1139,6 +1168,10 @@ int main(int argc, char **argv) {
             check(!named("roadSocket_"+first) && v->creationOverlay().size()>=2,"hide sockets but keep badges");
             clickItem("instanceIconOption1024");
             const auto filtered=v->creationOverlay();
+            if(filtered.size()!=1 || filtered.front().toMap().value("id")!=second) {
+                qWarning() << v->instanceIconOptions() << first << second << editor.selectedNodes() << filtered;
+                win->grabWindow().save(folder+"/filter-failure.png");
+            }
             check(filtered.size()==1 && filtered.front().toMap().value("id")==second,"selection-only toggle");
             win->grabWindow().save(folder+"/icon-filter.png");
             clickItem("restoreInstanceIcons");
@@ -1267,6 +1300,10 @@ int main(int argc, char **argv) {
                 const auto compact=v->creationOverlay();
                 check(!compact.isEmpty() && compact.size()<=96 && compact.first().toMap().value("id")==selected,
                       "dense view is bounded and keeps the selected road");
+                QTest::qWait(150);
+                win->grabWindow().save(folder+"/road-dense.png");
+                check(v->denseTargetCount()>1000 && compact.first().toMap().value("scale").toFloat()==1.f &&
+                      compact.back().toMap().value("scale").toFloat()<1.f, "compact points survive and dense badges scale");
                 check(v->networkSnapshot().value("nodes").toList().size()==compact.size(),
                       "badges and plus controls share one reduced set");
                 v->setInstanceIconOptions(Viewport::RoadIcons);
@@ -1602,6 +1639,29 @@ int main(int argc, char **argv) {
             check(editor.shortcut("assetLibrary").isEmpty(), "upgrade preserves explicit unbinding");
             editor.resetShortcuts();
             check(editor.shortcut("assetLibrary") == "Ctrl+Space", "reset adopts UE default");
+            {
+                QTemporaryDir temp;
+                const auto file=QUrl::fromLocalFile(temp.filePath("我的布局.json"));
+                editor.setShortcut("focus","Alt+J");
+                editor.setShortcut("toolCycle","");
+                check(editor.exportShortcuts(file),"export portable keymap");
+                editor.resetShortcuts();
+                check(editor.importShortcuts(file) && editor.shortcut("toolCycle").isEmpty() &&
+                      editor.shortcut("focus")=="Alt+J","keymap round trip retains explicit unbindings");
+                QFile bad(file.toLocalFile());
+                check(bad.open(QIODevice::WriteOnly),"bad preset fixture");
+                bad.write(R"({"schema":1,"name":"collision","bindings":{"focus":"Ctrl+S"}})");
+                bad.close();
+                {
+                    const QSignalBlocker blockModalError(&editor);
+                    check(!editor.importShortcuts(file) && editor.shortcut("focus")=="Alt+J","invalid preset rollback");
+                }
+                editor.resetShortcuts();
+                const auto presets=editor.shortcutPresets();
+                check(presets.size()>=2,"discover shipped keymaps");
+                for(const auto &row:presets) check(editor.importShortcuts(row.toMap()["url"].toUrl()),"load shipped keymap");
+                editor.resetShortcuts();
+            }
             auto *shelf = win->findChild<QQuickItem *>("assetShelf");
             check(shelf, "asset shelf exists");
             v->forceActiveFocus();
@@ -1810,6 +1870,7 @@ int main(int argc, char **argv) {
                   }),
                   "expanded browser header is laid out before click");
         }
+        QTest::qWait(220);
         const auto togglePoint =
             browserToggle->mapToScene({browserToggle->width() / 2, browserToggle->height() / 2}).toPoint();
         QTest::mouseMove(win, togglePoint);
@@ -3593,6 +3654,10 @@ int main(int argc, char **argv) {
         auto *newWorldDialog = win->findChild<QObject *>("newWorldDialog");
         check(newWorldDialog && QMetaObject::invokeMethod(newWorldDialog, "open"), "creation dialog opens");
         QTest::qWait(100);
+        auto *terrainMode=win->findChild<QObject *>("newTerrainType");
+        auto *thickness=win->findChild<QObject *>("crustThickness");
+        check(terrainMode && terrainMode->property("currentIndex")==1 && thickness &&
+              thickness->property("value")==88,"flat project starts with surface Y 24");
         auto *widthControl = win->findChild<QObject *>("newMapWidth");
         widthControl->setProperty("value", 16384);
         auto *numberInput =

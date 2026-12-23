@@ -46,6 +46,10 @@ Canvas {
         case "check":line([4,12,10,18,21,6]);break
         case "info":ring(12,12,9);line([12,11,12,17]);ring(12,7,0.6);break
         case "grip":for(let i of [9,15])for(let j of [6,12,18])ring(i,j,.7);break
+        case "scene":
+            line([2,15,12,10,22,15,12,21,2,15]);line([6,12,10,4,14,10]);ring(18,6,2);break
+        case "graph":case "range":
+            ring(5,6,3);ring(5,18,3);ring(19,12,3);line([8,6,12,6,12,18,8,18]);line([12,12,16,12]);break
         case "生成":case "地形":case "terrain":
             line([2,19,9,6,13,13,17,8,22,19,2,19]);line([7,10,9,12,11,10]);break
         case "塑形":

@@ -45,6 +45,11 @@ def validate(dist, version, source_commit, source_clean):
         p.relative_to(dist).parts[:2] != ("examples", "creation") for p in dist.rglob("*.wbasset")
     ):
         raise ValueError("Release payload contains user asset library data")
+    keymaps = Path(__file__).resolve().parents[1] / "keymaps"
+    for preset in keymaps.glob("*.json"):
+        installed = dist / "keymaps" / preset.name
+        if not installed.is_file() or installed.read_bytes() != preset.read_bytes():
+            raise ValueError("Missing or modified keymap preset")
     source = Path(__file__).resolve().parents[1] / "languages"
     bundled = dist / "languages"
     packs = {p.name: digest(p) for p in source.glob("*.json")}

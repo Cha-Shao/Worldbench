@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary
         except ValueError: return
         raise AssertionError("invalid release build accepted")
     reject(valid)
+    shutil.copytree(Path(__file__).resolve().parents[1] / "keymaps",dist / "keymaps")
     shutil.copytree(Path(__file__).resolve().parents[1] / "languages",dist / "languages")
     assert run(valid)["tests_passed"]
     # All package metadata and file hashes match, but the binary can still be wrong.

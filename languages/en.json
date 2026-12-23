@@ -1622,6 +1622,19 @@
     "连接端口（＋）": "Connection ports (+)",
     "从“＋”拖到地面延伸，拖到节点连接。点击路段可插入节点。": "Drag + to the ground to extend a road or to a node to connect. Click a segment to insert a node.",
     "贴地": "Follow terrain",
-    "自动减少远处和重叠图标": "Reduce distant and overlapping icons"
+    "自动减少远处和重叠图标": "Reduce distant and overlapping icons",
+    "地壳厚度": "Crust thickness",
+    "海面高度": "Sea surface height",
+    "从基岩上方算起，地表 Y = ": "Above bedrock, surface Y = ",
+    "快捷键预设": "Keymap",
+    "导入快捷键预设": "Import keymap",
+    "导出快捷键预设": "Export keymap",
+    "已导入快捷键": "Keymap imported",
+    "已导出快捷键": "Keymap exported",
+    "导入预设…": "Import preset…",
+    "导出预设…": "Export preset…",
+    "已应用 ": "Applied ",
+    "随距离缩小密集道路和河道节点": "Scale dense road and river nodes with distance",
+    "水体标记在水体工具中显示。密集区域的小标记可点选，选中后显示连接端口。": "Water markers appear in the water tool. Select a small marker to see its connection port."
   }
 }

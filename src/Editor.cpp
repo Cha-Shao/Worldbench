@@ -188,18 +188,59 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
             metadata.roadNodes[i].name = after.roadNodes[i].name;
     return metadata == after;
 }
-QString defaultShortcut(const QString &action) {
+const QHash<QString,QString> &defaultBindings() {
     static const QHash<QString, QString> defaults{
         {"save", "Ctrl+S"},          {"open", "Ctrl+O"},  {"new", "Ctrl+N"},
         {"copyObjects", "Ctrl+C"}, {"cutObjects", "Ctrl+X"}, {"pasteObjects", "Ctrl+V"},
         {"undo", "Ctrl+Z"},          {"redo", "Ctrl+Y"},  {"clearSelection", "Ctrl+D"},
-        {"deleteTerrain", "Delete"}, {"focus", "F"},      {"translateGizmo", "W"},
+        {"deleteTerrain", "Del"}, {"focus", "F"},      {"translateGizmo", "W"},
         {"rotateGizmo", "E"},        {"scaleGizmo", "R"}, {"toolCycle", "1"},
         {"toolFlatten", "2"},
         {"toolPaint", "5"},          {"toolSmooth", "6"}, {"toolSelect", "7"},
         {"toolNavigate", "0"}, {"assetLibrary", "Ctrl+Space"}, {"redoAlternate", "Ctrl+Shift+Z"}, {"cancelSelection", "Esc"},
         {"brushSmaller", "["}, {"brushLarger", "]"}};
-    return defaults.value(action);
+    return defaults;
+}
+QString defaultShortcut(const QString &action) {
+    return defaultBindings().value(action);
+}
+bool loadBindings(const QString &path, QString &name, QJsonObject &bindings, QString &error) {
+    QFile file(path);
+    error = "无法读取快捷键预设或格式无效";
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly) || file.size()>65536) return false;
+    const auto raw = file.read(65537);
+    if (raw.size()>65536) return false;
+    const auto data = QJsonDocument::fromJson(raw).object();
+    name = data["name"].toString().trimmed();
+    const auto supplied = data["bindings"].toObject();
+    if (data["schema"] != 1 || name.isEmpty() || name.size()>100 || supplied.isEmpty()) return false;
+    const auto &defaults = defaultBindings();
+    for (auto i = supplied.begin(); i != supplied.end(); ++i)
+        if (!defaults.contains(i.key()) || !i.value().isString()) {
+            error = "无效的快捷键操作：" + i.key();
+            return false;
+        }
+    QHash<QString,QString> used;
+    for (auto i = defaults.begin(); i != defaults.end(); ++i) {
+        auto text = supplied.value(i.key()).toString(i.value()).trimmed();
+        if (!text.isEmpty()) {
+            const auto sequence = QKeySequence::fromString(text,QKeySequence::PortableText);
+            const auto value = sequence.toString(QKeySequence::PortableText);
+            if (sequence.count()!=1 || value.isEmpty() || sequence[0].key()==Qt::Key_unknown ||
+                value.compare(text,Qt::CaseInsensitive)!=0) {
+                error = "无效的快捷键：" + i.key();
+                return false;
+            }
+            if (used.contains(value)) {
+                error = "快捷键冲突：" + value + " (" + used[value] + ", " + i.key() + ")";
+                return false;
+            }
+            text = value;
+            used.insert(text,i.key());
+        }
+        bindings[i.key()] = text;
+    }
+    return true;
 }
 } // namespace
 
@@ -663,18 +704,57 @@ void Editor::setShortcut(const QString &action, const QString &sequence) {
     emit changed();
 }
 
+QVariantList Editor::shortcutPresets() const {
+    QVariantList rows;
+    const QDir dir(QCoreApplication::applicationDirPath()+"/keymaps");
+    for (const auto &file : dir.entryInfoList({"*.json"},QDir::Files|QDir::NoSymLinks,QDir::Name)) {
+        QString name, error;
+        QJsonObject bindings;
+        if (!loadBindings(file.absoluteFilePath(),name,bindings,error)) {
+            qWarning() << file.fileName() << error;
+            continue;
+        }
+        const QVariant row=QVariantMap{{"name",name},{"url",QUrl::fromLocalFile(file.absoluteFilePath())}};
+        if (file.fileName()=="worldbench.json") rows.prepend(row);
+        else rows.append(row);
+    }
+    return rows;
+}
+bool Editor::importShortcuts(const QUrl &url) {
+    QString name, error;
+    QJsonObject bindings;
+    if (!loadBindings(url.toLocalFile(),name,bindings,error)) {
+        emit failure(error);
+        return false;
+    }
+    QSettings settings;
+    for (auto i=bindings.begin();i!=bindings.end();++i) settings.setValue("shortcuts/"+i.key(),i.value().toString());
+    settings.sync();
+    if (settings.status()!=QSettings::NoError) { emit failure("无法保存快捷键设置"); return false; }
+    emit shortcutsChanged();
+    emit changed();
+    return true;
+}
+bool Editor::exportShortcuts(const QUrl &url) {
+    const auto path = url.toLocalFile();
+    const auto name = QFileInfo(path).completeBaseName().trimmed();
+    if (!path.endsWith(".json",Qt::CaseInsensitive) || name.isEmpty() || name.size()>100) {
+        emit failure("请使用有效的 JSON 文件名");
+        return false;
+    }
+    QJsonObject values;
+    for (const auto &action : defaultBindings().keys()) values[action] = shortcut(action);
+    QSaveFile file(path);
+    const auto bytes = QJsonDocument(QJsonObject{{"schema",1},{"name",name},{"bindings",values}}).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit()) {
+        emit failure("无法保存快捷键预设：" + file.errorString());
+        return false;
+    }
+    return true;
+}
 void Editor::resetShortcuts() {
     QSettings settings;
-    for (const auto &action :
-         {QStringLiteral("save"), QStringLiteral("open"), QStringLiteral("new"), QStringLiteral("undo"),
-              QStringLiteral("copyObjects"), QStringLiteral("cutObjects"), QStringLiteral("pasteObjects"),
-          QStringLiteral("redo"), QStringLiteral("clearSelection"), QStringLiteral("deleteTerrain"),
-          QStringLiteral("focus"), QStringLiteral("translateGizmo"), QStringLiteral("rotateGizmo"),
-          QStringLiteral("scaleGizmo"), QStringLiteral("toolCycle"), QStringLiteral("toolFlatten"),
-          QStringLiteral("toolCarve"), QStringLiteral("toolFill"), QStringLiteral("toolPaint"),
-          QStringLiteral("toolSmooth"), QStringLiteral("toolSelect"), QStringLiteral("toolNavigate"), QStringLiteral("assetLibrary"), QStringLiteral("redoAlternate"),
-          QStringLiteral("cancelSelection"), QStringLiteral("brushSmaller"), QStringLiteral("brushLarger")})
-        settings.remove("shortcuts/" + action);
+    settings.remove("shortcuts");
     emit shortcutsChanged();
     emit changed();
 }
@@ -1180,7 +1260,7 @@ void Editor::resetHistory() {
     m_resourceRevision = m_savedResourceRevision = 0;
 }
 void Editor::newWorld() {
-    createWorld(128, 2026, 24, 12, 12, false);
+    createWorld(128, 2026, 24, 12, 12, true);
 }
 bool Editor::createWorld(int width, int seed, int baseHeight, int variation, int seaLevel, bool flat,
                          int depth) {

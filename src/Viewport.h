@@ -139,6 +139,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantMap gizmoOverlay() const;
     Q_INVOKABLE bool overGizmo(QPointF p) const { return hitGizmo(p,gizmoOverlay())>=0; }
     QVariantList creationOverlay() const;
+    size_t denseTargetCount() const { return m_denseTargets.size(); }
     Q_INVOKABLE QVariantList markerSnapshot() const { return creationOverlay(); }
     // Invokable return values are snapshots. QML list-property indexing can
     // otherwise re-enter a C++ property reader once per element.
@@ -329,6 +330,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     };
     mutable GizmoIndices m_gizmoIndices;
     mutable QVariantList m_visibleMarkers;
+    QQuickItem *m_dotLayer = nullptr;
+    mutable std::vector<std::pair<QPointF,QString>> m_denseTargets;
     mutable QHash<QString, QVector3D> m_roadEndpoints;
     mutable std::weak_ptr<const wb::GeneratedCreation> m_endpointSource;
     static QVector3D gizmoAnchor(const wb::TerrainInstance &i);

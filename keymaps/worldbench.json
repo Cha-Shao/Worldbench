@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "Worldbench",
+  "bindings": {
+    "save": "Ctrl+S",
+    "open": "Ctrl+O",
+    "new": "Ctrl+N",
+    "copyObjects": "Ctrl+C",
+    "cutObjects": "Ctrl+X",
+    "pasteObjects": "Ctrl+V",
+    "undo": "Ctrl+Z",
+    "redo": "Ctrl+Y",
+    "clearSelection": "Ctrl+D",
+    "deleteTerrain": "Del",
+    "focus": "F",
+    "translateGizmo": "W",
+    "rotateGizmo": "E",
+    "scaleGizmo": "R",
+    "toolCycle": "1",
+    "toolFlatten": "2",
+    "toolPaint": "5",
+    "toolSmooth": "6",
+    "toolSelect": "7",
+    "toolNavigate": "0",
+    "assetLibrary": "Ctrl+Space",
+    "redoAlternate": "Ctrl+Shift+Z",
+    "cancelSelection": "Esc",
+    "brushSmaller": "[",
+    "brushLarger": "]"
+  }
+}

@@ -360,6 +360,9 @@ class Editor : public QObject {
     Q_INVOKABLE QString shortcut(const QString &action) const;
     Q_INVOKABLE void setShortcut(const QString &action, const QString &sequence);
     Q_INVOKABLE void resetShortcuts();
+    Q_INVOKABLE QVariantList shortcutPresets() const;
+    Q_INVOKABLE bool importShortcuts(const QUrl &url);
+    Q_INVOKABLE bool exportShortcuts(const QUrl &url);
     QString language() const {return m_language.current();}
     QVariantList languages() const {return m_language.menu();}
     void setLanguage(const QString &code) {if(m_language.select(code))emit languageChanged();}
