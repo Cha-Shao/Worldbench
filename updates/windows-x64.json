@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.58",
+      "tag_name": "v1.1.0-pre.59",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.58",
-      "body": "请先保存各窗口的工程，再从「帮助 → 检查更新」升级到 1.1.0-pre.58。建议在副本上测试。\n\n- 普通河段连接时会用局部地势和汇流寻找山谷，尽量绕开陡坎。点弯道即可编辑或插入节点。需要指定落点时可切换为瀑布。\n- 移除场景中的自动建网工具，保留地形编辑器的「创建水系」蒙版节点和已有河网。优化多次水文计算。复杂河段提交仍有等待。\n- 修复节点菜单拖动后变透明，统一中文名称，为地形和 PCG 节点增加独立图标，沿用分类颜色。\n- 偏好设置可切换简体中文和英文。欢迎在仓库 languages 目录贡献翻译。部分动态消息暂保留中文。\n- 修复飞行时天空抖动，云速为零时冻结云层。小型 PNG 可选择嵌入地形图，建议避免用旧版写回含嵌入图像的工程。\n- 实测 8K 四大陆工程，覆盖 70 种地形节点和 36 组地貌对照。仍有偶发慢帧，测试数据和限制见开发文档。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.58/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.59",
+      "body": "请先保存各窗口工程，再从「帮助 → 检查更新」升级至 1.1.0-pre.59。建议用副本验收，旧版无法保留新道路引导线。\n\n- 未加载资源包时也能搜索和放置雪块、雪层。MCP 搜“落雪”或“积雪”可找到 `minecraft:snow[layers=1]`，层数 1 至 8。完整雪块用 `minecraft:snow_block`。已有沙子不会自动替换。\n- 优化 8K 地图的大纲、路网列表和实例图标。在视口眼睛旁打开筛选，可按类型隐藏、仅显示选中项或自动减少远处与重叠标记。不会停用实例。\n- 优化地形水系节点和河段寻路，减少局部修改后的重复计算，修复一格深支流在台阶处断流。\n- 道路可拖 ＋ 到地面延伸、点击路段插点。新增自动选线、坡度和切填限制，修复路口、桥隧漏面及隧道被土层回填。\n- 高密度 8K 工程首次加载和带大量结构的移点仍需等待。请反馈工程副本、视角和耗时。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.59/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.58-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.58/Worldbench-1.1.0-pre.58-setup.exe",
-          "size": 49063152,
-          "digest": "sha256:2ed05d02956be028a8f6ce498fa3c011dff1fda6e0251694e1fdc3ed7b89f096"
+          "name": "Worldbench-1.1.0-pre.59-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.59/Worldbench-1.1.0-pre.59-setup.exe",
+          "size": 49106512,
+          "digest": "sha256:6c8a6bf6ecae9876ddc4f14fcac882d4da1017fa3cadb8b6845a8806fbf248ae"
         },
         {
-          "name": "Worldbench-1.1.0-pre.58-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.58/Worldbench-1.1.0-pre.58-win-x64.zip",
-          "size": 63411220,
-          "digest": "sha256:35521cb4034abc07bc502c6f23c59495273730f60fadc1f9bc53332e2082b5d2"
+          "name": "Worldbench-1.1.0-pre.59-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.59/Worldbench-1.1.0-pre.59-win-x64.zip",
+          "size": 63484882,
+          "digest": "sha256:39618f83b6e712ff7d117f8cbbe28de1640080f20e0cd5928a35af8a4aee082f"
         }
       ]
     }
