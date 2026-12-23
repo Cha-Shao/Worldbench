@@ -2,6 +2,7 @@
 layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 faceNormal;
 layout(location=2) in vec4 baseColor;
+layout(location=5) in vec3 blockLight;
 layout(location=3) in vec2 textureUV;
 layout(location=4) flat in vec2 atlasTile;
 layout(binding=1) uniform sampler2D atlas;
@@ -93,8 +94,6 @@ void main(){
     vec4 sampled=filteredTexture();
     bool page=atlasTile.x>=0.0 && abs(baseColor.a-3.0)<.5;
     bool cutout=baseColor.a<0.0;
-    float warmth=max(0.0,baseColor.a-5.0);
-    vec3 lavaLight=vec3(1.65,.51,.11)*warmth*warmth;
     float emission=baseColor.a>4.5 ? 0.0 : clamp(page ? (1.0-sampled.a)*1.25 : abs(baseColor.a)-1.0,0.0,1.0);
     float dryLava=page ? 1.0-smoothstep(0.0,.2,sampled.a) : (step(3.5,baseColor.a)-step(4.5,baseColor.a));
     sampled.rgb*=baseColor.rgb;
@@ -102,7 +101,7 @@ void main(){
     if(sampled.a<(cutout ? .35 : .05))discard;
     if(cutout)sampled.a=1.0;
     float light=0.52+0.48*max(0.0,dot(faceNormal,normalize(vec3(-0.45,0.85,0.3))));
-    vec3 col=sampled.rgb*(light+.48*emission+.5*lavaLight);
+    vec3 col=sampled.rgb*(light+.48*emission+.5*blockLight);
     vec2 uv=abs(faceNormal.y)>0.5?worldPos.xz:(abs(faceNormal.x)>0.5?worldPos.zy:worldPos.xy);
     vec2 cell=abs(fract(uv-0.5)-0.5)/max(fwidth(uv),vec2(0.0001));
     vec2 lines=(1.0-smoothstep(vec2(0.24),vec2(1.14),cell))*
@@ -112,7 +111,7 @@ void main(){
     if(u.sunColor.w>0.5){
         vec3 ambient=mix(u.groundColor.rgb,u.skyColor.rgb,faceNormal.y*.5+.5)*u.skyColor.w;
         vec3 direct=u.sunColor.rgb*max(0.0,dot(faceNormal,u.sunDirection.xyz))*u.sunDirection.w*shadowVisibility(worldPos,faceNormal);
-        col=sampled.rgb*(ambient+direct+lavaLight+vec3(1.45*emission))*u.groundColor.w;
+        col=sampled.rgb*(ambient+direct+blockLight+vec3(1.45*emission))*u.groundColor.w;
         if(u.envFlags.z>0.5){
             // Keep low settings useful over large maps; high settings also work
             // at editing distance (100% has a 250-block e-folding distance).

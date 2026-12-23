@@ -247,6 +247,7 @@ bool loadBindings(const QString &path, QString &name, QJsonObject &bindings, QSt
 Editor::Editor(QObject *parent)
     : QObject(parent), m_world(wb::World::create()), m_scene(std::make_shared<wb::MeshScene>()) {
     connect(this, &Editor::changed, this, &Editor::placementChanged);
+    connect(this, &Editor::placementChanged, this, &Editor::meshStatusChanged);
     connect(this,&Editor::terrainBuildProgress,this,[this](int percent,const QString &message){
         m_terrainJob["progress"]=percent;
         m_terrainJob["message"]=message;
@@ -382,7 +383,8 @@ Editor::Editor(QObject *parent)
             m_meshTimer.start();
         else if (m_status.startsWith("正在构建") || m_status == "正在准备地形…")
             m_status = "就绪 · 右键 + WASD 漫游，左键雕刻";
-        if (m_stroke) emit placementChanged();
+        if (m_streamingJob && valid && sameRevision) emit meshStatusChanged();
+        else if (m_stroke) emit placementChanged();
         else emit changed();
     });
     connect(&m_exportWatcher, &QFutureWatcherBase::finished, this, [this] {
@@ -1914,7 +1916,7 @@ void Editor::setPreviewCenter(int x, int z) {
     // Retain the whole surface cache; only moved cutout edges and missing exact chunks rebuild.
     m_farDirty = true;
     m_meshTimer.start();
-    emit changed();
+    emit meshStatusChanged();
 }
 void Editor::dirtyAll() {
     if (m_meshCancel)
@@ -2286,6 +2288,12 @@ void Editor::startMesh() {
     m_colorPages.clear();
     m_colorColumns.clear();
     m_jobAllFar = allFar;
+    // Streaming the exact cutout changes no assets, selections or tools.
+    // Avoid rebuilding QML inspector models three times per chunk crossing.
+    m_streamingJob = old && !old->provisional && old->sourceRevision==m_revision &&
+        !interactive && !inspection && !allFar && dirty.empty() && regions.empty() &&
+        m_jobColorPages.empty() && m_jobColorColumns.empty() && !m_creationStart &&
+        !m_stroke && !m_seaStart && !m_restoringAssets;
     m_meshActive = true;
     m_meshCancel = std::make_shared<std::atomic_bool>(false);
     m_surfaceFailure.clear();
@@ -2607,7 +2615,8 @@ void Editor::startMesh() {
             return next;
         }
     }));
-    if (m_stroke) emit placementChanged();
+    if (m_streamingJob) emit meshStatusChanged();
+    else if (m_stroke) emit placementChanged();
     else emit changed();
 }
 void Editor::exportWorld(const QUrl &parent, const QString &name, bool selectedArea) {

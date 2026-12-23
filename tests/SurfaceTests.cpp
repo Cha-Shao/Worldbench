@@ -324,7 +324,7 @@ int main(int argc, char **argv) {
                 float best = 0;
                 for (const auto &v : mesh->opaque)
                     if (v.ny > .9f && v.y == y && v.x >= x && v.x < x+1 && v.z >= z && v.z < z+1)
-                        best = std::max(best, v.a - wb::Vertex::LavaLight);
+                        best = std::max(best, wb::Vertex::incident(v.a).length());
                 return best;
             };
             check(topLight(exact,5,0,25) > topLight(exact,9,0,25) && topLight(exact,9,0,25) > 0 &&
@@ -349,6 +349,30 @@ int main(int argc, char **argv) {
             fixture.blocks.push_back({3,0,0,"minecraft:stone"});
             check(topLight(wb::buildAssetGhost(blocks,fixture),3,0,1)>0,
                   "structure lamp illuminates a separate stone surface");
+            auto probeLight=[&](const QString &lamp) {
+                wb::StructureAsset s;
+                s.width=5; s.height=3; s.depth=3;
+                s.blocks.push_back({0,1,1,lamp});
+                s.blocks.push_back({2,1,1,"minecraft:stone"});
+                const auto mesh=wb::buildAssetGhost(blocks,s);
+                QVector3D front;
+                int backs=0;
+                for (const auto &v:mesh->opaque) {
+                    if (v.x==2 && v.nx<-.9f) front=wb::Vertex::incident(v.a);
+                    if (v.x==3 && v.nx>.9f) {
+                        check(wb::Vertex::incident(v.a).isNull(),"light cannot wrap to reverse face");
+                        ++backs;
+                    }
+                }
+                check(backs==6 && !front.isNull(),"lamp reaches only the exposed side");
+                return front;
+            };
+            const auto soul=probeLight("minecraft:soul_lantern");
+            const auto fire=probeLight("minecraft:soul_fire");
+            const auto sea=probeLight("minecraft:sea_lantern");
+            const auto rod=probeLight("minecraft:end_rod");
+            check(soul.z()>soul.x()*4 && fire.z()>fire.x()*4 && sea.z()>sea.x() &&
+                  sea.x()>.5f*sea.z() && std::abs(rod.x()-rod.z())<.01f,"cold and white light sources");
             blocks.setBlock(-2,25,0,source);
             for (int z = -12; z <= 12; ++z)
                 for (int y = 25; y < 38; ++y) blocks.setBlock(-1,y,z,wb::Stone);

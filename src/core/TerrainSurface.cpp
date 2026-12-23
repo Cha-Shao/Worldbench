@@ -1,3 +1,4 @@
+#include "BlockLight.h"
 #include "TerrainSurface.h"
 #include <algorithm>
 #include <cmath>
@@ -630,7 +631,7 @@ static bool lightSurface(const World &w, const QRect &r, QImage &page) {
                            .intersected(QRect(w.originX,w.originZ,w.width,w.depth));
     const int stride = halo.width();
     std::vector<int> queue;
-    std::vector<uint8_t> light;
+    std::vector<BlockLight> light;
     for (int z = halo.top(); z <= halo.bottom(); ++z)
         for (int x = halo.left(); x <= halo.right(); ++x) {
             const auto *source=generated?w.moltenColumn(x,z):nullptr;
@@ -645,21 +646,22 @@ static bool lightSurface(const World &w, const QRect &r, QImage &page) {
             if (w.models[b]->emission<=0) continue;
             const int i = (z-halo.top())*stride+x-halo.left();
             if (light.empty()) light.resize(stride*halo.height());
-            light[i]=uint8_t(std::clamp(source ? (reach*source->glow+50)/100 : qRound(reach*w.models[b]->emission),0,reach));
+            light[i].hue=BlockLight::tint(w.palette[b].name);
+            light[i].level=uint8_t(std::clamp(source ? (reach*source->glow+50)/100 : qRound(reach*w.models[b]->emission),0,reach));
             queue.push_back(i);
         }
     if (queue.empty()) return false;
     auto top = [&](int x, int z) { return visibleHeight(w,x,z,w.height(x,z)); };
     for (size_t head = 0; head < queue.size(); ++head) {
-        const int i = queue[head], level = light[i];
+        const int i = queue[head], level = light[i].level;
         if (level <= 1) continue;
         const int x = halo.left()+i%stride, z = halo.top()+i/stride;
         const int y = top(x,z);
         auto spread = [&](int j, int xx, int zz) {
-            if (light[j] >= level-1) return;
+            if (light[j].level >= level-1) return;
             const int next = level-1-std::abs(top(xx,zz)-y);
-            if (next > light[j]) {
-                light[j] = uint8_t(next);
+            if (next > light[j].level) {
+                light[j] = {uint8_t(next),light[i].hue,0};
                 queue.push_back(j);
             }
         };
@@ -673,15 +675,18 @@ static bool lightSurface(const World &w, const QRect &r, QImage &page) {
         for (int x = 0; x < page.width(); ++x) {
             const int wx = std::clamp(area.left()+x,halo.left(),halo.right());
             const int wz = std::clamp(area.top()+z,halo.top(),halo.bottom());
-            const int level = light[(wz-halo.top())*stride+wx-halo.left()];
+            const auto lamp = light[(wz-halo.top())*stride+wx-halo.left()];
+            const int level=lamp.level;
             if (!level || level == reach) continue;
             const auto c = page.pixelColor(x,z);
             if (c.alpha() != 255) continue;
             const int h = w.height(wx,wz);
             if (overviewMaterial(w,wx,wz,h) == Water || w.blockAtHeight(wx,h+1,wz,h) == Water) continue;
             const float t = float(level*level)/(reach*reach);
-            page.setPixelColor(x,z,QColor::fromRgbF(std::min(1.f,c.redF()*(1+.65f*t)),
-                c.greenF()*(1-.42f*t),c.blueF()*(1-.85f*t),1-.51f*t));
+            const auto tint=lamp.color();
+            auto lit=[&](float channel,float hue){return std::clamp(channel*(1+(1.65f*hue-1.f)*t),0.f,1.f);};
+            page.setPixelColor(x,z,QColor::fromRgbF(lit(c.redF(),tint.x()),lit(c.greenF(),tint.y()),
+                                                     lit(c.blueF(),tint.z()),1-.51f*t));
             changed = true;
         }
     return changed;

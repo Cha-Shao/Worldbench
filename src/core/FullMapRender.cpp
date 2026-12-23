@@ -130,7 +130,8 @@ struct Contact {
     bool valid = false, water = false;
     float distance = 1e30f;
     QVector3D point, normal, color;
-    float alpha = 1, emission = 0, warmth = 0;
+    float alpha = 1, emission = 0;
+    QVector3D incident;
 };
 struct Renderer {
     const World &world;
@@ -314,7 +315,7 @@ struct Renderer {
                                 {t.a->r * w + t.b->r * u + t.c->r * v, t.a->g * w + t.b->g * u + t.c->g * v,
                                  t.a->b * w + t.b->b * u + t.c->b * v});
                 hit.alpha = material < 0 ? 1.f : alpha;
-                hit.warmth = std::max(0.f, material - Vertex::LavaLight);
+                hit.incident=Vertex::incident(t.a->a)*w+Vertex::incident(t.b->a)*u+Vertex::incident(t.c->a)*v;
                 hit.emission = material > 4.5f ? 0.f : std::clamp(std::abs(material) - 1.f, 0.f, 1.f);
             }
         }
@@ -488,7 +489,7 @@ struct Renderer {
                     }
                 }
                 shaded = (mul(hit.color, ambient + sunColor * light +
-                                      QVector3D(1.65f,.51f,.11f) * (hit.warmth * hit.warmth)) +
+                                      hit.incident) +
                           hit.color * (1.45f * hit.emission)) * exposure;
                 if (e.atmosphere) {
                     const float haze = e.haze / 100.f, density = (haze + 63 * std::pow(haze, 4.f)) / 16000;
@@ -502,8 +503,8 @@ struct Renderer {
                 shaded = hit.color *
                          (.52f + .48f * hit.emission + .48f * std::max(0.f, QVector3D::dotProduct(
                                                           n, QVector3D(-.45f, .85f, .3f).normalized())));
-            if (!e.enabled && hit.warmth > 0)
-                shaded += mul(hit.color, QVector3D(1.65f,.51f,.11f)) * (.5f * hit.warmth * hit.warmth);
+            if (!e.enabled && !hit.incident.isNull())
+                shaded += mul(hit.color,hit.incident)*.5f;
             accumulated += shaded * (transmission * hit.alpha);
             transmission *= 1 - hit.alpha;
             if (transmission <= .005f)

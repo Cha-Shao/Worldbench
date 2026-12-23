@@ -1,3 +1,4 @@
+#include "BlockLight.h"
 #include "Mesh.h"
 #include "RenderSupport.h"
 #include <algorithm>
@@ -52,12 +53,12 @@ namespace {
 struct BlockLightField {
     static constexpr int power = World::LavaReach, side = 16 + 2 * power, plane = side * side;
     const int x0, z0;
-    std::vector<uint8_t> levels;
+    std::vector<BlockLight> levels;
 
-    float sample(int x, int y, int z) const {
-        if (levels.empty() || y < World::MinY || y >= World::MaxY) return 0;
+    BlockLight sample(int x, int y, int z) const {
+        if (levels.empty() || y < World::MinY || y >= World::MaxY) return {};
         const auto v = levels[(y - World::MinY) * plane + (z - z0) * side + x - x0];
-        return v > power ? 0 : float(v) / power;
+        return v;
     }
     void build(const World &w, bool isolated) {
         auto at = [&](int x,int y,int z,int h) -> Block {
@@ -85,10 +86,11 @@ struct BlockLightField {
             if (!intensity[block]) return;
             if (levels.empty()) levels.resize(plane * (World::MaxY - World::MinY));
             const int i = (y - World::MinY) * plane + (z - z0) * side + x - x0;
-            if (levels[i]) return;
+            if (levels[i].level) return;
             const auto *source=w.palette[block].name=="minecraft:lava" ? w.moltenColumn(x,z) : nullptr;
-            levels[i]=source?uint8_t(std::clamp((power*source->glow+50)/100,0,power)):intensity[block];
-            if(!levels[i])return;
+            levels[i].level=source?uint8_t(std::clamp((power*source->glow+50)/100,0,power)):intensity[block];
+            if(!levels[i].level)return;
+            levels[i].hue=BlockLight::tint(w.palette[block].name);
             queue.push_back(i);
         };
         if (!isolated && w.imported && w.heights.dense)
@@ -129,17 +131,17 @@ struct BlockLightField {
             for (int x = left; x < right; ++x)
                 heights[(z-z0)*side+x-x0] = w.height(x,z);
         for (size_t head = 0; head < queue.size(); ++head) {
-            const int i = queue[head], next = levels[i]-1;
+            const int i = queue[head], next = levels[i].level-1;
             if (!next) continue;
             const int x = i%side+x0, z = i%plane/side+z0, y = i/plane+World::MinY;
             auto propagate = [&](int j, int nx, int ny, int nz) {
-                if (levels[j]>=next) return; // A stronger source can overtake a weaker wave.
+                if (levels[j].level>=next) return; // A stronger source can overtake a weaker wave.
                 const Block b = at(nx,ny,nz,heights[j%plane]);
                 if (!w.isAir(b) && !w.models[b]->translucent && w.models[b]->full) {
-                    if (!levels[j]) levels[j] = 255;
+                    if (!levels[j].level) levels[j].level = 255;
                     return;
                 }
-                levels[j] = uint8_t(next);
+                levels[j] = levels[i].step(nx-x,ny-y,nz-z);
                 queue.push_back(j);
             };
             if (x > left) propagate(i-1,x-1,y,z);
@@ -333,8 +335,8 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                     if (!light.levels.empty() && face.cull >= 0 && b != Water &&
                         !m.translucent && !m.emission && !face.doubleSided) {
                         const auto &dir = normals[face.cull];
-                        const float warm = light.sample(x+dir[0],y+dir[1],z+dir[2]);
-                        if (warm > 0) color.setW(Vertex::LavaLight + warm);
+                        const auto incoming=light.sample(x+dir[0],y+dir[1],z+dir[2]);
+                        color.setW(incoming.material(dir[0],dir[1],dir[2]));
                     }
                     const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
                     for (int t : tri) {

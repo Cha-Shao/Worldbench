@@ -13,8 +13,14 @@ struct Vertex {
     // Terrain page alpha encodes 1 - 0.8 * emission. Zero is reserved for
     // open lava, whose top can be below sea level with no water above it.
     static constexpr float SurfacePage = 3.f, ExposedLava = 4.f;
-    // Opaque faces in the reach of a light source carry incident light in (5, 6].
-    static constexpr float LavaLight = 5.f;
+    // Keep the vertex stride unchanged. Decode before interpolation, including
+    // on simplified triangles whose vertices can have different light colors.
+    static constexpr float Incident = 5.f;
+    static QVector3D incident(float a) {
+        if (a <= Incident) return {};
+        const int rgb=qRound(a-Incident);
+        return QVector3D(rgb&255,(rgb>>8)&255,(rgb>>16)&255)*(1.65f/255.f);
+    }
     static float material(const BlockModel &model, const ModelFace &face) {
         if (model.translucent) return face.color.w();
         const float value = face.color.w() + model.emission;

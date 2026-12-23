@@ -1,3 +1,4 @@
+#include "BlockLight.h"
 #include "Mesh.h"
 #include "MemoryBudget.h"
 #include "RenderSupport.h"
@@ -29,14 +30,14 @@ void bounds(ChunkMesh &mesh) {
 struct ObjectLights {
     static constexpr int tile=32;
     using Key=std::array<int,3>;
-    struct Source {int x,y,z,level;};
+    struct Source {int x,y,z,level; uint8_t hue;};
     std::map<Key,std::vector<Source>> buckets;
     static int coord(int u){return u>=0?u/tile:-1-((-1-u)/tile);}
     static Key key(int x,int y,int z){return {coord(x),coord(y),coord(z)};}
     void add(const World &w,int x,int y,int z,Block block) {
         const float emission=w.models[block]->emission;
         if(emission>0) buckets[key(x,y,z)].push_back(
-            {x,y,z,std::clamp(qRound(emission*World::LavaReach),1,World::LavaReach)});
+            {x,y,z,std::clamp(qRound(emission*World::LavaReach),1,World::LavaReach),BlockLight::tint(w.palette[block].name)});
     }
 };
 template<class Sample>
@@ -56,7 +57,7 @@ void lightObject(const World &w, const ObjectLights &lights, ChunkMesh &mesh, Sa
         const auto [x,y,z]=cell(i);
         faces[ObjectLights::key(x,y,z)].push_back(i);
     }
-    std::vector<uint8_t> field;
+    std::vector<BlockLight> field;
     std::vector<int> queue;
     for(const auto &[key,group]:faces) {
         const auto [tx,ty,tz]=key;
@@ -66,37 +67,36 @@ void lightObject(const World &w, const ObjectLights &lights, ChunkMesh &mesh, Sa
         for(int a=-1;a<=1;++a) for(int b=-1;b<=1;++b) for(int c=-1;c<=1;++c) {
             auto src=lights.buckets.find({tx+a,ty+b,tz+c});
             if(src==lights.buckets.end())continue;
-            for(const auto &[x,y,z,level]:src->second) {
+            for(const auto &[x,y,z,level,hue]:src->second) {
                 if(unsigned(x-x0)>=side||unsigned(y-y0)>=side||unsigned(z-z0)>=side)continue;
-                if(queue.empty())field.assign(side*plane,0);
+                if(queue.empty())field.assign(side*plane,BlockLight{});
                 const int k=address(x,y,z);
-                if(field[k]<level){field[k]=uint8_t(level);queue.push_back(k);}
+                if(field[k].level<level){field[k]={uint8_t(level),hue,0};queue.push_back(k);}
             }
         }
         if(queue.empty())continue;
         for(size_t n=0;n<queue.size();++n) {
-            const int k=queue[n],next=field[k]-1;
+            const int k=queue[n],next=field[k].level-1;
             if(next<=0 || next>=reach)continue;
             const int x=k%side,y=k/plane,z=k/side%side;
             for(const auto &d:normals) {
                 const int xx=x+d[0],yy=y+d[1],zz=z+d[2];
                 if(unsigned(xx)>=side||unsigned(yy)>=side||unsigned(zz)>=side)continue;
                 const int j=xx+yy*plane+zz*side;
-                if(field[j]>=next)continue;
+                if(field[j].level>=next)continue;
                 const auto block=sample(xx+x0,yy+y0,zz+z0);
                 if(block!=Air && w.models[block]->full && !w.models[block]->translucent) {
-                    if(!field[j])field[j]=255;
+                    if(!field[j].level)field[j].level=255;
                     continue;
                 }
-                field[j]=uint8_t(next);
+                field[j]=field[k].step(d[0],d[1],d[2]);
                 queue.push_back(j);
             }
         }
         for(int i:group) {
             const auto [x,y,z]=cell(i);
-            const auto level=field[address(x,y,z)];
-            if(level && level<=reach)
-                for(int j=i;j<i+6;++j)v[j].a=Vertex::LavaLight+float(level)/reach;
+            const auto a=field[address(x,y,z)].material(v[i].nx,v[i].ny,v[i].nz);
+            for(int j=i;j<i+6;++j)v[j].a=a;
         }
     }
 }

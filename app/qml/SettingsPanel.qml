@@ -180,6 +180,14 @@ Item {
                         HelpIcon { hint: qsTr("只缩放 3D 像素缓冲，界面文字、命中和地形精度不变。大窗口渲染吃力时可以试试 75%。") }
                     }
                     WorkbenchSlider {objectName:"renderScale";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;from:50;to:100;stepSize:5;value:editor.cameraController?editor.cameraController.renderScale:100;onMoved:if(editor.cameraController)editor.cameraController.renderScale=Math.round(value)}
+                    SettingRow {
+                        WorkbenchCheckBox {text:qsTr("大窗口导航自动降分辨率");checked:editor.cameraController?editor.cameraController.navigationScale:true;onToggled:if(editor.cameraController)editor.cameraController.navigationScale=checked}
+                        HelpIcon {hint:qsTr("连续移动时降低大视口的 3D 渲染分辨率，停止约 0.3 秒后恢复。界面和鼠标定位不变。")}
+                    }
+                    SettingRow {
+                        WorkbenchCheckBox {text:qsTr("转向时轻微运动模糊");checked:editor.cameraController?editor.cameraController.motionBlur:false;onToggled:if(editor.cameraController)editor.cameraController.motionBlur=checked}
+                        HelpIcon {hint:qsTr("实验功能。轻微柔化转向时的 3D 画面，保留文字和图标清晰度。会增加少量显卡负担。")}
+                    }
                     Label {text:qsTr("太阳阴影质量 · 近景 / 全图");Layout.leftMargin:20;color:Theme.text}
                     WorkbenchComboBox {objectName:"shadowQuality";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;model:[qsTr("节省 · 1024 / 512"),qsTr("均衡 · 2048 / 1024"),qsTr("精细 · 4096 / 2048")];currentIndex:editor.cameraController?editor.cameraController.shadowQuality:2;onActivated:if(editor.cameraController)editor.cameraController.shadowQuality=currentIndex}
                     SettingRow {

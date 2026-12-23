@@ -131,6 +131,15 @@ Rectangle {
         Item {
             Layout.fillWidth:true;Layout.fillHeight:true
             VoxelViewport {id:viewport;objectName:"voxelViewport";anchors.fill:parent;editor:root.controller;focus:true}
+            ShaderEffect {
+                objectName:"navigationBlur"
+                anchors.fill:parent
+                property variant source:viewport
+                property point offset:viewport.blurStep
+                visible:viewport.motionBlur && (offset.x!==0 || offset.y!==0)
+                blending:false
+                fragmentShader:"qrc:/shaders/navigation.frag.qsb"
+            }
             Connections {
                 target:editor
                 function onChanged(){

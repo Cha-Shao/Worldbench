@@ -149,14 +149,80 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_flightInertia = settings.value("input/flightInertia", true).toBool();
     m_sensitivity = std::clamp(settings.value("input/sensitivity", .12).toDouble(), .01, 1.0);
     setSampleCount(settings.value("rendering/antialiasing", true).toBool() ? 4 : 1);
+    m_navigationScale=settings.value("rendering/navigationScale",true).toBool();
+    m_motionBlur=settings.value("rendering/motionBlur",false).toBool();
+    m_restorePixels.setSingleShot(true);
+    m_endBlur.setSingleShot(true);
+    m_recenterDetail.setSingleShot(true);
+    connect(&m_recenterDetail,&QTimer::timeout,this,[this]{
+        if (m_editor && m_centerRevision==m_editor->revision()) {
+            m_centerRevision=~uint64_t(0);
+            updatePreviewDetail();
+        }
+    });
+    connect(&m_restorePixels,&QTimer::timeout,this,[this]{
+        m_reducePixels=false;
+        updateRenderSize();
+    });
+    connect(&m_endBlur,&QTimer::timeout,this,[this]{
+        m_blurStep={};
+        emit blurStepChanged();
+    });
     m_renderScale = std::clamp(settings.value("rendering/scale", 100).toInt(), 50, 100);
     m_shadowQuality = std::clamp(settings.value("rendering/shadowQuality", 2).toInt(), 0, 2);
     QCoreApplication::instance()->installNativeEventFilter(this);
 }
+void Viewport::setNavigationScale(bool on) {
+    if (m_navigationScale==on) return;
+    m_navigationScale=on;
+    QSettings().setValue("rendering/navigationScale",on);
+    m_reducePixels=false;
+    m_restorePixels.stop();
+    updateRenderSize();
+    emit cameraChanged();
+}
+void Viewport::setMotionBlur(bool on) {
+    if(m_motionBlur==on) return;
+    m_motionBlur=on;
+    QSettings().setValue("rendering/motionBlur",on);
+    m_blurStep={};
+    emit blurStepChanged();
+    emit cameraChanged();
+}
+void Viewport::noteMotion() {
+    if (m_builder || !window() || width()<1 || height()<1) return;
+    const bool continuous=m_lastMotion.isValid() && m_lastMotion.elapsed()<100;
+    const QPointF turn(m_yaw-m_previousYaw,m_previousPitch-m_pitch);
+    m_previousYaw=m_yaw;
+    m_previousPitch=m_pitch;
+    m_lastMotion.start();
+    if (!continuous) return;
+    if (m_navigationScale) {
+        const double factor=window()->devicePixelRatio()*m_renderScale/100.;
+        if(width()*height()*factor*factor>3700000.) {
+            if(!m_reducePixels) {
+                m_reducePixels=true;
+                updateRenderSize();
+            }
+            m_restorePixels.start(300);
+        }
+    }
+    if(m_motionBlur && turn.manhattanLength()>.04) {
+        const double magnitude=std::hypot(turn.x(),turn.y());
+        const double scale=std::min(1.3/magnitude,1.6);
+        m_blurStep={turn.x()*scale/width(),turn.y()*scale/height()};
+        m_endBlur.start(45);
+        emit blurStepChanged();
+    }
+}
 void Viewport::updateRenderSize() {
-    const double scale = (window() ? window()->devicePixelRatio() : 1.) * m_renderScale / 100.;
-    setFixedColorBufferWidth(m_renderScale == 100 ? 0 : std::max(1, int(std::ceil(width() * scale))));
-    setFixedColorBufferHeight(m_renderScale == 100 ? 0 : std::max(1, int(std::ceil(height() * scale))));
+    const double dpr=window()?window()->devicePixelRatio():1.;
+    double scale=dpr*m_renderScale/100.;
+    if(m_reducePixels && width()>0 && height()>0)
+        scale=std::min(scale,std::max(dpr*.65,std::sqrt(3100000./(width()*height()))));
+    const bool native=scale>=dpr;
+    setFixedColorBufferWidth(native ? 0 : std::max(1,int(std::ceil(width()*scale))));
+    setFixedColorBufferHeight(native ? 0 : std::max(1,int(std::ceil(height()*scale))));
     update();
 }
 void Viewport::setRenderScale(int value) {
@@ -260,6 +326,8 @@ void Viewport::setEditor(Editor *e) {
         disconnect(m_editor, nullptr, this, nullptr);
     m_hit = {};
     m_editor = e;
+    m_iconHeights.clear();
+    m_centerRevision=~uint64_t(0);
     if (e) {
         e->setCameraController(this);
         connect(e, &Editor::strokeFinishing, this, [this] {
@@ -272,6 +340,9 @@ void Viewport::setEditor(Editor *e) {
             m_sculpting = false;
         });
         connect(e, &Editor::sceneChanged, this, [this] {
+            if (!m_builder && m_showInstanceIcons && (m_iconWorldRevision!=m_editor->revision() ||
+                m_iconGeneration.lock()!=m_editor->world().generated))
+                refreshIcons(true);
             if (m_ghostUntilRevision && !m_ghostVisible &&
                 m_editor->scene()->sourceRevision >= m_ghostUntilRevision)
                 clearAssetPreview();
@@ -285,6 +356,9 @@ void Viewport::setEditor(Editor *e) {
         });
         connect(e, &Editor::worldReset, this, [this] {
             m_hit = {};
+            m_iconHeights.clear();
+            m_anchorsDirty=m_iconsDirty=true;
+            m_centerRevision=~uint64_t(0);
             m_detailRevision = ~uint64_t(0);
             clearAssetPreview();
             m_ghostId.clear();
@@ -297,6 +371,8 @@ void Viewport::setEditor(Editor *e) {
             m_ghostId.clear();
         });
         connect(e, &Editor::placementChanged, this, [this] {
+            // Editor::changed also emits this on preview streaming. Preserve
+            // the voxel cache until the world or generated layer changes.
             refreshIcons(true);
             refreshSelectionProxy();
             update();
@@ -499,6 +575,7 @@ void Viewport::changedCamera() {
         return;
     }
     m_orbitSettle.stop();
+    noteMotion();
     updatePreviewDetail();
     if (m_builderPointerInside)
         updateBuilderHover(m_pointer);
@@ -625,8 +702,26 @@ void Viewport::updatePreviewDetail() {
                             consider(box.first, box.second);
                 }
         }
-        m_editor->setExactPreviewEnabled(best < range * range);
-        m_editor->setPreviewCenter(int(nearest.x()), int(nearest.z()));
+        const bool exact=best < range * range;
+        const bool wasExact=m_editor->exactPreviewEnabled();
+        m_editor->setExactPreviewEnabled(exact);
+        const QPoint center(int(nearest.x()),int(nearest.z()));
+        // Keep the current exact window while the camera is well inside it.
+        // Always re-center after continuous motion stops, or after any edit.
+        const int margin=std::min(3,m_editor->exactRadiusChunks()/2)*16;
+        const auto delta=center-m_detailCenter;
+        if (exact && wasExact && !m_builder && !m_sculpting && margin>0 &&
+            m_lastMotion.isValid() && m_lastMotion.elapsed()<100 &&
+            m_centerRevision==m_editor->revision() &&
+            std::max(std::abs(delta.x()),std::abs(delta.y()))<margin &&
+            m_editor->previewContains(center.x(),center.y())) {
+            if (!delta.isNull()) m_recenterDetail.start(165);
+            return;
+        }
+        m_recenterDetail.stop();
+        m_centerRevision=m_editor->revision();
+        m_detailCenter=center;
+        m_editor->setPreviewCenter(center.x(),center.y());
     }
 }
 void Viewport::resetCamera() {
@@ -1337,6 +1432,7 @@ void Viewport::advanceNavigation() {
         m_velocity = {};
     if (m_orbitFramePending) {
         m_orbitFramePending = false;
+        noteMotion();
         pick(m_pointer);
     }
     // Keep the next frame scheduled while flying or braking on a static scene.
@@ -1759,25 +1855,88 @@ QVariantList Viewport::creationOverlay() const {
     if (!m_editor || m_builder || !m_showInstanceIcons || width() < 1 || height() < 1 ||
         (m_editor->tool() >= 0 && m_editor->tool() <= 5)) return {};
     if (!m_iconsDirty) return m_visibleMarkers;
-    if (m_anchorsDirty) rebuildMarkerGroups();
+    const auto &world=m_editor->world();
+    const bool generationChanged=m_iconGeneration.lock()!=world.generated;
+    if (m_anchorsDirty || generationChanged) rebuildMarkerGroups();
     const auto transform = viewProjection();
     const int opts = m_instanceIconOptions;
     const bool compact = opts & CompactIcons;
-    const auto &world=m_editor->world();
-    // Sample the terrain along the sight line. Use fixed distances from the
-    // anchor, so a small camera move does not reshuffle the entire ray.
-    auto hidden = [&](QVector3D anchor, bool previouslyHidden, bool terrain) {
-        const auto ray = m_camera-anchor;
-        const float span=std::max(std::abs(ray.x()),std::abs(ray.z()));
-        if(span<3.f)return false;
-        const auto step=ray/span;
-        const float end=std::min(span-1.f,step.y()>0 ? (wb::World::MaxY-anchor.y())/step.y() : span);
-        for(float d=terrain?8.f:2.f;d<end;d+=std::max(1.f,d*.075f)) {
-            const auto p=anchor+step*d;
-            const int x=qFloor(p.x()),z=qFloor(p.z());
-            if (!world.contains(x,0,z))continue;
-            const float margin=(previouslyHidden?.3f:.85f)+std::min(2.f,d*.002f);
-            if (world.height(x,z)+1>p.y()+margin) return true;
+    // Grid traversal cannot jump over a one-cell ridge. Reuse heights on
+    // overlapping rays without allocating a world-sized visibility buffer.
+    if (m_iconHeights.empty() || generationChanged || m_iconWorldRevision!=m_editor->revision()) {
+        m_iconGeneration=world.generated;
+        // Small editing projects use a proportionally smaller cache.
+        if (m_markerGroups.size()>1 || (!m_markerGroups.empty() && !m_markerGroups.front().items.empty()))
+            m_iconHeights.assign(world.width<512 && world.depth<512 ? 16384 : 262144,{});
+        m_iconWorldRevision=m_editor->revision();
+    }
+    auto hidden = [&](QVector3D anchor, const MarkerAnchor &item) {
+        const auto ray=m_camera-anchor;
+        const float length=ray.length();
+        const float skip=item.terrain?8.f:.55f;
+        if(length<skip+.1f) return false;
+        const auto direction=ray/length;
+        const auto p=anchor+direction*skip;
+        const float end=length-skip-.1f;
+        // A previously hidden marker often still crosses exactly the same
+        // opaque voxel. Only reuse an actual intersection, never a time delay.
+        if(item.occluded && item.testedRevision==m_iconWorldRevision) {
+            float enter=0,exit=end;
+            for(int k=0;k<3 && enter<exit;++k) {
+                const float lo=item.blocker[k]-p[k];
+                if(std::abs(direction[k])<1e-8f) {
+                    if(lo>0 || lo<=-1)exit=-1;
+                } else {
+                    const float a=lo/direction[k],b=(lo+1)/direction[k];
+                    enter=std::max(enter,std::min(a,b));
+                    exit=std::min(exit,std::max(a,b));
+                }
+            }
+            if(exit>enter+.001f)return true;
+        }
+        int c[3],step[3];
+        float next[3],delta[3];
+        for(int k=0;k<3;++k) {
+            c[k]=qFloor(p[k]);
+            step[k]=direction[k]>=0?1:-1;
+            delta[k]=std::abs(direction[k])<1e-8f?1e30f:std::abs(1.f/direction[k]);
+            next[k]=delta[k]>1e29f?1e30f:(c[k]+(step[k]>0?1:0)-p[k])/direction[k];
+        }
+        float t=0;
+        while(t<end && world.contains(c[0],c[1],c[2])) {
+            const int col=(c[2]-world.originZ)*world.width+c[0]-world.originX;
+            auto &slot=m_iconHeights[((uint32_t(col)*2654435761u)>>14)&(m_iconHeights.size()-1)];
+            if(slot.column!=col) {
+                const int h=world.height(c[0],c[2]);
+                const int page=((c[2]-world.originZ)/16)*world.chunksX()+(c[0]-world.originX)/16;
+                const bool sparse=world.overrides.page(page) || world.layerCells.page(page) ||
+                    (world.generated && (world.generated->cells.page(page) ||
+                        world.generated->paint.contains(wb::GeneratedCreation::tileKey(
+                            c[0]-world.originX,c[2]-world.originZ))));
+                slot={col,int16_t(h),int16_t(world.columnTop(c[0],c[2],h)),int16_t(wb::World::MaxY),sparse,false};
+            }
+            const int axis=next[0]<next[1]?(next[0]<next[2]?0:2):(next[1]<next[2]?1:2);
+            if((slot.sparse || c[1]<=slot.top) && next[axis]>t+.0001f) {
+                if(slot.lastY!=c[1]) {
+                    const auto block=world.blockAtHeight(c[0],c[1],c[2],slot.height);
+                    slot.lastY=int16_t(c[1]);
+                    slot.blocked=block!=wb::Air && block!=wb::Water && world.models[block]->full &&
+                                 !world.models[block]->translucent;
+                }
+                if(slot.blocked) {
+                    // An asset pivot may sit inside its own model.
+                    const auto *id=world.generated && !std::strcmp(item.kind,"asset")
+                        ?world.generated->objectCells.get(world.key(c[0],c[1],c[2])):nullptr;
+                    if(!id || *id>=world.generated->objects.size() ||
+                       world.generated->objects[*id].ownerId!=item.id) {
+                        item.blocker={float(c[0]),float(c[1]),float(c[2])};
+                        return true;
+                    }
+                }
+            }
+            t=next[axis];
+            c[axis]+=step[axis];
+            next[axis]+=delta[axis];
         }
         return false;
     };
@@ -1809,7 +1968,12 @@ QVariantList Viewport::creationOverlay() const {
             auto sight=item.position;
             if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
                 sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7)));
-            item.occluded=item.priority!=0 && hidden(sight,item.occluded,item.terrain);
+            const bool networkNode=!std::strcmp(item.kind,"road") || !std::strcmp(item.kind,"water");
+            if (item.testedRevision!=m_iconWorldRevision || item.testedFrom!=m_camera) {
+                item.occluded=(item.priority!=0 || networkNode) && hidden(sight,item);
+                item.testedFrom=m_camera;
+                item.testedRevision=m_iconWorldRevision;
+            }
             if (item.occluded) continue;
             candidates.push_back({&item,c,(item.position-m_camera).length()});
         }

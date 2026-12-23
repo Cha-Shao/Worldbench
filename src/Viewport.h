@@ -47,6 +47,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(bool transparentWater READ transparentWater WRITE setTransparentWater NOTIFY transparentWaterChanged)
     Q_PROPERTY(bool blockGrid READ blockGrid WRITE setBlockGrid NOTIFY cameraChanged)
     Q_PROPERTY(bool antialiasing READ antialiasing WRITE setAntialiasing NOTIFY cameraChanged)
+    Q_PROPERTY(bool navigationScale READ navigationScale WRITE setNavigationScale NOTIFY cameraChanged)
+    Q_PROPERTY(bool motionBlur READ motionBlur WRITE setMotionBlur NOTIFY cameraChanged)
+    Q_PROPERTY(QPointF blurStep READ blurStep NOTIFY blurStepChanged)
     Q_PROPERTY(int renderScale READ renderScale WRITE setRenderScale NOTIFY cameraChanged)
     Q_PROPERTY(int shadowQuality READ shadowQuality WRITE setShadowQuality NOTIFY cameraChanged)
   public:
@@ -110,6 +113,11 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setBlockGrid(bool enabled);
     bool antialiasing() const { return sampleCount() > 1; }
     void setAntialiasing(bool enabled);
+    bool navigationScale() const { return m_navigationScale; }
+    bool motionBlur() const { return m_motionBlur; }
+    QPointF blurStep() const { return m_blurStep; }
+    void setNavigationScale(bool);
+    void setMotionBlur(bool);
     int renderScale() const { return m_renderScale; }
     int shadowQuality() const { return m_shadowQuality; }
     void setRenderScale(int value);
@@ -186,6 +194,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void transparentWaterChanged();
     void instanceIconOptionsChanged();
     void iconProjectionChanged();
+    void blurStepChanged();
     void cameraChanged();
 
   protected:
@@ -310,6 +319,14 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QMatrix4x4 m_iconMatrix;
     bool m_iconGhost = false, m_iconDragging = false;
     mutable bool m_iconsDirty = true;
+    struct OcclusionCell {
+        int column=-1;
+        int16_t height=0, top=0, lastY=0;
+        bool sparse=false, blocked=false;
+    };
+    mutable std::vector<OcclusionCell> m_iconHeights;
+    mutable uint64_t m_iconWorldRevision=~uint64_t(0);
+    mutable std::weak_ptr<const wb::GeneratedCreation> m_iconGeneration;
     struct MarkerAnchor {
         QString id, name;
         const char *kind;
@@ -317,6 +334,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         int priority;
         bool enabled, terrain;
         mutable bool occluded = false, detailed = false;
+        mutable QVector3D testedFrom{}, blocker{};
+        mutable uint64_t testedRevision=~uint64_t(0);
     };
     struct MarkerGroup {
         QVector3D center;
@@ -341,6 +360,14 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D roadAnchor(const wb::RoadNode &n) const;
     void refreshIcons(bool force = false);
     int m_renderScale = 100, m_shadowQuality = 2;
+    bool m_navigationScale=true,m_motionBlur=false,m_reducePixels=false;
+    QTimer m_restorePixels,m_endBlur,m_recenterDetail;
+    QPoint m_detailCenter;
+    uint64_t m_centerRevision=~uint64_t(0);
+    QElapsedTimer m_lastMotion;
+    QPointF m_blurStep;
+    float m_previousYaw=0,m_previousPitch=0;
+    void noteMotion();
     void updateRenderSize();
     QString m_ghostId, m_ghostName;
     QFutureWatcher<wb::MeshPtr> m_proxyWatcher;

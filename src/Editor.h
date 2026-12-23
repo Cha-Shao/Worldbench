@@ -37,8 +37,8 @@ class Editor : public QObject {
     Q_PROPERTY(bool modified READ modified NOTIFY placementChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY placementChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY placementChanged)
-    Q_PROPERTY(bool meshBusy READ meshBusy NOTIFY placementChanged)
-    Q_PROPERTY(QString terrainUpdateStatus READ terrainUpdateStatus NOTIFY placementChanged)
+    Q_PROPERTY(bool meshBusy READ meshBusy NOTIFY meshStatusChanged)
+    Q_PROPERTY(QString terrainUpdateStatus READ terrainUpdateStatus NOTIFY meshStatusChanged)
     Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY changed)
     Q_PROPERTY(QVariantMap fullRender READ fullRender NOTIFY fullRenderChanged)
     Q_PROPERTY(int exportProgress READ exportProgress NOTIFY changed)
@@ -46,14 +46,14 @@ class Editor : public QObject {
     Q_PROPERTY(bool generatingTerrain READ generatingTerrain NOTIFY generationChanged)
     Q_PROPERTY(QString projectPath READ projectPath NOTIFY changed)
     Q_PROPERTY(bool projectReadOnly READ projectReadOnly NOTIFY changed)
-    Q_PROPERTY(QString status READ status NOTIFY placementChanged)
-    Q_PROPERTY(QString sceneStats READ sceneStats NOTIFY placementChanged)
+    Q_PROPERTY(QString status READ status NOTIFY meshStatusChanged)
+    Q_PROPERTY(QString sceneStats READ sceneStats NOTIFY meshStatusChanged)
     Q_PROPERTY(Editor *assetInspector READ assetInspector CONSTANT)
     Q_PROPERTY(bool creationBusy READ creationBusy NOTIFY changed)
     Q_PROPERTY(int creationProgress READ creationProgress NOTIFY creationProgressChanged)
     Q_PROPERTY(bool creationCancellable READ creationCancellable NOTIFY changed)
     Q_PROPERTY(bool assetBusy READ assetBusy NOTIFY changed)
-    Q_PROPERTY(bool commandBusy READ commandBusy NOTIFY placementChanged)
+    Q_PROPERTY(bool commandBusy READ commandBusy NOTIFY meshStatusChanged)
     Q_PROPERTY(bool regionBusy READ regionBusy NOTIFY changed)
     Q_PROPERTY(int regionProgress READ regionProgress NOTIFY regionProgressChanged)
     Q_PROPERTY(QString regionStatus READ regionStatus NOTIFY regionProgressChanged)
@@ -63,7 +63,7 @@ class Editor : public QObject {
     Q_PROPERTY(QString assetLog READ assetLog NOTIFY assetProgressChanged)
     Q_PROPERTY(QStringList defaultResourceSources READ defaultResourceSources NOTIFY changed)
     Q_PROPERTY(QVariantMap brushOptions READ brushOptions NOTIFY changed)
-    Q_PROPERTY(QString meshUpdateSummary READ meshUpdateSummary NOTIFY placementChanged)
+    Q_PROPERTY(QString meshUpdateSummary READ meshUpdateSummary NOTIFY meshStatusChanged)
     Q_PROPERTY(QVariantMap selection READ selection NOTIFY changed)
     Q_PROPERTY(bool selectionOnly READ selectionOnly WRITE setSelectionOnly NOTIFY changed)
     Q_PROPERTY(QString resourceSummary READ resourceSummary NOTIFY changed)
@@ -450,6 +450,7 @@ class Editor : public QObject {
     void mcpActivityChanged();
     void creationProgressChanged();
     void placementChanged();
+    void meshStatusChanged();
     void shortcutsChanged();
     void languageChanged();
     void shortcutRecordingChanged();
@@ -709,6 +710,7 @@ class Editor : public QObject {
     bool beginOpen(const QUrl &url, bool interactive);
     bool finishOpen(ProjectRead &read);
     bool m_readingProject = false;
+    bool m_streamingJob = false;
     bool m_assetsLoading = false, m_meshActive = false, m_exportActive = false;
     bool m_interactiveMesh = false;
     const uint64_t m_physicalMemoryBytes = wb::physicalMemoryBytes();

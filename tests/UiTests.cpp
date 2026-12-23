@@ -1398,10 +1398,20 @@ int main(int argc, char **argv) {
                       "road badge shrinks linearly and keeps size while turning");
                 auto &ground=const_cast<wb::World &>(editor.world());
                 const int h=ground.height(0,8);
+                // Direct fixture mutations bypass the editor revision. Invalidate like a project reload.
                 ground.heights.set(ground.column(0,8),50);
+                emit editor.worldReset();
                 check(probe(40)==0,"ridge masks road badge");
                 ground.heights.set(ground.column(0,8),h);
+                emit editor.worldReset();
                 check(probe(41)>0,"badge returns with clear sight");
+                const auto wall=ground.block(0,13,31);
+                ground.setBlock(0,13,31,wb::Stone);
+                emit editor.worldReset();
+                check(probe(85)==0,"single voxel wall masks the badge beyond the old sampling stride");
+                ground.setBlock(0,13,31,wall);
+                emit editor.worldReset();
+                check(probe(86)>0,"visible again after removing a wall");
                 roads=saved;
                 v->setInstanceIconOptions(Viewport::DefaultIcons);
             }

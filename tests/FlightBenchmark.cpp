@@ -53,6 +53,12 @@ int main(int argc, char **argv) {
     };
     if (!settle() || !editor.open(QUrl::fromLocalFile(app.arguments()[1])) || !settle())
         return 4;
+    if(app.arguments().contains("--no-icons"))v->setShowInstanceIcons(false);
+    v->setNavigationScale(!app.arguments().contains("--native"));
+    v->setMotionBlur(app.arguments().contains("--blur"));
+    int minPixels=std::numeric_limits<int>::max();
+    auto *blur=window->findChild<QQuickItem *>("navigationBlur");
+    int blurredFrames=0;
     const auto &w = editor.world();
     const auto quadrant = app.arguments().indexOf("--quadrant");
     bool valid=false;
@@ -101,6 +107,8 @@ int main(int argc, char **argv) {
         call.start();
         if (turn) camera(x0,90+step*4);
         else camera(x0 + step * 2);
+        if(blur && blur->isVisible() && blur->property("status").toInt()==0)++blurredFrames;
+        minPixels=std::min(minPixels,v->renderMetrics()->pixelWidth.load());
         calls.append(double(call.nsecsElapsed()) / 1e6);
         gpu.append(v->renderMetrics()->gpuMicros.load() / 1000.);
         submit.append(v->renderMetrics()->submitMicros.load() / 1000.);
@@ -129,6 +137,10 @@ int main(int argc, char **argv) {
             return 8;
         arrivals.append(double(tail.elapsed()));
     }
+    QTest::qWait(500);
+    if(!v->blurStep().isNull() || (blur && blur->isVisible()))return 11;
+    if(turn && v->motionBlur() && !blurredFrames)return 12;
+    if (v->renderScale()==100 && v->fixedColorBufferWidth()!=0) return 13;
     auto stats = [](const QJsonArray &array) {
         std::vector<double> values;
         for (auto a : array)
@@ -142,6 +154,7 @@ int main(int argc, char **argv) {
                            {"max", values.back()}};
     };
     QJsonObject report{
+        {"blurred_steps",blurredFrames}, {"navigation_min_width",minPixels},
         {"method", "240 camera updates at 16ms timer cadence; native event loop"},
         {"path", turn ? "turn 4 degrees/step" : "fly 2 blocks/step"},
         {"quadrant",tile},{"x0",x0},{"z0",z0},
