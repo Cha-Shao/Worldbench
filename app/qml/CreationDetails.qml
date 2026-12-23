@@ -44,8 +44,28 @@ ColumnLayout {
  ColumnLayout {
   visible:root.objectKind==="roadNodes"
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  property var other:visible?editor.roadNodes.filter(n=>n.id!==root.objectId && n.enabled &&
-    !editor.roadEdges.some(e=>(e.from===root.objectId && e.to===n.id)||(e.to===root.objectId && e.from===n.id))):[]
+  id:roadDetails
+  property var other:[]
+  property var attached:[]
+  function refresh(){
+   if(!visible||!root.objectId)return
+   const nodes=editor.roadNodesSnapshot()
+   const names=new Map()
+   for(const n of nodes)names.set(n.id,n.name)
+   const used=new Set([root.objectId])
+   const links=[]
+   for(const e of editor.roadEdgesSnapshot()){
+    if(e.from!==root.objectId&&e.to!==root.objectId)continue
+    const end=e.from===root.objectId?e.to:e.from
+    used.add(end)
+    links.push({id:e.id,width:e.width,name:names.get(end)||""})
+   }
+   other=nodes.filter(n=>n.enabled&&!used.has(n.id))
+   attached=links
+  }
+  Connections {target:editor;function onChanged(){if(roadDetails.visible)Qt.callLater(roadDetails.refresh)}}
+  onVisibleChanged:if(visible)Qt.callLater(refresh)
+  Component.onCompleted:refresh()
   Label {text:qsTr("新建连接使用的路网资产");color:Theme.secondary}
   ReferencePicker {
    objectName:"roadNodeStyle";Layout.fillWidth:true;kind:"road"
@@ -62,14 +82,17 @@ ColumnLayout {
     contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;kind:"link"}}
    }
   }
-  Repeater {
-   model:root.objectKind==="roadNodes"?editor.roadEdges.filter(e=>e.from===root.objectId||e.to===root.objectId):[]
+  ListView {
+   model:roadDetails.attached
+   Layout.fillWidth:true;Layout.preferredHeight:Math.min(6,count)*34
+   clip:true;reuseItems:true
+   ScrollBar.vertical:WorkbenchScrollBar {}
    delegate:RowLayout {
     required property var modelData
-    Layout.fillWidth:true
+    width:ListView.view.width-10;height:34
     Label {
      Layout.fillWidth:true;elide:Text.ElideRight
-     text:(editor.roadNodes.find(n=>n.id===(modelData.from===root.objectId?modelData.to:modelData.from))?.name||"")+" · "+modelData.width+qsTr(" 格")
+     text:modelData.name+" · "+modelData.width+qsTr(" 格")
     }
     WorkbenchButton {
      implicitWidth:28;flat:true;ToolTip.visible:hovered;ToolTip.text:qsTr("断开道路");Accessible.name:ToolTip.text
@@ -143,7 +166,7 @@ ColumnLayout {
    ReferencePicker {
     Layout.fillWidth:true;Layout.minimumWidth:0
     version:root.detailsData.terrainKey||""
-    kind:"terrain";options:visible?editor.sceneNodes.filter(n=>n.kind==="heightmap"):[]
+    kind:"terrain";options:visible&&root.detailsData.valid?editor.sceneNodesSnapshot().filter(n=>n.kind==="heightmap"):[]
     selected:root.detailsData.sourceId||""
     label:selected?"":qsTr("独立范围");allowClear:true
     onChosen:id=>root.patch("sourceId",id)

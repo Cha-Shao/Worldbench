@@ -38,6 +38,10 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8)
         m_textureAnisotropy = 8;
     m_showInstanceIcons = QSettings().value("rendering/instanceIcons", true).toBool();
+    m_instanceIconOptions = QSettings().value("rendering/instanceIconOptions", int(DefaultIcons)).toInt()
+                            & (DefaultIcons | SelectedIconsOnly);
+    connect(this, &Viewport::cameraChanged, this, [this] { refreshIcons(); });
+    connect(this, &Viewport::editorChanged, this, [this] { refreshIcons(true); });
     m_transparentWater = QSettings().value("rendering/transparentWater", false).toBool();
     m_blockGrid = QSettings().value("rendering/blockGrid", false).toBool();
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
@@ -66,6 +70,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     });
     connect(&m_ghostWatcher, &QFutureWatcherBase::finished, this, [this] {
         m_ghostMesh = m_ghostWatcher.result();
+        refreshIcons(true);
         update();
     });
     connect(&m_proxyWatcher, &QFutureWatcherBase::finished, this, [this] {
@@ -135,8 +140,38 @@ void Viewport::setShowInstanceIcons(bool enabled) {
         return;
     m_showInstanceIcons = enabled;
     QSettings().setValue("rendering/instanceIcons", enabled);
+    refreshIcons(true);
     emit cameraChanged();
     update();
+}
+void Viewport::setInstanceIconOptions(int flags) {
+    flags &= DefaultIcons | SelectedIconsOnly;
+    if (flags == m_instanceIconOptions)
+        return;
+    m_instanceIconOptions = flags;
+    QSettings().setValue("rendering/instanceIconOptions", flags);
+    refreshIcons(true);
+    emit instanceIconOptionsChanged();
+    emit cameraChanged();
+}
+void Viewport::refreshIcons(bool force) {
+    // cameraChanged also carries hover/readout updates. Never regenerate a
+    // network or thousands of marker coordinates just to move the pointer.
+    const auto matrix = viewProjection();
+    const bool ghost = hasGhostBounds();
+    if (!force && !ghost && !m_iconGhost && m_iconDragging == m_gizmoDragging &&
+        matrix == m_iconMatrix && m_iconSize == size())
+        return;
+    if (force || ghost || m_iconGhost || m_iconDragging != m_gizmoDragging)
+        m_anchorsDirty = true;
+    if (force) m_gizmoIndices = {};
+    m_iconMatrix = matrix;
+    m_iconSize = size();
+    m_iconGhost = ghost;
+    m_iconDragging = m_gizmoDragging;
+    m_iconsDirty = true;
+    m_iconRevision = (m_iconRevision == std::numeric_limits<int>::max()) ? 0 : m_iconRevision + 1;
+    emit iconProjectionChanged();
 }
 void Viewport::setTransparentWater(bool enabled) {
     if (m_transparentWater == enabled) return;
@@ -211,6 +246,7 @@ void Viewport::setEditor(Editor *e) {
             m_ghostId.clear();
         });
         connect(e, &Editor::placementChanged, this, [this] {
+            refreshIcons(true);
             refreshSelectionProxy();
             update();
             emit cameraChanged();
@@ -669,7 +705,7 @@ void Viewport::focusTarget() {
     }
     for (const auto &n : w.creation.roadNodes)
         if (n.id == id) {
-            center = n.position;
+            center = roadAnchor(n);
             span = {6, 6, 6};
         }
     for (const auto &t : w.heights.instances)
@@ -1568,46 +1604,267 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
     update();
     emit cameraChanged();
 }
-QVariantList Viewport::creationOverlay() const {
-    QVariantList objects;
-    if (!m_editor)
-        return objects;
-    const auto &creation = m_editor->renderCreation();
-    const auto selected=m_editor->selectedNodes();
-    const auto transform=viewProjection();
-    auto add = [&](const QString &id, const QString &name, QVector3D center, const QString &kind) {
-        const auto q=transform*QVector4D(center,1);
-        if (q.w()<=.15f || q.z()<=-q.w() || q.z()>=q.w()) return;
-        const QPointF c((q.x()/q.w()+1)*width()*.5,(1-q.y()/q.w())*height()*.5);
-        objects << QVariantMap{{"id", id},
-                                   {"name", name},
-                                   {"x", c.x()},
-                                   {"y", c.y()},
-                                   {"selected", selected.contains(id)},
-                                   {"kind", kind}};
-    };
-    if (m_ghostVolume && (!m_ghostVisible || !m_ghostMesh))
-        add("placement-preview", m_ghostName, (m_ghostMin + m_ghostMax) * .5f, "volume");
-    for (const auto &v : creation.volumes)
-        if (v.visible)
-            add(v.id, v.name, (v.min + v.max) * .5f, "volume");
-    for (const auto &p : creation.presets)
-        if (p.enabled)
-            add(p.id, p.name, p.position, "asset");
-    if (m_editor->placementAsset()=="@water") for(const auto &n:creation.waterNodes)if(n.enabled)
-        add(n.id,n.name,{n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f},n.excludeSea?"excludeSea":n.basin?"lake":"water");
-    for (const auto &n : creation.roadNodes)
-        if (n.enabled) {
-            auto p=n.position;
-            if (!n.styleId.isEmpty() && m_editor->world().contains(qRound(p.x()),0,qRound(p.z())))
-                p.setY(m_editor->world().height(qRound(p.x()),qRound(p.z())));
-            add(n.id,n.name,p+QVector3D(0,1,0),"road");
+QVector3D Viewport::roadAnchor(const wb::RoadNode &n) const {
+    const auto &w = m_editor->world();
+    auto p = n.position;
+    if (w.generated && m_endpointSource.lock() != w.generated) {
+        m_endpointSource = w.generated;
+        m_roadEndpoints.clear();
+        for (const auto &edge : w.creation.roadEdges) {
+            const auto line = w.generated->roadLines.constFind(edge.id);
+            if (!edge.enabled || line == w.generated->roadLines.cend() || line->empty()) continue;
+            m_roadEndpoints.insert(edge.from, line->front());
+            m_roadEndpoints.insert(edge.to, line->back());
         }
-    return objects;
+    }
+    const auto it = m_roadEndpoints.constFind(n.id);
+    if (w.generated && it != m_roadEndpoints.cend() && !(m_gizmoDragging && n.id == m_gizmoInitial.id)
+        && qFuzzyCompare(1.f + it->x(), 1.f + p.x()) && qFuzzyCompare(1.f + it->z(), 1.f + p.z()))
+        p.setY(it->y());
+    else if (!n.styleId.isEmpty() && w.contains(qRound(p.x()), 0, qRound(p.z())))
+        p.setY(w.height(qRound(p.x()), qRound(p.z())));
+    return p + QVector3D(0, 1, 0);
+}
+
+bool Viewport::extendRoadAt(const QString &from, QPointF point) {
+    if (!m_editor || m_builder || m_editor->inspectionOnly() || m_editor->commandBusy() ||
+        !std::isfinite(point.x()) || !std::isfinite(point.y()) || !boundingRect().contains(point) ||
+        width() < 1 || height() < 1 || from.isEmpty()) return false;
+    const auto farPoint = viewProjection().inverted() *
+        QVector4D(float(point.x() / width() * 2 - 1), float(1 - point.y() / height() * 2), 1, 1);
+    const auto bed = m_editor->world().raycast(m_camera, farPoint.toVector3DAffine() - m_camera, 100000, true);
+    return bed.valid && m_editor->extendRoad(from, bed.x, bed.y, bed.z);
+}
+
+void Viewport::rebuildMarkerGroups() const {
+    const auto &world = m_editor->world();
+    const auto &creation = m_editor->renderCreation();
+    const auto selection = m_editor->selectedNodes();
+    QSet<QString> selected(selection.cbegin(), selection.cend());
+    const auto primary = m_editor->selectedNode();
+    const bool water = m_editor->placementAsset() == "@water";
+    if (water && primary.startsWith("water-system:")) {
+        const auto members = wb::waterSystems(creation).value(primary.sliced(13));
+        for (const auto &id : members) selected.insert(id);
+    }
+    const int opts = m_instanceIconOptions;
+    // 256-block cells let the camera reject whole groups in a single clip
+    // test. Group zero is reserved for terrain and selected or sparse items.
+    m_markerGroups.clear();
+    m_markerGroups.emplace_back();
+    QHash<QPair<int,int>, size_t> buckets;
+    size_t count = 0;
+    auto add = [&](const QString &id, const QString &name, QVector3D center, const char *kind,
+                   int category, bool enabled = true) {
+        if (!(opts & category)) return;
+        const bool active = (water && (category & (WaterIcons | LavaIcons | SeaExclusionIcons))) ||
+                            (m_editor->roadPlacement() && category == RoadIcons);
+        const int priority = id == primary || id == "placement-preview" ? 0 :
+                             selected.contains(id) ? 1 : active ? 2 : 3;
+        if ((opts & SelectedIconsOnly) && priority > 1) return;
+        size_t group = 0;
+        if (count++ >= 24 && priority > 1 && category != TerrainIcons) {
+            const QPair<int,int> key{qFloor(center.x()/256), qFloor(center.z()/256)};
+            auto it = buckets.constFind(key);
+            if (it == buckets.cend()) {
+                group = m_markerGroups.size();
+                buckets.insert(key, group);
+                m_markerGroups.push_back({center, 0, {}});
+            } else group = *it;
+            auto &bucket = m_markerGroups[group];
+            bucket.radius = std::max(bucket.radius, (center-bucket.center).length());
+        }
+        m_markerGroups[group].items.push_back({id, name, kind, center, priority, enabled, category == TerrainIcons});
+    };
+    if (opts & TerrainIcons) for (const auto &i : world.heights.instances) {
+        const auto pivot = i.pivot();
+        if (!i.libraryOnly && (world.contains(int(pivot.x()), 0, int(pivot.z())) ||
+            (m_gizmoDragging && i.id == m_gizmoInitial.id)))
+            add(i.id, i.name, gizmoAnchor(i), "terrain", TerrainIcons, i.enabled);
+    }
+    if (m_ghostVolume && (!m_ghostVisible || !m_ghostMesh))
+        add("placement-preview", m_ghostName, (m_ghostMin + m_ghostMax) * .5f, "volume", VolumeIcons);
+    if (opts & VolumeIcons) for (const auto &v : creation.volumes)
+        if (v.visible) add(v.id, v.name, (v.min + v.max) * .5f, "volume", VolumeIcons);
+    if (opts & StructureIcons) for (const auto &p : creation.presets)
+        if (p.enabled) add(p.id, p.name, p.position, "asset", StructureIcons);
+    if (water) for (const auto &n : creation.waterNodes) {
+        const int category = n.excludeSea ? SeaExclusionIcons : n.lava ? LavaIcons : WaterIcons;
+        if (n.enabled && (opts & category))
+            add(n.id, n.name, {n.position.x()+.5f, float(wb::waterLevel(world,n)+1), n.position.z()+.5f},
+                n.excludeSea ? "excludeSea" : n.basin ? "lake" : "water", category);
+    }
+    if (opts & RoadIcons) for (const auto &n : creation.roadNodes)
+        if (n.enabled) add(n.id, n.name, roadAnchor(n), "road", RoadIcons);
+
+    m_reduceIcons = (opts & CompactIcons) && count > 24;
+    m_anchorsDirty = false;
+}
+
+QVariantList Viewport::creationOverlay() const {
+    if (!m_editor || m_builder || !m_showInstanceIcons || width() < 1 || height() < 1 ||
+        (m_editor->tool() >= 0 && m_editor->tool() <= 5)) return {};
+    if (!m_iconsDirty) return m_visibleMarkers;
+    if (m_anchorsDirty) rebuildMarkerGroups();
+    const auto transform = viewProjection();
+    const int opts = m_instanceIconOptions;
+    const bool compact = opts & CompactIcons, reduce = m_reduceIcons;
+    const float farDepth = float(std::max(1024., height() * 3.));
+    const float clipX = (transform.row(3)+transform.row(0)).toVector3D().length();
+    const float clipY = (transform.row(3)+transform.row(1)).toVector3D().length();
+    struct Candidate {
+        const MarkerAnchor *marker;
+        QPointF pos;
+        float depth;
+    };
+    std::vector<Candidate> candidates;
+    for (const auto &group : m_markerGroups) {
+        if (&group != &m_markerGroups.front()) {
+            const auto q = transform * QVector4D(group.center, 1);
+            const auto r = group.radius;
+            if (q.w()+r < .15f || (reduce && q.w()-r > farDepth) ||
+                std::abs(q.x()) > q.w()+r*clipX || std::abs(q.y()) > q.w()+r*clipY) continue;
+        }
+        for (const auto &item : group.items) {
+            const auto q = transform * QVector4D(item.position, 1);
+            if (!(q.w() > .15f && q.z() > -q.w() && q.z() < q.w())) continue;
+            if (reduce && item.priority > 1 && !item.terrain && q.w() > farDepth) continue;
+            const QPointF c((q.x()/q.w()+1)*width()*.5, (1-q.y()/q.w())*height()*.5);
+            if (item.terrain) {
+                if (!(c.x() > 16 && c.x() < width()-16 && c.y() > 55 && c.y() < height()-65)) continue;
+            } else if (!boundingRect().contains(c)) continue;
+            candidates.push_back({&item, c, q.w()});
+        }
+    }
+    // Materialize only the visible rows, with selection first in dense scenes.
+    if (reduce || candidates.size() > 512)
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto &a, const auto &b) {
+            return a.marker->priority == b.marker->priority ? a.depth < b.depth :
+                   a.marker->priority < b.marker->priority;
+        });
+    const int limit = compact ? 96 : 512;
+    const int pitch = (opts & PortIcons) ? 52 : 32;
+    const int stride = int(width()/pitch) + 3;
+    QMultiHash<int, QPointF> occupied;
+    m_visibleMarkers.clear();
+    for (const auto &item : candidates) {
+        if (m_visibleMarkers.size() >= limit) break;
+        if (reduce) {
+            const int key = int(item.pos.x()/pitch) + stride * int(item.pos.y()/pitch);
+            bool overlap = false;
+            for (int dy = -1; dy <= 1 && !overlap; ++dy)
+                for (int dx = -1; dx <= 1 && !overlap; ++dx) {
+                    auto [it, end] = occupied.equal_range(key + dx + stride * dy);
+                    for (; it != end; ++it) {
+                        const auto d = *it - item.pos;
+                        if (QPointF::dotProduct(d,d) < pitch*pitch) { overlap = true; break; }
+                    }
+                }
+            if (overlap) continue;
+            occupied.insert(key, item.pos);
+        }
+        m_visibleMarkers << QVariantMap{{"id", item.marker->id}, {"name", item.marker->name},
+            {"x", item.pos.x()}, {"y", item.pos.y()}, {"w", item.depth},
+            {"selected", item.marker->priority <= 1}, {"enabled", item.marker->enabled}, {"kind", QString::fromLatin1(item.marker->kind)}};
+    }
+    m_iconsDirty = false;
+    return m_visibleMarkers;
+}
+
+QVariantMap Viewport::networkSnapshot() const {
+    QVariantList nodes, links, falls;
+    const bool ports = m_instanceIconOptions & PortIcons;
+    const bool wires = m_instanceIconOptions & NetworkLinks;
+    if (!m_editor || m_builder || !m_showInstanceIcons || (!ports && !wires) ||
+        (m_editor->tool() != -1 && m_editor->placementAsset().isEmpty())) return {};
+    const auto &world = m_editor->world();
+    const auto &creation = m_editor->renderCreation();
+    const bool water = m_editor->placementAsset() == "@water";
+    if (water ? creation.waterNodes.empty() : creation.roadNodes.empty()) return {};
+    QHash<QString, QVariantMap> byId;
+    bool editRoads = m_editor->roadPlacement();
+    const auto markers = creationOverlay();
+    for (const auto &marker : markers) {
+        const auto row = marker.toMap();
+        const auto kind = row.value("kind").toString();
+        if (water ? kind != "water" && kind != "lake" : kind != "road") continue;
+        if (ports) nodes.append(marker);
+        if (wires) byId.insert(row.value("id").toString(), row);
+        editRoads |= row.value("selected").toBool();
+    }
+    // Send one bounded snapshot to QML. Avoid exposing thousands of live
+    // list elements (and the road's full saved guide) to JS on every frame.
+    int segments = 640;
+    if (wires && byId.size() >= 2 && water) {
+        const auto projected = m_gizmoDragging ? QVariantMap{} : riverLines();
+        for (const auto &edge : creation.waterEdges) {
+            if (!segments) break;
+            if (!edge.enabled || !byId.contains(edge.from) || !byId.contains(edge.to)) continue;
+            auto row = edge.toJson().toVariantMap();
+            if (world.generated && world.generated->channels)
+                row["cut"] = world.generated->channels->cuts.value(edge.id);
+            const auto path = projected.value(edge.id).toList();
+            QVariantList points;
+            const int step = std::max(1, (int(path.size()) + 95) / 96);
+            for (qsizetype i = 0; i < path.size() && points.size()+1 < segments; i += step)
+                points.append(path[i]);
+            segments -= int(points.size()) + 1;
+            links.append(QVariantMap{{"edge", row}, {"a", byId.value(edge.from)},
+                                     {"b", byId.value(edge.to)}, {"points", points}});
+        }
+        if (!m_gizmoDragging) falls = waterfallHandles();
+    } else if (wires && byId.size() >= 2 && editRoads) {
+        const auto transform = viewProjection();
+        const auto distance = [](const QVector3D &a, const QVector3D &b) {
+            return std::hypot(double(a.x()) - b.x(), double(a.z()) - b.z());
+        };
+        int samples = 131072;
+        for (const auto &edge : creation.roadEdges) {
+            if (segments <= 0 || samples <= 0) break;
+            if (!edge.enabled || !byId.contains(edge.from) || !byId.contains(edge.to)) continue;
+            QVariantList points;
+            bool splittable = false;
+            if (!m_gizmoDragging && world.generated) {
+                const auto &lines = world.generated->roadLines;
+                const auto it = lines.constFind(edge.id);
+                if (it == lines.cend() || it->size() < 2 || it->size() > size_t(samples)) continue;
+                const auto &line = *it;
+                samples -= int(line.size());
+                double length = 0;
+                for (size_t i = 1; i < line.size(); ++i) length += distance(line[i-1], line[i]);
+                if (length <= .001) continue;
+                const double spacing = length / std::min(96, segments);
+                double d = 0, next = spacing;
+                bool visible = true;
+                for (size_t i = 1; i + 1 < line.size(); ++i) {
+                    d += distance(line[i-1], line[i]);
+                    if (d < next || d >= length) continue;
+                    next = d + spacing;
+                    const auto q = transform * QVector4D(line[i] + QVector3D(0,1,0), 1);
+                    if (!(q.w() > .15f && q.z() > -q.w() && q.z() < q.w())) { visible = false; break; }
+                    points.append(QVariantMap{{"x", (q.x()/q.w()+1)*width()*.5},
+                        {"y", (1-q.y()/q.w())*height()*.5}, {"w", q.w()}, {"ratio", d/length}});
+                    if (points.size()+1 >= segments) break;
+                }
+                if (!visible) continue;
+                splittable = line.size() > 2;
+            }
+            segments -= int(points.size()) + 1;
+            const QVariantMap row{{"id", edge.id}, {"splittable", splittable}, {"bridge", edge.bridge},
+                {"tunnel", edge.tunnel}, {"followTerrain", edge.followTerrain}, {"autoRoute", edge.autoRoute}};
+            links.append(QVariantMap{{"edge", row}, {"a", byId.value(edge.from)},
+                                     {"b", byId.value(edge.to)}, {"points", points}});
+        }
+    }
+    return {{"nodes", nodes}, {"links", links}, {"falls", falls}};
 }
 QVariantMap Viewport::riverLines() const {
     QVariantMap result;
-    if(!m_editor || m_editor->placementAsset()!="@water" || !m_showInstanceIcons)return result;
+    if(!m_editor || m_editor->placementAsset()!="@water" || !m_showInstanceIcons ||
+       !(m_instanceIconOptions & NetworkLinks))return result;
+    QSet<QString> visibleIds;
+    const auto markers = creationOverlay();
+    for (const auto &m : markers) visibleIds.insert(m.toMap().value("id").toString());
     const auto &world=m_editor->world();
     if(!world.generated || !world.generated->channels)return result;
     const auto &lines=world.generated->channels->lines;
@@ -1615,8 +1872,9 @@ QVariantMap Viewport::riverLines() const {
     int budget=2048;
     const auto visible=boundingRect().adjusted(-48,-48,48,48);
     for(const auto &edge:m_editor->renderCreation().waterEdges) {
+        if (!edge.enabled || !visibleIds.contains(edge.from) || !visibleIds.contains(edge.to)) continue;
         auto it=lines.constFind(edge.id);
-        if(it==lines.cend() || budget<int(it->size()))continue;
+        if(it==lines.cend() || it->size()<2 || budget<int(it->size()))continue;
         auto project=[&](QVector3D v) {
             auto p=transform*QVector4D(v,1);
             return p.w()<=.15f ? QPointF(-100,-100) :
@@ -1636,7 +1894,11 @@ QVariantMap Viewport::riverLines() const {
 }
 QVariantList Viewport::waterfallHandles() const {
     QVariantList handles;
-    if (!m_editor || m_editor->placementAsset()!="@water" || m_editor->selectedNode().isEmpty()) return handles;
+    if (!m_editor || m_editor->placementAsset()!="@water" || m_editor->selectedNode().isEmpty() ||
+        !m_showInstanceIcons || !(m_instanceIconOptions & NetworkLinks)) return handles;
+    QSet<QString> visibleIds;
+    const auto markers = creationOverlay();
+    for (const auto &m : markers) visibleIds.insert(m.toMap().value("id").toString());
     const auto &world=m_editor->world();
     if (!world.generated || !world.generated->channels) return handles;
     const auto &guides=world.generated->channels->guides;
@@ -1644,8 +1906,10 @@ QVariantList Viewport::waterfallHandles() const {
     const auto transform=viewProjection();
     for (const auto &e:m_editor->renderCreation().waterEdges) {
         if (!e.enabled || (e.from!=m_editor->selectedNode() && e.to!=m_editor->selectedNode())) continue;
+        if (handles.size() >= 16) break;
+        if (!visibleIds.contains(e.from) || !visibleIds.contains(e.to)) continue;
         const auto it=guides.constFind(e.id);
-        if (it==guides.cend() || it->lip.size()!=91) continue;
+        if (it==guides.cend() || it->lip.size()!=91 || it->percent<5 || it->percent>95) continue;
         bool visible=false;
         const auto center=projectPoint(it->lip[it->percent-5],&visible);
         if (!visible || !boundingRect().adjusted(-12,-12,12,12).contains(center)) continue;

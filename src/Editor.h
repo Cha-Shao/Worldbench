@@ -50,7 +50,7 @@ class Editor : public QObject {
     Q_PROPERTY(QString sceneStats READ sceneStats NOTIFY placementChanged)
     Q_PROPERTY(Editor *assetInspector READ assetInspector CONSTANT)
     Q_PROPERTY(bool creationBusy READ creationBusy NOTIFY changed)
-    Q_PROPERTY(int creationProgress READ creationProgress NOTIFY changed)
+    Q_PROPERTY(int creationProgress READ creationProgress NOTIFY creationProgressChanged)
     Q_PROPERTY(bool creationCancellable READ creationCancellable NOTIFY changed)
     Q_PROPERTY(bool assetBusy READ assetBusy NOTIFY changed)
     Q_PROPERTY(bool commandBusy READ commandBusy NOTIFY placementChanged)
@@ -80,7 +80,7 @@ class Editor : public QObject {
     Q_PROPERTY(QStringList resourceSources READ resourceSources NOTIFY changed)
     Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY changed)
     Q_PROPERTY(QString mcpConfiguration READ mcpConfiguration NOTIFY changed)
-    Q_PROPERTY(QString mcpActivity READ mcpActivity NOTIFY changed)
+    Q_PROPERTY(QString mcpActivity READ mcpActivity NOTIFY mcpActivityChanged)
     Q_PROPERTY(QString selectedNode READ selectedNode WRITE setSelectedNode NOTIFY changed)
     Q_PROPERTY(QStringList selectedNodes READ selectedNodes NOTIFY changed)
     Q_PROPERTY(bool terrainSolo READ terrainSolo WRITE setTerrainSolo NOTIFY changed)
@@ -204,6 +204,11 @@ class Editor : public QObject {
     QString resourceSummary() const;
     QString resourceDiagnostics() const;
     QVariantList sceneNodes() const;
+    // A sequence read through a QML property can re-run its getter for each index.
+    Q_INVOKABLE QVariantList sceneNodesSnapshot() const { return sceneNodes(); }
+    Q_INVOKABLE QVariantList roadNodesSnapshot() const { return roadNodes(); }
+    Q_INVOKABLE QVariantList roadEdgesSnapshot() const { return roadEdges(); }
+    Q_INVOKABLE bool extendRoad(const QString &from, int x, int y, int z);
     QVariantMap environmentDetails() const;
     Q_INVOKABLE bool setEnvironment(const QVariantMap &changes);
     Q_INVOKABLE void beginEnvironmentEdit();
@@ -435,6 +440,8 @@ class Editor : public QObject {
     void terrainBuildFinished(bool success,QString message);
     void assetThumbnailReady(const QString &id, const QString &key, const QString &url);
     void changed();
+    void mcpActivityChanged();
+    void creationProgressChanged();
     void placementChanged();
     void shortcutsChanged();
     void languageChanged();
@@ -551,6 +558,7 @@ class Editor : public QObject {
                          bool reuseMaterials = false, bool reuseScatter = false, QRect terrainDirty = {});
     static wb::TerrainInstance importedTerrain(const wb::World &world, const QString &fileName,
                                                std::shared_ptr<const wb::HeightmapData> image);
+    bool appendRoad(wb::CreationState next, const QString &from, const QString &to, int width);
     bool commitCreation(wb::CreationState next, const QString &label,
                         const std::vector<wb::TerrainInstance> *terrains = nullptr);
     std::shared_ptr<const wb::CreationState> m_creationStart;

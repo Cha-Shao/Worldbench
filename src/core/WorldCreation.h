@@ -201,6 +201,12 @@ struct RoadEdge {
     QString styleId;
     bool followTerrain = false;
     int bend = 0, bendSeed = 42;
+    bool autoRoute = false;
+    int maxCut = 8;
+    bool bendOverride = false;
+    // Saved samples preserve an authored curve when an edge is split. The
+    // first/last samples anchor subsequent node drags without rerolling bends.
+    std::vector<QVector3D> guide;
     bool operator==(const RoadEdge &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
@@ -346,8 +352,13 @@ struct WaterfallGuide {
 };
 using RiverLines=QHash<QString,std::vector<QVector3D>>;
 using WaterfallGuides=QHash<QString,WaterfallGuide>;
+struct RiverRouteCache;
+struct RiverRoutes {
+    std::shared_ptr<const RiverRouteCache> cache;
+    size_t reused=0;
+};
 WaterColumns carveWater(const World &, const std::function<void()> &checkpoint,WaterfallGuides *guides=nullptr,
-                        QHash<QString,int> *cuts=nullptr,RiverLines *lines=nullptr);
+                        QHash<QString,int> *cuts=nullptr,RiverLines *lines=nullptr,RiverRoutes *routes=nullptr);
 const PcgGraph *libraryGraph(const CreationState &state, const QString &id);
 QStringList scatterReferences(const PcgGraph &graph);
 // Imports a legacy embedded graph or an expanded exchange manifest into a staged project.
@@ -504,8 +515,11 @@ struct GeneratedCreation {
         QRect lavaBounds;
         QHash<QString,int> cuts;
         std::vector<int> levels;
+        RiverRoutes routes;
     };
     std::shared_ptr<const Channels> channels;
+    QHash<QString, std::vector<QVector3D>> roadLines;
+    QHash<QString, QRect> roadBounds;
     bool hasMolten=false;
     std::shared_ptr<const SeaExclusion> excludedSea;
     std::vector<QVector3D> scatterPoints;
@@ -545,6 +559,16 @@ struct CaveAnalysis {
 };
 CaveAnalysis analyzeCave(const std::vector<uint8_t> &solid, int width, int height, int depth,
                          const std::vector<QVector3D> &portals, const std::vector<QVector3D> &interiorSeeds);
+bool splitRoad(CreationState &state, const World &world, const QString &edgeId,
+               const QString &newNodeId, const QString &newEdgeId, float fraction, QString &error);
+bool validateRoadGuide(const RoadEdge &, QString &error);
+QRect roadSearchArea(QVector3D a, QVector3D b, int width);
+void generateRoads(const World &world, GeneratedCreation &out, QRect &dirty,
+                   const std::function<uint32_t(const QString &)> &block,
+                   const std::function<void(int, int, int, uint32_t, bool, bool)> &put,
+                   const std::function<void()> &checkpoint);
+std::vector<QVector3D> buildRoadPolyline(const RoadNode &start, const RoadNode &end,
+                                         const RoadEdge &edge, float spacing);
 std::vector<QVector3D> buildRoadPolyline(const std::vector<RoadNode> &nodes, const RoadEdge &edge,
                                          float spacing = 2.f);
 

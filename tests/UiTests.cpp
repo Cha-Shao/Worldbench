@@ -1126,6 +1126,32 @@ int main(int argc, char **argv) {
                 check(p && p->isVisible(),"visible road connection port");
                 return p->mapToScene({10,10}).toPoint();
             };
+            editor.setSelectedNode(second);
+            clickItem("instanceIconsFilter");
+            clickItem("instanceIconOption8");
+            check(!(v->instanceIconOptions() & Viewport::RoadIcons) && !named("roadSocket_"+first),
+                  "road category hides its badges and sockets");
+            check(QSettings().value("rendering/instanceIconOptions").toInt()==v->instanceIconOptions(),
+                  "view preference persists independently of the project");
+            check(v->gizmoOverlay().value("active").toBool(),"hidden icons leave the selected transform usable");
+            clickItem("instanceIconOption8");
+            clickItem("instanceIconOption128");
+            check(!named("roadSocket_"+first) && v->creationOverlay().size()>=2,"hide sockets but keep badges");
+            clickItem("instanceIconOption1024");
+            const auto filtered=v->creationOverlay();
+            check(filtered.size()==1 && filtered.front().toMap().value("id")==second,"selection-only toggle");
+            win->grabWindow().save(folder+"/icon-filter.png");
+            clickItem("restoreInstanceIcons");
+            check(v->instanceIconOptions()==Viewport::DefaultIcons,"restore category defaults");
+            QTest::keyClick(win,Qt::Key_Escape);
+            wait();
+            clickItem("instanceIconsToggle");
+            check(v->creationOverlay().isEmpty() && !named("roadSocket_"+first),"master toggle also hides ports");
+            clickItem("instanceIconsToggle");
+            const int rev=v->iconRevision();
+            QTest::mouseMove(win,v->mapToScene({v->width()*.51,v->height()*.51}).toPoint(),10);
+            QTest::qWait(50);
+            check(v->iconRevision()==rev,"hover does not invalidate projected icons");
             const auto a=port(first),b=port(second);
             QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,a);
             QTest::mouseMove(win,(a+b)/2,15);
@@ -1146,6 +1172,34 @@ int main(int argc, char **argv) {
                 check(h==int(world.heights[index]) && world.palette[world.block(x,h,z)].name=="minecraft:stone_bricks",
                     "road follows each terrain column");
             }
+            editor.setSelectedNode(second);
+            wait();
+            const auto links=v->networkSnapshot().value("links").toList();
+            check(links.size()==1,"selected road shows one projected link");
+            const auto path=links.front().toMap().value("points").toList();
+            check(!path.empty(),"road link follows sampled bends");
+            const auto middle=path[path.size()/2].toMap();
+            const auto mp=v->mapToScene({middle.value("x").toDouble(),middle.value("y").toDouble()}).toPoint();
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,mp);
+            QTest::qWait(200);
+            win->grabWindow().save(folder+"/road-link-menu.png");
+            clickItem("splitRoad");
+            wait();
+            check(world.creation.roadEdges.size()==2 && world.creation.roadNodes.size()==3,
+                  "split road at projected centerline");
+            editor.undo();wait();
+            check(world.creation.roadEdges.size()==1 && world.creation.roadNodes.size()==2,"undo road split");
+            const auto from=port(second);
+            const auto target=v->mapToScene({v->width()*.47,v->height()*.69}).toPoint();
+            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,from);
+            QTest::mouseMove(win,target,40);
+            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,target);
+            wait();
+            check(world.creation.roadEdges.size()==2 && world.creation.roadNodes.size()==3 &&
+                  world.creation.roadEdges.back().styleId==style,"extend road to ground, preserving style");
+            editor.undo();wait();
+            check(world.creation.roadEdges.size()==1 && world.creation.roadNodes.size()==2,
+                  "one undo removes the extension and its endpoint");
             win->grabWindow().save(folder+"/road-linked.png");
             check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"inspect linked roads");
             wait();
@@ -1199,6 +1253,28 @@ int main(int argc, char **argv) {
             check(!editor.copyLibraryAsset(style,"project"),"do not overwrite divergent project road");
             editor.setLibraryScope("project");
             check(editor.roadStyle(style)["width"]==6,"local style survives failed copy");
+            {
+                // Synthesize many visible instances without baking thousands
+                // of unrelated road surfaces into this workflow fixture.
+                auto &roads=const_cast<wb::World &>(editor.world()).creation.roadNodes;
+                const auto saved=roads;
+                editor.setSelectedNode(saved.front().id);
+                const auto selected=editor.selectedNode();
+                v->applyCamera({{"position",QJsonArray{0,85,58}},{"yaw",0.},{"pitch",-53.}});
+                for (int i=1;i<4096;++i)
+                    roads.push_back({QString("dense-%1").arg(i),"dense",{float(i%40-20),12,float(i/40%40-20)},true,{}});
+                v->setInstanceIconOptions(Viewport::RoadIcons|Viewport::CompactIcons|Viewport::PortIcons);
+                const auto compact=v->creationOverlay();
+                check(!compact.isEmpty() && compact.size()<=96 && compact.first().toMap().value("id")==selected,
+                      "dense view is bounded and keeps the selected road");
+                check(v->networkSnapshot().value("nodes").toList().size()==compact.size(),
+                      "badges and plus controls share one reduced set");
+                v->setInstanceIconOptions(Viewport::RoadIcons);
+                check(v->creationOverlay().size()==512 && v->networkSnapshot().value("nodes").toList().empty(),
+                      "manual mode also has a hard cap");
+                roads=saved;
+                v->setInstanceIconOptions(Viewport::DefaultIcons);
+            }
             std::cout<<"PASS road UI "<<checks<<std::endl;
             return 0;
         }

@@ -194,8 +194,10 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
         for (auto [k, v] : cells) {
             if (creationOnly && w.generated && !w.generated->geometryCells.contains(k))
                 continue;
-            if (distantPatch && v != Water && w.generated->geometryCells.contains(k))
-                continue; // Far assets and their foundations are represented by LOD/surface tiles.
+            if (distantPatch && v != Water) {
+                const auto *kind = w.generated->geometryCells.get(k);
+                if (kind && *kind != 2) continue;
+            } // Far assets and their foundations are represented by LOD/surface tiles.
             int x, y, z;
             w.decode(k, x, y, z);
             if (floorDiv(x, 16) == cx && floorDiv(z, 16) == cz)
@@ -257,8 +259,9 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                 // surface layer. They are intentionally absent from the
                 // independent structure mesh and must not become a second
                 // voxel copy in the terrain chunk.
-                if (omitObjects && w.generated && w.generated->geometryCells.contains(cellKey) &&
-                    !w.generated->objectCells.contains(cellKey) &&
+                // Elevated decks and tunnel linings (2) have no independent mesh.
+                if (const auto *kind = omitObjects && w.generated ? w.generated->geometryCells.get(cellKey) : nullptr;
+                    kind && *kind != 2 && !w.generated->objectCells.contains(cellKey) &&
                     !w.generated->heights.contains(w.column(x, z)))
                     continue;
                 const auto &m = *w.models[b];

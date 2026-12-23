@@ -1,4 +1,5 @@
 #include "Drainage.h"
+#include <bit>
 #include <queue>
 
 namespace wb::terrain {
@@ -19,29 +20,41 @@ bool accumulate(Drainage &d,const Grid *rain,const Grid *sources,float sourceFlo
     }
     return !stop.load();
 }
+// Compare heights in the heap itself. Looking up both heights in the
+// full terrain grid for every heap comparison is expensive on large rasters.
+// Keep the original ordering of equal heights, including signed zero.
+using Key=uint64_t;
+Key spillKey(float y,int k) {
+    const uint32_t bits=std::bit_cast<uint32_t>(y==0.f?0.f:y);
+    const uint32_t sorted=(bits>>31)?~bits:(bits^0x80000000u);
+    return (Key(sorted)<<32)|uint32_t(k);
 }
-bool route(const Grid &height,int w,int h,const Grid *preserve,const Grid *rain,const Grid *sources,
-           float sourceFlow,const std::atomic_bool &stop,Drainage &d,const std::function<void()> &checkpoint) {
+bool flood(const Grid &height,int w,int h,const Grid *preserve,const std::atomic_bool &stop,
+           Drainage &d,const std::function<void()> &checkpoint) {
     if(w<1||h<1||w>16384||h>16384||height.size()!=size_t(w)*h||stop.load())return false;
     const int n=w*h;
-    for(auto a:{preserve,rain,sources})if(a && a->size()!=height.size())return false;
+    if(preserve && preserve->size()!=height.size())return false;
+    // The frontier and flow grid have disjoint lifetimes.
+    Grid().swap(d.flow);
     d.filled=height;
     d.down.assign(n,-2);d.order.clear();d.order.reserve(n);
-    auto later=[&](int a,int b) {
-        return d.filled[a]==d.filled[b]?a>b:d.filled[a]>d.filled[b];
+    std::vector<Key> heap;heap.reserve(n);
+    auto outlet=[&](int k) {
+        d.down[k]=-1;
+        heap.push_back(spillKey(d.filled[k],k));
     };
-    std::vector<int> heap;heap.reserve(n);
-    std::priority_queue<int,std::vector<int>,decltype(later)> q(later,std::move(heap));
     for(int z=0;z<h;++z) {
         if(stop.load())return false;
-        for(int x=0;x<w;++x) {
-            const int k=z*w+x;
-            if(x==0||z==0||x+1==w||z+1==h||readAt(preserve,k)>.5) {
-                d.down[k]=-1;
-                q.push(k);
-            }
+        const int row=z*w;
+        if(!z||z+1==h) {
+            for(int x=0;x<w;++x)outlet(row+x);
+        } else {
+            outlet(row);
+            if(w>1)outlet(row+w-1);
+            if(preserve)for(int x=1;x+1<w;++x)if((*preserve)[row+x]>.5f)outlet(row+x);
         }
     }
+    std::priority_queue<Key,std::vector<Key>,std::greater<Key>> q(std::greater<Key>{},std::move(heap));
     // The unprocessed tail of the topological order doubles as a FIFO.
     // A flooded neighbour at or below this spill elevation cannot be reached
     // at a lower level. Finish that flat before extracting another minimum.
@@ -52,28 +65,51 @@ bool route(const Grid &height,int w,int h,const Grid *preserve,const Grid *rain,
             if(stop.load())return false;
         }
         if(head==d.order.size()) {
-            d.order.push_back(q.top());
+            d.order.push_back(int(uint32_t(q.top())));
             q.pop();
         }
         const int k=d.order[head++],x=k%w,z=k/w;
-        double best=0;
-        for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i) {
-            if(!(i||j)||z+j<0||z+j>=h||x+i<0||x+i>=w)continue;
-            int b=k+j*w+i;
-            if(d.down[b]==-2) {
-                d.down[b]=k;
-                if(d.filled[b]<=d.filled[k]) {
-                    d.filled[b]=d.filled[k];
-                    d.order.push_back(b);
-                } else q.push(b);
-            }
-            // All strict descents have left the heap first. On flats retain
-            // the discovery parent so equal elevations cannot form a cycle.
-            double slope=(d.filled[k]-d.filled[b])*(i&&j?.70710678118:1.);
-            if(d.down[k]>=0 && slope>best) {d.down[k]=b;best=slope;}
+        auto visit=[&](int b) {
+            if(d.down[b]!=-2)return;
+            d.down[b]=k;
+            if(d.filled[b]<=d.filled[k]) {
+                d.filled[b]=d.filled[k];
+                d.order.push_back(b);
+            } else q.push(spillKey(d.filled[b],b));
+        };
+        if(x && z && x+1<w && z+1<h) {
+            visit(k-w-1);visit(k-w);visit(k-w+1);
+            visit(k-1);             visit(k+1);
+            visit(k+w-1);visit(k+w);visit(k+w+1);
+        } else for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i) {
+            if(z+j>=0 && z+j<h && x+i>=0 && x+i<w)visit(k+j*w+i);
         }
     }
-    return accumulate(d,rain,sources,sourceFlow,stop);
+    // Strict descents always leave the flood queue first. Resolve them in
+    // cache-friendly row order. Flat cells retain their discovery parents.
+    auto slopes=[&](int first,int end) {
+        for(int z=std::max(1,first);z<std::min(end,h-1);++z) {
+            if(stop.load(std::memory_order_relaxed))return;
+            for(int k=z*w+1;k<(z+1)*w-1;++k) {
+                if(d.down[k]<0)continue;
+                double best=0;
+                for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i) {
+                    const int b=k+j*w+i;
+                    const double slope=(d.filled[k]-d.filled[b])*(i&&j?.70710678118:1.);
+                    if(slope>best) {d.down[k]=b;best=slope;}
+                }
+            }
+        }
+    };
+    if(checkpoint)slopes(0,h);
+    else bands(w,h,slopes);
+    return !stop.load();
+}
+}
+bool route(const Grid &height,int w,int h,const Grid *preserve,const Grid *rain,const Grid *sources,
+           float sourceFlow,const std::atomic_bool &stop,Drainage &d,const std::function<void()> &checkpoint) {
+    for(auto a:{rain,sources})if(a && a->size()!=height.size())return false;
+    return flood(height,w,h,preserve,stop,d,checkpoint) && accumulate(d,rain,sources,sourceFlow,stop);
 }
 namespace {
 void bankDistance(Grid &dist,int w,int h,const std::atomic_bool &stop) {
@@ -101,9 +137,11 @@ bool drainage(const QString &type,const Op &o,Drainage &d) {
     int n=o.w*o.h,field=wet?8:int(o.num("field"));
     const double area=std::max(1.,unit(o.num("area"))*n);
     const auto rain=o.get("rain"),sources=o.get("sources");
-    if(d.order.empty()) {
-        if(!route(*o.src,o.w,o.h,o.get("preserve"),rain,sources,float(area),o.stop,d))return true;
-    } else if(!reshape && !accumulate(d,rain,sources,float(area),o.stop))return true;
+    for(auto a:{rain,sources})if(a && a->size()!=o.src->size())return true;
+    if(d.order.empty() && !flood(*o.src,o.w,o.h,o.get("preserve"),o.stop,d,{})) {
+        d.order.clear();
+        return true;
+    }
     if(reshape) {
         if(field==0)o.out=d.filled;
         else if(field==1)o.map([&](int k,int,int,double,double,double a){return d.filled[k]-a;});
@@ -121,32 +159,34 @@ bool drainage(const QString &type,const Op &o,Drainage &d) {
     }
     const double cut=unit(o.num("cut")),radius=std::max(1.,o.num("radius")*std::max(o.w,o.h)/512.);
     auto hard=o.get("hardness"),water=o.get("water");
+    if(field!=3 && field!=11 && !(field==7 && water) && !accumulate(d,rain,sources,float(area),o.stop))return true;
     if(field==7||field==8) {
         o.map([&](int k,int,int,double,double,double a){
             return (water?(*water)[k]>.5:d.flow[k]>=area||d.filled[k]>a)?0.:1e6;
         });
         bankDistance(o.out,o.w,o.h,o.stop);
     }
+    const double logArea=std::log1p(double(n));
     o.map([&](int k,int x,int z,double,double,double a){
+        if(field==7)return unit(o.out[k]/radius);
+        if(field==11)return double(d.filled[k]>a);
         const int b=d.down[k];
-        const double flow=d.flow[k],slope=b<0?0:(d.filled[k]-d.filled[b])*std::max(o.w,o.h);
-        const double stream=ease(flow/area-.5),speed=std::sqrt(unit(slope*.33));
+        if(field==3)return b<0?0.:.5+std::atan2(double(b/o.w-z),double(b%o.w-x))/turn;
+        const double flow=d.flow[k];
+        if(field==2)return unit(std::log1p(flow)/logArea);
+        if(field==6)return flow>=area||d.filled[k]>a?double(d.filled[k]):0.;
+        const double stream=ease(flow/area-.5);
+        if(field==0)return stream;
+        const double slope=b<0?0:(d.filled[k]-d.filled[b])*std::max(o.w,o.h);
+        const double speed=std::sqrt(unit(slope*.33));
+        if(field==4)return speed*stream;
+        if(field==8)return unit((1-ease(o.out[k]/radius))*(1-.55*speed)+.35*unit(flow/area));
         const double depth=cut*stream*unit(.4+.25*std::log1p(flow/area))*(1-unit(readAt(hard,k)));
+        if(field==5)return std::max(d.filled[k]-a,depth);
         const double wash=depth*(.5+.5*speed),silt=.35*depth*(1-speed);
-        switch(field) {
-        case 1:return a-wash+silt;
-        case 2:return unit(std::log1p(flow)/std::log1p(double(n)));
-        case 3:return b<0?0.:.5+std::atan2(double(b/o.w-z),double(b%o.w-x))/turn;
-        case 4:return speed*stream;
-        case 5:return std::max(d.filled[k]-a,depth);
-        case 6:return flow>=area||d.filled[k]>a?double(d.filled[k]):0.;
-        case 7:return unit(o.out[k]/radius);
-        case 8:return unit((1-ease(o.out[k]/radius))*(1-.55*speed)+.35*unit(flow/area));
-        case 9:return wash;
-        case 10:return silt;
-        case 11:return double(d.filled[k]>a);
-        default:return stream;
-        }
+        if(field==9)return wash;
+        if(field==10)return silt;
+        return a-wash+silt;
     });
     return true;
 }

@@ -124,7 +124,10 @@ QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
                 return QPoint(qRound(p.x()),qRound(p.z()));
             };
             const int r=e.width/2+3+e.bend;
-            result=result.united(QRect(at(e.from),at(e.to)).normalized().adjusted(-r,-r,r,r));
+            auto bounds = QRect(at(e.from),at(e.to)).normalized();
+            for (const auto &point : e.guide)
+                bounds |= QRect(qRound(point.x()), qRound(point.z()), 1, 1);
+            result |= bounds.adjusted(-r,-r,r,r);
         }
     };
     include(a,b);
@@ -495,6 +498,20 @@ bool independentTransform(const wb::World &world, const wb::CreationState &befor
     }
     return moved && wb::canReuseScatter(world, *previous, *moved);
 }
+// Keep legacy projects editable, but reject newly introduced duplicate or collapsed segments.
+QSet<QString> invalidRoadEdges(const wb::CreationState &state) {
+    QHash<QString, QPoint> positions;
+    for (const auto &n : state.roadNodes)
+        positions.insert(n.id, QPoint(qRound(n.position.x()), qRound(n.position.z())));
+    QSet<QPair<QString,QString>> seen;
+    QSet<QString> invalid;
+    for (const auto &e : state.roadEdges) {
+        const auto pair = qMakePair(std::min(e.from,e.to), std::max(e.from,e.to));
+        if (seen.contains(pair) || positions.value(e.from)==positions.value(e.to)) invalid.insert(e.id);
+        seen.insert(pair);
+    }
+    return invalid;
+}
 } // namespace
 bool Editor::commitCreation(wb::CreationState next, const QString &label,
                             const std::vector<wb::TerrainInstance> *terrains) {
@@ -508,6 +525,13 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
         m_parameterPending = std::make_shared<const wb::CreationState>(std::move(next));
         emit placementChanged(); // Refresh the preview and stable detail controls, without generation.
         return true;
+    }
+    if (next.roadNodes != m_world.creation.roadNodes || next.roadEdges != m_world.creation.roadEdges) {
+        auto invalid = invalidRoadEdges(next);
+        if (!invalid.isEmpty() && !invalid.subtract(invalidRoadEdges(m_world.creation)).isEmpty()) {
+            emit failure("道路不能重复连接或连接同一列上的节点");
+            return false;
+        }
     }
     for(const auto &p:next.presets)if(p.enabled){
         auto previous=std::find_if(m_world.creation.presets.begin(),m_world.creation.presets.end(),[&](auto &v){return v.id==p.id;});

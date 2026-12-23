@@ -26,7 +26,7 @@ Pane {
     // Mutate stable rows by ID instead of replacing a QVariantList on every
     // editor notification (including mesh completion), which resets scrolling.
     model:ListModel{id:sceneModel}
-    property var sourceNodes:editor.sceneNodes
+    property var sourceNodes:[]
     property var collapsed:({})
     function toggle(id){
      const next=Object.assign({},collapsed)
@@ -34,19 +34,25 @@ Pane {
      collapsed=next
      syncNodes()
     }
-    onSourceNodesChanged:syncNodes()
-    Component.onCompleted:syncNodes()
+    function refreshNodes(){
+     sourceNodes=editor.sceneNodesSnapshot()
+     syncNodes()
+    }
+    Connections {
+     target:editor
+     function onChanged(){Qt.callLater(sceneList.refreshNodes)}
+    }
+    Component.onCompleted:refreshNodes()
     function syncNodes(){
      const nodes=(sourceNodes||[]).filter(n=>!n.parent || !collapsed[n.parent])
      for(let i=0;i<nodes.length;++i){
       const n=nodes[i]
-      let found=-1
-      for(let j=i;j<sceneModel.count;++j)if(sceneModel.get(j).nodeId===n.id){found=j;break}
       const row={nodeId:String(n.id),nodeName:String(n.name),nodeKind:String(n.kind),nodeVisible:!!n.visible,nodeActive:!!n.active,nodeBasin:!!n.basin,nodeExcludeSea:!!n.excludeSea}
-      if(found<0)sceneModel.insert(i,row)
-      else{
-       if(found!==i)sceneModel.move(found,i,1)
-       for(const key in row)if(sceneModel.get(i)[key]!==row[key])sceneModel.setProperty(i,key,row[key])
+      if(i===sceneModel.count)sceneModel.append(row)
+      else {
+       const current=sceneModel.get(i)
+       if(current.nodeId!==row.nodeId)sceneModel.set(i,row)
+       else for(const key in row)if(current[key]!==row[key])sceneModel.setProperty(i,key,row[key])
       }
      }
      if(sceneModel.count>nodes.length)sceneModel.remove(nodes.length,sceneModel.count-nodes.length)
@@ -73,6 +79,10 @@ Pane {
        ink:node.nodeVisible?"#89cde5":Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16
       }
       Canvas {
+       property string glyphKind:node.nodeKind
+       property bool glyphActive:node.nodeActive
+       onGlyphKindChanged:requestPaint()
+       onGlyphActiveChanged:requestPaint()
        visible:!node.group && node.nodeKind!=="water-node"&&node.nodeKind!=="road-node"
        Layout.preferredWidth:16;Layout.preferredHeight:16
        onPaint:{let c=getContext("2d");c.reset();c.strokeStyle=node.nodeKind==="environment"?Theme.warning:node.nodeActive?Theme.accent:Theme.secondary;c.lineWidth=1.2;c.beginPath();if(node.nodeKind==="environment"){c.arc(8,8,4,0,Math.PI*2);c.moveTo(8,0);c.lineTo(8,2);c.moveTo(8,14);c.lineTo(8,16)}else if(node.nodeKind==="heightmap"||node.nodeKind==="layer"){c.moveTo(1,13);c.lineTo(6,3);c.lineTo(10,10);c.lineTo(13,7);c.lineTo(16,13);c.closePath()}else{c.rect(2,2,12,12);c.moveTo(2,6);c.lineTo(14,6)}c.stroke()}

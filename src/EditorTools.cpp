@@ -87,11 +87,12 @@ QVariantList Editor::sceneNodes() const {
         auto group=groups.constFind(n.id);
         if (group==groups.cend()) continue;
         const QString parent="water-system:"+n.id;
-        const bool visible=std::any_of(group->begin(),group->end(),[&](const auto &id){return water.value(id)->enabled;});
+        const bool visible=std::any_of(group->begin(),group->end(),[&](const auto &id){const auto *child=water.value(id);return child && child->enabled;});
         nodes << QVariantMap{{"id",parent},{"kind","water-system"},{"visible",visible},
             {"name",QString("水系 · %1  (%2)").arg(n.name).arg(group->size())}};
         for (const auto &id:*group) {
             const auto *child=water.value(id);
+            if (!child) continue;
             nodes << QVariantMap{{"id",id},{"parent",parent},{"name",child->name},{"kind","water-node"},
                                  {"basin",child->basin},{"visible",child->enabled}};
         }
@@ -150,32 +151,41 @@ QVariantMap Editor::layerDetails() const {
 QString Editor::materialLabel() const {
     return m_world.palette[m_material].label();
 }
+namespace {
+const wb::CatalogBlock *blockEntry(const wb::World &world, const QString &name) {
+    if (world.assets) {
+        const auto &catalog = world.assets->catalog;
+        auto it = catalog.constFind(name);
+        if (it != catalog.cend()) return &it.value();
+    }
+    const auto &extras = wb::supplementalBlocks();
+    auto it = extras.constFind(name);
+    return it != extras.cend() ? &it.value() : nullptr;
+}
+QVariantList stateOptions(const wb::CatalogBlock &entry, const wb::BlockState &selected) {
+    QVariantList options;
+    for (auto opt=entry.options.cbegin(); opt!=entry.options.cend(); ++opt)
+        options.append(QVariantMap{{"key",opt.key()},{"values",opt.value()},
+            {"value",selected.properties.value(opt.key(),entry.defaults.properties.value(opt.key()))}});
+    return options;
+}
+}
 QVariantList Editor::materialProperties() const {
-    QVariantList list;
-    if (!m_world.assets)
-        return list;
     const auto &s = m_world.palette[m_material];
-    auto options = m_world.assets->catalog.value(s.name).options;
-    for (auto p = options.begin(); p != options.end(); ++p)
-        list << QVariantMap{{"key", p.key()}, {"values", p.value()}, {"value", s.properties.value(p.key())}};
-    return list;
+    const auto *entry = blockEntry(m_world, s.name);
+    return entry ? stateOptions(*entry, s) : QVariantList{};
 }
 QVariantMap Editor::materialReference(const QString &state) const {
     const auto name=state.section('[',0,0).trimmed();
     if (name.isEmpty()) return {};
-    if (m_world.assets) {
-        auto it=m_world.assets->catalog.constFind(name);
-        if (it!=m_world.assets->catalog.cend()) {
-            wb::BlockState selected;
-            QString error;
-            if (!wb::parseCreationBlock(state,selected,error)) selected=it->defaults;
-            QVariantList options;
-            for (auto opt=it->options.cbegin(); opt!=it->options.cend(); ++opt)
-                options.append(QVariantMap{{"key",opt.key()},{"values",opt.value()},
-                    {"value",selected.properties.value(opt.key(),it->defaults.properties.value(opt.key()))}});
-            return {{"name",name},{"title",it->title},{"thumbnail",it->thumbnailData},
-                    {"options",options},{"fallback",it->preview && it->preview->fallback}};
-        }
+    if (const auto *entry = blockEntry(m_world, name)) {
+        wb::BlockState selected;
+        QString error;
+        if (!wb::parseCreationBlock(state,selected,error)) selected=entry->defaults;
+        QVariantMap row{{"name",name},{"title",entry->title},{"thumbnail",entry->thumbnailData},
+            {"options",stateOptions(*entry, selected)},{"fallback",entry->preview && entry->preview->fallback}};
+        if (wb::validSnow(entry->defaults)) row["color"]=QColor("#edf7ff");
+        return row;
     }
     // A texture-only pack uses the built-in palette's model thumbnails.
     if (!m_world.assets || m_world.assets->catalog.isEmpty()) {
@@ -191,17 +201,17 @@ QVariantList Editor::blockCatalog(const QString &filter) const {
     std::vector<std::pair<int, QVariantMap>> ranked;
     auto add = [&](const QString &name, const QString &title, const QStringList &keys,
                    std::shared_ptr<const wb::BlockModel> model, const QString &thumbnail, int id) {
-        int score = wb::searchScore(keys, filter);
+        const bool snow = wb::supplementalBlocks().contains(name);
+        int score = wb::searchScore(snow ? wb::searchKeys(name,title) : keys, filter);
         if (score < 0)
             return;
         const auto &color = wb::info(id < wb::BlockCount ? id : wb::Stone);
         ranked.push_back({score, QVariantMap{{"name", name},
                                              {"title", title},
                                              {"thumbnail", thumbnail},
-                                             {"color", QColor::fromRgbF(color.r, color.g, color.b)},
+                                             {"color", snow ? QColor("#edf7ff") : QColor::fromRgbF(color.r, color.g, color.b)},
                                              {"full",model->full && !model->translucent && !model->fallback && !model->faces.empty()},
-                                             {"hasProperties", m_world.assets && m_world.assets->catalog.contains(name) &&
-                                                 !m_world.assets->catalog.constFind(name)->options.empty()},
+                                             {"hasProperties", blockEntry(m_world,name) && !blockEntry(m_world,name)->options.empty()},
                                              {"fallback", model->fallback},
                                              {"diagnostic", model->diagnostic}}});
     };
@@ -224,6 +234,9 @@ QVariantList Editor::blockCatalog(const QString &filter) const {
             }
             add(name, title, wb::searchKeys(name, title), m_world.models[i], thumbnail, i);
         }
+    for (const auto &entry : wb::supplementalBlocks())
+        if (!m_world.assets || !m_world.assets->catalog.contains(entry.name))
+            add(entry.name, entry.title, entry.searchTerms, entry.preview, {}, wb::BlockCount);
     std::stable_sort(ranked.begin(), ranked.end(),
                      [](const auto &a, const auto &b) { return a.first < b.first; });
     QVariantList list;
@@ -338,8 +351,8 @@ void Editor::selectBlock(const QString &name) {
     if (name.contains('[')) {
         wb::BlockState state;
         QString error;
-        if (!wb::parseCreationBlock(name,state,error) || !m_world.assets ||
-            !m_world.assets->validate(state,error)) {
+        if (!wb::parseCreationBlock(name,state,error) ||
+            (!wb::validSnow(state) && (!m_world.assets || !m_world.assets->validate(state,error)))) {
             emit failure(error.isEmpty() ? "请先加载包含该方块的资源" : error);
             return;
         }
@@ -355,23 +368,22 @@ void Editor::selectBlock(const QString &name) {
             setMaterial(i);
             return;
         }
-    if (m_world.assets && m_world.assets->catalog.contains(name)) {
+    if (const auto *entry = blockEntry(m_world, name)) {
         try {
-            setMaterial(int(m_world.intern(m_world.assets->catalog[name].defaults)));
+            setMaterial(int(m_world.intern(entry->defaults)));
         } catch (const std::exception &e) {
             emit failure(e.what());
         }
     }
 }
 void Editor::setBlockProperty(const QString &key, const QString &value) {
-    if (!m_world.assets || assetBusy())
-        return;
+    if (assetBusy()) return;
     endStroke();
     auto s = m_world.palette[m_material];
     s.properties[key] = value;
     QString error;
-    if (!m_world.assets->validate(s, error)) {
-        emit failure(error);
+    if (!wb::validSnow(s) && (!m_world.assets || !m_world.assets->validate(s, error))) {
+        emit failure(error.isEmpty() ? "无效方块属性" : error);
         return;
     }
     try {
@@ -465,6 +477,7 @@ void Editor::setMcpEnabled(bool enabled) {
         QSettings().setValue("automation/mcpEnabled",enabled);
     if (m_mcp)
         m_mcp->setEnabled(enabled);
+    emit mcpActivityChanged();
     emit changed();
 }
 QString Editor::mcpConfiguration() const {
@@ -696,28 +709,54 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         return regionJobInfo();
     }
     if (name == "catalog") {
-        QString query = args["query"].toString();
-        int limit = args.contains("limit") ? integer(args["limit"], 1, 200) : 50;
-        QJsonArray blocks;
-        int total = 0;
+        const QString query = args["query"].toString().trimmed();
+        const int limit = args.contains("limit") ? integer(args["limit"], 1, 200) : 50;
+        const bool explicitState = query.contains('[');
+        wb::BlockState requested;
+        QString error;
+        if (explicitState && (query.size() > 256 || !wb::parseCreationBlock(query, requested, error)))
+            throw std::runtime_error("无效方块状态查询");
+        struct Match {
+            int score;
+            wb::BlockState state;
+            QString title;
+            QMap<QString, QStringList> options;
+        };
+        std::vector<Match> ranked;
         auto append = [&](const wb::BlockState &s, const QString &title,
                           const QMap<QString, QStringList> &options) {
-            if (wb::searchScore(wb::searchKeys(s.name, title), query) < 0)
+            if (explicitState) {
+                if (s.name != requested.name) return;
+                auto selected = s;
+                selected.properties.insert(requested.properties);
+                if (selected != s && !wb::validSnow(selected) &&
+                    (!m_world.assets || !m_world.assets->validate(selected, error))) return;
+                ranked.push_back({0, selected, title, options});
                 return;
-            ++total;
-            if (blocks.size() >= limit)
-                return;
-            QJsonObject props;
-            for (auto p = options.begin(); p != options.end(); ++p)
-                props[p.key()] = QJsonArray::fromStringList(p.value());
-            blocks << QJsonObject{{"block", s.label()}, {"title", title}, {"properties", props}};
+            }
+            const bool exact = s.name == query || s.name == "minecraft:" + query;
+            const int score = exact ? 0 : wb::searchScore(wb::searchKeys(s.name, title), query);
+            if (score >= 0) ranked.push_back({exact ? -1 : score, s, title, options});
         };
         if (m_world.assets && !m_world.assets->catalog.isEmpty())
-            for (auto i = m_world.assets->catalog.begin(); i != m_world.assets->catalog.end(); ++i)
-                append(i->defaults, i->title, i->options);
+            for (const auto &entry : std::as_const(m_world.assets->catalog))
+                append(entry.defaults, entry.title, entry.options);
         else
             for (int i = 0; i < wb::BlockCount; ++i)
                 append(m_world.palette[i], QString::fromUtf8(wb::info(i).name), {});
+        for (const auto &entry : wb::supplementalBlocks())
+            if (!m_world.assets || !m_world.assets->catalog.contains(entry.name))
+                append(entry.defaults, entry.title, entry.options);
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) { return a.score < b.score; });
+        const int total = int(ranked.size());
+        QJsonArray blocks;
+        for (int i = 0; i < std::min(limit, total); ++i) {
+            const auto &entry = ranked[i];
+            QJsonObject props;
+            for (auto p = entry.options.cbegin(); p != entry.options.cend(); ++p)
+                props[p.key()] = QJsonArray::fromStringList(p.value());
+            blocks << QJsonObject{{"block", entry.state.label()}, {"title", entry.title}, {"properties", props}};
+        }
         return {{"blocks", blocks}, {"matches", total}, {"truncated", total > limit}};
     }
     if (name == "read_region") {
@@ -1103,8 +1142,8 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                 known = true;
                 break;
             }
-        if (m_world.assets && m_world.assets->catalog.contains(s.name)) {
-            s = m_world.assets->catalog[s.name].defaults;
+        if (const auto *entry = blockEntry(m_world, s.name)) {
+            s = entry->defaults;
             known = true;
         }
         if (!known)
@@ -1117,7 +1156,9 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
             keys << pair[0];
             s.properties[pair[0]] = pair[1];
         }
-        if (m_world.assets && m_world.assets->catalog.contains(s.name)) {
+        if (wb::supplementalBlocks().contains(s.name)) {
+            if (!wb::validSnow(s)) throw std::runtime_error("雪块不接受属性，雪层只接受 layers=1 至 8");
+        } else if (m_world.assets && m_world.assets->catalog.contains(s.name)) {
             QString error;
             if (!m_world.assets->validate(s, error))
                 throw std::runtime_error(error.toStdString());

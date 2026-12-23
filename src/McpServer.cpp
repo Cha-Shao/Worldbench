@@ -35,7 +35,7 @@ QJsonArray toolList() {
         "Coordinates are Minecraft XYZ; Y is up.",
         {}, {}, true);
     add("creation",
-        "Inspect or edit the shared PCG/asset/road/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], rivers ignore y and cut into terrain, width, depth, bed, bedLayers 1-16, side, sideWidth 0-32, bank, shore, bedGraph, shoreGraph, basin=true fills an enclosed depression to position Y, excludeSea=true instead removes automatic sea water in a closed depression below sea level while preserving rivers and lakes, no edges allowed) and waterEdges (from, to, mode auto/river/falls/natural, fallAt, meander, maxCut). Auto routes between the supplied nodes using local runoff and slope. Use falls for a deliberate drop. River profiles use riverProfiles, profileId and useProfile. For an entire system use edit operation fluid with data.id and changes.kind water/lava, speed, viscosity, cooling, crust, accretion, glow and contact. For shared style use edit operation waterStyle with data.id water-system:<first node id>, basin and changes. For local settings use node id with changes.individual=true first. Use edit operation splitWater with data.id of a reach to insert a bend node. "
+        "Inspect or edit the shared PCG/asset/road/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], rivers ignore y and cut into terrain, width, depth, bed, bedLayers 1-16, side, sideWidth 0-32, bank, shore, bedGraph, shoreGraph, basin=true fills an enclosed depression to position Y, excludeSea=true instead removes automatic sea water in a closed depression below sea level while preserving rivers and lakes, no edges allowed) and waterEdges (from, to, mode auto/river/falls/natural, fallAt, meander, maxCut). Auto routes between the supplied nodes using local runoff and slope. Use falls for a deliberate drop. River profiles use riverProfiles, profileId and useProfile. For an entire system use edit operation fluid with data.id and changes.kind water/lava, speed, viscosity, cooling, crust, accretion, glow and contact. For shared style use edit operation waterStyle with data.id water-system:<first node id>, basin and changes. For local settings use node id with changes.individual=true first. Use edit operation splitRoad with data.id and optional ratio (0 to 1, default 0.5) to insert a road junction. Set autoRoute on a road edge for terrain routing with maxSlope and maxCut. Use edit operation splitWater with data.id of a reach to insert a bend node. "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/road_node/"
         "edit/file/"
         "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem "
@@ -96,7 +96,8 @@ QJsonArray toolList() {
         {"action"}, false);
     add("catalog",
         "Search loaded version's block names, visual properties and suggested states. JAR assets do not "
-        "define all gameplay defaults.",
+        "define all gameplay defaults. Even without resources, use minecraft:snow_block for a full snow block "
+        "or minecraft:snow[layers=1] for ground snow (layers 1-8, default 1).",
         {{"query", str}, {"limit", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 200}}}}, {},
         true);
     add("read_region",
@@ -354,7 +355,7 @@ McpServer::McpServer(Editor *editor) : QObject(editor), m_editor(editor) {
                                 {"isError", true}};
                             m_activity = "已拒绝 " + name + "：" + QString::fromUtf8(e.what());
                         }
-                        emit m_editor->changed();
+                        emit m_editor->mcpActivityChanged();
                     } else
                         protocolError(-32601, "Method not found");
                     if (!guardedSocket || guardedSocket->state() != QLocalSocket::ConnectedState)

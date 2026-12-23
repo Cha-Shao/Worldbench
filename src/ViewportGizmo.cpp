@@ -29,13 +29,27 @@ std::array<QVector3D, 3> gizmoBasis(const wb::TerrainInstance &i, int mode, QVec
     }
     return basis;
 }
+// Cache both successful and failed lookups. Store indices, never pointers,
+// across scene edits. A placement/selection notification clears all indices.
+template<class Rows>
+const auto *gizmoTarget(const Rows &rows, const QString &id, int &index) {
+    if (index == -2 || (index >= 0 && (index >= int(rows.size()) || rows[index].id != id))) {
+        index = -1;
+        if (!id.isEmpty()) {
+            for (int i = 0; i < int(rows.size()); ++i) {
+                if (rows[i].id == id) { index = i; break; }
+            }
+        }
+    }
+    return index >= 0 ? &rows[index] : nullptr;
+}
 const int planeAxes[3][2] = {{0, 1}, {0, 2}, {1, 2}};
-QVector3D gizmoAnchor(const wb::TerrainInstance &i) {
+} // namespace
+QVector3D Viewport::gizmoAnchor(const wb::TerrainInstance &i) {
     // A stable editing anchor, independent of evaluated terrain, visibility, rotation and scale.
     const auto pivot = i.pivot();
     return {pivot.x(), float(i.y + i.high + 7), pivot.z()};
 }
-} // namespace
 void Viewport::setSnapEnabled(bool enabled) {
     m_snapEnabled = enabled;
     QSettings().setValue("input/transformSnap", enabled);
@@ -80,9 +94,8 @@ QVector3D Viewport::gizmoScaleSigns(const QString &id) const {
             return {scale.x() < 0 ? -1.f : 1.f, scale.y() < 0 ? -1.f : 1.f, scale.z() < 0 ? -1.f : 1.f};
     }
     if (m_editor)
-        for (const auto &p : m_editor->renderCreation().presets)
-            if (p.id == id)
-                return {p.scale.x() < 0 ? -1.f : 1.f, 1.f, p.scale.z() < 0 ? -1.f : 1.f};
+        if (const auto *p = gizmoTarget(m_editor->renderCreation().presets, id, m_gizmoIndices.preset))
+            return {p->scale.x() < 0 ? -1.f : 1.f, 1.f, p->scale.z() < 0 ? -1.f : 1.f};
     return {1, 1, 1};
 }
 // Adapt object semantics to the one gizmo geometry/input path. The adapter is
@@ -108,40 +121,36 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
     const auto id = m_editor->selectedNode();
     t = wb::TerrainInstance{};
     t.id = id;
-    for (const auto &v : state.volumes)
-        if (v.id == id && v.visible) {
-            kind = "volume";
-            t.rotationX = qRound(v.rotation.x());
-            t.rotationY = qRound(v.rotation.y());
-            t.rotationZ = qRound(v.rotation.z());
-            t.name = v.name;
-            anchor = (v.min + v.max) * .5f;
+    if (const auto *v = gizmoTarget(state.volumes, id, m_gizmoIndices.volume); v && v->visible) {
+        kind = "volume";
+        t.rotationX = qRound(v->rotation.x());
+        t.rotationY = qRound(v->rotation.y());
+        t.rotationZ = qRound(v->rotation.z());
+        t.name = v->name;
+        anchor = (v->min + v->max) * .5f;
+    }
+    if (const auto *p = gizmoTarget(state.presets, id, m_gizmoIndices.preset); p && p->enabled) {
+        kind = "asset";
+        t.name = p->name;
+        anchor = p->position;
+        // Structure yaw uses clockwise integer quarter turns.
+        t.rotationY = -int(p->rotation.y());
+        t.scaleX = int(std::abs(p->scale.x()) * 100);
+        t.scaleY = int(std::abs(p->scale.y()) * 100);
+        t.scaleZ = int(std::abs(p->scale.z()) * 100);
+    }
+    if (m_editor->placementAsset() == "@water") {
+        if (const auto *n = gizmoTarget(state.waterNodes, id, m_gizmoIndices.water); n && n->enabled) {
+            kind = n->basin ? "water" : "river";
+            t.name = n->name;
+            anchor = {n->position.x()+.5f, float(wb::waterLevel(m_editor->world(),*n)+1), n->position.z()+.5f};
         }
-    for (const auto &p : state.presets)
-        if (p.id == id && p.enabled) {
-            kind = "asset";
-            t.name = p.name;
-            anchor = p.position;
-            // Structure yaw uses clockwise integer quarter turns.
-            t.rotationY = -int(p.rotation.y());
-            t.scaleX = int(std::abs(p.scale.x()) * 100);
-            t.scaleY = int(std::abs(p.scale.y()) * 100);
-            t.scaleZ = int(std::abs(p.scale.z()) * 100);
-        }
-    if(m_editor->placementAsset()=="@water") for(const auto &n:state.waterNodes)
-        if(n.id==id && n.enabled) {
-            kind=n.basin?"water":"river";
-            t.name=n.name;
-            anchor={n.position.x()+.5f,float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f};
-        }
-    for (const auto &n : state.roadNodes)
-        if (n.id == id && n.enabled) {
-            kind = "road";
-            t.name = n.name;
-            anchor = n.position + QVector3D(0, 1, 0);
-            if (!n.styleId.isEmpty() && m_editor->world().contains(qRound(anchor.x()),0,qRound(anchor.z())))
-                anchor.setY(m_editor->world().height(qRound(anchor.x()),qRound(anchor.z()))+1);
-        }
+    }
+    if (const auto *n = gizmoTarget(state.roadNodes, id, m_gizmoIndices.road); n && n->enabled) {
+        kind = "road";
+        t.name = n->name;
+        anchor = roadAnchor(*n);
+    }
     if (kind.isEmpty())
         return false;
     t.x = int(std::lround(anchor.x()));
@@ -150,7 +159,7 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
     return true;
 }
 QVariantMap Viewport::gizmoOverlay() const {
-    QVariantList markers, axes;
+    QVariantList axes;
     if (!m_editor || width() < 1 || height() < 1)
         return {};
     if (!m_builder && m_editor->tool() >= 0 && m_editor->tool() <= 5)
@@ -158,44 +167,20 @@ QVariantMap Viewport::gizmoOverlay() const {
     const auto &world = m_editor->world();
     const wb::TerrainInstance *selected = nullptr;
     QVector3D center;
-    for (const auto &i : world.heights.instances) {
-        if (i.libraryOnly)
-            continue;
-        const auto pivot = i.pivot();
-        const int x = int(pivot.x()), z = int(pivot.z());
-        if (!world.contains(x, 0, z) && !(m_gizmoDragging && i.id == m_gizmoInitial.id))
-            continue;
-        const auto position = gizmoAnchor(i);
-        bool visible;
-        auto screen = projectPoint(position, &visible);
-        visible = visible && screen.x() > 16 && screen.x() < width() - 16 && screen.y() > 55 &&
-                  screen.y() < height() - 65;
-        if (visible)
-            markers.append(QVariantMap{{"id", i.id},
-                                       {"name", i.name},
-                                       {"x", screen.x()},
-                                       {"y", screen.y()},
-                                       {"enabled", i.enabled},
-                                       {"selected", m_editor->selectedNodes().contains(i.id)}});
-        if (i.id == m_editor->selectedNode() && (visible || m_gizmoDragging)) {
-            selected = &i;
-            center = position;
+    if (const auto *i = gizmoTarget(world.heights.instances, m_editor->selectedNode(), m_gizmoIndices.terrain);
+        i && !i->libraryOnly) {
+        const auto pivot = i->pivot();
+        if (world.contains(int(pivot.x()), 0, int(pivot.z())) ||
+            (m_gizmoDragging && i->id == m_gizmoInitial.id)) {
+            const auto position = gizmoAnchor(*i);
+            bool visible;
+            const auto screen = projectPoint(position, &visible);
+            if ((visible && screen.x() > 16 && screen.x() < width() - 16 &&
+                 screen.y() > 55 && screen.y() < height() - 65) || m_gizmoDragging) {
+                selected = i;
+                center = position;
+            }
         }
-    }
-    // Keep offscreen road and water endpoints available to their line overlay,
-    // but do not create badge items for them.
-    if (m_showInstanceIcons && !m_builder) for (auto entry : creationOverlay()) {
-        const auto o = entry.toMap();
-        const double x = o["x"].toDouble(), y = o["y"].toDouble();
-        if (x < -12 || y < -12 || x > width()+12 || y > height()+12)
-            continue;
-        markers.append(QVariantMap{{"id", o["id"]},
-                                   {"name", o["name"]},
-                                   {"x", o["x"]},
-                                   {"y", o["y"]},
-                                   {"enabled", true},
-                                   {"selected", o["selected"]},
-                                   {"kind", o["kind"]}});
     }
     wb::TerrainInstance creation;
     QString kind;
@@ -208,8 +193,9 @@ QVariantMap Viewport::gizmoOverlay() const {
             center = anchor;
         }
     }
-    if (!m_showInstanceIcons || m_builder) markers.clear();
-    QVariantMap result{{"markers", markers}, {"axes", axes}, {"mode", m_gizmoMode}};
+    // Selection handles are independent of the icon filter. Badge picking
+    // reads this exact list, so suppressed icons never intercept a click.
+    QVariantMap result{{"markers", creationOverlay()}, {"axes", axes}, {"mode", m_gizmoMode}};
     if ((kind == "road" || kind=="water" || kind=="river") && m_gizmoMode != 0)
         return result;
     if (!selected || m_editor->tool() != -1)

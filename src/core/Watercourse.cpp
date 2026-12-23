@@ -5,6 +5,7 @@
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <stdexcept>
 #include <unordered_set>
 #include <queue>
@@ -283,6 +284,45 @@ Course riverRoute(const World &w,const WaterNode &a,const WaterNode &b,int meand
 }
 
 }
+// Keep only raw valley paths, never stamped water columns. Width profiles,
+// mouths, bed edits, cooling, and cut limits are applied on every rebuild.
+struct RiverRouteCache {
+    struct Parameters {
+        QVector3D start,end;
+        int startWidth,endWidth,meander;
+        bool startLake,endLake;
+        bool operator==(const Parameters &) const = default;
+    };
+    struct Entry {
+        Parameters parameters;
+        std::shared_ptr<const Course> course;
+    };
+    HeightField terrain;
+    QRect bounds;
+    int seaLevel;
+    QHash<QString,Entry> paths;
+    size_t bytes=0;
+    explicit RiverRouteCache(const World &w):terrain(w.heights),bounds(w.originX,w.originZ,w.width,w.depth),seaLevel(w.seaLevel) {}
+    bool matches(const World &w) const {
+        // Terrain snapshots share immutable rasters and copy-on-write edits.
+        // HeightField::operator== can fall back to scanning the whole world.
+        const auto &a=terrain,&b=w.heights;
+        if(seaLevel!=w.seaLevel || bounds!=QRect(w.originX,w.originZ,w.width,w.depth) ||
+           a.width!=b.width || a.depth!=b.depth || a.originX!=b.originX || a.originZ!=b.originZ ||
+           a.seed!=b.seed || a.generator!=b.generator || a.baseHeight!=b.baseHeight ||
+           a.variation!=b.variation || a.flat!=b.flat || a.dense!=b.dense || a.foundation!=b.foundation ||
+           a.soloTarget!=b.soloTarget || a.layers.size()!=b.layers.size() || a.instances.size()!=b.instances.size())return false;
+        for(size_t i=0;i<a.layers.size();++i) {
+            const auto &x=a.layers[i],&y=b.layers[i];
+            if(x.id!=y.id || x.enabled!=y.enabled || x.deltas!=y.deltas)return false;
+        }
+        for(size_t i=0;i<a.instances.size();++i) {
+            const auto &x=a.instances[i],&y=b.instances[i];
+            if(x.rasters()!=y.rasters() || x.edits!=y.edits || x.previewField!=y.previewField || x!=y)return false;
+        }
+        return true;
+    }
+};
 QRect waterFootprint(const CreationState &s, const QRect &area, const CreationState *other) {
     QRect result;
     if (s.waterNodes.empty()) return result;
@@ -342,6 +382,7 @@ struct ChannelHit {
     bool side=false,painted=false,mouth=false;
     int band=-1;
     float along=0;
+    int ground=0;
 };
 // Only lower a ridge between two submerged beds. Walk parallel grid lines
 // through the actual stamped footprint, including the rounded node cap.
@@ -409,7 +450,7 @@ void gradeOutlet(const World &w,std::unordered_map<int,ChannelHit> &hits,const O
 }
 // Resample by travelled distance for width, depth, splits and cooling.
 std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
-                         const WaterEdge &edge,const std::function<void()> &checkpoint) {
+                         const WaterEdge &edge,const std::function<void()> &checkpoint,const Course *cached=nullptr) {
     const double dx=b.position.x()-a.position.x(),dz=b.position.z()-a.position.z();
     const double length=std::hypot(dx,dz),nx=-dz/length,nz=dx/length;
     const int y0=waterLevel(w,a),y1=waterLevel(w,b);
@@ -424,9 +465,9 @@ std::vector<Sample> path(const World &w,const WaterNode &a,const WaterNode &b,
     };
     std::vector<double> offset(steps+1);
     const bool natural=edge.mode=="natural"||edge.mode=="auto";
-    Course course;
-    if(natural)course=riverRoute(w,a,b,edge.meander,checkpoint);
-    else if(reach) {
+    const auto computed=natural && !cached ? riverRoute(w,a,b,edge.meander,checkpoint) : Course{};
+    const auto &course=cached?*cached:computed;
+    if(!natural && reach) {
         std::vector<double> prev(n,1e30),cost(n);
         std::vector<unsigned char> parent((steps+1)*n);
         prev[reach]=0;
@@ -688,7 +729,7 @@ bool splitWater(const World &w,CreationState &s,const QString &id,const QString 
     return true;
 }
 
-WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,WaterfallGuides *guides,QHash<QString,int> *cuts,RiverLines *lines) {
+WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,WaterfallGuides *guides,QHash<QString,int> *cuts,RiverLines *lines,RiverRoutes *routes) {
     const auto &s=w.creation;
     const auto resolved=resolvedWaterNodes(s);
     QHash<QString,const RiverProfile *> profiles;
@@ -721,7 +762,9 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 const int depth=profile && !profile->depths.empty() ?
                     std::max(1,qRound(double(profile->depthAt(band))*p.depth/profile->depth)) :
                     std::max(1,qRound(p.depth*(1.-cross*cross*cross)));
-                const int ground=w.heights[col];
+                // Adjacent stamps often compete for the same column. Its
+                // uncut elevation is constant over this build.
+                const int ground=current.distance<1. ? current.ground : int(w.heights[col]);
                 int surface=p.mouth?p.level:std::min(ground,p.level);
                 if (p.rise>0) {
                     // Project the actual column, including the rounded end cap.
@@ -735,6 +778,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 const int bed=std::max(World::MinY+1,std::min(ground,level)-depth);
                 const bool side=!style.side.isEmpty() && cross*p.radius>=std::max(.75,p.radius-style.sideWidth);
                 current={d,bed,level,p.bank,side?style.side:style.bed,owner,style.id,bed,side};
+                current.ground=ground;
                 current.mouth=p.mouth;
                 current.band=band;
                 current.along=float(along);
@@ -787,14 +831,83 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         const double shift=node.width%2?0.:.5;
         stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node,node.id);
     }
+    auto previous=routes && w.generated && w.generated->channels ? w.generated->channels->routes.cache : nullptr;
+    if(previous && !previous->matches(w))previous.reset();
+    std::shared_ptr<RiverRouteCache> nextRoutes;
+    size_t reused=0;
+    struct Job {
+        const WaterEdge *edge;
+        const WaterNode *a,*b;
+        int fromLevel,toLevel;
+        RiverRouteCache::Parameters params;
+        std::shared_ptr<const Course> course;
+        bool needsRoute() const {return !course && params.meander && (edge->mode=="natural" || edge->mode=="auto");}
+    };
+    std::vector<Job> jobs;
+    jobs.reserve(s.waterEdges.size());
     for(const auto &edge:s.waterEdges)if(edge.enabled) {
         auto a=nodes.value(edge.from),b=nodes.value(edge.to);
         if(!a || !b)continue;
         const int fromLevel=waterLevel(w,*a),toLevel=waterLevel(w,*b);
         if(fromLevel<toLevel || (fromLevel==toLevel && a->id>b->id))std::swap(a,b);
+        Job job{&edge,a,b,fromLevel,toLevel,{a->position,b->position,a->width,b->width,edge.meander,a->basin,b->basin},{}};
+        if(previous && job.needsRoute()) {
+            const auto it=previous->paths.constFind(edge.id);
+            if(it!=previous->paths.cend() && it->parameters==job.params) {
+                job.course=it->course;
+                ++reused;
+            }
+        }
+        jobs.push_back(std::move(job));
+    }
+    // Search independent valleys concurrently in small batches. Join before
+    // stamping in authored order so ties, limits and edits remain deterministic.
+    const size_t batch=std::clamp(std::thread::hardware_concurrency(),1u,6u);
+    auto prepare=[&](size_t first) {
+        const size_t end=std::min(first+batch,jobs.size());
+        auto compute=[&](Job &j,const std::function<void()> &poll) {
+            j.course=std::make_shared<const Course>(riverRoute(w,*j.a,*j.b,j.params.meander,poll));
+        };
+        std::atomic_bool stop{false};
+        std::vector<std::future<void>> tasks;
+        try {
+            Job *local=nullptr;
+            for(size_t i=first;i<end;++i)if(jobs[i].needsRoute()) {
+                if(!local) {local=&jobs[i];continue;}
+                tasks.push_back(std::async(std::launch::async,[&,i]{
+                    compute(jobs[i],[&]{if(stop.load())throw std::runtime_error("已取消水道计算");});
+                }));
+            }
+            if(local)compute(*local,checkpoint);
+            for(auto &task:tasks) {
+                while(task.wait_for(std::chrono::milliseconds(10))!=std::future_status::ready)checkpoint();
+                task.get();
+            }
+        } catch(...) {
+            // Async futures join before stop and compute leave scope. Only
+            // the caller invokes progress callbacks, including while waiting.
+            stop=true;
+            throw;
+        }
+    };
+    for(size_t index=0;index<jobs.size();++index) {
+        if(index%batch==0)prepare(index);
+        auto &job=jobs[index];
+        const auto &edge=*job.edge;
+        const auto a=job.a,b=job.b;
+        const int fromLevel=job.fromLevel,toLevel=job.toLevel;
+        auto course=std::move(job.course);
+        if(routes && course) {
+            if(!nextRoutes)nextRoutes=std::make_shared<RiverRouteCache>(w);
+            const size_t bytes=course->capacity()*sizeof(QPointF);
+            if(nextRoutes->bytes+bytes<=8*1024*1024) {
+                nextRoutes->paths.insert(edge.id,{job.params,course});
+                nextRoutes->bytes+=bytes;
+            }
+        }
         // Inside a lake the lake owns both the water plane and the bed.
         // Blend the approach up to the actual shore rather than the node.
-        auto line=path(w,*a,*b,edge,checkpoint);
+        auto line=path(w,*a,*b,edge,checkpoint,course.get());
         if(edge.mode=="natural"||edge.mode=="auto") {
             int cut=0;
             for(const auto &p:line)cut=std::max(cut,p.ground-p.level);
@@ -948,6 +1061,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     }
     for (const auto &outlet:outlets) gradeOutlet(w,hits,outlet,checkpoint);
     WaterColumns out;
+    out.reserve(hits.size());
     // Rings outside the cut change the surface material only.
     struct Shore { int level, width; QString owner, style; };
     using Ring=std::unordered_map<int,Shore>;
@@ -970,12 +1084,20 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     // can otherwise erase the very drop needed to identify the waterfall.
     std::unordered_set<int> fallChannel;
     std::vector<int> strip;
-    for (const auto &[col,h]:hits) {
+    for (auto &[col,h]:hits) {
         if (h.distance<0) continue;
         neighbours(col,[&](int c) {
-            auto it=hits.find(c);
-            if (it!=hits.end() && std::abs(it->second.level-h.level)>1 &&
-                fallChannel.insert(col).second) strip.push_back(col);
+            const auto it=hits.find(c);
+            if(it==hits.end())return;
+            const auto &other=it->second;
+            if(std::abs(other.level-h.level)>1 && fallChannel.insert(col).second)strip.push_back(col);
+            // Wet voxels occupy (bed,level]. A one-deep step can otherwise
+            // touch only at an edge. Extend the upper reach down one voxel
+            // without lifting the downstream surface or reshaping lake beds.
+            if(h.bed==h.level-1 && h.bed==other.level && other.bed<other.level &&
+               !editAt(col,h.owner) && !editAt(c,other.owner) &&
+               nodes.value(h.style)->lava==nodes.value(other.style)->lava)
+                h.reference=--h.bed;
         });
     }
     // Cover the largest brush radius on either side, excluding dry banks.
@@ -1049,7 +1171,15 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         neighbours(col,[&](int c){
             auto it=hits.find(c);
             if(it==hits.end()) offer(ring,c,{h.level,h.bank,h.owner,h.style});
-            else if(nodes.value(it->second.style)->lava==nodes.value(h.style)->lava && it->second.bed<it->second.level && it->second.level>h.level+1)curtain=std::max(curtain,it->second.level);
+            else {
+                const auto &upper=it->second;
+                // Lake beds and edited channels may still need a one-block
+                // curtain. Never bridge dry edits or different fluids.
+                if(upper.level>h.level && upper.bed<upper.level &&
+                   (upper.level>h.level+1 || upper.bed==h.level) &&
+                   nodes.value(upper.style)->lava==nodes.value(h.style)->lava)
+                    curtain=std::max(curtain,upper.level);
+            }
         });
         auto &column=out[col];
         column={h.bed,h.level,curtain,h.material,h.owner,0,h.style,fallChannel.contains(col),h.reference,h.side,h.painted,h.band};
@@ -1077,6 +1207,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         }
         ring.swap(next);
     }
+    if(routes)*routes={std::move(nextRoutes),reused};
     return out;
 }
 } // namespace wb

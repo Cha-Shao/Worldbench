@@ -14,6 +14,7 @@ QString Editor::themeMaterialLabel(int id) const {
     const auto &state = m_world.palette[id];
     if (m_world.assets && m_world.assets->catalog.contains(state.name))
         return m_world.assets->catalog[state.name].title;
+    if (wb::validSnow(state)) return wb::bundledBlockTitle(state.name);
     return id < wb::BlockCount ? QString::fromUtf8(wb::info(id).name) : state.name;
 }
 int Editor::resolveThemeMaterial(const QString &name) {
@@ -31,6 +32,9 @@ int Editor::resolveThemeMaterial(const QString &name) {
         const auto &entry = m_world.assets->catalog[name];
         state = entry.defaults;
         model = entry.preview;
+    } else if (auto it = wb::supplementalBlocks().constFind(name); it != wb::supplementalBlocks().cend()) {
+        state = it->defaults;
+        model = it->preview;
     }
     if (!model || !model->full || model->translucent || model->fallback || model->faces.empty()) {
         emit failure(

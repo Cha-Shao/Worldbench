@@ -462,11 +462,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     if (!reuseScatter && !validateCreation(w.creation, error))
         return {};
     auto out = std::make_shared<GeneratedCreation>(w.width, w.depth);
-    // Road grading can propagate along the entire polyline. Keep its full
-    // dependency path until a road-specific incremental solver is available.
-    if (std::any_of(w.creation.roadEdges.begin(), w.creation.roadEdges.end(),
-                    [](const auto &e) { return e.enabled && !e.followTerrain; }))
-        terrainDirty = {};
+    // Road generation includes both path bounds. Changed heights below expand
+    // a local repaint to cover grading propagated through adjacent junctions.
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
@@ -787,7 +784,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 out->excludedSea=closedSeaBasins(w,[&]{checkpoint(10,"检查封闭盆地");});
                 auto channels = std::make_shared<GeneratedCreation::Channels>();
                 auto &columns=channels->surface;
-                columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides,&channels->cuts,&channels->lines);
+                columns=carveWater(w,[&]{checkpoint(12,"沿地形开挖河床");},&channels->guides,&channels->cuts,&channels->lines,&channels->routes);
                 channels->top.reserve(columns.size());
                 std::array<int,World::MaxY-World::MinY> waterAreas{};
                 QHash<QString,const WaterNode *> styles;
@@ -944,151 +941,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (levels.size()>12) levels.resize(12);
                 if (!columns.empty()) out->channels=std::move(channels);
             }
-            // Roads: explicit graph connections, surface-following or grade-controlled bridge/tunnel.
-            for (auto &edge : w.creation.roadEdges)
-                if (edge.enabled) {
-                    auto line = buildRoadPolyline(w.creation.roadNodes, edge, .5f);
-                    if (line.empty())
-                        continue;
-                    auto enabled = [&](QString id) {
-                        for (auto &n : w.creation.roadNodes)
-                            if (n.id == id)
-                                return n.enabled;
-                        return false;
-                    };
-                    if (!enabled(edge.from) || !enabled(edge.to))
-                        continue;
-                    Block road = block(edge.surface);
-                    float radius = edge.width * .5f;
-                    if (edge.followTerrain && !edge.bridge && !edge.tunnel) {
-                        // A road painted onto a hillside keeps each column's ground height.
-                        // Walk across the dominant axis once. A half-cell shift gives
-                        // even widths exactly the requested number of blocks.
-                        const auto a=line.front(), b=line.back();
-                        const float dx=b.x()-a.x(), dz=b.z()-a.z();
-                        const bool alongX=std::abs(dx)>=std::abs(dz);
-                        const float length=std::hypot(dx,dz);
-                        if (length<.001f) continue;
-                        const float start=alongX?a.x():a.z(), end=alongX?b.x():b.z();
-                        const float across=alongX?a.z():a.x(), slope=(alongX?dz:dx)/(end-start);
-                        const float shift=edge.width%2?0.f:.5f;
-                        const float extent=radius*std::sqrt(1+slope*slope);
-                        const int low=alongX?w.originX:w.originZ;
-                        const int high=low+(alongX?w.width:w.depth)-1;
-                        const int first=std::max(low,int(std::floor(std::min(start,end)-radius)));
-                        const int last=std::min(high,int(std::ceil(std::max(start,end)+radius)));
-                        auto paint=[&](int i,int j) {
-                            const int x=alongX?i:j,z=alongX?j:i;
-                            if (!w.contains(x,0,z)) return;
-                            // A painted path stops at the waterline. Only an explicit bridge spans a river.
-                            if (out->channels && out->channels->top.contains(w.column(x,z))) return;
-                            const int y=height(x,z);
-                            out->heights[w.column(x,z)]=y;
-                            if (out->heights.size()>1000000) throw std::runtime_error("道路影响超过100万地形列");
-                            put(x,y,z,road);
-                        };
-                        if(edge.bend>0) {
-                            // Track grid rows along the curved centerline. Accumulate
-                            // covered spans before touching terrain so overlapping
-                            // samples only look up each ground column once.
-                            if (start>end) std::reverse(line.begin(),line.end());
-                            int prevI=0,prevJ=0;
-                            bool havePrevious=false;
-                            std::map<int,std::pair<int,int>> spans;
-                            for(const auto &p:line) {
-                                const float centerI=alongX?p.x():p.z(), centerJ=alongX?p.z():p.x();
-                                if(edge.width==1) {
-                                    const int i=int(std::round(centerI)), j=int(std::round(centerJ));
-                                    if(havePrevious && prevI==i && prevJ==j)continue;
-                                    if(havePrevious && prevI!=i && prevJ!=j)paint(i,prevJ);
-                                    paint(i,j);
-                                    prevI=i;prevJ=j;havePrevious=true;
-                                    continue;
-                                }
-                                const int i0=std::max(low,int(std::ceil(centerI-radius)));
-                                const int i1=std::min(high,int(std::floor(centerI+radius)));
-                                for(int i=i0;i<=i1;++i) {
-                                    const float d=i-centerI;
-                                    const float reach=std::sqrt(std::max(0.f,radius*radius-d*d));
-                                    const int left=int(std::ceil(centerJ+shift-reach));
-                                    const int right=int(std::floor(centerJ+shift+reach));
-                                    if(left>right)continue;
-                                    auto [it,fresh]=spans.try_emplace(i,left,right);
-                                    if(!fresh) {
-                                        it->second.first=std::min(it->second.first,left);
-                                        it->second.second=std::max(it->second.second,right);
-                                    }
-                                }
-                            }
-                            for(const auto &[i,span]:spans)
-                                for(int j=span.first;j<=span.second;++j)paint(i,j);
-                            continue;
-                        }
-                        if(edge.width==1) {
-                            // Stair-step the centerline so even a 45 degree trail
-                            // shares a face at every turn. Traverse in grid order
-                            // so reversing the connection paints the same blocks.
-                            const int begin=std::max(low,int(std::round(std::min(start,end))));
-                            const int finish=std::min(high,int(std::round(std::max(start,end))));
-                            int previous=0;
-                            for(int i=begin;i<=finish;++i) {
-                                const int j=int(std::round(across+(i-start)*slope));
-                                if(i!=begin && previous!=j) paint(i,previous);
-                                paint(i,j);
-                                previous=j;
-                            }
-                            continue;
-                        }
-                        for(int i=first;i<=last;++i) {
-                            const float center=across+(i-start)*slope+shift;
-                            for(int j=int(std::ceil(center-extent));j<=int(std::floor(center+extent));++j) {
-                                const float u=i-start, v=j-shift-across;
-                                const float t=std::clamp((u*(end-start)+v*(alongX?dz:dx))/(length*length),0.f,1.f);
-                                const float di=u-t*(end-start),dj=v-t*(alongX?dz:dx);
-                                if(di*di+dj*dj>radius*radius+1e-5f) continue;
-                                paint(i,j);
-                            }
-                        }
-                        continue;
-                    }
-                    std::set<std::pair<int, int>> visited;
-                    std::vector<int> grades;
-                    grades.reserve(line.size());
-                    for (auto p : line)
-                        grades.push_back(
-                            int(std::round(edge.bridge || edge.tunnel
-                                               ? p.y()
-                                               : .65 * baseHeight(int(p.x()), int(p.z())) + .35 * p.y())));
-                    const double maxStep = std::tan(edge.maxSlope * 3.141592653589793 / 180) * .5;
-                    std::vector<double> smooth(grades.begin(), grades.end());
-                    for (size_t i = 1; i < smooth.size(); ++i)
-                        smooth[i] = std::clamp(smooth[i], smooth[i - 1] - maxStep, smooth[i - 1] + maxStep);
-                    for (size_t i = smooth.size() - 1; i > 0; --i)
-                        smooth[i - 1] = std::clamp(smooth[i - 1], smooth[i] - maxStep, smooth[i] + maxStep);
-                    size_t sampleIndex = 0;
-                    for (auto p : line) {
-                        int target = int(std::round(smooth[sampleIndex++]));
-                        for (int z = int(std::floor(p.z() - radius)); z <= int(std::ceil(p.z() + radius));
-                             ++z)
-                            for (int x = int(std::floor(p.x() - radius)); x <= int(std::ceil(p.x() + radius));
-                                 ++x) {
-                                if (!w.contains(x, 0, z) || std::hypot(x - p.x(), z - p.z()) > radius ||
-                                    !visited.insert({x, z}).second)
-                                    continue;
-                                target = std::clamp(target, World::MinY + 1, World::MaxY - 8);
-                                if (!edge.bridge && !edge.tunnel) {
-                                    if (out->channels && out->channels->top.contains(w.column(x,z))) continue;
-                                    out->heights[w.column(x, z)] = target;
-                                    if (out->heights.size() > 1000000)
-                                        throw std::runtime_error("道路影响超过100万地形列");
-                                }
-                                put(x, target, z, road, edge.bridge || edge.tunnel);
-                                if (edge.tunnel)
-                                    for (int y = target + 1; y <= target + edge.clearance; ++y)
-                                        put(x, y, z, Air, true);
-                            }
-                    }
-                }
+            generateRoads(w, *out, terrainDirty, block, put,
+                          [&] { checkpoint(19, "计算道路、桥梁和隧道"); });
             // A lake can grow, split or disappear far from its seed. Compare
             // the resolved ground used by PCG, including removed columns and
             // equal-height columns that now suppress a material/scatter layer.
@@ -1118,6 +972,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             const auto cached = (reuseMaterials || localMaterials) && w.generated ? w.generated->materialRuns : nullptr;
             auto runs=std::make_shared<std::vector<GeneratedCreation::MaterialRun>>();
             out->materialRuns=cached && !localMaterials ? cached : runs;
+            // Tiled paint is read beneath explicit cells. Keep the same
+            // precedence for compact paint runs: a deep soil layer must not
+            // refill a tunnel or bury the bridge approach, even on replay.
+            const auto paintCell = [&](int x, int y, int z, Block value) {
+                if (!out->geometryCells.empty() && w.contains(x,y,z) &&
+                    out->geometryCells.contains(w.key(x,y,z))) return;
+                put(x,y,z,value);
+            };
             if(cached) {
                 for(const auto &[key,tile]:w.generated->paint) {
                     QRect bounds(w.originX+(key%256)*64,w.originZ+(key/256)*64,64,64);
@@ -1129,7 +991,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     if (localMaterials && terrainDirty.contains(run.x, run.z)) continue;
                     if (localMaterials) runs->push_back(run);
                     for (int i = 0; i < run.depth; ++i)
-                        put(run.x, run.y - i, run.z, i ? run.under : run.surface);
+                        paintCell(run.x, run.y - i, run.z, i ? run.under : run.surface);
                 }
             }
             size_t surfaceArea=0;
@@ -1510,7 +1372,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         head=uint32_t(tile->layers.size());
                                     } else {
                                         runs->push_back({x,h,z,m.depth,top,under});
-                                        for (int y=h;y>h-m.depth;--y) put(x,y,z,y==h?top:under);
+                                        for (int y=h;y>h-m.depth;--y) paintCell(x,y,z,y==h?top:under);
                                     }
                                 }
                             };

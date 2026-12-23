@@ -67,6 +67,27 @@ void terrainDesignChecks() {
             check(route(ref,33,21,&preserve,&rain,&sources,7,stop,rerouted) && rerouted.order==d.order &&
                   rerouted.down==d.down && rerouted.flow==d.flow,"filled surface preserves reusable topology");
         }
+        std::fill(height.begin(),height.end(),0.f);
+        std::fill(preserve.begin(),preserve.end(),1.f);
+        for(size_t i=0;i<height.size();i+=2)height[i]=-0.f;
+        height[18]=-.125f;
+        check(route(height,33,21,&preserve,nullptr,nullptr,0,stop,d) && d.order.front()==18 &&
+              std::is_sorted(d.order.begin()+1,d.order.end()),"negative heights and signed zero retain stable outlet order");
+        QJsonObject params{{"field",0}};
+        Grid out(height.size());
+        Drainage shared;
+        Op op{33,21,stop,params,[&](const char *id)->const Grid * {
+            return QByteArray(id)=="preserve"?&preserve:nullptr;
+        },&height,nullptr,out,1ull<<20,error,0,128,12};
+        check(drainage("drainage",op,shared) && out==d.filled && shared.flow.empty(),
+              "depression fill skips unused accumulation");
+        for(int field:{3,11}) {
+            params["field"]=field;
+            check(drainage("waterways",op,shared) && shared.flow.empty() && shared.order==d.order,
+                  "direction and lake mask share topology without flow");
+        }
+        params["field"]=2;
+        check(drainage("waterways",op,shared) && shared.flow==d.flow,"a later discharge field computes flow on demand");
         stop=true;
         check(!route(height,33,21,nullptr,nullptr,nullptr,0,stop,d),"hydrology cancellation");
         stop=false;
@@ -255,6 +276,33 @@ void terrainWaterChecks() {
     for(int z=-127;z<42;++z)for(int x=-8;x<=8;++x)w.heights.set(w.column(x,z),90);
     auto &s=w.creation;
     {
+        auto slope=World::create(opts);
+        for(int z=-4;z<=4;++z)for(int x=-68;x<=68;++x)
+            slope.heights.set(slope.column(x,z),26+(68-x)/8);
+        auto &water=slope.creation;
+        water.waterNodes={{"a","A",{-64,42,0},3,1},{"b","B",{64,26,0},3,1}};
+        water.waterEdges={{"r","a","b","auto",0}};
+        for(auto mode:{"auto","natural","river"}) {
+            water.waterEdges.front().mode=mode;
+            check(slope.rebuildCreation(error),"one-deep stepped river builds");
+            const auto &surface=slope.generated->channels->surface;
+            int steps=0;
+            for(int x=-63;x<=64;++x) {
+                const auto &left=surface.at(slope.column(x-1,0)),&right=surface.at(slope.column(x,0));
+                const int y=std::min(left.curtain,right.curtain);
+                steps+=left.level!=right.level;
+                check(y>std::max(left.bed,right.bed) && slope.block(x-1,y,0)==Water && slope.block(x,y,0)==Water,
+                      "one-deep steps share wet voxel faces");
+                check(!left.fallChannel && !right.fallChannel && left.curtain==left.level && right.curtain==right.level,
+                      "gentle steps stay brushable and retain their water levels");
+            }
+            check(steps>8,"sloping fixture exercises many shallow transitions");
+        }
+        water.bedEdits.insert({0,0},{"r",50});
+        check(slope.rebuildCreation(error) && slope.channel(slope.column(0,0))->bed==50 &&
+              slope.channel(slope.column(0,0))->curtain<50,"face repair respects manually dried cells");
+    }
+    {
         auto gorge=World::create(opts);
         // Straight across the scarp drops 72 blocks. The only gentle descent
         // starts 48 blocks to the side, beyond the old 32-block search.
@@ -283,8 +331,39 @@ void terrainWaterChecks() {
         check(splitWater(gorge,divided,"r","c","s",error) && divided.waterNodes.back().position.z()>=48,
               "new bend sits on the actual curved reach");
         std::swap(water.waterEdges.front().from,water.waterEdges.front().to);
-        check(gorge.rebuildCreation(error)&&first->top==gorge.generated->channels->top,
-              "reverse drawing produces identical water");
+        check(gorge.rebuildCreation(error)&&first->top==gorge.generated->channels->top &&
+              gorge.generated->channels->routes.reused==1,"reverse drawing reuses the same canonical valley");
+        water.waterNodes.push_back({"d","D",{-104,98,-50},5,2});
+        water.waterEdges.push_back({"branch","a","d"});
+        check(gorge.rebuildCreation(error) && gorge.generated->channels->routes.reused==1,
+              "new branch preserves existing route");
+        water.waterNodes.back().position.setZ(-63);
+        check(gorge.rebuildCreation(error) && gorge.generated->channels->routes.reused==1,
+              "moving one endpoint reroutes only its incident edge");
+        auto fresh=gorge;
+        fresh.generated.reset();
+        check(fresh.rebuildCreation(error) && fresh.generated->channels->top==gorge.generated->channels->top &&
+              fresh.generated->channels->lines==gorge.generated->channels->lines,"warm edit matches cold route");
+        const auto caller=std::this_thread::get_id();
+        std::atomic_bool workerCallback{false};
+        fresh.generated.reset();
+        RiverRoutes pending;
+        bool cancelled=false;
+        try {
+            carveWater(fresh,[&]{
+                if(std::this_thread::get_id()!=caller)workerCallback=true;
+                throw std::runtime_error("cancel");
+            },nullptr,nullptr,nullptr,&pending);
+        } catch(const std::runtime_error &) {cancelled=true;}
+        check(cancelled && !workerCallback && !pending.cache,"cancellation never publishes a partial route cache");
+        water.waterNodes.pop_back();
+        water.waterEdges.pop_back();
+        ++gorge.seaLevel;
+        check(gorge.rebuildCreation(error) && !gorge.generated->channels->routes.reused,
+              "sea-level change invalidates valley routing");
+        --gorge.seaLevel;
+        check(gorge.rebuildCreation(error) && !gorge.generated->channels->routes.reused,
+              "undo cannot inherit the alternate sea level");
         water.waterEdges.front().automatic=true;
         water.waterEdges.front().locked=true;
         CreationState saved;
@@ -296,7 +375,7 @@ void terrainWaterChecks() {
         for(int z=48;z<=72;++z)for(int x=-128;x<128;++x)
             gorge.heights.set(gorge.column(x,z),x<0?98:26);
         check(gorge.rebuildCreation(error) && !gorge.generated->channels->guides.contains("r") &&
-              gorge.block(-16,98,0)==Water && gorge.block(16,26,0)==Water,
+              !gorge.generated->channels->routes.reused && gorge.block(-16,98,0)==Water && gorge.block(16,26,0)==Water,
               "unavoidable cliff remains at its real position without an automatic waterfall tool");
         water.waterEdges.front().mode="falls";
         check(gorge.rebuildCreation(error)&&gorge.generated->channels->guides.contains("r"),

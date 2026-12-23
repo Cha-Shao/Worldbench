@@ -515,7 +515,7 @@ bool RoadNode::fromJson(const QJsonObject &o, RoadNode &out, QString &error) {
     return true;
 }
 QJsonObject RoadEdge::toJson() const {
-    return {{"id", id},
+    QJsonObject result{{"id", id},
             {"from", from},
             {"to", to},
             {"styleId",styleId},
@@ -526,7 +526,14 @@ QJsonObject RoadEdge::toJson() const {
             {"tunnel", tunnel},
             {"enabled", enabled},
             {"maxSlope", maxSlope},
-            {"clearance", clearance}};
+            {"clearance", clearance}, {"autoRoute", autoRoute}, {"maxCut", maxCut},
+            {"bendOverride", bendOverride}};
+    if (!guide.empty()) {
+        QJsonArray points;
+        for (auto p : guide) points.append(vec3(p));
+        result["guide"] = points;
+    }
+    return result;
 }
 bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
     if (!text(o, "id", out.id) || !text(o, "from", out.from) || !text(o, "to", out.to) ||
@@ -544,7 +551,26 @@ bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
     out.maxSlope = float(o["maxSlope"].toDouble(30));
     out.clearance = o["clearance"].toInt(5);
     out.enabled = o["enabled"].toBool(true);
-    return true;
+    out.autoRoute = o["autoRoute"].toBool();
+    out.bendOverride = o["bendOverride"].toBool();
+    out.maxCut = 8;
+    if ((o.contains("maxCut") && !readInteger(o["maxCut"], out.maxCut, 0, 64)) ||
+        (o.contains("autoRoute") && !o["autoRoute"].isBool()) ||
+        (o.contains("bendOverride") && !o["bendOverride"].isBool()) ||
+        (o.contains("guide") && (!o["guide"].isArray() || o["guide"].toArray().size() > 65537))) {
+        error = "道路选线参数或控制线无效";
+        return false;
+    }
+    out.guide.clear();
+    for (const auto &point : o["guide"].toArray()) {
+        QVector3D p;
+        if (!readVec3(point, p)) {
+            error = "道路控制点坐标无效";
+            return false;
+        }
+        out.guide.push_back(p);
+    }
+    return validateRoadGuide(out, error);
 }
 QJsonObject CaveMarker::toJson() const {
     return {{"id", id},         {"assetId", assetId}, {"kind", kind}, {"position", vec3(position)},
@@ -676,10 +702,15 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
             return false;
         s.roadNodes.push_back(std::move(x));
     }
+    size_t roadPoints = 0;
     for (const auto &v : o["roadEdges"].toArray()) {
         RoadEdge x;
         if (!RoadEdge::fromJson(v.toObject(), x, error))
             return false;
+        if ((roadPoints += x.guide.size()) > 262144) {
+            error = "拆分道路控制点总量过大，请减少路段";
+            return false;
+        }
         s.roadEdges.push_back(std::move(x));
     }
     if (o.contains("bedEdits")) {
@@ -815,9 +846,28 @@ std::vector<QVector3D> buildRoadPolyline(const std::vector<RoadNode> &nodes, con
     auto b = std::find_if(nodes.begin(), nodes.end(), [&](const auto &n) { return n.id == edge.to; });
     if (a == nodes.end() || b == nodes.end())
         return {};
+    return buildRoadPolyline(*a, *b, edge, spacing);
+}
+
+std::vector<QVector3D> buildRoadPolyline(const RoadNode &start, const RoadNode &end, const RoadEdge &edge,
+                                         float spacing) {
+    auto a = &start, b = &end;
+    if (edge.guide.size() >= 2) {
+        auto line = edge.guide;
+        // Keep authored samples exact until a node moves. Endpoint drags
+        // displace the rest of the guide without rerolling the bend seed.
+        const auto shiftA = a->position - line.front(), shiftB = b->position - line.back();
+        for (size_t i = 0; i < line.size(); ++i) {
+            float t = float(i) / float(line.size() - 1);
+            line[i] += shiftA * (1 - t) + shiftB * t;
+        }
+        line.front() = a->position;
+        line.back() = b->position;
+        return line;
+    }
     // Sample in a canonical direction so reconnecting the same two nodes
     // from the other end gives the same path, including at grid boundaries.
-    const bool reverse = edge.bend>0 && a->id>b->id;
+    const bool reverse = a->id>b->id;
     if (reverse) std::swap(a,b);
     const QVector3D delta = b->position - a->position;
     const float length = delta.length();

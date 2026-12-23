@@ -37,6 +37,80 @@ Rectangle {
                     ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:qsTr("变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）");checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
                     Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
                     ViewportIconButton {objectName:"instanceIconsToggle";glyph:"eye";hint:qsTr("显示 / 隐藏全部实例图标与名称");checkable:true;checked:viewport.showInstanceIcons;onClicked:viewport.showInstanceIcons=!viewport.showInstanceIcons}
+                    ViewportIconButton {
+                        id:iconFilterButton
+                        objectName:"instanceIconsFilter"
+                        implicitWidth:20
+                        hint:qsTr("实例图标筛选")
+                        checked:iconFilter.visible
+                        contentItem:Text {
+                            text:"▾";font.pixelSize:16;color:Theme.text
+                            horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+                        }
+                        onClicked:iconFilter.visible?iconFilter.close():iconFilter.open()
+                        Popup {
+                            id:iconFilter
+                            objectName:"instanceIconsMenu"
+                            x:Math.max(-iconFilterButton.mapToItem(root,0,0).x,iconFilterButton.width-width)
+                            y:iconFilterButton.height+3
+                            padding:10
+                            width:Math.min(306,root.width)
+                            height:Math.min(root.height-38,options.implicitHeight+2*padding)
+                            closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutsideParent
+                            background:MenuSurface {}
+                            onClosed:viewport.forceActiveFocus()
+                            contentItem:ScrollView {
+                                id:optionScroller
+                                clip:true
+                                contentHeight:options.implicitHeight
+                                contentWidth:availableWidth
+                                ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                                Column {
+                                    id:options
+                                    width:optionScroller.availableWidth-10
+                                    spacing:2
+                                    Label {text:qsTr("实例图标");font.bold:true;leftPadding:4;bottomPadding:4}
+                                    Repeater {
+                                        model:[
+                                            [VoxelViewport.CompactIcons,qsTr("自动减少远处和重叠图标")],
+                                            [VoxelViewport.SelectedIconsOnly,qsTr("只显示选中项")],
+                                            [VoxelViewport.TerrainIcons,qsTr("地形实例")],
+                                            [VoxelViewport.VolumeIcons,qsTr("PCG 范围")],
+                                            [VoxelViewport.StructureIcons,qsTr("结构实例")],
+                                            [VoxelViewport.RoadIcons,qsTr("道路节点")],
+                                            [VoxelViewport.WaterIcons,qsTr("河流与湖泊")],
+                                            [VoxelViewport.LavaIcons,qsTr("岩浆")],
+                                            [VoxelViewport.SeaExclusionIcons,qsTr("排除海水")],
+                                            [VoxelViewport.PortIcons,qsTr("连接端口（＋）")],
+                                            [VoxelViewport.NetworkLinks,qsTr("道路与水体连线")]
+                                        ]
+                                        delegate:Column {
+                                            required property var modelData
+                                            required property int index
+                                            width:options.width
+                                            Rectangle {visible:index===2||index===9;height:1;width:parent.width;color:Theme.border}
+                                            WorkbenchCheckBox {
+                                                objectName:"instanceIconOption"+modelData[0]
+                                                text:modelData[1];width:parent.width
+                                                checked:!!(viewport.instanceIconOptions & modelData[0])
+                                                onClicked:viewport.instanceIconOptions^=modelData[0]
+                                            }
+                                        }
+                                    }
+                                    Label {
+                                        width:parent.width;wrapMode:Text.Wrap
+                                        text:qsTr("水体标记在水体工具中显示。关闭自动精简时最多显示 512 个图标。")
+                                        font.pixelSize:11;color:Theme.muted;leftPadding:4;bottomPadding:6
+                                    }
+                                    WorkbenchButton {
+                                        objectName:"restoreInstanceIcons"
+                                        width:parent.width;text:qsTr("恢复默认")
+                                        onClicked:{viewport.instanceIconOptions=VoxelViewport.DefaultIcons;viewport.showInstanceIcons=true}
+                                    }
+                                }
+                            }
+                        }
+                    }
                     ViewportIconButton {objectName:"blockGridToggle";glyph:"grid";hint:qsTr("显示 / 隐藏方块网格线");checkable:true;checked:viewport.blockGrid;onClicked:viewport.blockGrid=!viewport.blockGrid}
                     ViewportIconButton {
                         objectName:"transparentWaterToggle"

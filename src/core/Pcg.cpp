@@ -493,6 +493,13 @@ bool parseCreationBlock(const QString &text, BlockState &state, QString &error) 
         }
         state.properties[pair[0]] = pair[1];
     }
+    if (state.name == "minecraft:snow" || state.name == "minecraft:snow_block") {
+        if (state.name == "minecraft:snow" && m.captured(2).isEmpty()) state.properties["layers"] = "1";
+        if (!validSnow(state)) {
+            error = "无效雪方块状态：" + text;
+            return false;
+        }
+    }
     return true;
 }
 bool validAssetTransform(const AssetPreset &p) {
@@ -508,7 +515,8 @@ bool validAssetTransform(const AssetPreset &p) {
 }
 bool validateCreation(const CreationState &s, QString &error) {
     error.clear();
-    QSet<QString> ids, graphs, assets, roads;
+    QSet<QString> ids, graphs, assets;
+    QHash<QString, QVector3D> roads;
     auto fail = [&](QString e) {
         error = e;
         return false;
@@ -648,11 +656,15 @@ bool validateCreation(const CreationState &s, QString &error) {
     }
     for (auto &n : s.roadNodes) {
         if (!n.styleId.isEmpty() && !styles.contains(n.styleId)) return fail("道路节点引用的路网资产不存在");
-        roads.insert(n.id);
+        roads.insert(n.id, n.position);
         if (!finite(n.position))
             return fail("道路坐标无效");
     }
+    size_t roadPoints = 0;
     for (auto &e : s.roadEdges) {
+        if (!validateRoadGuide(e, error)) return false;
+        if ((roadPoints += e.guide.size()) > 262144)
+            return fail("拆分道路控制点总量过大，请减少路段");
         if (!e.styleId.isEmpty() && !styles.contains(e.styleId)) return fail("路段引用的路网资产不存在");
         BlockState block;
         if (!roads.contains(e.from) || !roads.contains(e.to) || e.from == e.to || e.width < 1 ||
@@ -660,10 +672,7 @@ bool validateCreation(const CreationState &s, QString &error) {
             e.clearance < 2 || e.clearance > 32 || (e.bridge && e.tunnel) ||
             !parseCreationBlock(e.surface, block, error))
             return fail("道路连接、模式、宽度或材质无效");
-        auto a =
-            std::find_if(s.roadNodes.begin(), s.roadNodes.end(), [&](auto &n) { return n.id == e.from; });
-        auto b = std::find_if(s.roadNodes.begin(), s.roadNodes.end(), [&](auto &n) { return n.id == e.to; });
-        if ((a->position - b->position).length() > 32768)
+        if ((roads.value(e.from) - roads.value(e.to)).length() > 32768)
             return fail("单段道路不能超过32768格，请添加中间节点");
     }
     for (auto &m : s.caveMarkers) {

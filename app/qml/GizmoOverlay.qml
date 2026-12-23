@@ -2,12 +2,18 @@ import QtQuick
 Item {
  id:root
  property var viewport
- property var overlay:viewport.gizmoOverlay
+ property int viewRevision:0
+ Connections {
+  target:root.viewport
+  function onCameraChanged(){root.viewRevision=(root.viewRevision+1)&0x7fffffff}
+ }
+ property var overlay:{const tick=viewRevision;return viewport?.gizmoSnapshot()||{}}
+ readonly property var badges:{const revision=viewport?.iconRevision;return viewport?.markerSnapshot()||[]}
  clip:true
  // Grow only as needed. A marker crossing the frustum must not recreate
  // every other delegate while turning.
  property int markerCapacity:0
- readonly property int markerCount:overlay.markers?.length||0
+ readonly property int markerCount:badges.length
  onMarkerCountChanged: {
   if (markerCount>markerCapacity || markerCount+64<markerCapacity)
    markerCapacity=markerCount
@@ -20,7 +26,7 @@ Item {
    required property int index
    objectName:"instanceBadge"+index
    visible:index<root.markerCount
-   readonly property var badge:root.overlay.markers?.[index]||({x:-60,y:-60})
+   readonly property var badge:root.badges[index]||({x:-60,y:-60})
    x:badge.x-12;y:badge.y-12;width:24;height:24;radius:12
    color:badge.selected?"#27586c":"#202c3b"
    border.color:badge.enabled?"#82cfdd":"#74818d";border.width:badge.selected?2:1

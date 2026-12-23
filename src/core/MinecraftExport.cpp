@@ -328,6 +328,7 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
             // Fixed states used by the water tool are known for Java 1.20.1.
             // Never accept extra properties or arbitrary dynamic blocks here.
             const auto &state=w.palette[b];
+            if (validSnow(state)) return;
             if(state.name=="minecraft:lava" && state.properties.size()==1 &&
                state.properties.value("level")=="0")return;
             if(state.properties.isEmpty() && (state.name=="minecraft:blackstone" ||

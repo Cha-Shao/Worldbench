@@ -43,6 +43,9 @@ struct CatalogBlock {
     QMap<QString, QStringList> options;
     BlockState defaults;
 };
+// Additional known states are interned on demand. Never renumber the saved palette.
+const QMap<QString, CatalogBlock> &supplementalBlocks();
+bool validSnow(const BlockState &state);
 class AssetLibrary {
   public:
     QString version;

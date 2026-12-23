@@ -27,6 +27,10 @@ QStringList searchKeys(const QString &name, const QString &title) {
         return QJsonDocument::fromJson(f.readAll()).object();
     }();
     QStringList keys{normalize(title), normalize(name.section(':', -1))};
+    if (name == "minecraft:snow")
+        keys << "落雪" << "积雪" << "薄雪" << "雪层" << "雪片" << "snowlayer" << "layer";
+    else if (name == "minecraft:snow_block")
+        keys << "雪块" << "雪方块";
     const auto phrase = data["titles"].toObject()[title].toArray();
     if (!phrase.isEmpty()) {
         for (const auto &p : phrase)

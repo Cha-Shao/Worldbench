@@ -577,7 +577,13 @@ QVariantList Editor::roadNodes() const {
 }
 QVariantList Editor::roadEdges() const {
     QVariantList rows;
-    for (const auto &edge : m_world.creation.roadEdges) rows.append(edge.toJson().toVariantMap());
+    // No serialized guide samples on the UI path. Project and MCP use toJson().
+    for (const auto &e : m_world.creation.roadEdges)
+        rows.append(QVariantMap{{"id",e.id},{"from",e.from},{"to",e.to},{"styleId",e.styleId},
+            {"width",e.width},{"surface",e.surface},{"followTerrain",e.followTerrain},
+            {"bridge",e.bridge},{"tunnel",e.tunnel},{"enabled",e.enabled},{"autoRoute",e.autoRoute},
+            {"maxCut",e.maxCut},{"clearance",e.clearance},{"maxSlope",e.maxSlope},
+            {"bend",e.bend},{"bendSeed",e.bendSeed},{"bendOverride",e.bendOverride}});
     return rows;
 }
 QVariantList Editor::caveMarkers() const {
@@ -647,6 +653,7 @@ std::shared_ptr<const wb::CaveAnalysis> Editor::cachedCaveAnalysis(const QString
     }
     m_creationBusy = m_creationCancellable = false;
     m_creationControl.reset();
+    emit creationProgressChanged();
     emit changed();
     return m_revision == revision ? result : nullptr;
 }
@@ -734,6 +741,17 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             }
         }
         return commitCreation(std::move(next),"调整水系设置");
+    }
+    if (action=="splitRoad") {
+        const auto id = fresh("road-node");
+        const double ratio = d.contains("ratio") ? d["ratio"].toDouble(-1) : .5;
+        if (!wb::splitRoad(next, m_world, d["id"].toString(), id, fresh("road-edge"), float(ratio), error)) {
+            emit failure(error);
+            return false;
+        }
+        if (!commitCreation(std::move(next), "插入道路节点")) return false;
+        setSelectedNode(id);
+        return true;
     }
     if (action=="splitWater") {
         const auto id=fresh("water-node");
@@ -833,17 +851,28 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                     if (style.id==id)
                         for (auto &edge : next.roadEdges)
                             if (edge.styleId==id) {
-                                edge.bend=style.bend;
-                                edge.bendSeed=style.bendSeed;
+                                if (!edge.bendOverride && (changes.contains("bend") || changes.contains("bendSeed")) &&
+                                    (edge.bend!=style.bend || edge.bendSeed!=style.bendSeed)) {
+                                    edge.bend=style.bend;
+                                    edge.bendSeed=style.bendSeed;
+                                    edge.guide.clear();
+                                }
                                 edge.width=style.width;
                                 edge.surface=style.surface;
                             }
             }
         } else if (kind == "roadEdges") {
             ok = edit(next.roadEdges);
-            // A per-segment material or width override detaches just this segment.
-            if (ok && action=="patch" && (changes.contains("width") || changes.contains("surface")))
-                for (auto &edge : next.roadEdges) if (edge.id==id) edge.styleId.clear();
+            if (ok && action=="patch")
+                for (auto &edge : next.roadEdges) if (edge.id==id) {
+                    if (changes.contains("width") || changes.contains("surface")) edge.styleId.clear();
+                    if (changes.contains("bend") || changes.contains("bendSeed")) {
+                        edge.bendOverride = true;
+                        edge.guide.clear();
+                    }
+                    if (changes.contains("autoRoute") || changes.contains("from") || changes.contains("to"))
+                        edge.guide.clear();
+                }
         }
         else if (kind == "caveMarkers")
             ok = edit(next.caveMarkers);
@@ -1672,7 +1701,25 @@ bool Editor::placeRoadNode(const QString &styleId,int x,int y,int z) {
 }
 bool Editor::connectRoadNodes(const QString &from, const QString &to, int width) {
     if (commandBusy() || from==to) return false;
+    return appendRoad(m_world.creation, from, to, width);
+}
+bool Editor::extendRoad(const QString &from, int x, int y, int z) {
+    if (commandBusy() || !m_world.contains(x,y,z)) return false;
     auto next = m_world.creation;
+    const auto &nodes = next.roadNodes;
+    auto start = std::find_if(nodes.begin(), nodes.end(), [&](const auto &n){return n.id==from && n.enabled;});
+    if (start==nodes.end()) return false;
+    for (const auto &n : nodes)
+        if (n.enabled && qRound(n.position.x())==x && qRound(n.position.z())==z)
+            return connectRoadNodes(from,n.id);
+    const auto id = fresh("road-node");
+    next.roadNodes.push_back({id, "道路节点 · "+QString::number(nodes.size()+1),
+                              {float(x), float(y), float(z)}, true, start->styleId});
+    if (!appendRoad(std::move(next),from,id,5)) return false;
+    setSelectedNode(id);
+    return true;
+}
+bool Editor::appendRoad(wb::CreationState next, const QString &from, const QString &to, int width) {
     for (const auto &edge:next.roadEdges)
         if ((edge.from==from && edge.to==to) || (edge.from==to && edge.to==from)) {
             emit failure("这两个节点已有道路");
@@ -1909,6 +1956,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     const auto revision = m_revision;
     auto control = std::make_shared<CreationControl>();
     m_creationControl = control;
+    emit creationProgressChanged();
     m_creationBusy = true;
     m_creationCancellable = cancellable;
     emit changed();
@@ -1916,7 +1964,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     QEventLoop loop;
     QTimer timer;
     timer.setInterval(80);
-    connect(&timer, &QTimer::timeout, this, &Editor::changed);
+    connect(&timer, &QTimer::timeout, this, &Editor::creationProgressChanged);
     connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
     watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter, terrainDirty] {
         if (reuseScatter && !wb::validateCreation(candidate.creation, error)) return false;
@@ -1935,6 +1983,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     m_creationBusy = false;
     m_creationCancellable = false;
     m_creationControl.reset();
+    emit creationProgressChanged();
     emit changed();
     if (revision != m_revision) {
         error = "生成期间工程已变化，结果已丢弃";

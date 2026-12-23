@@ -223,11 +223,45 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(len(network["waterNodes"])==3 and len(network["waterEdges"])==2 and
                   sum(e["mode"]=="falls" for e in network["waterEdges"])==1,"MCP split keeps one waterfall")
             for _ in range(6): mutate("undo")
+            for key,x in (("start-road",-9), ("end-road",9)):
+                mutate("creation", {"action":"edit","operation":"add","data":{"kind":"roadNodes",
+                    "changes":{"id":key,"name":key,"position":[x,72,0]}}})
+            segment = {"from":"start-road","to":"end-road","id":"seg","width":3,"surface":"minecraft:stone",
+                       "followTerrain":True,"bend":3}
+            def add_segment(edge, error=False):
+                mutate("creation", {"action":"edit","operation":"add","data":{"kind":"roadEdges",
+                    "changes":edge}}, error)
+            add_segment(segment)
+            add_segment({**segment,"id":"reverse","from":"end-road","to":"start-road"},True)
+            mutate("creation", {"action":"edit","operation":"splitRoad","data":{"id":"seg","ratio":0}},True)
+            roads = mutate("creation", {"action":"edit","operation":"splitRoad","data":{"id":"seg","ratio":.4}})["creation"]
+            check(len(roads["roadNodes"])==3 and len(roads["roadEdges"])==2 and
+                  all(e.get("guide") for e in roads["roadEdges"]), "MCP split retains road guides")
+            for _ in range(4): mutate("undo")
             budget_info = initial_info["preview"]
             check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
                   abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,
                   "installed executable detects physical RAM and applies fifty-percent work budget")
             check(bridge.call("catalog", {"query": "stone", "limit": 10})["matches"] > 0, "block catalog query")
+            snow = "minecraft:snow"
+            layer = snow+"[layers=1]"
+            for query, expected in (("雪块",snow+"_block"),("snow_block",snow+"_block"),
+                                    ("积雪",layer),("落雪",layer),("雪层",layer),("snow layer",layer),
+                                    (snow,layer),(snow+"[layers=3]",snow+"[layers=3]")):
+                match = bridge.call("catalog", {"query":query,"limit":1})["blocks"][0]
+                check(match["block"]==expected, "snow lookup "+query)
+                if expected==layer:
+                    check(match["properties"]["layers"]==list("12345678"), "snow layers available")
+            for state in (snow+"_block",snow+"[layers=3]",snow+"[layers=8]",snow):
+                pos = [2,110,1]
+                mutate("set_blocks", {"blocks":[{"position":pos,"block":state}]})
+                sample = bridge.call("read_region", {"min":pos,"max":pos})
+                check(sample["palette"][sample["blocks"][0]]==(layer if state==snow else state),
+                      "snow round trip "+state)
+            for bad in ("[layers=0]","[layers=9]","[layers=01]","[layers=1,x=0]","_block[layers=2]"):
+                bridge.call("set_blocks", {"expected_revision":ready()["revision"],
+                            "blocks":[{"position":pos,"block":snow+bad}]}, error=True)
+            for _ in range(4): mutate("undo")
             before = ready()["revision"]
             mutate("set_blocks", {"blocks": [{"position": [0, 100, 0], "block": "minecraft:glass"}]})
             region = bridge.call("read_region", {"min": [0, 100, 0], "max": [0, 100, 0]})

@@ -140,28 +140,56 @@ static float emissionFor(const BlockState &state) {
         return std::clamp(p.value("candles").toInt(), 1, 4) * .2f;
     return 0;
 }
+bool validSnow(const BlockState &s) {
+    if (s.name == "minecraft:snow_block") return s.properties.isEmpty();
+    if (s.name != "minecraft:snow" || s.properties.size() != 1) return false;
+    const auto layers = s.properties.value("layers");
+    return layers.size() == 1 && layers.front() >= '1' && layers.front() <= '8';
+}
+const QMap<QString, CatalogBlock> &supplementalBlocks() {
+    static const auto blocks = [] {
+        QMap<QString, CatalogBlock> entries;
+        for (const auto &name : QStringList{"minecraft:snow_block", "minecraft:snow"}) {
+            auto &entry = entries[name];
+            entry.name = entry.defaults.name = name;
+            entry.title = bundledBlockTitle(name);
+            if (name == "minecraft:snow") {
+                entry.defaults.properties["layers"] = "1";
+                for (int i = 1; i <= 8; ++i) entry.options["layers"].append(QString::number(i));
+            }
+            entry.searchTerms = searchKeys(name, entry.title);
+            entry.preview = fallbackModel(BlockCount, entry.defaults);
+        }
+        return entries;
+    }();
+    return blocks;
+}
 std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) {
     auto m = std::make_shared<BlockModel>();
     if (b == Air)
         return m;
     const auto &c = info(Block(b));
     m->emission = emissionFor(state);
-    m->full = b != Slab;
+    const bool snow = validSnow(state);
+    const float height = snow ? state.properties.value("layers", "8").toInt() / 8.f : b == Slab ? .5f : 1.f;
+    m->full = height == 1.f;
     m->translucent = b == Glass || b == Water;
-    m->fallback = b >= BlockCount;
+    m->fallback = b >= BlockCount && !snow;
     for (int f = 0; f < 6; ++f) {
         ModelFace face;
         face.normal = normals[f];
-        face.cull = (b == Slab && f == 2) ? -1 : f;
+        face.cull = (!m->full && f == 2) ? -1 : f;
         face.color = b < BlockCount ? QVector4D(c.r, c.g, c.b, c.a) : QVector4D(1, 0.1f, 0.8f, 1);
-        if (state.name == "minecraft:lava")
+        if (snow)
+            face.color = {.93f, .97f, 1.f, 1.f};
+        else if (state.name == "minecraft:lava")
             face.color = {.85f, .41f, .1f, 1};
         else if (state.name == "minecraft:blackstone")face.color={.18f,.15f,.19f,1};
         else if (state.name == "minecraft:obsidian")face.color={.10f,.07f,.16f,1};
         else if (state.name == "minecraft:cobblestone")face.color={.47f,.47f,.47f,1};
         else if (state.name == "minecraft:gravel")face.color={.52f,.49f,.48f,1};
         for (int p = 0; p < 4; ++p) {
-            face.points[p] = {corners[f][p][0], corners[f][p][1] * (b == Slab ? .5f : 1.f), corners[f][p][2]};
+            face.points[p] = {corners[f][p][0], corners[f][p][1] * height, corners[f][p][2]};
             face.uv[p] = {0, 0};
         }
         m->faces.push_back(face);
@@ -418,6 +446,11 @@ QJsonObject AssetLibrary::inherited(const QString &name, QStringList chain) cons
 }
 bool AssetLibrary::validate(const BlockState &state, QString &error) const {
     initializeBlockNames(); // Disk-cache restores do not pass through the ZIP loader.
+    if (state.name == "minecraft:snow" || state.name == "minecraft:snow_block") {
+        if (validSnow(state)) return true;
+        error = "无效雪方块状态：" + state.label();
+        return false;
+    }
     auto it = catalog.find(state.name);
     if (it == catalog.end()) {
         error = "方块不在已加载目录中：" + state.name;

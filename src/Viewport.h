@@ -42,6 +42,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(int rawPackets READ rawPackets NOTIFY cameraChanged)
     Q_PROPERTY(int textureAnisotropy READ textureAnisotropy WRITE setTextureAnisotropy NOTIFY cameraChanged)
     Q_PROPERTY(bool showInstanceIcons READ showInstanceIcons WRITE setShowInstanceIcons NOTIFY cameraChanged)
+    Q_PROPERTY(int instanceIconOptions READ instanceIconOptions WRITE setInstanceIconOptions NOTIFY instanceIconOptionsChanged)
+    Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconProjectionChanged)
     Q_PROPERTY(bool transparentWater READ transparentWater WRITE setTransparentWater NOTIFY transparentWaterChanged)
     Q_PROPERTY(bool blockGrid READ blockGrid WRITE setBlockGrid NOTIFY cameraChanged)
     Q_PROPERTY(bool antialiasing READ antialiasing WRITE setAntialiasing NOTIFY cameraChanged)
@@ -89,6 +91,18 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setTextureAnisotropy(int value);
     bool showInstanceIcons() const { return m_showInstanceIcons; }
     void setShowInstanceIcons(bool enabled);
+    // Persist these independent visibility flags by value, not by menu order.
+    enum IconOption {
+        TerrainIcons = 1, VolumeIcons = 2, StructureIcons = 4, RoadIcons = 8,
+        WaterIcons = 16, LavaIcons = 32, SeaExclusionIcons = 64,
+        PortIcons = 128, NetworkLinks = 256, CompactIcons = 512, SelectedIconsOnly = 1024,
+        DefaultIcons = TerrainIcons | VolumeIcons | StructureIcons | RoadIcons | WaterIcons |
+                       LavaIcons | SeaExclusionIcons | PortIcons | NetworkLinks | CompactIcons
+    };
+    Q_ENUM(IconOption)
+    int instanceIconOptions() const { return m_instanceIconOptions; }
+    void setInstanceIconOptions(int flags);
+    int iconRevision() const { return m_iconRevision; }
     bool transparentWater() const { return m_transparentWater; }
     void setTransparentWater(bool enabled);
     bool blockGrid() const { return m_blockGrid; }
@@ -125,6 +139,12 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantMap gizmoOverlay() const;
     Q_INVOKABLE bool overGizmo(QPointF p) const { return hitGizmo(p,gizmoOverlay())>=0; }
     QVariantList creationOverlay() const;
+    Q_INVOKABLE QVariantList markerSnapshot() const { return creationOverlay(); }
+    // Invokable return values are snapshots. QML list-property indexing can
+    // otherwise re-enter a C++ property reader once per element.
+    Q_INVOKABLE QVariantMap gizmoSnapshot() const { return gizmoOverlay(); }
+    Q_INVOKABLE QVariantMap networkSnapshot() const;
+    Q_INVOKABLE bool extendRoadAt(const QString &from, QPointF point);
     Q_PROPERTY(QVariantList waterfallHandles READ waterfallHandles NOTIFY cameraChanged)
     QVariantList waterfallHandles() const;
     Q_PROPERTY(QVariantMap riverLines READ riverLines NOTIFY cameraChanged)
@@ -162,6 +182,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void metricsChanged();
     void editorChanged();
     void transparentWaterChanged();
+    void instanceIconOptionsChanged();
+    void iconProjectionChanged();
     void cameraChanged();
 
   protected:
@@ -280,6 +302,38 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int m_textureAnisotropy = 8;
     bool m_transparentWater = false;
     bool m_blockGrid = false, m_showInstanceIcons = true;
+    int m_instanceIconOptions = DefaultIcons;
+    int m_iconRevision = 0;
+    QSizeF m_iconSize;
+    QMatrix4x4 m_iconMatrix;
+    bool m_iconGhost = false, m_iconDragging = false;
+    mutable bool m_iconsDirty = true;
+    struct MarkerAnchor {
+        QString id, name;
+        const char *kind;
+        QVector3D position;
+        int priority;
+        bool enabled, terrain;
+    };
+    struct MarkerGroup {
+        QVector3D center;
+        float radius = 0;
+        std::vector<MarkerAnchor> items;
+    };
+    // Camera-independent data. Groups preserve object order in small scenes.
+    mutable std::vector<MarkerGroup> m_markerGroups;
+    mutable bool m_anchorsDirty = true, m_reduceIcons = false;
+    void rebuildMarkerGroups() const;
+    struct GizmoIndices {
+        int terrain = -2, volume = -2, preset = -2, road = -2, water = -2;
+    };
+    mutable GizmoIndices m_gizmoIndices;
+    mutable QVariantList m_visibleMarkers;
+    mutable QHash<QString, QVector3D> m_roadEndpoints;
+    mutable std::weak_ptr<const wb::GeneratedCreation> m_endpointSource;
+    static QVector3D gizmoAnchor(const wb::TerrainInstance &i);
+    QVector3D roadAnchor(const wb::RoadNode &n) const;
+    void refreshIcons(bool force = false);
     int m_renderScale = 100, m_shadowQuality = 2;
     void updateRenderSize();
     QString m_ghostId, m_ghostName;

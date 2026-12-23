@@ -131,14 +131,28 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
     }
     for (const auto &n:world.creation.waterNodes) if (n.enabled && (n.basin || n.excludeSea)) return true;
     if (!waterFootprint(world.creation, area).isEmpty()) return true;
+    QHash<QString, QVector3D> enabled;
+    for (const auto &node : world.creation.roadNodes)
+        if (node.enabled) enabled.insert(node.id, node.position);
     for (const auto &edge : world.creation.roadEdges) {
-        if (!edge.enabled || edge.bridge || edge.tunnel)
-            continue;
-        for (const auto &p : buildRoadPolyline(world.creation.roadNodes, edge, .5f))
-            if (area.intersects(
-                    QRectF(p.x() - edge.width, p.z() - edge.width, edge.width * 2 + 1, edge.width * 2 + 1)
-                        .toAlignedRect()))
-                return true;
+        if (!edge.enabled || !enabled.contains(edge.from) || !enabled.contains(edge.to)) continue;
+        auto a = enabled.value(edge.from), b = enabled.value(edge.to);
+        // An edit beside the previous route can open a better pass.
+        if (edge.autoRoute && edge.guide.empty() && roadSearchArea(a,b,edge.width).intersects(area))
+            return true;
+        if (world.generated) {
+            auto found = world.generated->roadBounds.constFind(edge.id);
+            if (found != world.generated->roadBounds.cend()) {
+                if (found->intersects(area)) return true;
+                continue;
+            }
+        }
+        const int pad = edge.width + edge.bend + 2;
+        auto bounds = QRect(QPoint(qRound(a.x()), qRound(a.z())),
+                            QPoint(qRound(b.x()), qRound(b.z()))).normalized();
+        for (const auto &v : edge.guide)
+            bounds |= QRect(qRound(v.x()), qRound(v.z()), 1, 1);
+        if (bounds.adjusted(-pad, -pad, pad, pad).intersects(area)) return true;
     }
     return false;
 }

@@ -1608,6 +1608,20 @@
     "汇流缓存超出预算": "Flow exceeds the memory budget",
     "地形图存在循环": "Terrain graph contains a cycle",
     "请选择地形实例": "Select a terrain instance",
-    "写入高度与区域通道": "Writing height and region channels"
+    "写入高度与区域通道": "Writing height and region channels",
+    "最大切填（格）": "Max cut/fill (blocks)",
+    "实例图标": "Instance icons",
+    "道路节点": "Road nodes",
+    "水体标记在水体工具中显示。关闭自动精简时最多显示 512 个图标。": "Water markers appear in the water tool. Up to 512 icons are shown with automatic decluttering off.",
+    "恢复默认": "Restore defaults",
+    "河流与湖泊": "Rivers and lakes",
+    "自动选线": "Automatic routing",
+    "道路与水体连线": "Road and water links",
+    "只显示选中项": "Selected only",
+    "实例图标筛选": "Filter instance icons",
+    "连接端口（＋）": "Connection ports (+)",
+    "从“＋”拖到地面延伸，拖到节点连接。点击路段可插入节点。": "Drag + to the ground to extend a road or to a node to connect. Click a segment to insert a node.",
+    "贴地": "Follow terrain",
+    "自动减少远处和重叠图标": "Reduce distant and overlapping icons"
   }
 }

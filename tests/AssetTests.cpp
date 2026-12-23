@@ -42,6 +42,15 @@ int main(int argc, char **argv) {
                       << " blocks=" << lib->catalog.size() << " atlas=" << lib->atlas.width() << std::endl;
             return 0;
         }
+        for (int layers = 1; layers <= 8; ++layers) {
+            wb::BlockState snow{"minecraft:snow", {{"layers", QString::number(layers)}}};
+            const auto m = wb::fallbackModel(wb::BlockCount,snow);
+            check(!m->fallback && m->full == (layers==8) && m->faces.size()==6 &&
+                  m->faces[2].points[0].y()==layers/8.f && m->faces[2].cull==(layers==8?2:-1),
+                  "snow layer height and occlusion without resources");
+        }
+        check(wb::validSnow({"minecraft:snow_block",{}}) && !wb::validSnow({"minecraft:snow_block",{{"x","0"}}}),
+              "only plain snow blocks are valid");
         QImage image(16, 32, QImage::Format_RGBA8888);
         image.fill(Qt::red);
         image.setPixelColor(0, 0, Qt::transparent);
@@ -235,6 +244,22 @@ int main(int argc, char **argv) {
         { QFile file(blocker); check(file.open(QIODevice::WriteOnly), "create blocked cache directory"); }
         check(bool(wb::AssetLibrary::loadCached({base}, error, {}, blocker)),
               "unwritable cache never prevents resource loading");
+        {
+            auto snowWorld = wb::World::create(32);
+            const auto solid = snowWorld.intern({"minecraft:snow_block",{}});
+            const auto layer = snowWorld.intern({"minecraft:snow",{{"layers","3"}}});
+            snowWorld.setBlock(0,100,0,solid);
+            snowWorld.setBlock(0,101,0,layer);
+            wb::World restored;
+            const auto file = tmp.filePath("snow.wbench");
+            check(wb::saveProject(file,snowWorld,error) && wb::loadProject(file,restored,error) &&
+                  restored.palette==snowWorld.palette && restored.block(0,100,0)==solid &&
+                  restored.block(0,101,0)==layer && !restored.models[solid]->fallback &&
+                  !restored.models[layer]->full, "resource-free snow persistence");
+            check(wb::exportMinecraft(restored,tmp.filePath("snow-export")).ok, "export resource-free snow");
+            restored.setBlock(0,101,0,restored.intern({"minecraft:snow",{{"layers","0"}}}));
+            check(!wb::exportMinecraft(restored,tmp.filePath("bad-snow")).ok, "invalid snow cannot export");
+        }
         auto w = wb::World::create(32);
         w.setAssets(lib);
         auto id = w.intern(state);
