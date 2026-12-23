@@ -858,9 +858,23 @@ ApplicationWindow {
         }
     }
     // Scene-wide warnings must never participate in an asset editor's layout.
+    Connections {
+        target: win
+        enabled: warningPopup.opened
+        function onActiveFocusItemChanged() {
+            if (win.active && !warningPopup.activeFocus)
+                Qt.callLater(warningPopup.restoreFocus)
+        }
+        function onActiveChanged() {
+            if (win.active) Qt.callLater(warningPopup.restoreFocus)
+        }
+    }
     Popup {
         id: warningPopup
         objectName: "sceneWarningPopup"
+        function restoreFocus() {
+            if (opened && win.active && !activeFocus) warningList.forceActiveFocus()
+        }
         onOpened: warningList.forceActiveFocus()
         parent: Overlay.overlay
         width: Math.min(640, win.width - 24)
@@ -882,13 +896,6 @@ ApplicationWindow {
                 id: warningList
                 objectName: "sceneWarningList"
                 focus: true
-                Keys.onShortcutOverride: event => {
-                    if (event.key === Qt.Key_Escape) event.accepted = true
-                }
-                Keys.onEscapePressed: event => {
-                    event.accepted = true
-                    warningPopup.close()
-                }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true

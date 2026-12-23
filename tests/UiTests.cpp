@@ -405,14 +405,17 @@ int main(int argc, char **argv) {
             check(list->property("contentY").toReal()>0 && loader->size()==geometry,
                   "scrolling to last warning does not resize editor");
             win->grabWindow().scaledToWidth(1120,Qt::SmoothTransformation).save(folder+"/scene-warnings.png");
+            auto *popup=win->findChild<QObject *>("sceneWarningPopup");
+            check(popup && QTest::qWaitFor([&]{return popup->property("opened").toBool();},2000),
+                  "warning popup opened");
             win->requestActivate();
-            check(QTest::qWaitForWindowActive(win),"warning window receives keyboard input");
+            check(QTest::qWaitForWindowActive(win),"warning window active");
+            check(QTest::qWaitFor([&]{return popup->property("activeFocus").toBool();},2000),
+                  "warning popup keeps focus after activation");
             QTest::keyClick(win,Qt::Key_Escape);
-            check(QTest::qWaitFor([&]{
-                auto *current=visualItem(win->contentItem(),"sceneWarningList");
-                return !current || !current->isVisible();
-            },2000) && loader->size()==geometry,
-                  "Esc closes warnings without changing workspace");
+            check(QTest::qWaitFor([&]{return !popup->property("visible").toBool();},2000),
+                  "Escape dismisses the warning popup");
+            check(loader->size()==geometry,"closing warnings preserves editor size");
         };
         if (app.arguments().contains("--warning-workspaces")) {
             const auto at=app.arguments().indexOf("--warning-workspaces");
