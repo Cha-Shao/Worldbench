@@ -119,8 +119,8 @@ bool World::isAir(Block b) const {
 std::set<int> affectedChunks(const World &w, const Command &command) {
     std::set<int> chunks;
     const int n = w.chunksX();
-    const int radius = std::any_of(w.palette.begin(), w.palette.end(), [](const BlockState &b) {
-        return b.name == "minecraft:lava";
+    const int radius = std::any_of(w.models.begin(), w.models.end(), [](const auto &model) {
+        return model && model->emission > 0;
     }) ? World::LavaReach : 1;
     if ((command.deltaAfter || command.editsAfter) && command.heightArea.isValid()) {
         const auto area = command.heightArea.adjusted(-radius, -radius, radius, radius)

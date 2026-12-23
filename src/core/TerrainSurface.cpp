@@ -620,10 +620,10 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
 // to exposed lava and existing light sources retain their own emission.
 static bool lightSurface(const World &w, const QRect &r, QImage &page) {
     const bool imported=w.imported && w.heights.dense;
-    const bool generated=w.generated && w.generated->hasMolten && w.generated->channels->lavaBounds.intersects(r.adjusted(-14,-14,14,14));
+    const bool generated=w.generated && w.generated->hasMolten && w.generated->channels->lavaBounds.intersects(r.adjusted(-World::LavaReach-2,-World::LavaReach-2,World::LavaReach+2,World::LavaReach+2));
     if ((!imported&&!generated) ||
-        std::none_of(w.palette.begin(), w.palette.end(),
-                     [](const BlockState &b) { return b.name == "minecraft:lava"; })) return false;
+        std::none_of(w.models.begin(), w.models.end(),
+                     [](const auto &model) { return model && model->emission>0; })) return false;
     constexpr int reach = World::LavaReach;
     const QRect area = r.adjusted(-1,-1,2,2);
     const QRect halo = area.adjusted(-reach,-reach,reach,reach)
@@ -637,15 +637,15 @@ static bool lightSurface(const World &w, const QRect &r, QImage &page) {
             if(!source) {
                 if(!imported)continue;
                 const auto &col=w.imported->columns[w.column(x,z)];
-                if (!col.count || w.palette[w.imported->runs[col.start+col.count-1].block].name != "minecraft:lava")
+                if (!col.count || w.models[w.imported->runs[col.start+col.count-1].block]->emission<=0)
                     continue;
             }
             const int h = w.height(x,z);
             const auto b = overviewMaterial(w,x,z,h);
-            if (surfaceAlpha(w,b,x,z,h) != 0) continue;
+            if (w.models[b]->emission<=0) continue;
             const int i = (z-halo.top())*stride+x-halo.left();
             if (light.empty()) light.resize(stride*halo.height());
-            light[i]=source?uint8_t((reach*source->glow+50)/100):reach;
+            light[i]=uint8_t(std::clamp(source ? (reach*source->glow+50)/100 : qRound(reach*w.models[b]->emission),0,reach));
             queue.push_back(i);
         }
     if (queue.empty()) return false;

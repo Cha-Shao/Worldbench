@@ -233,11 +233,16 @@ Item {
  onVisibleChanged:if(!visible){origin="";draggingFall=null}
  Shortcut {sequence:"Escape";enabled:!!root.origin||!!root.draggingFall;onActivated:{root.origin="";root.draggingFall=null}}
  Repeater {
-  model:root.nodes.length
+  id:socketPool
+  property int capacity:0
+  readonly property int countNeeded:root.nodes.length
+  onCountNeededChanged:if(countNeeded>capacity)capacity=Math.ceil(countNeeded/32)*32
+  model:capacity
   delegate:Rectangle {
+   visible:index<socketPool.countNeeded
    required property int index
    readonly property var modelData:root.nodes[index]||({x:-50,y:-50})
-   objectName:(modelData.kind==="road"?"road":"water")+"Socket_"+modelData.id
+   objectName:index<socketPool.countNeeded?(modelData.kind==="road"?"road":"water")+"Socket_"+modelData.id:""
    scale:modelData.scale||1
    x:modelData.x+24*scale-10;y:modelData.y-24*scale-10;width:20;height:20;radius:10
    border.width:1;border.color:"#96d7df"

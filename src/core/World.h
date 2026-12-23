@@ -170,7 +170,7 @@ class World {
     std::shared_ptr<const ImportedMap> imported;
     int columnTop(int x, int z, int h) const;
     World();
-    static constexpr int MinY = -64, MaxY = 320, ChunkSize = 16, LavaReach = 12;
+    static constexpr int MinY = -64, MaxY = 320, ChunkSize = 16, LavaReach = 18;
     int width = 128, depth = 128, originX = -64, originZ = -64, seed = 2026, seaLevel = 12;
     HeightField heights;
     SurfaceTheme theme;

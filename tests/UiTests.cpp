@@ -1377,6 +1377,25 @@ int main(int argc, char **argv) {
                 check(v->creationOverlay().size()==512 && v->networkSnapshot().value("nodes").toList().empty(),
                       "manual mode also has a hard cap");
                 roads=saved;
+                roads.push_back({"probe","probe",{0,12,0},true,{}});
+                v->setInstanceIconOptions(Viewport::RoadIcons|Viewport::CompactIcons);
+                auto probe=[&](int distance,int yaw=0) {
+                    v->applyCamera({{"position",QJsonArray{0,13,distance}},{"yaw",yaw},{"pitch",0}});
+                    for(const auto &r:v->creationOverlay())
+                        if(r.toMap().value("id")=="probe")return r.toMap().value("scale").toDouble();
+                    return 0.;
+                };
+                const double nearSize=probe(40),midSize=probe(80),farSize=probe(120);
+                check(nearSize>midSize && midSize>farSize && farSize>0 &&
+                      std::abs(nearSize+farSize-2*midSize)<1e-5 && probe(80,5)==midSize,
+                      "road badge shrinks linearly and keeps size while turning");
+                auto &ground=const_cast<wb::World &>(editor.world());
+                const int h=ground.height(0,8);
+                ground.heights.set(ground.column(0,8),50);
+                check(probe(40)==0,"ridge masks road badge");
+                ground.heights.set(ground.column(0,8),h);
+                check(probe(41)>0,"badge returns with clear sight");
+                roads=saved;
                 v->setInstanceIconOptions(Viewport::DefaultIcons);
             }
             {

@@ -150,6 +150,12 @@ int main(int argc, char **argv) {
         const auto reflectedDifference = mean(shadowed, reflected, around(mirrorPoint));
         std::cout << "Reflection difference " << reflectedDifference << std::endl;
         check(reflectedDifference > 1, "scene reflection appears at geometric mirror projection");
+        for (int x : {102,104,106,104,102,100}) {
+            const auto before=v->renderMetrics()->reflectionUpdates.load();
+            v->applyCamera({{"position",QJsonArray{x,95,170}},{"yaw",-28},{"pitch",-24}});
+            check(QTest::qWaitFor([&]{return v->renderMetrics()->reflectionUpdates.load()>before;},3000),
+                  "mirror updates at every camera step over visible water");
+        }
         const auto reflectionCount = v->renderMetrics()->reflectionUpdates.load();
         // Changing reflected geometry must change the reflection, not just sky.
         const auto revision = editor.revision();

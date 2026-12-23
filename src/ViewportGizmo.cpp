@@ -355,7 +355,7 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
             consider({m.value("x").toDouble(),m.value("y").toDouble()},m.value("id").toString(),
                      2+12*m.value("scale",1.).toDouble());
         }
-        for (const auto &[pos,id] : m_denseTargets) consider(pos,id, m_instanceIconOptions & CompactIcons ? 6 : 11);
+        for (const auto &[pos,id,radius] : m_denseTargets) consider(pos,id,radius);
         if (!closest.isEmpty()) {
             m_editor->setSelectedNode(closest);
             m_editor->setTool(-1);

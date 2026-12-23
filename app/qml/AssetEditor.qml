@@ -1248,7 +1248,7 @@ Item {
                                         continue;
                                     }
                                     if (b.handle) {
-                                        c.globalAlpha = .9;
+                                        c.globalAlpha = b.behind ? .18 : .9;
                                         c.lineWidth = 1;
                                         c.strokeStyle = "#e9d69b";
                                         c.fillStyle = b.selected ? "#e9d69b" : "#273744";
@@ -1279,24 +1279,7 @@ Item {
                                         c.globalAlpha = 1;
                                         continue;
                                     }
-                                    if (b.mask) {
-                                        c.beginPath();
-                                        p.forEach((v, i) => {
-                                            if (i)
-                                                c.lineTo(v.x, v.y);
-                                            else
-                                                c.moveTo(v.x, v.y);
-                                        });
-                                        c.closePath();
-                                        c.fillStyle = b.color;
-                                        c.globalAlpha = .22;
-                                        c.fill();
-                                        c.globalAlpha = .6;
-                                        c.strokeStyle = b.color;
-                                        c.stroke();
-                                        c.globalAlpha = 1;
-                                        continue;
-                                    }
+                                    if (b.id !== "placement-hover") continue
                                     c.strokeStyle = b.color;
                                     c.fillStyle = b.color;
                                     c.lineWidth = b.lineWidth || 1.5;

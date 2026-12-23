@@ -49,7 +49,7 @@ std::set<int> editedTerrainChunks(const World &w, std::set<int> *overlays) {
 namespace {
 // Each chunk solves its own halo. No cross-thread writes and no dependence on
 // which neighbouring chunks happen to be resident in the viewport.
-struct LavaField {
+struct BlockLightField {
     static constexpr int power = World::LavaReach, side = 16 + 2 * power, plane = side * side;
     const int x0, z0;
     std::vector<uint8_t> levels;
@@ -59,11 +59,20 @@ struct LavaField {
         const auto v = levels[(y - World::MinY) * plane + (z - z0) * side + x - x0];
         return v > power ? 0 : float(v) / power;
     }
-    void build(const World &w) {
-        std::vector<bool> lava(w.palette.size());
+    void build(const World &w, bool isolated) {
+        auto at = [&](int x,int y,int z,int h) -> Block {
+            if (!isolated) return w.blockAtHeight(x,y,z,h);
+            if (!w.generated) return Air;
+            const auto *cell=w.generated->cells.get(w.key(x,y,z));
+            return cell ? *cell : Air;
+        };
+        std::vector<uint8_t> intensity(w.palette.size());
         bool any = false;
-        for (Block b = 0; b < w.palette.size(); ++b)
-            if (w.palette[b].name == "minecraft:lava") lava[b] = any = true;
+        for (size_t b = 0; b < w.palette.size(); ++b) {
+            if (!w.models[b] || w.models[b]->emission<=0) continue;
+            intensity[b]=uint8_t(std::clamp(qRound(power*w.models[b]->emission),1,power));
+            any=true;
+        }
         if (!any) return;
 
         std::vector<int> queue;
@@ -71,16 +80,18 @@ struct LavaField {
         const int left = std::max(x0, w.originX), right = std::min(x0 + side, w.originX + w.width);
         const int front = std::max(z0, w.originZ), back = std::min(z0 + side, w.originZ + w.depth);
         auto seed = [&](int x, int y, int z, int h) {
-            if (!w.contains(x,y,z) || !lava[w.blockAtHeight(x,y,z,h)]) return;
+            if (!w.contains(x,y,z)) return;
+            const Block block=at(x,y,z,h);
+            if (!intensity[block]) return;
             if (levels.empty()) levels.resize(plane * (World::MaxY - World::MinY));
             const int i = (y - World::MinY) * plane + (z - z0) * side + x - x0;
             if (levels[i]) return;
-            const auto *source=w.moltenColumn(x,z);
-            levels[i]=source?uint8_t((power*source->glow+50)/100):power;
+            const auto *source=w.palette[block].name=="minecraft:lava" ? w.moltenColumn(x,z) : nullptr;
+            levels[i]=source?uint8_t(std::clamp((power*source->glow+50)/100,0,power)):intensity[block];
             if(!levels[i])return;
             queue.push_back(i);
         };
-        if (w.imported && w.heights.dense)
+        if (!isolated && w.imported && w.heights.dense)
             for (int z = front; z < back; ++z)
                 for (int x = left; x < right; ++x) {
                     const int i = w.column(x,z);
@@ -88,7 +99,7 @@ struct LavaField {
                     int bottom = World::MinY;
                     for (unsigned j = 0; j < col.count; ++j) {
                         const auto &run = w.imported->runs[col.start+j];
-                        if (lava[run.block]) {
+                        if (intensity[run.block]) {
                             const int h = w.height(x,z), shift = h - (*w.heights.dense)[i];
                             for (int y = bottom; y <= run.top; ++y) seed(x,y+shift,z,h);
                         }
@@ -101,15 +112,17 @@ struct LavaField {
                 for (int cx = (left-w.originX)/16; cx <= (right-1-w.originX)/16; ++cx)
                     if (const auto *page = store.page(cz*w.chunksX()+cx))
                         for (const auto &[key, block] : *page) {
-                            if (!lava[block]) continue;
+                            if (!intensity[block]) continue;
                             int x,y,z;
                             w.decode(key,x,y,z);
                             if (x >= left && x < right && z >= front && z < back)
                                 seed(x,y,z,w.height(x,z));
                         }
         };
-        gather(w.overrides);
-        gather(w.layerCells);
+        if (!isolated) {
+            gather(w.overrides);
+            gather(w.layerCells);
+        }
         if (w.generated) gather(w.generated->cells);
         if (queue.empty()) return;
         for (int z = front; z < back; ++z)
@@ -120,10 +133,10 @@ struct LavaField {
             if (!next) continue;
             const int x = i%side+x0, z = i%plane/side+z0, y = i/plane+World::MinY;
             auto propagate = [&](int j, int nx, int ny, int nz) {
-                if (levels[j]) return; // BFS visits the strongest path first.
-                const Block b = w.blockAtHeight(nx,ny,nz,heights[j%plane]);
+                if (levels[j]>=next) return; // A stronger source can overtake a weaker wave.
+                const Block b = at(nx,ny,nz,heights[j%plane]);
                 if (!w.isAir(b) && !w.models[b]->translucent && w.models[b]->full) {
-                    levels[j] = 255;
+                    if (!levels[j]) levels[j] = 255;
                     return;
                 }
                 levels[j] = uint8_t(next);
@@ -151,8 +164,8 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
     const auto waterColor = surfaceColor(w, Water);
     const bool distantPatch = creationOnly && omitObjects && !isolatedAsset && w.generated;
     std::unordered_map<Block, QVector4D> distantColors;
-    LavaField light{cx*16 - LavaField::power, cz*16 - LavaField::power, {}};
-    if (!isolatedAsset) light.build(w);
+    BlockLightField light{cx*16 - BlockLightField::power, cz*16 - BlockLightField::power, {}};
+    light.build(w,isolatedAsset);
     // Evaluate procedural heights once for this chunk and its face-neighbour border.
     int heights[18][18];
     for (int z = 0; z < 18; ++z)

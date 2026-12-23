@@ -15,8 +15,10 @@ Item {
  property int markerCapacity:0
  readonly property int markerCount:badges.length
  onMarkerCountChanged: {
-  if (markerCount>markerCapacity || markerCount+64<markerCapacity)
-   markerCapacity=markerCount
+  if (markerCount>markerCapacity)
+   markerCapacity=Math.ceil(markerCount/32)*32
+  else if (!markerCount && !root.viewport?.showInstanceIcons)
+   markerCapacity=0
  }
  // Reuse the marker items while navigating. Only the small axis widget
  // needs rasterization, not an entire high-DPI framebuffer per mouse move.

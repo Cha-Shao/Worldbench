@@ -107,6 +107,12 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     viewport->setGizmoMode(0);
     viewport->resetCamera();
     QTest::qWait(150);
+    auto checkDepthBox=[&](Viewport *view,bool filled,const char *label){
+        std::vector<wb::Vertex> lines,faces;
+        view->builderOverlayGeometry(&lines,&faces);
+        check(lines.size()>=24 && (!filled || faces.size()>=36),label);
+    };
+    checkDepthBox(viewport,true,"pivot submits a solid-depth tested box");
     auto before = b->asset()->pivot;
     auto overlay = viewport->gizmoOverlay();
     check(overlay["active"].toBool(), "pivot gizmo active");
@@ -401,6 +407,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
     check(b->selectionBoxes().size() == 1 && !b->selectedCells().empty() && b->selected().empty(),
           "volume release selects actual cells instead of whole part");
+    checkDepthBox(viewport,false,"volume selection submits edges to the depth pass");
     auto firstBox = b->selectionBoxes().front();
     b->undo();
     check(b->selectionBoxes().empty() && b->asset()->blocks.size() == 48,
@@ -767,6 +774,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
     QTest::qWait(50);
     check(b->selected().contains(opening), "native click selects opening volume");
+    checkDepthBox(actualViewport,true,"opening submits depth-tested fill and edges");
     actualViewport->builderView("problem");
     check((actualViewport->orbitPivot() - openingPoint).length() < .01,
           "problem focus frames selected opening fallback");

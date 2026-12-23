@@ -718,7 +718,8 @@ void Viewport::builderView(const QString &view) {
     }
     changedCamera();
 }
-QVariantList Viewport::builderOverlay() const {
+QVariantList Viewport::builderOverlayGeometry(std::vector<wb::Vertex> *lines,
+                                              std::vector<wb::Vertex> *fills) const {
     QVariantList result;
     if (!m_builder || !m_builder->asset())
         return result;
@@ -765,7 +766,34 @@ QVariantList Viewport::builderOverlay() const {
         auto r = QRectF(m_builderBoxStart, m_builderBoxEnd).normalized();
         result.append(QVariantMap{{"rectangle", QVariantList{r.x(), r.y(), r.width(), r.height()}}});
     }
+    auto vertex = [](std::vector<wb::Vertex> &out,QVector3D p,const QColor &color,float alpha) {
+        out.push_back({p.x(),p.y(),p.z(),0,1,0,float(color.redF()),float(color.greenF()),float(color.blueF()),alpha,-1,-1});
+    };
+    auto fillQuad = [&](const std::array<QVector3D,4> &q,const QColor &color,float alpha) {
+        for (int k : {0,1,2,0,2,3}) vertex(*fills,q[k],color,alpha);
+    };
     auto box = [&](QVector3D lo, QVector3D hi, QMatrix4x4 pose, QString color, bool fill, QString id) {
+        // The builder's main pass tests these against the actual opaque model,
+        // including clipped floors and open doorways. Keep 2D mouse feedback.
+        if (lines) {
+            if (id=="placement-hover") return;
+            std::array<QVector3D,8> corners;
+            const QColor ink(color);
+            for (int i=0;i<8;++i)
+                corners[i]=pose.map(QVector3D{i&1?hi.x():lo.x(),i&2?hi.y():lo.y(),i&4?hi.z():lo.z()})+offset;
+            for (int i=0;i<8;++i)
+                for (int axis:{1,2,4}) if (!(i&axis)) {
+                    vertex(*lines,corners[i],ink,1);
+                    vertex(*lines,corners[i|axis],ink,1);
+                }
+            if (fill)
+                for (int axis:{1,2,4}) {
+                    const int u=axis==1?2:1, v=7-axis-u;
+                    for(int start:{0,axis})
+                        fillQuad({corners[start],corners[start|u],corners[start|u|v],corners[start|v]},ink,.085f);
+                }
+            return;
+        }
         QVariantList points;
         for (int i = 0; i < 8; ++i) {
             bool visible;
@@ -795,7 +823,7 @@ QVariantList Viewport::builderOverlay() const {
         hi.setY(lo.y() + m_builder->options()["boxHeight"].toInt());
         box(lo, hi, {}, "#ffd76c", false, "selection-preview");
     }
-    if (m_builder->tool() == "sculpt") {
+    if (!lines && m_builder->tool() == "sculpt") {
         auto options = m_builder->options();
         auto mode = m_strokeMode.isEmpty() ? options["sculptMode"].toString() : m_strokeMode;
         bool add = mode == "add";
@@ -876,9 +904,17 @@ QVariantList Viewport::builderOverlay() const {
     if (m_builderHandleDrag && !m_builderHandlePart)
         box(m_builderHandlePreviewLo, m_builderHandlePreviewHi, {}, "#eacb78", false, "resize-preview");
 
-    for (const auto &handle : builderHandles())
-        if (handle.toMap()["projected"].toBool())
-            result.append(handle);
+    if (!lines) for (const auto &handle : builderHandles()) {
+        auto row=handle.toMap();
+        if (!row["projected"].toBool()) continue;
+        if (m_builder->tool()=="box" && m_editor) {
+            const auto p=row["point"].toList();
+            const auto ray=QVector3D(p[0].toFloat(),p[1].toFloat(),p[2].toFloat())+offset-m_camera;
+            if (ray.length()>.1f)
+                row["behind"]=m_editor->pickWorld().raycast(m_camera,ray.normalized(),ray.length()-.08f,false,true).valid;
+        }
+        result.append(row);
+    }
     if (!m_builder->selectedCells().empty() && m_builder->selectionBoxes().empty()) {
         QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
         for (auto &b : m_builder->selectedCells()) {
@@ -910,18 +946,10 @@ QVariantList Viewport::builderOverlay() const {
                     const auto cached = m_builderMasks.constFind(m.id);
                     if (cached == m_builderMasks.cend())
                         continue;
-                    for (const auto &quad : cached.value()) {
-                        QVariantList points;
-                        bool allVisible = true;
-                        for (auto vertex : quad) {
-                            bool visible;
-                            auto p = projectPoint(vertex + a->modelOrigin + offset, &visible);
-                            allVisible &= visible;
-                            points.append(QVariantMap{{"x", p.x()}, {"y", p.y()}});
-                        }
-                        if (allVisible)
-                            result.append(
-                                QVariantMap{{"points", points}, {"mask", true}, {"color", "#ffd76c"}});
+                    if (fills) for (const auto &quad : cached.value()) {
+                        std::array<QVector3D,4> world;
+                        for(int i=0;i<4;++i)world[i]=quad[i]+a->modelOrigin+offset;
+                        fillQuad(world,QColor("#ffd76c"),.22f);
                     }
                 }
             }

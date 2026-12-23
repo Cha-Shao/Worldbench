@@ -54,7 +54,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(bool buildingPreviewBusy READ buildingPreviewBusy NOTIFY cameraChanged)
     StructureEditor *builder() const { return m_builder; }
     void setBuilder(StructureEditor *builder);
-    QVariantList builderOverlay() const;
+    QVariantList builderOverlay() const { return builderOverlayGeometry(nullptr,nullptr); }
+    QVariantList builderOverlayGeometry(std::vector<wb::Vertex> *lines, std::vector<wb::Vertex> *fills) const;
     std::vector<wb::Vertex> builderGroundVertices() const;
     QVariantMap builderControlGizmo() const;
     bool holdingBuilding() const {
@@ -315,6 +316,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         QVector3D position;
         int priority;
         bool enabled, terrain;
+        mutable bool occluded = false, detailed = false;
     };
     struct MarkerGroup {
         QVector3D center;
@@ -323,7 +325,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     };
     // Camera-independent data. Groups preserve object order in small scenes.
     mutable std::vector<MarkerGroup> m_markerGroups;
-    mutable bool m_anchorsDirty = true, m_reduceIcons = false;
+    mutable bool m_anchorsDirty = true;
     void rebuildMarkerGroups() const;
     struct GizmoIndices {
         int terrain = -2, volume = -2, preset = -2, road = -2, water = -2;
@@ -331,7 +333,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable GizmoIndices m_gizmoIndices;
     mutable QVariantList m_visibleMarkers;
     QQuickItem *m_dotLayer = nullptr;
-    mutable std::vector<std::pair<QPointF,QString>> m_denseTargets;
+    struct DenseTarget { QPointF pos; QString id; float radius; };
+    mutable std::vector<DenseTarget> m_denseTargets;
     mutable QHash<QString, QVector3D> m_roadEndpoints;
     mutable std::weak_ptr<const wb::GeneratedCreation> m_endpointSource;
     static QVector3D gizmoAnchor(const wb::TerrainInstance &i);

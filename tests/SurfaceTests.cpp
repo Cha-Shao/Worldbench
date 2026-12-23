@@ -336,6 +336,20 @@ int main(int argc, char **argv) {
             blocks.setBlock(-2,25,0,source);
             check(topLight(wb::buildChunkMesh(blocks,0,0,5),1,0,25) > 0,
                   "warmth crosses the local chunk boundary");
+            check(topLight(wb::buildChunkMesh(blocks,0,0,5),12,0,25)>0,
+                  "lava illuminates the bank fourteen cells away");
+            blocks.setBlock(-2,25,0,blocks.intern({"minecraft:redstone_lamp",{{"lit","false"}}}));
+            check(topLight(wb::buildChunkMesh(blocks,0,0,5),1,0,25)==0,"unlit lamp releases light");
+            blocks.setBlock(-2,25,0,blocks.intern({"minecraft:redstone_lamp",{{"lit","true"}}}));
+            check(topLight(wb::buildChunkMesh(blocks,0,0,5),1,0,25)>0,"lit lamp crosses chunks");
+            wb::StructureAsset fixture;
+            fixture.width=8;
+            fixture.depth=fixture.height=2;
+            fixture.blocks.push_back({0,1,0,"minecraft:glowstone"});
+            fixture.blocks.push_back({3,0,0,"minecraft:stone"});
+            check(topLight(wb::buildAssetGhost(blocks,fixture),3,0,1)>0,
+                  "structure lamp illuminates a separate stone surface");
+            blocks.setBlock(-2,25,0,source);
             for (int z = -12; z <= 12; ++z)
                 for (int y = 25; y < 38; ++y) blocks.setBlock(-1,y,z,wb::Stone);
             check(topLight(wb::buildChunkMesh(blocks,0,0,6),1,0,25) == 0,

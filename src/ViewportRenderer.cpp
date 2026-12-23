@@ -74,7 +74,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_reflectionSkyBindings, m_waterBindings, m_boundsBindings;
     std::array<std::unique_ptr<QRhiShaderResourceBindings>, 2> m_shadowBindings, m_shadowSurfaceBindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_opaque, m_alpha, m_water, m_sky, m_reflectOpaque, m_reflectSky,
-        m_shadow, m_boundsPipe;
+        m_shadow, m_boundsPipe, m_fillPipe;
+    int m_lineCount = 0;
     std::unique_ptr<QRhiBuffer> m_boundsBuffer;
     std::vector<wb::Vertex> m_boundsVertices;
     bool m_boundsDirty = true;
@@ -100,23 +101,26 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool m_additive = false;
     wb::MeshPtr m_proxy, m_seaPreview;
     float m_desiredSea = 0, m_mirrorPlane = 0;
+    int m_planeMisses = 0;
+    float m_nextPlane = 0;
     // Sample the current view, not the whole channel map. One planar capture
     // is shared by the dominant visible level. Other levels use sky reflection.
-    float visiblePlane() const {
+    float visiblePlane() {
         const auto sea=seaSurface();
         if (m_seaPreview || !m_scene || !m_scene->generated || !m_scene->generated->channels) return sea;
         const auto &channels=*m_scene->generated->channels;
         const auto area=m_scene->worldArea;
-        const auto inverse=m_matrix.inverted();
         std::map<int,int> scores;
-        for (int j=-2;j<=2;++j) for (int i=-2;i<=2;++i) {
-            const auto ray=inverse.map(QVector3D(.32f*i,.30f*j,1))-m_camera;
+        if (channels.levels.empty()) return sea;
+        for (int j=-4;j<=4;++j) for (int i=-4;i<=4;++i) {
+            // Use translation-free directions even at distant world coordinates.
+            const auto ray=m_skyRays.map(QVector3D(.18f*i,.18f*j,0));
             if (ray.y()>=-.0001f) continue;
-            const int weight=7-std::abs(i)-std::abs(j);
+            const int weight=11-std::abs(i)-std::abs(j);
             auto sample=[&](float plane) {
                 const auto p=m_camera+ray*((plane-m_camera.y())/ray.y());
+                if(!(p.x()>=area.left() && p.x()<area.right()+1 && p.z()>=area.top() && p.z()<area.bottom()+1))return -1000;
                 const int x=int(std::floor(p.x())),z=int(std::floor(p.z()));
-                if (!area.contains(x,z)) return -1000;
                 const int col=(z-area.y())*area.width()+x-area.x();
                 auto top=channels.top.find(col);
                 return top==channels.top.end() ? -1000 : int(top->second)+1;
@@ -133,10 +137,24 @@ class Renderer final : public QQuickRhiItemRenderer {
             for (int plane:channels.levels) test(plane);
             if (hit>sea) scores[hit]+=weight;
         }
-        int best=0;
+        // A single stray river sample should not take the mirror from the sea.
+        int best=11;
         float result=sea;
         for (const auto &[plane,score]:scores)
             if (score>best) {result=float(plane);best=score;}
+        // Prevent a handful of samples on the next terrace from replacing
+        // the active plane for just one frame. Never retain a submerged view.
+        if (m_reflectionReady && m_reflectedScene && m_reflectedScene->generated==m_scene->generated &&
+            m_mirrorPlane<m_camera.y()-.05f &&
+            m_mirrorPlane>=sea && result!=m_mirrorPlane) {
+            const auto previous=scores.find(int(m_mirrorPlane));
+            if(previous!=scores.end() && previous->second*5>=best*4) result=m_mirrorPlane;
+            if(result!=m_mirrorPlane) {
+                if(m_nextPlane!=result){m_nextPlane=result;m_planeMisses=0;}
+                if(++m_planeMisses<3){update();return m_mirrorPlane;}
+            }
+        }
+        m_planeMisses=0;
         return result;
     }
     bool m_seaEditing = false;
@@ -263,7 +281,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_shadow.reset();
         m_opaque.reset();
         m_alpha.reset();
-        m_boundsPipe.reset();
+        m_boundsPipe.reset(); m_fillPipe.reset();
         m_water.reset();
         m_reflectOpaque.reset();
         m_reflectSky.reset();
@@ -333,6 +351,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!m_opaque)
             m_opaque = pipeline(":/shaders/voxel.vert.qsb", ":/shaders/voxel.frag.qsb", m_mainBindings.get(),
                                 renderTarget());
+        if (m_builderActive && !m_fillPipe)
+            m_fillPipe = pipeline(":/shaders/bounds.vert.qsb", ":/shaders/bounds.frag.qsb",
+                                  m_boundsBindings.get(), renderTarget(), true);
         if (!m_boundsPipe)
             m_boundsPipe = pipeline(":/shaders/bounds.vert.qsb", ":/shaders/bounds.frag.qsb",
                                     m_boundsBindings.get(), renderTarget(), true, false, true);
@@ -453,7 +474,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!m_mainPass || m_mainSamples != renderTarget()->sampleCount() || !m_mainPass->isCompatible(pass)) {
             m_outlinePipe.reset();
             m_opaque.reset();
-            m_boundsPipe.reset();
+            m_boundsPipe.reset(); m_fillPipe.reset();
             m_alpha.reset();
             m_sky.reset();
             m_water.reset();
@@ -513,6 +534,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         if (viewport.hasGhostBounds())
             box(viewport.ghostMin(), viewport.ghostMax(), true, .85f, viewport.ghostBoundsPose());
+        std::vector<wb::Vertex> fills;
+        if (m_builderActive) viewport.builderOverlayGeometry(&vertices,&fills);
+        m_lineCount=int(vertices.size());
+        vertices.insert(vertices.end(),fills.begin(),fills.end());
         if (vertices.size() != m_boundsVertices.size() ||
             (!vertices.empty() && std::memcmp(vertices.data(), m_boundsVertices.data(),
                                               vertices.size() * sizeof(wb::Vertex)) != 0)) {
@@ -1210,7 +1235,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                     return !item.first->water.empty() && wb::visibleMesh(*item.first,m_matrix*item.second);
                 });
         }
-        m_mirrorPlane = visibleWater && m_environment.waterReflections ? visiblePlane() : seaSurface();
+        if (visibleWater && m_environment.waterReflections) m_mirrorPlane=visiblePlane();
+        else {m_planeMisses=0;m_mirrorPlane=seaSurface();}
         const bool reflection =
             visibleWater && m_environment.waterReflections && m_camera.y() > m_mirrorPlane + .05f;
         std::array<ShadowView, 2> shadowViews{};
@@ -1615,7 +1641,13 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!m_boundsVertices.empty()) {
             cb->setGraphicsPipeline(m_boundsPipe.get());
             cb->setShaderResources(m_boundsBindings.get());
-            draw(cb, m_boundsBuffer.get(), int(m_boundsVertices.size()));
+            draw(cb, m_boundsBuffer.get(), m_lineCount);
+            if (m_fillPipe && int(m_boundsVertices.size())>m_lineCount) {
+                cb->setGraphicsPipeline(m_fillPipe.get());
+                cb->setShaderResources(m_boundsBindings.get());
+                cb->draw(int(m_boundsVertices.size())-m_lineCount,1,m_lineCount);
+                ++m_draws;
+            }
         }
         std::erase_if(visible, [](const wb::MeshPtr &mesh) {
             return mesh->transparent.empty() && mesh->water.empty();
