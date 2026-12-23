@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.61",
+      "tag_name": "v1.1.0-pre.62",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.61",
-      "body": "请保存各窗口工程，通过「帮助 → 检查更新」升级到 1.1.0-pre.61。\n\n- 修复大量道路警告占满资产编辑器、导致编辑区高度为零的问题。无需调整道路或重建工程。\n- 场景警告集中在底部状态栏，点击数量可滚动查看，按 Esc 或点击外部关闭。道路生成规则、警告内容和结构编辑器自身的检查均保留。\n- 用四大陆 8K 工程副本验证了 64 条警告下的开放结构、封闭结构、PCG 图、地表材质、河道截面、路网和地形编辑器。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.61/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.62",
+      "body": "请保存各窗口工程，通过「帮助 → 检查更新」升级到 1.1.0-pre.62。\n\n- 结构编辑器的立体选框、枢轴和开口框按模型深度绘制。\n- 发光方块可照亮附近方块，岩浆最大传播范围从 12 格扩展至 18 格。\n- 地形遮挡后方图标，主选对象保留。紧凑模式下道路和水体节点随距离连续线性缩放。\n- 改善飞行中密集图标的稳定性及不同水位间切换倒影时的闪断。仍采用单个主要水面捕捉场景倒影。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.62/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.61-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.61/Worldbench-1.1.0-pre.61-setup.exe",
-          "size": 49116424,
-          "digest": "sha256:90b2d73f7ad67e415c78080e87f77a9725b4905a57f995413ff0fedf0fff5d4b"
+          "name": "Worldbench-1.1.0-pre.62-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.62/Worldbench-1.1.0-pre.62-setup.exe",
+          "size": 49117416,
+          "digest": "sha256:4b3a92ab3f15e56cc191511c0b0720593f9a05d0b674a8bb663a8cc79568ca0f"
         },
         {
-          "name": "Worldbench-1.1.0-pre.61-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.61/Worldbench-1.1.0-pre.61-win-x64.zip",
-          "size": 63495683,
-          "digest": "sha256:8e7ae991731aec3feb00a8a3a034889ff36776e8ef274c182397897afc0e2fcc"
+          "name": "Worldbench-1.1.0-pre.62-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.62/Worldbench-1.1.0-pre.62-win-x64.zip",
+          "size": 63502941,
+          "digest": "sha256:769e83c217fcfdf4b01164cda069c0ec2ec2c61b820ce9f670e9e970f0ff8cb2"
         }
       ]
     }
