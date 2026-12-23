@@ -216,9 +216,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(QTest::qWaitFor([&]{return viewport->cursor().shape()==Qt::BlankCursor;},1500),
           "right hold enters navigation before the flight key");
     QTest::keyPress(window, Qt::Key_W);
-    const bool moved=QTest::qWaitFor([&]{return viewport->viewProjection()!=cameraBeforeBlock;},1500);
+    const bool flightMoved=QTest::qWaitFor([&]{return viewport->viewProjection()!=cameraBeforeBlock;},1500);
     QTest::keyRelease(window, Qt::Key_W);
-    check(moved && viewport->viewProjection()!=cameraBeforeBlock, "right long hold enables camera flight");
+    check(flightMoved && viewport->viewProjection()!=cameraBeforeBlock, "right long hold enables camera flight");
     QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, blockPoint);
     check(b->asset()->blocks.size() == 48, "right long hold navigates without placement");
     QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
