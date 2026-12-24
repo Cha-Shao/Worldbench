@@ -746,14 +746,30 @@ QString Editor::shortcut(const QString &action) const {
 void Editor::setShortcut(const QString &action, const QString &sequence) {
     if (defaultShortcut(action).isEmpty())
         return;
-    const auto value = sequence.trimmed();
-    QSettings().setValue("shortcuts/" + action, QKeySequence::fromString(value, QKeySequence::PortableText).toString(QKeySequence::PortableText));
+    const auto value = QKeySequence::fromString(sequence.trimmed(), QKeySequence::PortableText).toString(QKeySequence::PortableText);
+    if (shortcut(action) == value) return;
+    QSettings settings;
+    for (const auto &entry : shortcutPresets()) {
+        const auto row = entry.toMap();
+        if (row["active"].toBool())
+            settings.setValue("keymap/base", row["file"]);
+    }
+    settings.setValue("shortcuts/" + action, value);
+    settings.setValue("keymap/custom", currentBindings());
     emit shortcutsChanged();
     emit changed();
 }
 
+QVariantMap Editor::currentBindings() const {
+    QVariantMap result;
+    for (const auto &action : defaultBindings().keys()) result.insert(action, shortcut(action));
+    return result;
+}
+
 QVariantList Editor::shortcutPresets() const {
     QVariantList rows;
+    const auto current = currentBindings();
+    const auto base = QSettings().value("keymap/base", "worldbench.json").toString();
     const QDir dir(QCoreApplication::applicationDirPath()+"/keymaps");
     for (const auto &file : dir.entryInfoList({"*.json"},QDir::Files|QDir::NoSymLinks,QDir::Name)) {
         QString name, error;
@@ -762,7 +778,9 @@ QVariantList Editor::shortcutPresets() const {
             qWarning() << file.fileName() << error;
             continue;
         }
-        const QVariant row=QVariantMap{{"name",name},{"url",QUrl::fromLocalFile(file.absoluteFilePath())}};
+        const QVariant row=QVariantMap{{"name",name},{"url",QUrl::fromLocalFile(file.absoluteFilePath())},
+                                      {"file",file.fileName()},{"active",bindings.toVariantMap()==current},
+                                      {"base",file.fileName()==base}};
         if (file.fileName()=="worldbench.json") rows.prepend(row);
         else rows.append(row);
     }
@@ -775,6 +793,35 @@ bool Editor::importShortcuts(const QUrl &url) {
         emit failure(error);
         return false;
     }
+    const auto values = bindings.toVariantMap();
+    QSettings settings;
+    const auto presets = shortcutPresets();
+    bool wasCustom = true, isCustom = true;
+    for (const auto &entry : presets) {
+        const auto row = entry.toMap();
+        if (row["active"].toBool()) wasCustom = false;
+        if (row["url"].toUrl() == url) isCustom = false;
+    }
+    if (isCustom) {
+        settings.setValue("keymap/base", "worldbench.json");
+        settings.setValue("keymap/custom", values);
+    } else if (wasCustom) {
+        settings.setValue("keymap/custom", currentBindings());
+    }
+    return applyBindings(values);
+}
+
+bool Editor::hasCustomShortcuts() const {
+    return QSettings().contains("keymap/custom");
+}
+
+bool Editor::selectCustomShortcuts() {
+    const auto values = QSettings().value("keymap/custom").toMap();
+    if (values.isEmpty()) return false;
+    return applyBindings(values);
+}
+
+bool Editor::applyBindings(const QVariantMap &bindings) {
     QSettings settings;
     for (auto i=bindings.begin();i!=bindings.end();++i) settings.setValue("shortcuts/"+i.key(),i.value().toString());
     settings.sync();
@@ -803,6 +850,7 @@ bool Editor::exportShortcuts(const QUrl &url) {
 void Editor::resetShortcuts() {
     QSettings settings;
     settings.remove("shortcuts");
+    settings.remove("keymap");
     emit shortcutsChanged();
     emit changed();
 }

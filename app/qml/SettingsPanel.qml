@@ -251,27 +251,40 @@ Item {
                         WorkbenchComboBox {
                             id:presets;objectName:"shortcutPresets"
                             Layout.fillWidth:true;Layout.minimumWidth:80
-                            model:editor.shortcutPresets();textRole:"name";valueRole:"url"
+                            textRole:"name"
+                            property int baseIndex: 0
+                            function refresh() {
+                                const rows = editor.shortcutPresets()
+                                let active = rows.findIndex(row => row.active)
+                                baseIndex = Math.max(0, rows.findIndex(row => row.base))
+                                if (active < 0 || editor.hasCustomShortcuts())
+                                    rows.push({name: qsTr("自定义")})
+                                model = rows
+                                currentIndex = active < 0 ? rows.length - 1 : active
+                            }
+                            Component.onCompleted: refresh()
+                            onActivated: index => {
+                                const row = model[index]
+                                if (!(row.url ? editor.importShortcuts(row.url) : editor.selectCustomShortcuts()))
+                                    refresh()
+                            }
                         }
                         WorkbenchButton {
-                            text:qsTr("应用");enabled:presets.currentIndex>=0
-                            onClicked:if(editor.importShortcuts(presets.currentValue))presetStatus.text=qsTr("已应用 ")+presets.currentText
+                            objectName:"restoreShortcutPreset"
+                            text:qsTr("恢复")
+                            enabled: presets.currentIndex >= 0 && !presets.model[presets.currentIndex].url
+                            onClicked: {
+                                const base = presets.model[presets.baseIndex]
+                                if (base.url) editor.importShortcuts(base.url)
+                                else editor.resetShortcuts()
+                            }
                         }
                     }
                     SettingRow {
                         WorkbenchButton {text:qsTr("导入预设…");onClicked:readPreset.open()}
                         WorkbenchButton {text:qsTr("导出预设…");onClicked:writePreset.open()}
                         Label {id:presetStatus;Layout.fillWidth:true;color:Theme.accent;elide:Text.ElideRight}
-                        Connections {target:editor;function onShortcutsChanged(){presetStatus.text=""}}
-                    }
-                    Label {
-                        readonly property string smoothKey: panel.binding("toolSmooth")
-                        visible: smoothKey.length > 0 && smoothKey === panel.binding("scaleGizmo")
-                        text: qsTr("选择模式下选中可变换对象时，%1 缩放；其他时候 %1 平滑。").arg(smoothKey)
-                        color: Theme.secondary
-                        Layout.leftMargin: 20
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
+                        Connections {target:editor;function onShortcutsChanged(){presetStatus.text="";presets.refresh()}}
                     }
                     ListModel { id: shortcutModel
                         ListElement { action: "save"; label: "保存全部…" }
@@ -312,7 +325,6 @@ Item {
                             onClicked:panel.recordShortcut(shortcutRow.action,qsTranslate("Shortcuts",shortcutRow.label))
                         }
                     }}
-                    WorkbenchButton { text: qsTr("恢复默认快捷键"); Layout.leftMargin: 20; onClicked: editor.resetShortcuts() }
                     Item { Layout.preferredHeight: 20 }
                 }
                 ColumnLayout {

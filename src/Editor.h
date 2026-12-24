@@ -369,6 +369,8 @@ class Editor : public QObject {
     Q_INVOKABLE void setShortcut(const QString &action, const QString &sequence);
     Q_INVOKABLE void resetShortcuts();
     Q_INVOKABLE QVariantList shortcutPresets() const;
+    Q_INVOKABLE bool hasCustomShortcuts() const;
+    Q_INVOKABLE bool selectCustomShortcuts();
     Q_INVOKABLE bool importShortcuts(const QUrl &url);
     Q_INVOKABLE bool exportShortcuts(const QUrl &url);
     QString language() const {return m_language.current();}
@@ -495,6 +497,8 @@ class Editor : public QObject {
     bool m_invertMiddleShift = false;
     Language m_language;
     bool m_shortcutRecording = false;
+    QVariantMap currentBindings() const;
+    bool applyBindings(const QVariantMap &bindings);
     bool m_finishingStroke = false;
     bool startHeightRegion(const QRect &area, int offset, QString &error);
     QJsonObject regionJobInfo() const;

@@ -2031,6 +2031,29 @@ int main(int argc, char **argv) {
                                   button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
                 QTest::qWait(150);
             };
+            auto *combo = visualItem(win->contentItem(), "shortcutPresets");
+            check(combo && combo->property("currentText").toString()=="Worldbench", "detect default keymap");
+            const auto maps = editor.shortcutPresets();
+            int blenderIndex = -1;
+            for (int i=0; i<maps.size(); ++i)
+                if (maps[i].toMap()["name"]=="Blender") blenderIndex=i;
+            auto selectMap = [&](int index) {
+                check(index>=0 && QMetaObject::invokeMethod(combo,"activated",Q_ARG(int,index)), "select keymap");
+                QTest::qWait(80);
+            };
+            selectMap(blenderIndex);
+            check(editor.shortcut("toolNavigate")=="W" && combo->property("currentText").toString()=="Blender",
+                  "selection applies Blender immediately");
+            editor.setShortcut("save","Alt+J");
+            check(combo->property("currentIndex").toInt()==maps.size(), "editing selects custom");
+            click("restoreShortcutPreset");
+            check(editor.shortcut("save")=="Ctrl+S" && combo->property("currentText").toString()=="Blender",
+                  "restore returns to Blender");
+            selectMap(0);
+            selectMap(int(maps.size()));
+            check(editor.shortcut("save")=="Alt+J" && editor.shortcut("toolNavigate")=="W",
+                  "custom bindings survive preset switches");
+            selectMap(0);
             auto *saveBinding = visualItem(win->contentItem(), "shortcutBind-save");
             check(saveBinding && saveBinding->property("text").toString() == "Ctrl+S",
                   "Save All row displays the default shortcut");
