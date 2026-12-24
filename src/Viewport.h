@@ -1,5 +1,6 @@
 #pragma once
 #include "Editor.h"
+#include "ViewportBindings.h"
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
 #include <QMatrix4x4>
@@ -12,6 +13,11 @@ struct RenderMetrics {
     std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0};
     std::atomic_int previewCopies{0}, blurFrames{0}, giFrames{0};
     std::atomic<uint64_t> sharedCopies{0}, sharedUploads{0}, sharedReuses{0}, sharedBusy{0}, sharedSkipped{0};
+    std::atomic<uint64_t> sharedComplete{0}, sharedPresented{0}, sharedPending{0}, sharedFrameDropped{0},
+        sharedVisible{0}, sharedDrawn{0}, sharedTextureBytes{0}, sharedResidentBytes{0}, sharedUploadBytes{0},
+        sharedDrawCalls{0}, sharedAlpha{0}, sharedWater{0}, sharedSky{0}, sharedShadow{0}, sharedReflections{0},
+        sharedInstances{0}, sharedToken{0}, sharedOutputToken{0};
+    std::atomic_bool sharedActive{false}, sharedWicked{false}, sharedRayCapable{false};
     std::atomic_int submitMicros{0}, uploadKiB{0}, residentKiB{0}, draws{0};
     std::atomic_int effectKiB{0}, shadowUpdates{0}, reflectionUpdates{0};
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
@@ -186,6 +192,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         update();
     }
     Q_INVOKABLE void frameWorld();
+    Q_INVOKABLE bool handlesNavigation(int buttons, int modifiers) const;
     QString renderText() const;
     bool uploadFailed() const { return m_metrics->uploadFailed.load(); }
     std::shared_ptr<RenderMetrics> renderMetrics() const { return m_metrics; }
@@ -452,8 +459,18 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     std::shared_ptr<RenderMetrics> m_metrics = std::make_shared<RenderMetrics>();
     QElapsedTimer m_elapsed, m_stampClock;
     QSet<int> m_keys;
+    using Gesture = viewportInput::Gesture;
+    Gesture m_gesture = Gesture::None, m_builderRightGesture = Gesture::None;
+    QHash<QString, Gesture> m_mouseBindings;
+    std::array<int, viewportInput::FlightCount> m_flightKeys{};
+    Qt::KeyboardModifiers m_navigationModifiers;
+    void refreshNavigationBindings();
+    Gesture navigationGesture(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers) const;
+    void updateNavigationModifiers(Qt::KeyboardModifiers modifiers);
+    bool flightKeyEvent(const QKeyEvent *event) const;
+    void startNavigation(Gesture gesture, QPointF global, Qt::KeyboardModifiers modifiers);
     Qt::MouseButtons m_buttons;
-    bool m_sculpting = false, m_altNav = false, m_reverse = false;
+    bool m_sculpting = false, m_reverse = false;
     bool m_selecting = false;
     QPoint m_selectionStart;
     bool m_rawInput = true, m_rawActive = false;

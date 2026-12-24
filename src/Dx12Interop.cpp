@@ -1,44 +1,75 @@
 #include "Dx12Interop.h"
-#include <QDebug>
 #include <QCoreApplication>
+#include <QDebug>
+#include <QFile>
 #include <QLibrary>
 #include <algorithm>
-#include <bitset>
+#include <bit>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
-#include <map>
-#include <rhi/qrhi.h>
-#include <rhi/qrhi_platform.h>
 #include <d3d11_4.h>
 #include <d3d12.h>
+#include <d3d12sdklayers.h>
 #include <d3dcompiler.h>
 #include <dxgi1_4.h>
+#include <future>
+#include <map>
+#include <mutex>
+#include <rhi/qrhi.h>
+#include <rhi/qrhi_platform.h>
+#include <rhi/qshader.h>
+#include <set>
+#include <string>
 #include <wrl/client.h>
 
 namespace wb {
 namespace {
 using Microsoft::WRL::ComPtr;
-constexpr UINT Width = 512, Height = 288, Page = 65536, Pages = 512;
-constexpr UINT FrameBytes = 2 * 1024 * 1024, ArenaBytes = Pages * Page;
+constexpr UINT MiB = 1024 * 1024;
 constexpr DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-constexpr char Hlsl[] = R"(
-cbuffer View : register(b0) { column_major float4x4 viewProjection; };
-struct Varying { float4 pos : SV_Position; float3 color : COLOR; };
-Varying vs(float3 pos : POSITION, float3 color : COLOR) {
-    Varying result;
-    result.pos = mul(viewProjection,float4(pos,1));
-    result.color = color;
-    return result;
+constexpr UINT MaxNewResources = 64, MaxMipLevels = 15;
+constexpr UINT FirstSurface = 8, FirstMipView = FirstSurface + Dx12Interop::MaxMeshes;
+constexpr UINT MaxViews = FirstMipView + (MaxNewResources + 5) * MaxMipLevels * 2;
+constexpr UINT MaxDynamicBytes = 44 * MiB;
+constexpr UINT White = 0, Atlas = 1, Sea = 2, Sky = 3, Near = 4, Far = 5, Reflection = 6, SceneColor = 7;
+constexpr UINT Frame = 0, CloseCascade = 1, DistantCascade = 2, Mirror = 3, Linear = 4;
+constexpr UINT alignUp(UINT n, UINT alignment) {
+    return (n + alignment - 1) & ~(alignment - 1);
 }
-float4 ps(Varying input) : SV_Target { return float4(saturate(input.color),1); }
+using Scene = std::array<float, 200>; // shaders/voxel.vert Scene block (std140)
+using Offset = std::array<float, 3>;
+enum Pass { Opaque, Transparent, WaterPass, SkyDome, Shadow, Post, BoundsLines, PassCount };
+
+// Pixel shaders are the same QSB programs as QRhi. Downsample on the GPU
+// after each complete upload, including odd dimensions and alpha/emission.
+constexpr char MipHlsl[] = R"(
+Texture2D<float4> source : register(t0);
+SamplerState linearSampler : register(s0);
+RWTexture2D<float4> dest : register(u0);
+[numthreads(8,8,1)]
+void main(uint3 p : SV_DispatchThreadID) {
+    uint w,h;
+    dest.GetDimensions(w,h);
+    if (p.x<w && p.y<h)
+        dest[p.xy]=source.SampleLevel(linearSampler,(p.xy+.5)/float2(w,h),0);
+}
 )";
 
-struct Failure { HRESULT hr; const char *op; };
+struct Failure {
+    HRESULT hr;
+    const char *op;
+};
 void verify(HRESULT hr, const char *op) {
-    if (FAILED(hr)) throw Failure{hr,op};
+    if (FAILED(hr))
+        throw Failure{hr, op};
 }
 struct SharedHandle {
     HANDLE value = nullptr;
-    ~SharedHandle() { if (value) CloseHandle(value); }
+    ~SharedHandle() {
+        if (value)
+            CloseHandle(value);
+    }
 };
 
 D3D12_RESOURCE_BARRIER transition(ID3D12Resource *resource, D3D12_RESOURCE_STATES from,
@@ -48,18 +79,101 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource *resource, D3D12_RESOURCE_STATE
     result.Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, from, to};
     return result;
 }
+
+ComPtr<ID3DBlob> compile(const char *src, size_t bytes, const char *name, const char *entry,
+                         const char *profile) {
+    ComPtr<ID3DBlob> code, error;
+    const HRESULT result = D3DCompile(src, bytes, name, nullptr, nullptr, entry, profile,
+                                      D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error);
+    if (FAILED(result) && error)
+        qWarning() << "DX12 shader" << name << static_cast<const char *>(error->GetBufferPointer());
+    verify(result, "compile shader");
+    return code;
+}
+
+ComPtr<ID3DBlob> shader(const char *name, std::initializer_list<int> bindings = {}) {
+    // Packaged QSBs never change within a running process. Cache portable
+    // bytecode only; pipeline states and native handles stay per device.
+    static std::mutex guard;
+    static std::map<std::string, ComPtr<ID3DBlob>, std::less<>> cache;
+    std::scoped_lock lock(guard);
+    if (auto it = cache.find(name); it != cache.end())
+        return it->second;
+    QFile file(QStringLiteral(":/shaders/") + QLatin1String(name) + QStringLiteral(".qsb"));
+    if (!file.open(QIODevice::ReadOnly))
+        throw Failure{E_FAIL, "missing QSB"};
+    const auto qsb = QShader::fromSerialized(file.readAll());
+    const QShaderKey key(QShader::HlslShader, 50);
+    const auto source = qsb.shader(key);
+    if (source.shader().isEmpty())
+        throw Failure{E_FAIL, "missing QSB HLSL"};
+    // The generated register order is not the order of GLSL bindings.
+    // Reject a changed ABI instead of silently sampling the wrong resource.
+    const auto native = qsb.nativeResourceBindingMap(key);
+    int slot = 0;
+    for (int binding : bindings) {
+        const auto it = native.find(binding);
+        if (it == native.end() || it->first != slot || it->second != slot)
+            throw Failure{E_FAIL, "QSB texture register map"};
+        ++slot;
+    }
+    const auto bytes = source.shader();
+    auto binary = compile(bytes.constData(), bytes.size(), name, source.entryPoint().constData(),
+                          qsb.stage() == QShader::VertexStage ? "vs_5_0" : "ps_5_0");
+    cache.emplace(name, binary);
+    return binary;
+}
+
+D3D12_RESOURCE_DESC imageDesc(UINT w, UINT h, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags,
+                              UINT levels = 1) {
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = w;
+    desc.Height = h;
+    desc.MipLevels = UINT16(levels);
+    desc.DepthOrArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = format;
+    desc.Flags = flags;
+    return desc;
+}
+D3D12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE type = D3D12_HEAP_TYPE_DEFAULT) {
+    D3D12_HEAP_PROPERTIES result{};
+    result.Type = type;
+    result.CreationNodeMask = result.VisibleNodeMask = 1;
+    return result;
+}
+D3D12_RESOURCE_DESC bufferDesc(UINT bytes) {
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = bytes;
+    desc.Height = desc.DepthOrArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    return desc;
+}
+QMatrix4x4 clipFromTexture(const float *texture) {
+    // Invert ViewportRenderer::textureMatrix's D3D11 bias (Y down, depth 0..1).
+    QMatrix4x4 m = QMatrix4x4(texture).transposed();
+    m.setRow(0, 2 * m.row(0) - m.row(3));
+    m.setRow(1, m.row(3) - 2 * m.row(1));
+    return m;
+}
 } // namespace
 
 struct Dx12Interop::Impl {
     QRhi *rhi;
     struct Engine {
-        QLibrary library{QCoreApplication::applicationDirPath()+"/WorldbenchWicked.dll"};
-        using Open = void *(*)(unsigned,unsigned,ID3D12CommandQueue **,ID3D12Resource **,HANDLE *,int *);
+        QLibrary library{QCoreApplication::applicationDirPath() + "/WorldbenchWicked.dll"};
+        using Open = void *(*)(unsigned, unsigned, ID3D12CommandQueue **, ID3D12Resource **, HANDLE *, int *);
+        using Resize = int (*)(void *, unsigned, unsigned, ID3D12Resource **, HANDLE *);
+        Resize resize = nullptr;
         using Close = void (*)(void *);
         Close close = nullptr;
         void *surface = nullptr;
         HANDLE shared = nullptr;
-        ~Engine() { if (surface) close(surface); }
+        ~Engine() {
+            if (surface)
+                close(surface);
+        }
     };
     std::unique_ptr<Engine> engine;
     ComPtr<ID3D11Device5> consumer;
@@ -71,64 +185,83 @@ struct Dx12Interop::Impl {
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> commands;
-    ComPtr<ID3D12Resource> target, depth, upload, geometry;
+    ComPtr<ID3D12Resource> target, upload;
     ComPtr<ID3D12Fence> fence;
-    ComPtr<ID3D12DescriptorHeap> rtv, dsv;
-    ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> pipeline;
+    ComPtr<ID3D12DescriptorHeap> rtv, dsv, views;
+    ComPtr<ID3D12RootSignature> root, computeRoot, postRoot;
+    ComPtr<ID3D12PipelineState> pipelines[PassCount], linearPipelines[PassCount], mipPipeline;
+    UINT viewStride = 0, rtvStride = 0, dsvStride = 0;
+    UINT cursor = 0, dynamicCursor = 0, mipCursor = FirstMipView, creations = 0;
     uint8_t *mapped = nullptr;
-    // Odd values complete the producer draw. Even values complete the
-    // consumer copy and release both the arena and the shared target.
-    uint64_t submitted = 0;
+    UINT width, height;
+    // Odd values complete the producer draw, even ones the consumer copy.
+    uint64_t submitted = 0, renderingToken = 0, copiedToken = 0;
+    bool renderedAll = false, copiedAll = false, hasOutput = false;
     Stats stats;
-    struct Range {
-        UINT page, count, vertexBytes, indexBytes;
-        std::weak_ptr<const ChunkMesh> mesh;
+    uint64_t geometryBudget = 1536ull * MiB, textureBudget = 512ull * MiB;
+    struct Texture {
+        ComPtr<ID3D12Resource> gpu;
+        uint64_t allocated = 0;
+        qint64 key = 0;
+        UINT slot = 0, rows = 0;
+        bool ready = false;
     };
-    std::map<const ChunkMesh *, Range> resident;
-    std::bitset<Pages> used;
-    qint64 atlasKey = 0;
-
-    // Approximate albedo at upload time. Far pages have their own UV space.
-    // Never read back from the write-combined staging heap.
-    void stage(uint8_t *dest, const ChunkMesh &mesh, const QImage *atlas) {
-        const bool page = !mesh.surfaceColors.isNull();
-        const QImage *image = page ? &mesh.surfaceColors : atlas;
-        for (auto v : mesh.opaque) {
-            if (image && !image->isNull() && v.u>=0.f && v.v>=0.f && v.u<=1.f && v.v<=1.f) {
-                auto sample = [page](float uv, int size) {
-                    int p = (std::min)(int(uv * size),size-1);
-                    // Atlas vertices are at tile corners. Avoid the gutter.
-                    return !page && size>=32 ? (std::min)((p/32)*32+16,size-1) : p;
-                };
-                const auto tint=image->pixelColor(sample(v.u,image->width()),sample(v.v,image->height()));
-                v.r*=tint.redF();
-                v.g*=tint.greenF();
-                v.b*=tint.blueF();
-            }
-            const auto light=Vertex::incident(v.a);
-            v.r*=1+light.x();
-            v.g*=1+light.y();
-            v.b*=1+light.z();
-            std::memcpy(dest,&v,sizeof v);
-            dest+=sizeof v;
-        }
+    struct Range {
+        std::weak_ptr<const void> identity;
+        ComPtr<ID3D12Resource> gpu;
+        UINT allocated = 0, uploaded = 0;
+        uint64_t usedFrame = 0;
+        UINT total = 0;
+    };
+    struct Target {
+        ComPtr<ID3D12Resource> color, depth;
+        UINT w = 0, h = 0, levels = 1;
+    };
+    struct Item {
+        const ChunkMesh *mesh;
+        Range *range;
+        UINT colorSlot = White;
+        Draw draw;
+        UINT first = 0, count = 1, uniform = 0;
+        float distance = 0;
+        bool hasWater() const { return draw.water && !mesh->water.empty(); }
+    };
+    Target targets[5];
+    Texture white, atlas, mask, sky;
+    QImage fallback{1, 1, QImage::Format_RGBA8888};
+    std::weak_ptr<const SeaExclusion> maskKey;
+    std::map<const void *, Range> resident;
+    std::map<qint64, Texture> pages;
+    std::vector<UINT> freeViews;
+    std::vector<Item> items;
+    std::vector<const Item *> blended;
+    ComPtr<ID3D12InfoQueue> debug;
+    std::future<void> compiling;
+    explicit Impl(QRhi *rhi, QSize size) : rhi(rhi), width(size.width()), height(size.height()) {
+        fallback.fill(Qt::white);
+        for (UINT i = FirstMipView; i > FirstSurface; --i)
+            freeViews.push_back(i - 1);
     }
-    explicit Impl(QRhi *rhi) : rhi(rhi) {}
     ~Impl() {
+        if (compiling.valid())
+            compiling.wait();
         // An in-flight D3D12 command list does not retain its resources.
         // Wait during teardown only. Device removal also completes the event.
         if (submitted && fence && fence->GetCompletedValue() < submitted)
             fence->SetEventOnCompletion(submitted, nullptr);
-        if (mapped) upload->Unmap(0, nullptr);
-        qInfo() << "DX12 interop frames/copies/uploaded/reused/bytes/busy/skipped"
-                << stats.frames << stats.copies << stats.uploads << stats.reuses
-                << stats.uploadBytes << stats.busy << stats.dropped;
+        if (mapped)
+            upload->Unmap(0, nullptr);
+        qInfo() << "DX12 interop frames/copies/uploaded/reused/bytes/busy/skipped" << stats.frames
+                << stats.copies << stats.uploads << stats.reuses << stats.uploadBytes << stats.busy
+                << stats.dropped;
     }
     void initialize() {
+        if (!width || !height || width > 4096 || height > 4096 || uint64_t(width) * height > 9 * MiB)
+            throw Failure{E_INVALIDARG, "target size"};
         const auto *native = static_cast<const QRhiD3D11NativeHandles *>(rhi->nativeHandles());
         auto *qtDevice = static_cast<ID3D11Device *>(native->dev);
-        if (!qtDevice) throw Failure{E_NOINTERFACE, "Qt device"};
+        if (!qtDevice)
+            throw Failure{E_NOINTERFACE, "Qt device"};
         verify(qtDevice->QueryInterface(IID_PPV_ARGS(&consumer)), "D3D11.4");
         ComPtr<ID3D11DeviceContext> qtContext;
         qtDevice->GetImmediateContext(&qtContext);
@@ -137,313 +270,1034 @@ struct Dx12Interop::Impl {
         ComPtr<IDXGIAdapter> adapter;
         verify(consumer.As(&dxgi), "DXGI");
         verify(dxgi->GetAdapter(&adapter), "Qt adapter");
-        if (qEnvironmentVariableIntValue("WB_DX12_INTEROP")==2) {
-            engine=std::make_unique<Engine>();
-            engine->library.setLoadHints(QLibrary::PreventUnloadHint);
-            auto open=reinterpret_cast<Engine::Open>(engine->library.resolve("wbWickedOpen"));
-            engine->close=reinterpret_cast<Engine::Close>(engine->library.resolve("wbWickedClose"));
-            if (!open || !engine->close) throw Failure{E_NOINTERFACE,"Wicked surface library"};
-            int rt=0;
-            ID3D12CommandQueue *q=nullptr;
-            ID3D12Resource *color=nullptr;
-            engine->surface=open(Width,Height,&q,&color,&engine->shared,&rt);
-            if (!engine->surface || !q || !color || !engine->shared) throw Failure{E_FAIL,"Wicked target"};
-            queue=q;
-            target=color;
-            verify(queue->GetDevice(IID_PPV_ARGS(&device)),"Wicked D3D12 device");
-            stats.wicked=true;
-            stats.raytracing=rt!=0;
-        } else {
-            verify(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&device)), "D3D12 device");
-        }
         DXGI_ADAPTER_DESC info{};
         verify(adapter->GetDesc(&info), "adapter description");
+        if (info.DedicatedVideoMemory) {
+            geometryBudget = (std::min)(geometryBudget, uint64_t(info.DedicatedVideoMemory) / 8);
+            textureBudget = (std::min)(textureBudget, uint64_t(info.DedicatedVideoMemory) / 16);
+        }
+        if (qEnvironmentVariableIntValue("WB_DX12_INTEROP") == 2) {
+            // Avoid entering Wicked's unsupported-device fatal error path.
+            if (!IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE))
+                throw Failure{E_NOINTERFACE, "Wicked AVX support"};
+            ComPtr<ID3D12Device> probeDevice;
+            verify(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&probeDevice)),
+                   "Wicked D3D12 preflight");
+            D3D12_FEATURE_DATA_SHADER_MODEL shaderModel{D3D_SHADER_MODEL_6_0};
+            D3D12_FEATURE_DATA_ROOT_SIGNATURE rootVersion{D3D_ROOT_SIGNATURE_VERSION_1_1};
+            if (FAILED(probeDevice->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) ||
+                FAILED(probeDevice->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &rootVersion, sizeof(rootVersion))) ||
+                shaderModel.HighestShaderModel < D3D_SHADER_MODEL_6_0 ||
+                rootVersion.HighestVersion < D3D_ROOT_SIGNATURE_VERSION_1_1)
+                throw Failure{E_NOINTERFACE, "Wicked shader or root signature support"};
+            probeDevice.Reset();
+            engine = std::make_unique<Engine>();
+            engine->library.setLoadHints(QLibrary::PreventUnloadHint);
+            auto open = reinterpret_cast<Engine::Open>(engine->library.resolve("wbWickedOpen"));
+            engine->close = reinterpret_cast<Engine::Close>(engine->library.resolve("wbWickedClose"));
+            engine->resize = reinterpret_cast<Engine::Resize>(engine->library.resolve("wbWickedResize"));
+            if (!open || !engine->close || !engine->resize)
+                throw Failure{E_NOINTERFACE, "Wicked surface library"};
+            int rt = 0;
+            ID3D12CommandQueue *q = nullptr;
+            ID3D12Resource *color = nullptr;
+            engine->surface = open(width, height, &q, &color, &engine->shared, &rt);
+            if (!engine->surface || !q || !color || !engine->shared)
+                throw Failure{E_FAIL, "Wicked target"};
+            queue = q;
+            target = color;
+            verify(queue->GetDevice(IID_PPV_ARGS(&device)), "Wicked D3D12 device");
+            stats.wicked = true;
+            stats.raytracing = rt != 0;
+        } else {
+            verify(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)),
+                   "D3D12 device");
+        }
+
         const auto luid = device->GetAdapterLuid();
         if (luid.LowPart != info.AdapterLuid.LowPart || luid.HighPart != info.AdapterLuid.HighPart)
-            throw Failure{E_FAIL,"adapter mismatch"};
+            throw Failure{E_FAIL, "adapter mismatch"};
         D3D12_COMMAND_QUEUE_DESC desc{};
-        if (!queue) verify(device->CreateCommandQueue(&desc,IID_PPV_ARGS(&queue)), "graphics queue");
-        verify(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)), "allocator");
-        verify(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator.Get(),nullptr,
-                                         IID_PPV_ARGS(&commands)), "list");
+        if (!queue)
+            verify(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)), "graphics queue");
+        verify(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)),
+               "allocator");
+        verify(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                         IID_PPV_ARGS(&commands)),
+               "list");
         verify(commands->Close(), "close list");
-        verify(device->CreateFence(0,D3D12_FENCE_FLAG_SHARED,IID_PPV_ARGS(&fence)), "producer fence");
+        verify(device->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&fence)), "producer fence");
         SharedHandle sync;
-        verify(device->CreateSharedHandle(fence.Get(),nullptr,GENERIC_ALL,nullptr,&sync.value), "share fence");
-        verify(consumer->OpenSharedFence(sync.value,IID_PPV_ARGS(&readFence)), "consumer fence");
+        verify(device->CreateSharedHandle(fence.Get(), nullptr, GENERIC_ALL, nullptr, &sync.value),
+               "share fence");
+        verify(consumer->OpenSharedFence(sync.value, IID_PPV_ARGS(&readFence)), "consumer fence");
+        if (qEnvironmentVariableIntValue("WB_DX12_VALIDATION"))
+            verify(device.As(&debug), "validation layer");
         createResources();
-        createPipeline();
+        // File loading and D3D12 pipeline creation can take hundreds of
+        // milliseconds on a cold cache. Keep QRhi and scene data exclusively
+        // on the render thread. The worker touches the D3D12 device only.
+        compiling = std::async(std::launch::async, [this] { createPipeline(); });
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
-        device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5,&options,sizeof(options));
-        qInfo() << "DX12 shared target" << QString::fromWCharArray(info.Description)
-                << "DXR tier" << int(options.RaytracingTier);
+        device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options));
+        stats.raytracing = options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+        qInfo() << "DX12 shared target" << QString::fromWCharArray(info.Description) << "DXR tier"
+                << int(options.RaytracingTier);
     }
-    void createResources() {
-        D3D12_HEAP_PROPERTIES heap{};
-        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-        heap.CreationNodeMask = heap.VisibleNodeMask = 1;
-        D3D12_RESOURCE_DESC image{};
-        image.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        image.Width = Width;
-        image.Height = Height;
-        image.DepthOrArraySize = image.MipLevels = 1;
-        image.Format = Format;
-        image.SampleDesc.Count = 1;
-        image.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-        SharedHandle handle;
-        if (!engine) {
-            verify(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_SHARED,&image,D3D12_RESOURCE_STATE_COMMON,
-                                                   nullptr,IID_PPV_ARGS(&target)), "shared color");
-            verify(device->CreateSharedHandle(target.Get(),nullptr,GENERIC_ALL,nullptr,&handle.value), "color handle");
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu(UINT index) const {
+        auto view = views->GetCPUDescriptorHandleForHeapStart();
+        view.ptr += SIZE_T(index) * viewStride;
+        return view;
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu(UINT index) const {
+        auto view = views->GetGPUDescriptorHandleForHeapStart();
+        view.ptr += UINT64(index) * viewStride;
+        return view;
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE colorView(UINT id) const {
+        auto view = rtv->GetCPUDescriptorHandleForHeapStart();
+        view.ptr += SIZE_T(id) * rtvStride;
+        return view;
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE depthView(UINT id) const {
+        auto view = dsv->GetCPUDescriptorHandleForHeapStart();
+        view.ptr += SIZE_T(id) * dsvStride;
+        return view;
+    }
+    void createTarget(UINT id, UINT w, UINT h) {
+        auto &t = targets[id];
+        if (w == t.w && h == t.h)
+            return;
+        t = {};
+        t.w = w;
+        t.h = h;
+        const auto props = heap();
+        if (id == Frame)
+            t.color = target;
+        else {
+            const bool mirror = id == Mirror;
+            t.levels = mirror ? std::bit_width((std::max)(w, h)) : 1;
+            D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            if (mirror)
+                flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            const auto fmt = id == Linear ? DXGI_FORMAT_R16G16B16A16_FLOAT
+                             : mirror     ? Format
+                                          : DXGI_FORMAT_R32_FLOAT;
+            const auto desc = imageDesc(w, h, fmt, flags, t.levels);
+            D3D12_CLEAR_VALUE clear{desc.Format, {mirror ? 0.f : 1.f, 0.f, 0.f, 1.f}};
+            if (id == Linear)
+                clear = {fmt, {32.f / 255, 44.f / 255, 59.f / 255, 0.f}};
+            verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear,
+                                                   IID_PPV_ARGS(&t.color)),
+                   "effect target");
+            device->CreateShaderResourceView(t.color.Get(), nullptr,
+                                             cpu(id == Linear         ? SceneColor
+                                                 : id == Mirror       ? Reflection
+                                                 : id == CloseCascade ? Near
+                                                                      : Far));
         }
-        verify(consumer->OpenSharedResource1(engine ? engine->shared : handle.value,
-                                             IID_PPV_ARGS(&imported)), "import color");
-        texture.reset(rhi->newTexture(QRhiTexture::RGBA8,{Width,Height},1,QRhiTexture::UsedAsTransferSource));
-        if (!texture->create() || !texture->nativeTexture().object)
-            throw Failure{E_FAIL,"QRhi color"};
-        image.Format = DXGI_FORMAT_D32_FLOAT;
-        image.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        device->CreateRenderTargetView(t.color.Get(), nullptr, colorView(id));
+        auto image = imageDesc(w, h, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         D3D12_CLEAR_VALUE clear{};
         clear.Format = image.Format;
         clear.DepthStencil.Depth = 1.f;
-        verify(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&image,D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                                               &clear,IID_PPV_ARGS(&depth)), "depth");
-        D3D12_DESCRIPTOR_HEAP_DESC desc{};
-        desc.NumDescriptors = 1;
-        desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-        verify(device->CreateDescriptorHeap(&desc,IID_PPV_ARGS(&rtv)), "RTV heap");
-        device->CreateRenderTargetView(target.Get(),nullptr,rtv->GetCPUDescriptorHandleForHeapStart());
-        desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-        verify(device->CreateDescriptorHeap(&desc,IID_PPV_ARGS(&dsv)), "DSV heap");
-        device->CreateDepthStencilView(depth.Get(),nullptr,dsv->GetCPUDescriptorHandleForHeapStart());
-        D3D12_RESOURCE_DESC buffer{};
-        buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        buffer.Width = ArenaBytes;
-        buffer.Height = buffer.DepthOrArraySize = buffer.MipLevels = buffer.SampleDesc.Count = 1;
-        buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        verify(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_COMMON,
-                                               nullptr,IID_PPV_ARGS(&geometry)), "geometry");
-        heap.Type = D3D12_HEAP_TYPE_UPLOAD;
-        buffer.Width = FrameBytes;
-        verify(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_GENERIC_READ,
-                                               nullptr,IID_PPV_ARGS(&upload)), "upload");
+        verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &image,
+                                               D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear,
+                                               IID_PPV_ARGS(&t.depth)),
+               "depth");
+        device->CreateDepthStencilView(t.depth.Get(), nullptr, depthView(id));
+    }
+    void createOutput() {
+        SharedHandle handle;
+        if (!engine) {
+            const auto props = heap();
+            const auto image = imageDesc(width, height, Format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+            const D3D12_CLEAR_VALUE clear{Format, {0.f, 0.f, 0.f, 1.f}};
+            verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_SHARED, &image,
+                                                   D3D12_RESOURCE_STATE_COMMON, &clear,
+                                                   IID_PPV_ARGS(&target)),
+                   "shared color");
+            verify(device->CreateSharedHandle(target.Get(), nullptr, GENERIC_ALL, nullptr, &handle.value),
+                   "color handle");
+        }
+        verify(consumer->OpenSharedResource1(engine ? engine->shared : handle.value, IID_PPV_ARGS(&imported)),
+               "import color");
+        texture.reset(rhi->newTexture(QRhiTexture::RGBA8, {int(width), int(height)}, 1,
+                                      QRhiTexture::UsedAsTransferSource));
+        if (!texture->create() || !texture->nativeTexture().object)
+            throw Failure{E_FAIL, "QRhi color"};
+    }
+    void createResources() {
+        createOutput();
+        auto descriptors = [&](D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count,
+                               ComPtr<ID3D12DescriptorHeap> &out) {
+            D3D12_DESCRIPTOR_HEAP_DESC desc{};
+            desc.Type = type;
+            desc.NumDescriptors = count;
+            if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+                desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+            verify(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&out)), "descriptor heap");
+            return device->GetDescriptorHandleIncrementSize(type);
+        };
+        rtvStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 5, rtv);
+        dsvStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 5, dsv);
+        viewStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MaxViews, views);
+        createTarget(Frame, width, height);
+        const auto props = heap(D3D12_HEAP_TYPE_UPLOAD);
+        const auto buffer = bufferDesc(FrameBytes + MaxDynamicBytes);
+        verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &buffer,
+                                               D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                               IID_PPV_ARGS(&upload)),
+               "upload");
         D3D12_RANGE none{};
-        verify(upload->Map(0,&none,reinterpret_cast<void **>(&mapped)), "map staging");
+        verify(upload->Map(0, &none, reinterpret_cast<void **>(&mapped)), "map staging");
+    }
+    void signature(bool compute, ComPtr<ID3D12RootSignature> &result, bool post = false) {
+        D3D12_ROOT_PARAMETER params[5]{};
+        D3D12_DESCRIPTOR_RANGE ranges[4]{};
+        D3D12_STATIC_SAMPLER_DESC samplers[4]{};
+        const UINT count = compute ? 2 : 4;
+        const auto visibility = compute ? D3D12_SHADER_VISIBILITY_ALL : D3D12_SHADER_VISIBILITY_PIXEL;
+        for (UINT i = 0; i < count; ++i) {
+            const bool uav = compute && i == 1;
+            ranges[i] = {uav ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV : D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1,
+                         uav ? 0 : i, 0, 0};
+            params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            params[i].DescriptorTable = {1, &ranges[i]};
+            params[i].ShaderVisibility = visibility;
+            auto &s = samplers[i];
+            s.ShaderRegister = i;
+            s.ShaderVisibility = visibility;
+            s.Filter = (!compute && (i == 1 || i == 2)) ? D3D12_FILTER_MIN_MAG_MIP_POINT
+                                                        : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+            s.AddressU = s.AddressV = s.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            // Sky longitudes wrap. The sea mask in the same register uses Load.
+            if (!compute && !post && !i)
+                s.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+            if (post)
+                s.Filter = i ? D3D12_FILTER_MIN_MAG_MIP_LINEAR : D3D12_FILTER_MIN_MAG_MIP_POINT;
+            s.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            s.MaxAnisotropy = 1;
+            s.MaxLOD = D3D12_FLOAT32_MAX;
+        }
+        params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        D3D12_ROOT_SIGNATURE_DESC desc{};
+        desc.NumParameters = compute ? 2 : 5;
+        desc.pParameters = params;
+        desc.NumStaticSamplers = compute ? 1 : 4;
+        desc.pStaticSamplers = samplers;
+        if (!compute)
+            desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+        ComPtr<ID3DBlob> binary;
+        verify(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &binary, nullptr),
+               "signature");
+        verify(device->CreateRootSignature(0, binary->GetBufferPointer(), binary->GetBufferSize(),
+                                           IID_PPV_ARGS(&result)),
+               "root signature");
     }
     void createPipeline() {
-        D3D12_ROOT_PARAMETER matrix{};
-        matrix.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        matrix.Constants.Num32BitValues = 16;
-        matrix.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
-        D3D12_ROOT_SIGNATURE_DESC desc{};
-        desc.NumParameters = 1;
-        desc.pParameters = &matrix;
-        desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
-        ComPtr<ID3DBlob> signature, vs, ps;
-        verify(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&signature,nullptr), "signature");
-        verify(device->CreateRootSignature(0,signature->GetBufferPointer(),signature->GetBufferSize(),
-                                           IID_PPV_ARGS(&root)), "root signature");
-        verify(D3DCompile(Hlsl,sizeof(Hlsl)-1,nullptr,nullptr,nullptr,"vs","vs_5_0",0,0,&vs,nullptr), "VS");
-        verify(D3DCompile(Hlsl,sizeof(Hlsl)-1,nullptr,nullptr,nullptr,"ps","ps_5_0",0,0,&ps,nullptr), "PS");
+        signature(false, root);
+        signature(true, computeRoot);
+        signature(false, postRoot, true);
+        const auto cs = compile(MipHlsl, sizeof(MipHlsl) - 1, "mipmap", "main", "cs_5_0");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC mip{};
+        mip.pRootSignature = computeRoot.Get();
+        mip.CS = {cs->GetBufferPointer(), cs->GetBufferSize()};
+        verify(device->CreateComputePipelineState(&mip, IID_PPV_ARGS(&mipPipeline)), "mipmap PSO");
         const D3D12_INPUT_ELEMENT_DESC layout[] = {
-            {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,x),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
-            {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,r),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}};
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC state{};
-        state.InputLayout = {layout,2};
-        state.pRootSignature = root.Get();
-        state.VS = {vs->GetBufferPointer(),vs->GetBufferSize()};
-        state.PS = {ps->GetBufferPointer(),ps->GetBufferSize()};
-        state.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        state.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        state.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-        state.RasterizerState.DepthClipEnable = TRUE;
-        state.DepthStencilState.DepthEnable = TRUE;
-        state.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-        state.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-        state.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        state.SampleMask = UINT_MAX;
-        state.SampleDesc.Count = state.NumRenderTargets = 1;
-        state.RTVFormats[0] = Format;
-        state.DSVFormat = DXGI_FORMAT_D32_FLOAT;
-        verify(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&pipeline)), "PSO");
+            {"TEXCOORD", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, x),
+             D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+            {"TEXCOORD", 1, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, nx),
+             D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+            {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(Vertex, r),
+             D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+            {"TEXCOORD", 3, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, u),
+             D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+            {"TEXCOORD", 4, DXGI_FORMAT_R32G32B32_FLOAT, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA,
+             1}};
+        auto make = [&](Pass pass, const ComPtr<ID3DBlob> &vs, const ComPtr<ID3DBlob> &ps) {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC state{};
+            if (pass != SkyDome && pass != Post)
+                state.InputLayout = {layout, UINT(std::size(layout))};
+            state.pRootSignature = pass == Post ? postRoot.Get() : root.Get();
+            state.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+            state.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            state.PrimitiveTopologyType = pass == BoundsLines ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
+                                                              : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+            state.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+            state.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+            state.RasterizerState.DepthClipEnable = TRUE;
+            state.DepthStencilState.DepthEnable = pass != SkyDome && pass != Post;
+            state.DepthStencilState.DepthWriteMask =
+                (pass == Opaque || pass == Shadow) ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+            state.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+            auto &blend = state.BlendState.RenderTarget[0];
+            blend.RenderTargetWriteMask =
+                D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+            blend.BlendEnable = pass == Transparent || pass == WaterPass || pass == BoundsLines;
+            blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+            blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+            blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+            blend.DestBlendAlpha = D3D12_BLEND_ZERO;
+            state.SampleMask = UINT_MAX;
+            state.SampleDesc.Count = state.NumRenderTargets = 1;
+            state.RTVFormats[0] = pass == Shadow ? DXGI_FORMAT_R32_FLOAT : Format;
+            state.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+            verify(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipelines[pass])),
+                   "graphics PSO");
+            if (pass != Shadow && pass != Post) {
+                state.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                // The opaque shader writes linear eye depth into A. Bounds,
+                // water and glass must blend RGB only, preserving that opaque depth.
+                if (!blend.BlendEnable)
+                    blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                verify(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&linearPipelines[pass])),
+                       "linear depth PSO");
+            }
+        };
+        const auto vs = shader("voxel.vert");
+        make(Opaque, vs, shader("voxel.frag", {6, 3, 2, 1}));
+        make(Transparent, vs, shader("transparent.frag", {6, 3, 2, 1}));
+        make(WaterPass, vs, shader("water.frag", {6, 3, 2, 4}));
+        make(SkyDome, shader("sky.vert"), shader("sky.frag", {5}));
+        make(Shadow, shader("shadow.vert"), shader("shadow.frag", {1}));
+        make(Post, shader("outline.vert"), shader("navigation.frag", {1, 2}));
+        make(BoundsLines, shader("bounds.vert"), shader("bounds.frag"));
+    }
+    void barrier(ID3D12Resource *resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after,
+                 UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
+        auto b = transition(resource, before, after);
+        b.Transition.Subresource = subresource;
+        commands->ResourceBarrier(1, &b);
+    }
+    // All subresources start in the same state. Each mip is read only after
+    // its predecessor's UAV writes have been transitioned to SRV reads.
+    void mips(ID3D12Resource *resource, D3D12_RESOURCE_STATES before) {
+        const auto desc = resource->GetDesc();
+        if (desc.MipLevels > 1) {
+            if (mipCursor + 2 * (desc.MipLevels - 1) > MaxViews)
+                throw Failure{E_BOUNDS, "mipmap descriptors"};
+            commands->SetComputeRootSignature(computeRoot.Get());
+            commands->SetPipelineState(mipPipeline.Get());
+            barrier(resource, before, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, 0);
+            for (UINT i = 1; i < desc.MipLevels; ++i) {
+                barrier(resource, before, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, i);
+                D3D12_SHADER_RESOURCE_VIEW_DESC src{};
+                src.Format = desc.Format;
+                src.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                src.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                src.Texture2D.MipLevels = 1;
+                src.Texture2D.MostDetailedMip = i - 1;
+                device->CreateShaderResourceView(resource, &src, cpu(mipCursor));
+                commands->SetComputeRootDescriptorTable(0, gpu(mipCursor++));
+                D3D12_UNORDERED_ACCESS_VIEW_DESC dest{};
+                dest.Format = desc.Format;
+                dest.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+                dest.Texture2D.MipSlice = i;
+                device->CreateUnorderedAccessView(resource, nullptr, &dest, cpu(mipCursor));
+                commands->SetComputeRootDescriptorTable(1, gpu(mipCursor++));
+                commands->Dispatch((std::max)(1u, ((UINT(desc.Width) >> i) + 7) / 8u),
+                                   (std::max)(1u, ((desc.Height >> i) + 7) / 8u), 1);
+                ++stats.mipDispatches;
+                barrier(resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, i);
+            }
+            before = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        }
+        barrier(resource, before, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    }
+    void release(Texture &t) {
+        if (t.slot >= FirstSurface)
+            freeViews.push_back(t.slot);
+        stats.textureBytes -= t.allocated;
+        t = {};
+    }
+    bool pending() {
+        ++stats.pending;
+        return false;
+    }
+    bool drop() {
+        ++stats.frameDropped;
+        return false;
+    }
+
+    bool stream(Texture &t, UINT slot, qint64 key, const uchar *data, UINT w, UINT h, UINT step, UINT pitch,
+                DXGI_FORMAT format, bool generateMips) {
+        if (t.key != key)
+            release(t);
+        if (t.ready)
+            return true;
+        if (!w || !h || w > 16384 || h > 16384 || pitch < w * step || !data)
+            return drop();
+        const UINT stride = alignUp(w * step, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+        const UINT offset = alignUp(cursor, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+        const UINT rows = (std::min)(h - t.rows, UINT(FrameBytes - offset) / stride);
+        if (!rows)
+            return pending();
+        if (!t.gpu) {
+            if (creations >= MaxNewResources)
+                return pending();
+            auto levels = generateMips ? std::bit_width((std::max)(w, h)) : 1u;
+            auto flags = levels > 1 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+            const auto desc = imageDesc(w, h, format, flags, levels);
+            const auto bytes = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+            if (bytes > textureBudget - stats.textureBytes || (slot == FirstSurface && freeViews.empty()))
+                return drop();
+            const auto props = heap();
+            verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(&t.gpu)),
+                   "material texture");
+            ++creations;
+            t.allocated = bytes;
+            stats.textureBytes += bytes;
+            t.key = key;
+            t.slot = slot;
+            if (slot == FirstSurface) {
+                t.slot = freeViews.back();
+                freeViews.pop_back();
+            }
+        }
+        for (UINT i = 0; i < rows; ++i)
+            std::memcpy(mapped + offset + i * stride, data + size_t(t.rows + i) * pitch, w * step);
+        D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+        src.pResource = upload.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint = {offset, {format, w, rows, 1, stride}};
+        dst.pResource = t.gpu.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        commands->CopyTextureRegion(&dst, 0, t.rows, 0, &src, nullptr);
+        t.rows += rows;
+        cursor = offset + rows * stride;
+        if (t.rows < h)
+            return pending();
+        mips(t.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        device->CreateShaderResourceView(t.gpu.Get(), nullptr, cpu(t.slot));
+        ++stats.textureUploads;
+        t.ready = true;
+        return true;
+    }
+    bool image(Texture &t, UINT slot, const QImage &src) {
+        if (t.key == src.cacheKey() && t.ready)
+            return true;
+        const bool fp = src.format() == QImage::Format_RGBA32FPx4;
+        // CPU producers use straight RGBA. Avoid interpreting a BGRA or
+        // premultiplied texture as straight RGBA, or reading past a short row.
+        if ((!fp && src.format() != QImage::Format_RGBA8888) || src.bytesPerLine() > UINT_MAX ||
+            src.bytesPerLine() < 0) {
+            release(t);
+            return drop();
+        }
+        return stream(t, slot, src.cacheKey(), src.constBits(), src.width(), src.height(), fp ? 16 : 4,
+                      UINT(src.bytesPerLine()), fp ? DXGI_FORMAT_R32G32B32A32_FLOAT : Format, slot != Sky);
+    }
+    bool geometry(Range &r, const ChunkMesh &mesh) {
+        const size_t size =
+            (mesh.opaque.size() + mesh.transparent.size() + mesh.water.size()) * sizeof(Vertex) +
+            mesh.gpuIndexBytes();
+        if (size > geometryBudget || !size || (r.total && size != r.total))
+            return drop();
+        if (r.uploaded == size) {
+            ++stats.reuses;
+            return true;
+        }
+        if (cursor == FrameBytes)
+            return pending();
+        if (!r.gpu) {
+            if (creations >= MaxNewResources)
+                return pending();
+            const auto desc = bufferDesc(UINT(size));
+            const auto bytes = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+            if (bytes > geometryBudget - stats.residentBytes)
+                return drop();
+            const auto props = heap();
+            verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                   IID_PPV_ARGS(&r.gpu)),
+                   "mesh buffer");
+            ++creations;
+            r.total = UINT(size);
+            r.allocated = UINT(bytes);
+            stats.residentBytes += bytes;
+        }
+        // The buffer is not made drawable until all four streams are complete.
+        // A canceled snapshot can be evicted safely after the consumer fence.
+        const UINT bytes = (std::min)(UINT(size) - r.uploaded, UINT(FrameBytes) - cursor);
+        UINT start = 0;
+        auto chunk = [&](const auto &v) {
+            const UINT end = start + UINT(v.size() * sizeof(v[0]));
+            const UINT lo = (std::max)(start, r.uploaded), hi = (std::min)(end, r.uploaded + bytes);
+            if (lo < hi)
+                std::memcpy(mapped + cursor + (lo - r.uploaded),
+                            reinterpret_cast<const uint8_t *>(v.data()) + (lo - start), hi - lo);
+            start = end;
+        };
+        chunk(mesh.opaque);
+        chunk(mesh.transparent);
+        chunk(mesh.water);
+        if (!ChunkMesh::shortIndices(mesh.opaque.size())) {
+            chunk(mesh.opaqueIndices);
+        } else if (r.uploaded + bytes > start && !mesh.opaqueIndices.empty()) {
+            // All producer offsets are even. Pack just the range covered by
+            // this frame, including when a page spans several submissions.
+            const UINT lo = (std::max)(start, r.uploaded);
+            const UINT end = r.uploaded + bytes;
+            if ((lo | end) & 1u) throw Failure{E_INVALIDARG, "index alignment"};
+            auto *dst = reinterpret_cast<uint16_t *>(mapped + cursor + lo - r.uploaded);
+            const auto *src = mesh.opaqueIndices.data() + (lo - start) / 2;
+            std::copy_n(src, (end - lo) / 2, dst);
+        }
+        // Buffers decay to COMMON at ExecuteCommandLists boundaries.
+        commands->CopyBufferRegion(r.gpu.Get(), r.uploaded, upload.Get(), cursor, bytes);
+        cursor += bytes;
+        r.uploaded += bytes;
+        if (r.uploaded < size)
+            return pending();
+        barrier(r.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER);
+        ++stats.uploads;
+        return true;
+    }
+
+    UINT dynamic(const void *data, UINT bytes, UINT alignment = 256) {
+        const UINT offset = alignUp(dynamicCursor, alignment);
+        if (bytes > MaxDynamicBytes || offset > MaxDynamicBytes - bytes)
+            throw Failure{E_BOUNDS, "dynamic data"};
+        std::memcpy(mapped + FrameBytes + offset, data, bytes);
+        dynamicCursor = offset + bytes;
+        return UINT(FrameBytes) + offset;
+    }
+    // A color-only edit shares the immutable topology, but each page has an
+    // independent lifetime. Duplicate draws (including previews) copy only once.
+    static std::shared_ptr<const void> identity(const MeshPtr &m) {
+        if (m->surfaceGeometry)
+            return m->surfaceGeometry;
+        return m;
+    }
+    void prepare(std::span<const MeshPtr> visible, std::span<const Draw> draws, const QImage *atlasImage,
+                 const std::shared_ptr<const SeaExclusion> &sea, const QImage *skyImage, Scene &scene) {
+        stats.frameDropped = visible.size() > MaxMeshes ? visible.size() - MaxMeshes : 0;
+        stats.pending = stats.visibleMeshes = stats.drawnMeshes = 0;
+        stats.effectMeshes = stats.drawnEffectMeshes = 0;
+        visible = visible.first((std::min)(visible.size(), MaxMeshes));
+        items.clear();
+        items.reserve(MaxMeshes);
+        blended.clear();
+        std::set<qint64> kept;
+        for (const auto &mesh : visible)
+            if (mesh) {
+                const auto key = identity(mesh);
+                auto it = resident.find(key.get());
+                if (it != resident.end() && !it->second.identity.expired())
+                    it->second.usedFrame = stats.frames + 1;
+                if (!mesh->surfaceColors.isNull())
+                    kept.insert(mesh->surfaceColors.cacheKey());
+            }
+        std::erase_if(resident, [&](const auto &pair) {
+            if (pair.second.usedFrame == stats.frames + 1)
+                return false;
+            stats.residentBytes -= pair.second.allocated;
+            return true;
+        });
+        for (auto it = pages.begin(); it != pages.end();) {
+            if (kept.contains(it->first))
+                ++it;
+            else {
+                release(it->second);
+                it = pages.erase(it);
+            }
+        }
+        if (!image(white, White, fallback))
+            throw Failure{E_FAIL, "fallback texture"};
+        // Optional resources which are absent this frame must release their
+        // budgets before streaming their replacements.
+        if (!atlasImage || atlasImage->isNull())
+            release(atlas);
+        if (!skyImage || skyImage->isNull() || scene[140] < .5f)
+            release(sky);
+        if (!sea || maskKey.lock() != sea) {
+            release(mask);
+            maskKey = sea;
+        }
+        if (atlasImage && !atlasImage->isNull())
+            image(atlas, Atlas, *atlasImage);
+        scene[166] = atlas.ready ? float(atlasImage->width()) : 1.f;
+        if (sea) {
+            if (sea->stride <= 0 || sea->depth <= 0 || qint64(sea->stride) * sea->depth > sea->bits.size())
+                drop();
+            else
+                stream(mask, Sea, 1, reinterpret_cast<const uchar *>(sea->bits.constData()), sea->stride,
+                       sea->depth, 1, sea->stride, DXGI_FORMAT_R8_UNORM, false);
+        }
+        scene[19] = mask.ready ? 1.f : 0.f;
+        if (scene[140] > .5f && (!skyImage || skyImage->isNull() || !image(sky, Sky, *skyImage))) {
+            if (!skyImage || skyImage->isNull())
+                drop();
+            scene[140] = 0;
+        }
+        const QVector3D camera(scene[16], scene[17], scene[18]);
+        UINT remaining = UINT(MaxInstances);
+        const Offset zero{};
+        const UINT origin = dynamic(&zero, sizeof zero, 4);
+        for (size_t i = 0; i < visible.size(); ++i) {
+            if (!visible[i])
+                continue;
+            const auto &mesh = *visible[i];
+            const Draw draw = i < draws.size() ? draws[i] : Draw{};
+            const bool main = draw.passes & MainPass;
+            const bool effect = (scene[126] > .5f && (draw.passes & ReflectionPass)) ||
+                                (scene[128] > .5f && (draw.passes & (NearShadowPass | FarShadowPass)));
+            if ((!main && !effect) ||
+                (mesh.opaque.empty() &&
+                 (!main || (mesh.transparent.empty() && (mesh.water.empty() || !draw.water)))))
+                continue;
+            if (main)
+                ++stats.visibleMeshes;
+            else
+                ++stats.effectMeshes;
+            const size_t count = (std::max)(size_t(1), draw.offsets.size());
+            if (count > remaining) {
+                drop();
+                continue;
+            }
+            remaining -= UINT(count);
+            const auto id = identity(visible[i]);
+            auto &range = resident[id.get()];
+            range.identity = id;
+            range.usedFrame = stats.frames + 1;
+            if (!geometry(range, mesh))
+                continue;
+            UINT colorSlot = atlas.ready ? Atlas : White;
+            if (!mesh.surfaceColors.isNull()) {
+                auto &page = pages[mesh.surfaceColors.cacheKey()];
+                if (!image(page, FirstSurface, mesh.surfaceColors))
+                    continue;
+                colorSlot = page.slot;
+            }
+            auto add = [&](const Draw &object, UINT offset, UINT instances) {
+                auto &it = items.emplace_back(Item{&mesh, &range, colorSlot, object, offset, instances});
+                if (main && (it.hasWater() || !mesh.transparent.empty())) {
+                    it.distance = (object.transform.map(mesh.center) - camera).lengthSquared();
+                    blended.push_back(&it);
+                }
+            };
+            // Qt's object transform branch does not consume per-instance
+            // offsets. Preserve object-local placement if both are supplied.
+            if (!draw.offsets.empty() && !draw.transform.isIdentity()) {
+                if (count > MaxMeshes - items.size()) {
+                    drop();
+                    continue;
+                }
+                for (const auto &p : draw.offsets) {
+                    auto model = draw.transform;
+                    model.translate(p[0], p[1], p[2]);
+                    add(Draw{model, {}, draw.water, draw.passes}, origin, 1);
+                }
+            } else {
+                if (items.size() >= MaxMeshes) {
+                    drop();
+                    continue;
+                }
+                const UINT offset = draw.offsets.empty()
+                                        ? origin
+                                        : dynamic(draw.offsets.data(), UINT(draw.offsets.size_bytes()), 4);
+                add(draw, offset, UINT(count));
+            }
+            if (main)
+                ++stats.drawnMeshes;
+            else
+                ++stats.drawnEffectMeshes;
+        }
+        std::stable_sort(blended.begin(), blended.end(),
+                         [](const auto *a, const auto *b) { return a->distance > b->distance; });
+    }
+    void begin(UINT index) {
+        auto &t = targets[index];
+        barrier(t.color.Get(),
+                index == Frame ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_RENDER_TARGET);
+        const auto color = colorView(index), z = depthView(index);
+        commands->OMSetRenderTargets(1, &color, FALSE, &z);
+        const float black[] = {0, 0, 0, 1}, one[] = {1, 0, 0, 1};
+        const float background[] = {32.f / 255, 44.f / 255, 59.f / 255, 0.f};
+        const bool shadow = index == CloseCascade || index == DistantCascade;
+        commands->ClearRenderTargetView(color,
+                                        index == Linear ? background
+                                        : shadow        ? one
+                                                        : black,
+                                        0, nullptr);
+        commands->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+        const D3D12_VIEWPORT vp{0, 0, float(t.w), float(t.h), 0, 1};
+        const D3D12_RECT rect{0, 0, LONG(t.w), LONG(t.h)};
+        commands->RSSetViewports(1, &vp);
+        commands->RSSetScissorRects(1, &rect);
+        commands->SetGraphicsRootSignature(root.Get());
+        commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        for (UINT i = 0; i < 4; ++i)
+            commands->SetGraphicsRootDescriptorTable(i, gpu(White));
+    }
+    void end(UINT index) {
+        const auto &t = targets[index];
+        if (index == Frame)
+            barrier(target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
+        else
+            mips(t.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
+    void constants(UINT address) {
+        commands->SetGraphicsRootConstantBufferView(4, upload->GetGPUVirtualAddress() + address);
+    }
+    void submit(const Item &item, Pass pass) {
+        const auto &mesh = *item.mesh;
+        const UINT a = UINT(mesh.opaque.size() * sizeof(Vertex));
+        const UINT b = UINT(mesh.transparent.size() * sizeof(Vertex));
+        const UINT c = UINT(mesh.water.size() * sizeof(Vertex));
+        auto base = item.range->gpu->GetGPUVirtualAddress();
+        const UINT offset = pass == Transparent ? a : pass == WaterPass ? a + b : 0;
+        const UINT bytes = pass == Transparent ? b : pass == WaterPass ? c : a;
+        const D3D12_VERTEX_BUFFER_VIEW inputs[] = {
+            {base + offset, bytes, sizeof(Vertex)},
+            {upload->GetGPUVirtualAddress() + item.first, UINT(item.count * sizeof(Offset)), sizeof(Offset)}};
+        commands->IASetVertexBuffers(0, 2, inputs);
+        if ((pass == Shadow || pass == Opaque) && !mesh.opaqueIndices.empty()) {
+            const D3D12_INDEX_BUFFER_VIEW indices{base + a + b + c, UINT(mesh.gpuIndexBytes()),
+                ChunkMesh::shortIndices(mesh.opaque.size()) ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT};
+            commands->IASetIndexBuffer(&indices);
+            commands->DrawIndexedInstanced(UINT(mesh.opaqueIndices.size()), item.count, 0, 0, 0);
+        } else
+            commands->DrawInstanced(bytes / sizeof(Vertex), item.count, 0, 0);
+        ++stats.drawCalls;
+    }
+    void shadows(Scene &scene, UINT id) {
+        const bool close = id == CloseCascade;
+        const UINT index = close ? 129 : 164;
+        const UINT size = UINT(1.f / std::clamp(scene[index], 1.f / 2048.f, 1.f / 64.f) + .5f);
+        scene[index] = 1.f / size;
+        createTarget(id, size, size);
+        begin(id);
+        commands->SetPipelineState(pipelines[Shadow].Get());
+        const auto mvp = clipFromTexture(scene.data() + (close ? 76 : 92));
+        const UINT common = dynamic(mvp.constData(), 64);
+        for (const auto &it : items) {
+            if (!(it.draw.passes & (close ? NearShadowPass : FarShadowPass)) || it.mesh->opaque.empty())
+                continue;
+            constants(it.draw.transform.isIdentity() ? common
+                                                     : dynamic((mvp * it.draw.transform).constData(), 64));
+            commands->SetGraphicsRootDescriptorTable(
+                0, gpu(it.mesh->surfaceColors.isNull() ? it.colorSlot : White));
+            submit(it, Shadow);
+            ++stats.shadowDraws;
+        }
+        end(id);
+    }
+    void postProcess(std::span<const float> data) {
+        std::array<float, 24> post;
+        std::copy_n(data.begin(), post.size(), post.begin());
+        post[4] = 1.f / width;
+        post[5] = 1.f / height;
+        post[6] = float(width) / height;
+        begin(Frame);
+        commands->SetGraphicsRootSignature(postRoot.Get());
+        commands->SetPipelineState(pipelines[Post].Get());
+        constants(dynamic(post.data(), sizeof post));
+        for (UINT i = 0; i < 4; ++i)
+            commands->SetGraphicsRootDescriptorTable(i, gpu(i < 2 ? SceneColor : White));
+        commands->DrawInstanced(3, 1, 0, 0);
+        ++stats.drawCalls;
+        ++stats.postDraws;
+        end(Frame);
+    }
+    void render(Scene scene, bool reflect, bool post = false, std::span<const Vertex> lines = {}) {
+        const UINT id = reflect ? Mirror : post ? Linear : Frame;
+        const auto *scenePipelines = post ? linearPipelines : pipelines;
+        if (post)
+            createTarget(Linear, width, height);
+        if (reflect) {
+            const float scale = (std::min)(.5f, 1024.f / (std::max)(width, height));
+            createTarget(Mirror, (std::max)(64u, UINT(width * scale)), (std::max)(64u, UINT(height * scale)));
+            const auto view = clipFromTexture(scene.data() + 108);
+            std::memcpy(scene.data(), view.constData(), 64);
+            scene[17] = 2 * scene[147] - scene[17];
+            scene[24] = scene[32] = 0;
+            for (UINT row = 61; row < 76; row += 4)
+                scene[row] = -scene[row];
+            scene[127] = scene[147];
+            scene[130] = 1;
+        }
+        begin(id);
+        const auto common = dynamic(scene.data(), sizeof scene);
+        if (scene[51] > .5f) {
+            commands->SetPipelineState(scenePipelines[SkyDome].Get());
+            constants(common);
+            commands->SetGraphicsRootDescriptorTable(0, gpu(sky.ready ? Sky : White));
+            commands->DrawInstanced(3, 1, 0, 0);
+            ++stats.skyDraws;
+            ++stats.drawCalls;
+        }
+        commands->SetGraphicsRootDescriptorTable(0, gpu(mask.ready ? Sea : White));
+        commands->SetGraphicsRootDescriptorTable(1, gpu(scene[128] > .5f ? Far : White));
+        commands->SetGraphicsRootDescriptorTable(2, gpu(scene[128] > .5f ? Near : White));
+        commands->SetPipelineState(scenePipelines[Opaque].Get());
+        for (auto &it : items) {
+            if (!(it.draw.passes & (reflect ? ReflectionPass : MainPass)))
+                continue;
+            it.uniform = common;
+            if (!it.draw.transform.isIdentity()) {
+                auto object = scene;
+                object[24] = 0;
+                object[165] = 1;
+                std::memcpy(object.data() + 168, it.draw.transform.constData(), 64);
+                it.uniform = dynamic(object.data(), sizeof object);
+            }
+            if (it.mesh->opaque.empty())
+                continue;
+            constants(it.uniform);
+            commands->SetGraphicsRootDescriptorTable(3, gpu(it.colorSlot));
+            submit(it, Opaque);
+            if (reflect)
+                ++stats.reflectionDraws;
+            else
+                stats.instanceDraws += it.count;
+        }
+        // Match Qt: depth-tested bounds go over opaque geometry and under
+        // glass/water. Never write the depth buffer or the linear depth in A.
+        if (!reflect && !lines.empty()) {
+            // Reserve capacity for the final post constants. A partial list
+            // would both lose edges and make the consumer claim false success.
+            constexpr UINT reserve = 1024;
+            if ((lines.size() & 1) || dynamicCursor > MaxDynamicBytes - reserve ||
+                lines.size() > (MaxDynamicBytes - reserve - dynamicCursor) / sizeof(Vertex)) {
+                drop();
+            } else {
+                const auto base = upload->GetGPUVirtualAddress();
+                const UINT bytes = UINT(lines.size_bytes());
+                const UINT offset = dynamic(lines.data(), bytes, 4);
+                const Offset zero{};
+                const UINT instance = dynamic(&zero, sizeof zero, 4);
+                const D3D12_VERTEX_BUFFER_VIEW inputs[] = {{base + offset, bytes, sizeof(Vertex)},
+                                                           {base + instance, sizeof(Offset), sizeof(Offset)}};
+                commands->SetPipelineState(scenePipelines[BoundsLines].Get());
+                commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+                commands->IASetVertexBuffers(0, 2, inputs);
+                constants(common);
+                commands->DrawInstanced(UINT(lines.size()), 1, 0, 0);
+                commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                ++stats.lineDraws;
+                ++stats.drawCalls;
+            }
+        }
+        if (!reflect && !blended.empty()) {
+            commands->SetPipelineState(scenePipelines[WaterPass].Get());
+            commands->SetGraphicsRootDescriptorTable(3, gpu(scene[126] > .5f ? Reflection : White));
+            for (auto it : blended)
+                if (it->hasWater()) {
+                    constants(it->uniform);
+                    submit(*it, WaterPass);
+                    ++stats.waterDraws;
+                    stats.instanceDraws += it->count;
+                }
+            commands->SetPipelineState(scenePipelines[Transparent].Get());
+            commands->SetGraphicsRootDescriptorTable(3, gpu(atlas.ready ? Atlas : White));
+            for (auto it : blended)
+                if (!it->mesh->transparent.empty()) {
+                    constants(it->uniform);
+                    submit(*it, Transparent);
+                    ++stats.transparentDraws;
+                    stats.instanceDraws += it->count;
+                }
+        }
+        end(id);
     }
     // Only touch reusable GPU resources after the previous consumer copy.
-    // Returning false drops the diagnostic update, never stalls Qt's frame.
+    // Returning false skips this update without stalling Qt's frame.
     bool ready() {
-        if (!submitted) return true;
+        if (!submitted)
+            return true;
         const uint64_t done = fence->GetCompletedValue();
-        if (done == UINT64_MAX) throw Failure{DXGI_ERROR_DEVICE_REMOVED, "graphics fence"};
-        if (done < submitted) return false;
-        if (!(submitted & 1)) return true;
+        if (done == UINT64_MAX)
+            throw Failure{DXGI_ERROR_DEVICE_REMOVED, "graphics fence"};
+        if (done < submitted)
+            return false;
+        if (!(submitted & 1))
+            return true;
+        if (debug) {
+            bool error = false;
+            for (UINT64 i = 0; i < debug->GetNumStoredMessagesAllowedByRetrievalFilter(); ++i) {
+                SIZE_T size = 0;
+                if (FAILED(debug->GetMessage(i, nullptr, &size)) || !size)
+                    continue;
+                std::vector<uint8_t> buffer(size);
+                auto *msg = reinterpret_cast<D3D12_MESSAGE *>(buffer.data());
+                if (SUCCEEDED(debug->GetMessage(i, msg, &size)) &&
+                    msg->Severity <= D3D12_MESSAGE_SEVERITY_WARNING) {
+                    std::fprintf(stderr, "DX12 validation %u: %s\n", unsigned(msg->ID), msg->pDescription);
+                    error |= msg->Severity <= D3D12_MESSAGE_SEVERITY_ERROR;
+                }
+            }
+            debug->ClearStoredMessages();
+            if (error)
+                throw Failure{E_FAIL, "validation error"};
+        }
         auto *out = reinterpret_cast<ID3D11Texture2D *>(texture->nativeTexture().object);
-        if (!out) throw Failure{E_FAIL,"lost QRhi texture"};
-        verify(context->Wait(readFence.Get(),submitted),"consumer acquire");
-        context->CopyResource(out,imported.Get());
-        verify(context->Signal(readFence.Get(),submitted+1),"consumer release");
+        if (!out)
+            throw Failure{E_FAIL, "lost QRhi texture"};
+        verify(context->Wait(readFence.Get(), submitted), "consumer acquire");
+        context->CopyResource(out, imported.Get());
+        verify(context->Signal(readFence.Get(), submitted + 1), "consumer release");
         context->Flush();
         ++submitted;
+        copiedToken = renderingToken;
+        hasOutput = true;
+        copiedAll = renderedAll;
+        if (copiedAll)
+            ++stats.completeCopies;
         ++stats.copies;
         return false;
     }
-    void draw(std::span<const MeshPtr> visible, const QMatrix4x4 &camera, std::span<const Draw> draws, const QImage *atlas) {
+    void resize(QSize size) {
+        if (size == QSize(int(width), int(height)))
+            return;
+        width = UINT(size.width());
+        height = UINT(size.height());
+        imported.Reset();
+        target.Reset();
+        targets[Frame] = {};
+        if (engine) {
+            ID3D12Resource *color = nullptr;
+            if (!engine->resize(engine->surface, width, height, &color, &engine->shared))
+                throw Failure{E_FAIL, "Wicked surface resize"};
+            target = color;
+        }
+        createOutput();
+        createTarget(Frame, width, height);
+        hasOutput = false;
+        copiedToken = 0;
+        copiedAll = false;
+    }
+    void draw(QSize size, std::span<const MeshPtr> visible, const QMatrix4x4 &camera, std::span<const Draw> draws,
+              const QImage *atlasImage, std::span<const float> data,
+              const std::shared_ptr<const SeaExclusion> &sea, const QImage *skyImage, uint64_t token,
+              std::span<const float> post, std::span<const Vertex> lines) {
+        if (compiling.valid()) {
+            if (compiling.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                ++stats.busy;
+                return;
+            }
+            compiling.get();
+        }
         if (!ready()) {
             ++stats.busy;
             return;
         }
-        verify(allocator->Reset(),"reset allocator");
-        verify(commands->Reset(allocator.Get(),pipeline.Get()),"reset list");
-        const qint64 currentKey=atlas ? atlas->cacheKey() : 0;
-        if (atlasKey!=currentKey) {
-            resident.clear();
-            used.reset();
-            stats.residentBytes=0;
-            atlasKey=currentKey;
+        resize(size);
+        verify(allocator->Reset(), "reset allocator");
+        verify(commands->Reset(allocator.Get(), nullptr), "reset list");
+        ID3D12DescriptorHeap *heaps[] = {views.Get()};
+        commands->SetDescriptorHeaps(1, heaps);
+        cursor = dynamicCursor = creations = 0;
+        mipCursor = FirstMipView;
+        Scene scene{};
+        if (data.size() == scene.size())
+            std::copy_n(data.begin(), scene.size(), scene.begin());
+        else if (!data.empty())
+            throw Failure{E_INVALIDARG, "scene constants"};
+        const auto mvp = rhi->clipSpaceCorrMatrix() * camera;
+        std::memcpy(scene.data(), mvp.constData(), 64);
+        prepare(visible, draws, atlasImage, sea, skyImage, scene);
+        if (scene[128] > .5f) {
+            shadows(scene, CloseCascade);
+            shadows(scene, DistantCascade);
         }
-        // Only mirror a bounded prefix of the visible draw set. Remove stale
-        // entries before trying to reuse address keys from expired snapshots.
-        const auto selected = visible.first((std::min)(visible.size(),size_t(Pages)));
-        std::vector<const ChunkMesh *> keys;
-        keys.reserve(selected.size());
-        for (const auto &mesh : selected) if (mesh && !mesh->opaque.empty()) keys.push_back(mesh.get());
-        std::sort(keys.begin(),keys.end(),std::less<const ChunkMesh *>{});
-        std::erase_if(resident,[&](const auto &item) {
-            const auto &[key,r] = item;
-            if (!r.mesh.expired() && std::binary_search(keys.begin(),keys.end(),key,std::less<const ChunkMesh *>{}))
-                return false;
-            for (UINT j=0;j<r.count;++j) used.reset(r.page+j);
-            stats.residentBytes-=r.vertexBytes+r.indexBytes;
-            return true;
-        });
-        UINT cursor=0;
-        stats.dropped+=visible.size()-selected.size();
-        for (const auto &mesh : selected) {
-            if (!mesh || mesh->opaque.empty()) continue;
-            if (resident.contains(mesh.get())) {
-                ++stats.reuses;
-                continue;
-            }
-            const size_t vertexSize=mesh->opaque.size()*sizeof(Vertex);
-            const size_t indexSize=mesh->opaqueIndices.size()*sizeof(uint32_t);
-            if (vertexSize>FrameBytes || indexSize>FrameBytes || vertexSize+indexSize>FrameBytes-cursor) {
-                ++stats.dropped;
-                continue;
-            }
-            const UINT bytes=UINT(vertexSize+indexSize), pages=(bytes+Page-1)/Page;
-            UINT run=0, page=0;
-            for (;page<Pages;++page) {
-                run=used.test(page) ? 0 : run+1;
-                if (run==pages) break;
-            }
-            if (page>=Pages) {
-                ++stats.dropped;
-                continue;
-            }
-            page=page+1-pages;
-            for (UINT j=0;j<pages;++j) used.set(page+j);
-            resident.emplace(mesh.get(),Range{page,pages,UINT(vertexSize),UINT(indexSize),mesh});
-            stage(mapped+cursor,*mesh,atlas);
-            if (indexSize) std::memcpy(mapped+cursor+vertexSize,mesh->opaqueIndices.data(),indexSize);
-            // Buffer promotion from COMMON to COPY_DEST is implicit. Submit
-            // through a single direct command list so resources decay to COMMON.
-            commands->CopyBufferRegion(geometry.Get(),page*Page,upload.Get(),cursor,bytes);
-            cursor+=bytes;
-            stats.uploadBytes+=bytes;
-            stats.residentBytes+=bytes;
-            ++stats.uploads;
-        }
-        if (cursor) {
-            auto b=transition(geometry.Get(),D3D12_RESOURCE_STATE_COPY_DEST,
-                              D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER|D3D12_RESOURCE_STATE_INDEX_BUFFER);
-            commands->ResourceBarrier(1,&b);
-        }
-        auto begin=transition(target.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_RENDER_TARGET);
-        commands->ResourceBarrier(1,&begin);
-        const auto color=rtv->GetCPUDescriptorHandleForHeapStart();
-        const auto z=dsv->GetCPUDescriptorHandleForHeapStart();
-        commands->OMSetRenderTargets(1,&color,FALSE,&z);
-        const float black[]={0,0,0,1};
-        commands->ClearRenderTargetView(color,black,0,nullptr);
-        commands->ClearDepthStencilView(z,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
-        const D3D12_VIEWPORT vp{0,0,float(Width),float(Height),0,1};
-        const D3D12_RECT rect{0,0,Width,Height};
-        commands->RSSetViewports(1,&vp);
-        commands->RSSetScissorRects(1,&rect);
-        commands->SetGraphicsRootSignature(root.Get());
-        const auto mvp=rhi->clipSpaceCorrMatrix()*camera;
-        commands->SetGraphicsRoot32BitConstants(0,16,mvp.constData(),0);
-        commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        size_t remaining=4096;
-        for (size_t i=0;i<selected.size() && remaining;++i) {
-            const auto it=resident.find(selected[i].get());
-            if (it==resident.end()) continue;
-            const auto &r=it->second;
-            const auto base=geometry->GetGPUVirtualAddress()+r.page*Page;
-            const D3D12_VERTEX_BUFFER_VIEW vertices{base,r.vertexBytes,sizeof(Vertex)};
-            commands->IASetVertexBuffers(0,1,&vertices);
-            if (r.indexBytes) {
-                const D3D12_INDEX_BUFFER_VIEW indices{base+r.vertexBytes,r.indexBytes,DXGI_FORMAT_R32_UINT};
-                commands->IASetIndexBuffer(&indices);
-            }
-            auto submit=[&](const QMatrix4x4 &model) {
-                const auto matrix=mvp*model;
-                commands->SetGraphicsRoot32BitConstants(0,16,matrix.constData(),0);
-                if (r.indexBytes) commands->DrawIndexedInstanced(r.indexBytes/4,1,0,0,0);
-                else commands->DrawInstanced(r.vertexBytes/sizeof(Vertex),1,0,0);
-                ++stats.instanceDraws;
-                --remaining;
-            };
-            if (i>=draws.size()) submit(QMatrix4x4{});
-            else if (draws[i].offsets.empty()) submit(draws[i].transform);
-            else for (const auto &offset:draws[i].offsets) {
-                if (!remaining) break;
-                auto model=draws[i].transform;
-                model.translate(offset[0],offset[1],offset[2]);
-                submit(model);
-            }
-        }
-        auto end=transition(target.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COMMON);
-        commands->ResourceBarrier(1,&end);
-        verify(commands->Close(),"close draw");
-        ID3D12CommandList *lists[]={commands.Get()};
-        queue->ExecuteCommandLists(1,lists);
-        verify(queue->Signal(fence.Get(),submitted+1),"producer signal");
+        if (scene[126] > .5f && std::ranges::any_of(blended, [](const auto *it) { return it->hasWater(); }))
+            render(scene, true);
+        else
+            scene[126] = 0;
+        if (!post.empty() && post.size() != 24)
+            throw Failure{E_INVALIDARG, "post constants"};
+        const bool resolve = !post.empty() && (post[0] > 0 || post[3] > .5f);
+        render(scene, false, resolve, lines);
+        if (resolve)
+            postProcess(post);
+        verify(commands->Close(), "close draw");
+        ID3D12CommandList *lists[] = {commands.Get()};
+        queue->ExecuteCommandLists(1, lists);
+        verify(queue->Signal(fence.Get(), submitted + 1), "producer signal");
         ++submitted;
         ++stats.frames;
+        stats.frameUploadBytes = cursor;
+        stats.frameDynamicBytes = dynamicCursor;
+        stats.uploadBytes += cursor;
+        stats.dropped += stats.frameDropped;
+        renderingToken = token;
+        renderedAll = !stats.frameDropped && !stats.pending && stats.visibleMeshes == stats.drawnMeshes &&
+                      stats.effectMeshes == stats.drawnEffectMeshes;
     }
 };
 
-Dx12Interop::Dx12Interop() {
-    const auto mode=qEnvironmentVariableIntValue("WB_DX12_INTEROP");
-    enabled=mode==1 || mode==2;
+Dx12Interop::Dx12Interop(QSize size) : size(size) {
+    const auto mode = qEnvironmentVariableIntValue("WB_DX12_INTEROP");
+    enabled = mode == 1 || mode == 2;
 }
-Dx12Interop::~Dx12Interop()=default;
-bool Dx12Interop::available() const { return enabled && d!=nullptr; }
-Dx12Interop::Stats Dx12Interop::stats() const { return d ? d->stats : Stats{}; }
-QRhiTexture *Dx12Interop::output() const { return available() && d->stats.copies ? d->texture.get() : nullptr; }
+Dx12Interop::~Dx12Interop() = default;
+bool Dx12Interop::setOutputSize(QSize pixels) {
+    if (pixels.isEmpty() || pixels.width() > 4096 || pixels.height() > 4096 ||
+        uint64_t(pixels.width()) * pixels.height() > 9 * MiB)
+        return false;
+    size = pixels;
+    return true;
+}
+bool Dx12Interop::available() const {
+    return enabled && d != nullptr;
+}
+Dx12Interop::Stats Dx12Interop::stats() const {
+    return d ? d->stats : Stats{};
+}
+QRhiTexture *Dx12Interop::output() const {
+    return available() && d->hasOutput && d->texture->pixelSize() == size ? d->texture.get() : nullptr;
+}
+bool Dx12Interop::outputComplete() const {
+    return output() && d->copiedAll;
+}
+uint64_t Dx12Interop::outputToken() const {
+    return output() ? d->copiedToken : 0;
+}
 void Dx12Interop::poll() {
-    if (!available()) return;
-    try { d->ready(); }
-    catch (const Failure &e) {
-        enabled=false;
-        qWarning()<<"DX12 interop disabled"<<e.op<<Qt::hex<<unsigned(e.hr);
+    if (!available())
+        return;
+    try {
+        d->ready();
+    } catch (const Failure &e) {
+        enabled = false;
+        qWarning() << "DX12 interop disabled" << e.op << Qt::hex << unsigned(e.hr);
+    } catch (const std::bad_alloc &) {
+        enabled = false;
+        qWarning() << "DX12 validation disabled after allocation failure";
     }
 }
 void Dx12Interop::probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatrix4x4 &viewProjection,
-                        std::span<const Draw> draws, const QImage *atlas) {
-    if (!enabled || !rhi || rhi->backend()!=QRhi::D3D11) return;
+                        std::span<const Draw> draws, const QImage *atlas, std::span<const float> scene,
+                        std::shared_ptr<const SeaExclusion> seaMask, const QImage *sky, uint64_t token,
+                        std::span<const float> post, std::span<const Vertex> lines) {
+    if (!enabled || !rhi || rhi->backend() != QRhi::D3D11)
+        return;
     try {
         if (!d) {
-            d=std::make_unique<Impl>(rhi);
+            d = std::make_unique<Impl>(rhi, size);
             d->initialize();
         }
-        if (rhi!=d->rhi) throw Failure{E_FAIL,"device changed"};
-        d->draw(visible,viewProjection,draws,atlas);
+        if (rhi != d->rhi)
+            throw Failure{E_FAIL, "device changed"};
+        d->draw(size, visible, viewProjection, draws, atlas, scene, seaMask, sky, token, post, lines);
     } catch (const Failure &e) {
-        enabled=false;
-        qWarning()<<"DX12 interop disabled"<<e.op<<Qt::hex<<unsigned(e.hr);
+        enabled = false;
+        qWarning() << "DX12 interop disabled" << e.op << Qt::hex << unsigned(e.hr);
     } catch (const std::bad_alloc &) {
-        enabled=false;
-        qWarning()<<"DX12 interop disabled after allocation failure";
+        enabled = false;
+        qWarning() << "DX12 interop disabled after allocation failure";
+    } catch (const std::system_error &e) {
+        enabled = false;
+        qWarning() << "DX12 interop worker unavailable" << e.what();
     }
 }
 } // namespace wb

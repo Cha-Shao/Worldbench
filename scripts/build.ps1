@@ -1,7 +1,9 @@
 param(
     [string]$QtRoot = 'E:\AppProject\.worldbench-tools\Qt\6.8.3\msvc2022_64',
     [string]$DockSource = '',
-    [string]$Version = '1.1.0-pre.67',
+    [string]$WickedEngineRoot = '',
+    [switch]$ReuseWickedLibrary,
+    [string]$Version = '1.1.0-pre.68',
     [switch]$Clean,
     [switch]$SkipTests,
     [switch]$Package
@@ -42,6 +44,16 @@ if ($Clean) { $buildArgs += '--clean-first' }
 & $cmake @buildArgs
 if ($LASTEXITCODE) { throw 'Build failed.' }
 $env:PATH = "$QtRoot\bin;$env:PATH"
+if ($WickedEngineRoot) {
+    & $cmake --build $build --target worldbench_dx12_tests --parallel 8
+    if ($LASTEXITCODE) { throw 'DX12 tests build failed.' }
+    & (Join-Path $PSScriptRoot 'build-wicked.ps1') -EngineRoot $WickedEngineRoot -BuildDirectory $build -ReuseEngineLibrary:$ReuseWickedLibrary
+    if ($LASTEXITCODE) { throw 'Wicked module build failed.' }
+    if (-not $SkipTests) {
+        & "$build/worldbench_dx12_tests.exe" --wicked
+        if ($LASTEXITCODE) { throw 'Wicked module test failed.' }
+    }
+}
 $testReport = Join-Path $build 'release-tests.xml'
 $testsPassed = $false
 if (-not $SkipTests) {
@@ -68,6 +80,13 @@ if ($Package) {
     Copy-Item -LiteralPath "$root\languages" -Destination $dist -Recurse -Force
     Copy-Item -LiteralPath "$root\licenses" -Destination $dist -Recurse -Force
     Copy-Item -LiteralPath "$root\examples" -Destination $dist -Recurse -Force
+    $wickedHash = $null
+    if ($WickedEngineRoot) {
+        Copy-Item -LiteralPath "$build/WorldbenchWicked.dll" -Destination $dist -Force
+        $wickedHash = (Get-FileHash -LiteralPath "$dist/WorldbenchWicked.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
+    } elseif (Test-Path -LiteralPath "$dist/WorldbenchWicked.dll") {
+        throw 'Stale Wicked module in package. Use a fresh output folder or specify -WickedEngineRoot.'
+    }
     $exeHash = (Get-FileHash -LiteralPath "$dist\Worldbench.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
     $mcpHash = (Get-FileHash -LiteralPath "$dist\WorldbenchMcp.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
     [xml]$testXml = Get-Content -LiteralPath $testReport -Raw
@@ -80,7 +99,7 @@ if ($Package) {
     $testXml.Save($packagedReport)
     $testHash = (Get-FileHash -LiteralPath $packagedReport -Algorithm SHA256).Hash.ToLowerInvariant()
     @{version=$Version; date=(Get-Date -Format 'yyyy-MM-dd'); executable_sha256=$exeHash; mcp_sha256=$mcpHash;
-      source_commit=$sourceCommit; source_clean=$true; tests_passed=$testsPassed; test_count=$testCount;
+      wicked_sha256=$wickedHash; source_commit=$sourceCommit; source_clean=$true; tests_passed=$testsPassed; test_count=$testCount;
       test_report_sha256=$testHash; test_document='TESTING.md'; development_document='DEVELOPMENT.md'} |
         ConvertTo-Json | Set-Content -LiteralPath "$dist\build-info.json" -Encoding UTF8
     & python (Join-Path $PSScriptRoot 'verify-build.py') $root $Version

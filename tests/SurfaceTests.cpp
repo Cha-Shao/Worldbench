@@ -624,6 +624,38 @@ int main(int argc, char **argv) {
             if(t.area.width()==128 && t.area.height()==128)
                 check(preview->sampleCount<2000,"interactive work avoids dense per-column evaluation");
         }
+        // Partial edge tiles, mixed detail, and a neighbour reverting to
+        // full quality during the gesture must all keep the same seam.
+        const auto previewTiles = wb::planSurfaceTiles(previewWorld,128);
+        const std::vector<int> strides{32,32,8,32,32,0};
+        const auto shared = wb::matchedPreviewEdges(strides,3);
+        check(previewTiles.size()==strides.size(),"mixed preview fixture");
+        auto edgeVertices=[](const wb::MeshPtr &mesh, bool vertical, float coordinate) {
+            std::map<float,float> result;
+            for(const auto &v:mesh->opaque)
+                if ((vertical?v.x:v.z)==coordinate) result[vertical?v.z:v.x]=v.y;
+            return result;
+        };
+        auto build=[&](int i, const auto &edges) {
+            return wb::buildInteractiveSurfaceMesh(previewWorld,previewTiles[i],previewColors,3,nullptr,
+                                                   strides[i],edges[i]);
+        };
+        auto a=build(0,shared), b=build(1,shared), c=build(2,shared), d=build(3,shared);
+        const float seamX=previewTiles[1].area.x()+.5f, seamZ=previewTiles[3].area.y()+.5f;
+        const auto east=edgeVertices(a,true,seamX), south=edgeVertices(a,false,seamZ);
+        check(east.size()==5 && east==edgeVertices(b,true,seamX) &&
+              south.size()==5 && south==edgeVertices(d,false,seamZ),
+              "coarse preview edges have identical positions, heights and segmentation");
+        const auto mixed=edgeVertices(b,true,seamX+128);
+        check(mixed.size()==129 && mixed==edgeVertices(c,true,seamX+128),
+              "different preview strides join at full resolution");
+        auto restored=strides;
+        restored[1]=0;
+        const auto full=wb::matchedPreviewEdges(restored,3);
+        const auto restoredMesh=build(0,full);
+        check(edgeVertices(restoredMesh,true,seamX).size()==129 &&
+              edgeVertices(restoredMesh,false,seamZ)==south && a->sampleCount<restoredMesh->sampleCount,
+              "only the edge facing a restored exact neighbour becomes dense");
         check(previewWorld.heights==previewHeights,"interactive sampling leaves authoritative data unchanged");
         auto legacy=wb::saveEnvironment(original);
         for(const char *key:{"clouds","water","waterWaves","waterReflections","shadows","waveStrength","waveDensity","waveSpeed"})legacy.remove(key);

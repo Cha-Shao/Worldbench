@@ -58,6 +58,10 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setApplicationVersion(QStringLiteral(WORLDBENCH_APP_VERSION));
 #ifdef Q_OS_WIN
+    if (app.arguments().contains("--wicked-preview")) {
+        qputenv("WB_DX12_INTEROP", "2");
+        qputenv("WB_DX12_PRESENT", "1");
+    }
     const auto startupContext = wb::startup::context(GetCurrentProcess());
     const int probe = app.arguments().indexOf("--startup-check");
     if (probe >= 0) {
@@ -257,6 +261,16 @@ int main(int argc, char **argv) {
             if (editor.assetBusy() || editor.meshBusy() ||
                 (editor.scene()->chunks.empty() && editor.scene()->farTiles.empty()))
                 return;
+            if (app.arguments().contains("--require-wicked-frame")) {
+                auto *v = engine.rootObjects().first()->findChild<Viewport *>("voxelViewport");
+                if (!v) { app.exit(5); return; }
+                v->update();
+                const auto stats = v->renderMetrics();
+                if (!stats->sharedWicked.load() || !stats->sharedActive.load() ||
+                    stats->sharedToken.load() != stats->sharedOutputToken.load() ||
+                    !stats->sharedPresented.load()) return;
+                qInfo("Wicked D3D12 main viewport presented");
+            }
             timer->stop();
             QTimer::singleShot(800, &app, [&app, &engine, capture] {
                 auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());

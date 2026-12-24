@@ -75,6 +75,20 @@ int main(int argc, char **argv) {
     camera(x0);
     if (!settle())
         return 5;
+    const bool interopPreview = qEnvironmentVariableIntValue("WB_DX12_INTEROP") > 0 &&
+                                qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1;
+    if (interopPreview) {
+        QElapsedTimer warmup;
+        warmup.start();
+        const auto metrics = v->renderMetrics();
+        while ((!metrics->sharedActive.load() || metrics->sharedOutputToken.load() != metrics->sharedToken.load()) &&
+               warmup.elapsed() < 45000) {
+            v->update();
+            QTest::qWait(16);
+        }
+        if (!metrics->sharedActive.load()) return 16;
+    }
+    const auto initialCopies = v->renderMetrics()->sharedCopies.load();
     QJsonArray frames, calls, builds, arrivals, gpu, submit;
     QElapsedTimer clock;
     clock.start();
@@ -121,6 +135,7 @@ int main(int argc, char **argv) {
     });
     cameraTimer.start(16);
     navigation.exec();
+    const auto motionCopies = v->renderMetrics()->sharedCopies.load() - initialCopies;
     const int blurredFrames=v->renderMetrics()->blurFrames.load()-beforeBlur;
     const int giFrames=v->renderMetrics()->giFrames.load()-beforeGI;
     if(v->screenGI() && !giFrames)return 15;
@@ -156,6 +171,7 @@ int main(int argc, char **argv) {
         return QJsonObject{{"count", int(values.size())},
                            {"p50", values[values.size() / 2]},
                            {"p95", values[size_t((values.size() - 1) * .95)]},
+                           {"p99", values[size_t((values.size() - 1) * .99)]},
                            {"max", values.back()}};
     };
     if(v->motionBlur() && (!blurredFrames || stats(shutterFraction)["p95"].toDouble()<=0.)) return 14;
@@ -185,6 +201,12 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIntValue("WB_DX12_INTEROP")>=1) {
         const auto stats=v->renderMetrics();
         QJsonObject bridge{{"copies",double(stats->sharedCopies.load())},
+                           {"presented",double(stats->sharedPresented.load())},
+                           {"navigation_copies",double(motionCopies)},
+                           {"complete",double(stats->sharedComplete.load())},
+                           {"wicked",stats->sharedWicked.load()},
+                           {"geometry_mib",stats->sharedResidentBytes.load()/1048576.},
+                           {"texture_mib",stats->sharedTextureBytes.load()/1048576.},
                            {"uploads",double(stats->sharedUploads.load())},
                            {"reuses",double(stats->sharedReuses.load())},
                            {"busy",double(stats->sharedBusy.load())},

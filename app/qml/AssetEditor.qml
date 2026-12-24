@@ -13,8 +13,11 @@ Item {
     readonly property alias buildingViewport: preview
     readonly property var builder: controller.structureEditor
     readonly property var viewState: builder.state
+    property int shortcutRevision: 0
+    Connections { target: controller; function onShortcutsChanged() { root.shortcutRevision++ } }
+    function shortcut(action) { shortcutRevision; return controller.shortcutLabel(controller.shortcut(action)) || qsTr("未绑定") }
     Shortcut {
-        sequence: "Ctrl+D"
+        sequence: root.shortcutRevision >= 0 ? controller.shortcut("clearSelection") : ""
         enabled: root.visible
         onActivated: root.buildingViewport.clearBuilderSelection()
     }
@@ -48,7 +51,7 @@ Item {
             id: "block",
             name: qsTr("方块编辑"),
             icon: "cube",
-            hint: qsTr("单方块：左键敲除、右键短按放置。结构：左键三次减去、右键三次添加，高度可向上或向下；替换仅影响右键。右键长按或拖动转向，Esc 放弃预览。")
+            hint: qsTr("单方块：左键敲除、右键短按放置。结构：左键三次减去、右键三次添加，高度可向上或向下；替换仅影响右键。%1 拖动转向，%2 放弃预览。").arg(shortcut("look")).arg(shortcut("cancelSelection"))
         },
         {
             id: "sculpt",
@@ -60,7 +63,7 @@ Item {
             id: "box",
             name: qsTr("立体选框"),
             icon: "selectionBox",
-            hint: qsTr("拖出底面建立立体选框，可继续拖动添加多个框。Ctrl+D 清空。")
+            hint: qsTr("拖出底面建立立体选框，可继续拖动添加多个框。%1 清空。").arg(shortcut("clearSelection"))
         },
         {
             id: "pivot",
@@ -693,7 +696,7 @@ Item {
                                             }
                                         }
                                         ToolAction {
-                                            text: qsTr("清空全部选框 · Ctrl+D")
+                                            text: qsTr("清空全部选框 · %1").arg(root.shortcut("clearSelection"))
                                             onClicked: builder.clearSelectionBoxes()
                                         }
                                         SectionTitle {

@@ -105,7 +105,8 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     connect(this, &Viewport::editorChanged, this, [this] { refreshIcons(true); });
     m_transparentWater = QSettings().value("rendering/transparentWater", false).toBool();
     m_blockGrid = QSettings().value("rendering/blockGrid", false).toBool();
-    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton | Qt::BackButton | Qt::ForwardButton);
+    refreshNavigationBindings();
     setAcceptHoverEvents(true);
     setFlag(ItemIsFocusScope);
     setKeepMouseGrab(true);
@@ -366,10 +367,12 @@ void Viewport::setEditor(Editor *e) {
         disconnect(m_editor, nullptr, this, nullptr);
     m_hit = {};
     m_editor = e;
+    refreshNavigationBindings();
     m_iconHeights.clear();
     m_centerRevision=~uint64_t(0);
     if (e) {
         e->setCameraController(this);
+        connect(e, &Editor::shortcutsChanged, this, &Viewport::refreshNavigationBindings);
         connect(e, &Editor::strokeFinishing, this, [this] {
             // Selection/tool changes finish the captured target before switching.
             // A stamp failure can arrive while draining: discard remaining input.
@@ -607,8 +610,7 @@ void Viewport::changedCamera() {
     m_pitch = std::clamp(m_pitch, -89.f, 89.f);
     // Raw mouse packets can arrive faster than frames. Keep the pivot and
     // displayed terrain stable while the camera travels around it.
-    if (!m_builder && ((m_altNav && m_buttons==Qt::LeftButton) ||
-                       m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton))) {
+    if (!m_builder && m_gesture != Gesture::None) {
         m_orbitFramePending=true;
         m_orbitSettle.start();
         update();
@@ -914,53 +916,109 @@ void Viewport::focusTarget() {
     m_camera = m_pivot - forward() * (m_hit.valid ? 24.f : 150.f);
     changedCamera();
 }
+void Viewport::refreshNavigationBindings() {
+    // Resolve preferences once. Raw packets and the per-frame flight loop must never read QSettings.
+    if (m_gesture != Gesture::None || m_builderRightPending) stopInput();
+    m_mouseBindings.clear();
+    for (const auto &a : viewportInput::mouseActions) {
+        const QString value = m_editor ? m_editor->shortcut(a.id) : QString(a.binding);
+        if (!value.isEmpty()) m_mouseBindings.insert(value, a.gesture);
+    }
+    for (size_t i = 0; i < m_flightKeys.size(); ++i) {
+        const auto &a = viewportInput::flightActions[i];
+        m_flightKeys[i] = viewportInput::flightKey(m_editor ? m_editor->shortcut(a.id) : QString(a.binding));
+    }
+}
+Viewport::Gesture Viewport::navigationGesture(Qt::MouseButtons buttons, Qt::KeyboardModifiers mods) const {
+    const auto exact = m_mouseBindings.value(viewportInput::mouseSequence(buttons, mods));
+    if (exact != Gesture::None) return exact;
+    // Holding the boost key before pressing the look button also starts flight.
+    for (const auto &mod : viewportInput::modifiers)
+        if (m_flightKeys[viewportInput::Fast] == mod.key && mods.testFlag(mod.flag) &&
+            m_mouseBindings.value(viewportInput::mouseSequence(buttons, mods & ~mod.flag)) == Gesture::Look)
+            return Gesture::Look;
+    return Gesture::None;
+}
+bool Viewport::handlesNavigation(int buttons, int modifiers) const {
+    return navigationGesture(Qt::MouseButtons::fromInt(buttons), Qt::KeyboardModifiers::fromInt(modifiers)) != Gesture::None;
+}
+void Viewport::updateNavigationModifiers(Qt::KeyboardModifiers mods) {
+    if (m_gesture == Gesture::None || m_navigationModifiers == mods) return;
+    m_navigationModifiers = mods;
+    // The cursor orbit/pan pair shares one pivot, so swapping mid-drag is continuous.
+    // Other gestures are latched until mouse-up, including when Alt is released first.
+    if (m_gesture == Gesture::OrbitCursor || m_gesture == Gesture::Pan) {
+        const auto next = navigationGesture(m_buttons, mods);
+        if (next == Gesture::OrbitCursor || next == Gesture::Pan) m_gesture = next;
+    }
+}
+void Viewport::startNavigation(Gesture gesture, QPointF global, Qt::KeyboardModifiers mods) {
+    const bool wasNavigating = m_gesture != Gesture::None;
+    m_gesture = gesture;
+    m_navigationModifiers = mods;
+    m_keys.clear();
+    m_velocity = {};
+    if (gesture == Gesture::Look)
+        for (const auto &mod : viewportInput::modifiers)
+            if (m_flightKeys[viewportInput::Fast] == mod.key && mods.testFlag(mod.flag))
+                m_keys.insert(mod.key);
+    if (m_sculpting && m_editor) m_editor->endStroke(true);
+    m_sculpting = m_selecting = false;
+    if (!m_focusedPlacement.isEmpty() && m_editor &&
+        (m_editor->selectedNode() != m_focusedPlacement ||
+         QVector3D::dotProduct(m_pivot - m_camera, forward()) <= .01f))
+        m_focusedPlacement.clear();
+    const bool cursorPivot = gesture == Gesture::OrbitCursor || gesture == Gesture::Pan;
+    if (cursorPivot && !wasNavigating) m_focusedPlacement.clear();
+    if (cursorPivot && m_hit.valid && !wasNavigating) {
+        m_pivot = m_hit.position;
+    } else if (!wasNavigating && m_editor && m_focusedPlacement.isEmpty()) {
+        // Freeze the view-axis pivot for a center orbit, independent of the press position.
+        const auto direction = forward();
+        const auto centerHit = m_editor->pickWorld().raycast(m_camera, direction, 100000);
+        float depth = centerHit.valid ? QVector3D::dotProduct(centerHit.position - m_camera, direction)
+                                      : QVector3D::dotProduct(m_pivot - m_camera, direction);
+        if (depth <= .01f) depth = 100.f;
+        m_pivot = m_camera + direction * depth;
+    }
+    m_anchorGlobal = global;
+    setCursor(QCursor(Qt::BlankCursor));
+    beginRawInput();
+}
 void Viewport::mousePressEvent(QMouseEvent *e) {
     m_toolCycleActive = false;
     forceActiveFocus();
-    if (m_builder && builderPress(e)) {
+    const auto gesture = navigationGesture(e->buttons(), e->modifiers());
+    const bool blockClick = m_builder && m_builder->tool() == "block" && e->buttons() == Qt::RightButton &&
+                            !(e->modifiers() & Qt::AltModifier);
+    if (blockClick) {
+        m_builderRightGesture = gesture;
+        m_navigationModifiers = e->modifiers();
+    } else if (m_builderRightPending) {
+        m_builderRightPending = false;
+        m_builderRightTimer.stop();
+    }
+    if (m_builder && (gesture == Gesture::None || blockClick) && builderPress(e)) {
         e->accept();
         return;
     }
     const bool duplicate = e->modifiers().testFlag(Qt::AltModifier);
-    if (e->buttons() == Qt::LeftButton && !(e->modifiers() & ~(Qt::ControlModifier | Qt::AltModifier)) &&
+    if ((gesture == Gesture::None || duplicate) && e->buttons() == Qt::LeftButton &&
+        !(e->modifiers() & ~(Qt::ControlModifier | Qt::AltModifier)) &&
         pressGizmo(e->position(), duplicate)) {
         e->accept();
         return;
     }
-    const bool wasNavigating =
-        m_altNav || m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton);
     m_buttons = e->buttons();
-    m_altNav = e->modifiers().testFlag(Qt::AltModifier);
     m_reverse = e->modifiers().testFlag(Qt::ShiftModifier);
     m_pointer = e->position();
     pick(m_pointer);
-    const bool nav = m_altNav || m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton);
-    if (nav) {
-        if (m_sculpting && m_editor)
-            m_editor->endStroke(true);
-        m_sculpting = false;
-        if (!m_focusedPlacement.isEmpty() && m_editor &&
-            (m_editor->selectedNode() != m_focusedPlacement ||
-             QVector3D::dotProduct(m_pivot - m_camera, forward()) <= .01f))
-            m_focusedPlacement.clear();
-        if (e->button() == Qt::MiddleButton)
-            m_focusedPlacement.clear();
-        if (e->button() == Qt::MiddleButton && m_hit.valid) {
-            m_pivot = m_hit.position;
-        } else if (!wasNavigating && m_editor && m_focusedPlacement.isEmpty()) {
-            // Freeze a pivot on the view axis for this gesture. Picking at the cursor
-            // forces the camera to realign on the first orbit delta and causes a snap.
-            const auto direction = forward();
-            const auto centerHit = m_editor->pickWorld().raycast(m_camera, direction, 100000);
-            float depth = centerHit.valid ? QVector3D::dotProduct(centerHit.position - m_camera, direction)
-                                          : QVector3D::dotProduct(m_pivot - m_camera, direction);
-            if (depth <= .01f)
-                depth = 100.f;
-            m_pivot = m_camera + direction * depth;
-        }
-        m_anchorGlobal = e->globalPosition();
-        setCursor(QCursor(Qt::BlankCursor));
-        beginRawInput();
+    if (gesture != Gesture::None) {
+        startNavigation(gesture, e->globalPosition(), e->modifiers());
+    } else if (m_gesture != Gesture::None || duplicate || m_builder || m_buttons != Qt::LeftButton) {
+        // An unbound navigation chord must never fall through to terrain editing.
+        e->accept();
+        return;
     } else if (e->button() == Qt::LeftButton && m_editor && !m_editor->placementAsset().isEmpty() && m_editor->placementAsset()!="@water" && m_editor->placementAsset()!="@road" &&
                m_hit.valid) {
         m_editor->placeAt(m_hit.x, m_hit.y, m_hit.z);
@@ -1033,8 +1091,17 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
             drainPaint();
         }
     }
-    if (m_buttons == Qt::NoButton) {
-        if (!m_builder && (m_altNav || m_orbitFramePending || m_orbitSettle.isActive())) {
+    if (m_gesture != Gesture::None && m_buttons != Qt::NoButton) {
+        const auto remaining = navigationGesture(m_buttons, e->modifiers());
+        if (remaining != Gesture::None) {
+            startNavigation(remaining, e->globalPosition(), e->modifiers());
+            e->accept();
+            return;
+        }
+    }
+    if (m_buttons == Qt::NoButton || m_gesture != Gesture::None) {
+        m_gesture = Gesture::None;
+        if (!m_builder && (m_orbitFramePending || m_orbitSettle.isActive())) {
             m_orbitFramePending=false;
             m_orbitSettle.stop();
             updatePreviewDetail();
@@ -1044,7 +1111,6 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         endRawInput();
         unsetCursor();
         m_keys.clear();
-        m_altNav = false;
     }
     e->accept();
 }
@@ -1067,14 +1133,13 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         e->accept();
         return;
     }
-    if (m_builderHeightStage && m_builder && m_builder->drawing() && !m_buttons.testFlag(Qt::RightButton) &&
-        !m_buttons.testFlag(Qt::MiddleButton) && !m_altNav) {
+    if (m_builderHeightStage && m_builder && m_builder->drawing() && m_gesture == Gesture::None) {
         updateBuilderHeight(e->position());
         e->accept();
         return;
     }
-    if (!m_gizmoDragging && m_builder && m_builder->tool() == "block" && !m_builder->drawing() && !m_altNav &&
-        !m_buttons.testFlag(Qt::RightButton) && !m_buttons.testFlag(Qt::MiddleButton)) {
+    if (!m_gizmoDragging && m_builder && m_builder->tool() == "block" && !m_builder->drawing() &&
+        m_gesture == Gesture::None) {
         updateBuilderHover(e->position());
         e->accept();
         return;
@@ -1087,8 +1152,7 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         e->accept();
         return;
     }
-    if (m_builder && m_builder->drawing() && !m_buttons.testFlag(Qt::RightButton) &&
-        !m_buttons.testFlag(Qt::MiddleButton) && !m_altNav) {
+    if (m_builder && m_builder->drawing() && m_gesture == Gesture::None) {
         m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
         auto point = builderPoint(e->position(), true, true);
         if (std::isfinite(point.x()))
@@ -1102,8 +1166,8 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         return;
     }
     m_reverse = e->modifiers().testFlag(Qt::ShiftModifier);
-    const bool nav = m_altNav || m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton);
-    if (nav) {
+    if (m_gesture != Gesture::None) {
+        updateNavigationModifiers(e->modifiers());
         if (m_rawActive) {
             e->accept();
             return;
@@ -1133,7 +1197,7 @@ void Viewport::wheelEvent(QWheelEvent *e) {
         e->accept();
         return;
     }
-    if (m_buttons.testFlag(Qt::RightButton))
+    if (m_gesture == Gesture::Look)
         m_speed = std::clamp(m_speed * std::pow(1.25f, steps), 1.f, 8000.f);
     else
         m_camera += forward() * steps * std::max(1.f, m_speed * .15f);
@@ -1141,12 +1205,11 @@ void Viewport::wheelEvent(QWheelEvent *e) {
     e->accept();
 }
 void Viewport::hoverMoveEvent(QHoverEvent *e) {
-    if (m_builderHeightStage && m_builder && m_builder->drawing() && !m_buttons.testFlag(Qt::RightButton) &&
-        !m_buttons.testFlag(Qt::MiddleButton) && !m_altNav) {
+    if (m_builderHeightStage && m_builder && m_builder->drawing() && m_gesture == Gesture::None) {
         updateBuilderHeight(e->position());
         return;
     }
-    if (m_builder && m_builder->drawing() && m_buttons == Qt::NoButton && !m_altNav) {
+    if (m_builder && m_builder->drawing() && m_buttons == Qt::NoButton) {
         m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
         auto p = builderPoint(e->position(), true, true);
         if (std::isfinite(p.x()))
@@ -1169,10 +1232,15 @@ void Viewport::hoverLeaveEvent(QHoverEvent *) {
         emit cameraChanged();
     }
 }
+bool Viewport::flightKeyEvent(const QKeyEvent *event) const {
+    if (m_gesture != Gesture::Look && !(m_builderRightPending && m_builderRightGesture == Gesture::Look))
+        return false;
+    return event->key() && std::find(m_flightKeys.begin(), m_flightKeys.end(), event->key()) != m_flightKeys.end();
+}
 bool Viewport::event(QEvent *event) {
-    if (event->type() == QEvent::ShortcutOverride && m_builder) {
+    if (event->type() == QEvent::ShortcutOverride) {
         auto key = static_cast<QKeyEvent *>(event);
-        if (key->key() == Qt::Key_D && key->modifiers() == Qt::ControlModifier) {
+        if (flightKeyEvent(key) || (m_builder && m_editor && matchesShortcut(key, m_editor->shortcut("clearSelection")))) {
             event->accept();
             return true;
         }
@@ -1198,16 +1266,35 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         e->ignore();
         return;
     }
-    if (m_builderRightPending && !e->isAutoRepeat() &&
-        (e->key() == Qt::Key_W || e->key() == Qt::Key_A || e->key() == Qt::Key_S || e->key() == Qt::Key_D ||
-         e->key() == Qt::Key_Q || e->key() == Qt::Key_E))
-        beginBuilderNavigation();
-    if (e->key() == Qt::Key_Shift && m_buttons.testFlag(Qt::MiddleButton)) {
-        m_reverse = true;
+    // A held look gesture owns its movement keys before tool or application shortcuts.
+    if (flightKeyEvent(e)) {
+        if (m_builderRightPending) beginBuilderNavigation();
+        if (m_gesture == Gesture::Look && !e->isAutoRepeat()) {
+            if (m_keys.isEmpty() && m_velocity.isNull()) m_elapsed.restart();
+            m_keys.insert(e->key());
+            update();
+        }
         e->accept();
         return;
     }
-    if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
+    for (const auto &mod : viewportInput::modifiers)
+        if (mod.key == e->key()) updateNavigationModifiers(e->modifiers() | mod.flag);
+    if (m_gesture != Gesture::None) {
+        if (matchesShortcut(e, m_editor->shortcut("cancelSelection"))) stopInput();
+        e->accept();
+        return;
+    }
+    if (matchesShortcut(e, m_editor->shortcut("resetCamera"))) {
+        resetCamera();
+        e->accept();
+        return;
+    }
+    if (!m_builder && matchesShortcut(e, m_editor->shortcut("frameWorld"))) {
+        frameWorld();
+        e->accept();
+        return;
+    }
+    if (m_builder) {
         if (m_builder->tool() == "sculpt" && (matchesShortcut(e, m_editor->shortcut("brushSmaller")) ||
                                               matchesShortcut(e, m_editor->shortcut("brushLarger")))) {
             const int step = matchesShortcut(e, m_editor->shortcut("brushSmaller")) ? -1 : 1;
@@ -1217,7 +1304,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             e->accept();
             return;
         }
-        if (e->key() == Qt::Key_Escape) {
+        if (matchesShortcut(e, m_editor->shortcut("cancelSelection"))) {
             if (m_dropShape) {
                 dropShape({}, {});
                 e->accept();
@@ -1238,30 +1325,28 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             e->accept();
             return;
         }
-        if (e->modifiers() & Qt::ControlModifier) {
-            if (e->key() == Qt::Key_Z) {
-                m_builder->undo();
-                e->accept();
-                return;
-            }
-            if (e->key() == Qt::Key_Y) {
-                m_builder->redo();
-                e->accept();
-                return;
-            }
-            if (e->key() == Qt::Key_D) {
-                clearBuilderSelection();
-                e->accept();
-                return;
-            }
+        if (matchesShortcut(e, m_editor->shortcut("undo"))) {
+            m_builder->undo();
+            e->accept();
+            return;
         }
-        if (e->key() == Qt::Key_P) {
+        if (matchesShortcut(e, m_editor->shortcut("redo")) || matchesShortcut(e, m_editor->shortcut("redoAlternate"))) {
+            m_builder->redo();
+            e->accept();
+            return;
+        }
+        if (matchesShortcut(e, m_editor->shortcut("clearSelection"))) {
+            clearBuilderSelection();
+            e->accept();
+            return;
+        }
+        if (e->key() == Qt::Key_P && !e->modifiers()) {
             m_builder->setTool(m_builder->tool() == "pivot" ? "select" : "pivot");
             setGizmoMode(0);
             e->accept();
             return;
         }
-        if (e->key() == Qt::Key_O) {
+        if (e->key() == Qt::Key_O && !e->modifiers()) {
             m_builder->setTool(m_builder->tool() == "opening" ? "select" : "opening");
             e->accept();
             return;
@@ -1278,12 +1363,12 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             e->accept();
             return;
         }
-        if (e->key() == Qt::Key_Delete) {
+        if (matchesShortcut(e, m_editor->shortcut("deleteTerrain"))) {
             m_builder->command("remove");
             e->accept();
             return;
         }
-        if (e->key() == Qt::Key_F) {
+        if (matchesShortcut(e, m_editor->shortcut("focus"))) {
             resetCamera();
             e->accept();
             return;
@@ -1344,7 +1429,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             e->accept();
             return;
         }
-        if (!m_gizmoDragging && m_editor->placementAsset().isEmpty() && !m_sculpting && !m_altNav)
+        if (!m_gizmoDragging && m_editor->placementAsset().isEmpty() && !m_sculpting)
             m_editor->setSelectedNode({});
         m_editor->beginPlacement("");
         m_editor->endCreationTransform(true);
@@ -1369,14 +1454,6 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         e->accept();
         return;
     }
-    if (m_buttons.testFlag(Qt::RightButton) && !m_altNav) {
-        if (m_keys.isEmpty() && m_velocity.isNull())
-            m_elapsed.restart();
-        m_keys.insert(e->key());
-        update();
-        e->accept();
-        return;
-    }
     if ((m_editor->terrainDetails()["valid"].toBool() || m_editor->creationDetails()["valid"].toBool()) &&
         (matchesShortcut(e, m_editor->shortcut("translateGizmo")) ||
          matchesShortcut(e, m_editor->shortcut("rotateGizmo")) ||
@@ -1393,8 +1470,11 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
     e->ignore();
 }
 void Viewport::keyReleaseEvent(QKeyEvent *e) {
-    if (!e->isAutoRepeat())
+    if (!e->isAutoRepeat()) {
         m_keys.remove(e->key());
+        for (const auto &mod : viewportInput::modifiers)
+            if (mod.key == e->key()) updateNavigationModifiers(e->modifiers() & ~mod.flag);
+    }
     if (e->key() == Qt::Key_Shift)
         m_reverse = false;
     e->accept();
@@ -1417,7 +1497,7 @@ void Viewport::stopInput() {
         m_orbitFramePending=false;
         emit cameraChanged();
     }
-    m_altNav = false;
+    m_gesture = Gesture::None;
     m_selecting = false;
     if (m_sculpting && m_editor)
         m_editor->endStroke(true);
@@ -1447,23 +1527,23 @@ void Viewport::advanceNavigation() {
         stopInput();
         return;
     }
-    if (m_buttons.testFlag(Qt::RightButton) && !m_altNav) {
+    if (m_gesture == Gesture::Look) {
         const float dt = std::min(.05f, float(m_elapsed.nsecsElapsed()) * 1e-9f);
         m_elapsed.restart();
         QVector3D move;
-        if (m_keys.contains(Qt::Key_W))
+        if (m_keys.contains(m_flightKeys[viewportInput::Forward]))
             move += forward();
-        if (m_keys.contains(Qt::Key_S))
+        if (m_keys.contains(m_flightKeys[viewportInput::Backward]))
             move -= forward();
-        if (m_keys.contains(Qt::Key_D))
+        if (m_keys.contains(m_flightKeys[viewportInput::Right]))
             move += right();
-        if (m_keys.contains(Qt::Key_A))
+        if (m_keys.contains(m_flightKeys[viewportInput::Left]))
             move -= right();
-        if (m_keys.contains(Qt::Key_E))
+        if (m_keys.contains(m_flightKeys[viewportInput::Up]))
             move += QVector3D(0, 1, 0);
-        if (m_keys.contains(Qt::Key_Q))
+        if (m_keys.contains(m_flightKeys[viewportInput::Down]))
             move -= QVector3D(0, 1, 0);
-        const auto target = move.normalized() * m_speed * (m_keys.contains(Qt::Key_Shift) ? 3.f : 1.f);
+        const auto target = move.normalized() * m_speed * (m_keys.contains(m_flightKeys[viewportInput::Fast]) ? 3.f : 1.f);
         QVector3D displacement;
         if (m_flightInertia) {
             // Exact integration of exponential acceleration/braking, independent of tick rate.
@@ -1606,15 +1686,13 @@ void Viewport::navigate(float dx, float dy) {
         return;
     const float radius = std::max(.01f, (m_camera - m_pivot).length());
     const float distance = std::max(5.f, radius), scale = float(m_sensitivity / .2);
-    const bool middle = m_buttons.testFlag(Qt::MiddleButton);
-    const bool pan = m_reverse != (m_editor && m_editor->invertMiddleShift());
-    if ((middle && pan) ||
-        (m_buttons.testFlag(Qt::LeftButton) && m_buttons.testFlag(Qt::RightButton))) {
+    if (m_gesture == Gesture::None) return;
+    if (m_gesture == Gesture::Pan) {
         QVector3D move = (-right() * dx + QVector3D(0, 1, 0) * dy) * (distance * .0015f * scale);
         m_focusedPlacement.clear();
         m_camera += move;
         m_pivot += move;
-    } else if (middle) {
+    } else if (m_gesture == Gesture::OrbitCursor) {
         // Rotate the camera offset with the view so an off-center hit stays under the cursor.
         const float yawDelta = dx * float(m_sensitivity);
         const float pitch = std::clamp(m_pitch - dy * float(m_sensitivity), -89.f, 89.f);
@@ -1623,12 +1701,12 @@ void Viewport::navigate(float dx, float dy) {
         m_camera = m_pivot + rotation.rotatedVector(m_camera - m_pivot);
         m_yaw += yawDelta;
         m_pitch = pitch;
-    } else if (m_altNav && m_buttons.testFlag(Qt::RightButton))
+    } else if (m_gesture == Gesture::Dolly)
         m_camera += forward() * (dx - dy) * distance * .005f * scale;
     else {
         m_yaw += dx * float(m_sensitivity);
         m_pitch = std::clamp(m_pitch - dy * float(m_sensitivity), -89.f, 89.f);
-        if (m_altNav)
+        if (m_gesture == Gesture::Orbit)
             m_camera = m_pivot - forward() * radius;
         else
             m_focusedPlacement.clear();

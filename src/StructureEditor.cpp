@@ -2091,18 +2091,21 @@ bool StructureEditor::saveDraft(const QString &id) {
             sourceMarkers.push_back(m);
     if (source != d->saved.asset || sourceMarkers != d->saved.markers)
         return fail("资产在其他位置发生变化，已保留草稿；请另存为避免覆盖");
-    QString error;
-    auto saved = d->current;
-    if (!wb::composeParts(saved.asset, error))
-        return fail(error);
+    // apply() and endGesture() have already composed and validated geometry.
+    // Keep the exact inspected snapshot, including the user's pivot and openings.
+    // commitCreation still validates the resulting scene and checks disk versions.
+    if (d->current == d->saved) return true;
+    const auto saved = d->current;
     // Changing the local origin or placement pivot must not move existing scene geometry.
     auto shift = (saved.asset.pivot + saved.asset.modelOrigin) - (it->pivot + it->modelOrigin);
     for (auto &p : next.presets)
         if (p.assetId == id)
             p.position += wb::placementMatrix(p).mapVector(shift);
     *it = saved.asset;
-    std::erase_if(next.caveMarkers, [&](auto &m) { return m.assetId == id; });
-    next.caveMarkers.insert(next.caveMarkers.end(), saved.markers.begin(), saved.markers.end());
+    if (sourceMarkers != saved.markers) {
+        std::erase_if(next.caveMarkers, [&](auto &m) { return m.assetId == id; });
+        next.caveMarkers.insert(next.caveMarkers.end(), saved.markers.begin(), saved.markers.end());
+    }
     if (!m_owner->commitCreation(std::move(next), "保存建筑资产"))
         return false;
     d->current = d->saved = saved;

@@ -49,6 +49,17 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary
     (dist / "sample.wbasset").write_bytes(b"named private asset")
     reject(valid)
     (dist / "sample.wbasset").unlink()
+    module = dist / "WorldbenchWicked.dll"
+    module.write_bytes(b"test dll")
+    with_module = {**valid, "wicked_sha256": gate.digest(module)}
+    reject(valid)
+    reject(with_module)
+    shutil.copytree(Path(__file__).resolve().parents[1] / "licenses", dist / "licenses")
+    run(with_module)
+    module.write_bytes(b"changed dll")
+    reject(with_module)
+    module.unlink()
+    reject(with_module)
     reject(valid, clean=False)
     reject(valid, commit="b" * 40)
     for key, value in {"version": "old", "source_clean": False, "tests_passed": False,

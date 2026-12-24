@@ -380,8 +380,7 @@ void Editor::setTerrainOptions(const QVariantMap &values) {
     invalidateTerrainBounds(bounds);
     invalidateTerrainBounds(m_world.heights.instances[index].bounds());
     m_farDirty = true;
-    if (!m_meshTimer.isActive())
-        m_meshTimer.start();
+    queueEditMesh();
     emit placementChanged();
 }
 void Editor::beginTerrainEdit() {
@@ -446,9 +445,12 @@ void Editor::endTerrainEdit(bool cancel) {
         else pushCommand(std::move(c), false);
     }
     if (!m_pendingStrokes.empty()) m_strokeTimer.start();
-    if (moved || m_scene->provisional || m_scene->sourceRevision != m_revision) {
+    // Once the final preview is visible, the derived worker will request
+    // its exact replacement. Avoid publishing the same preview twice.
+    if ((!terrainPreviewPending() && (moved || m_scene->provisional)) ||
+        m_scene->sourceRevision != m_revision) {
         m_farDirty = true;
-        m_meshTimer.start();
+        queueEditMesh();
     }
     emit changed();
 }

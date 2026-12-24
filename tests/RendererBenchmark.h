@@ -1,0 +1,234 @@
+#pragma once
+#include <QElapsedTimer>
+#include <QJsonDocument>
+
+// Opt-in renderer comparison on a copy produced by --road-latency --save-benchmark.
+// An independent process per backend ensures that a previous frame cannot be reused.
+template<class Check>
+static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, const QString &source,
+                              const QString &folder, Check check) {
+    const int mode = qEnvironmentVariableIntValue("WB_DX12_INTEROP");
+    const bool present = qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1 && mode;
+    check(QFileInfo(source).isFile() && !folder.isEmpty() && !QFileInfo::exists(folder) &&
+          QDir().mkpath(folder), "fresh renderer evidence directory");
+    const QDir dir(folder);
+    const auto args = QCoreApplication::arguments();
+    const int at = args.indexOf("--reference");
+    const auto reference = at < 0 ? QString{} : args.value(at+1);
+    check(at < 0 || (!reference.isEmpty() && QDir(reference).exists() &&
+                      QDir(reference).canonicalPath() != dir.canonicalPath()), "separate reference frames");
+    auto path = source;
+    if (QCoreApplication::arguments().contains("--build-scene")) {
+        wb::World w;
+        QString error;
+        check(wb::loadProject(path, w, error), "load mixed project");
+        check(w.width == 8192 && w.depth == 8192 && !w.creation.roadEdges.empty() &&
+              !w.creation.waterEdges.empty() && !w.creation.volumes.empty(), "mixed 8K inputs");
+        const auto &a = w.creation.roadNodes.front().position;
+        const int x = qRound(a.x()) + 32, z = qRound(a.z()) + 86;
+        int h = w.seaLevel+5;
+        for (int i=-20; i<=20; ++i) for (int k=-12; k<=18; ++k) {
+            const int px=x+i, pz=z+k;
+            h = std::max(h, w.columnTop(px,pz,w.height(px,pz)) + 6);
+            if (const auto *c=w.channel(w.column(px,pz))) h=std::max(h,c->curtain+6);
+        }
+        check(h < wb::World::MaxY-32, "gallery height budget");
+        const auto snow = w.intern({"minecraft:snow_block",{}});
+        const auto ice = w.intern({"minecraft:ice",{}});
+        const auto lava = w.intern({"minecraft:lava",{{"level","0"}}});
+        const auto lamp = w.intern({"minecraft:sea_lantern",{}});
+        const auto glow = w.intern({"minecraft:glowstone",{}});
+        const auto leaves = w.intern({"minecraft:oak_leaves",{}});
+        auto set = [&](int dx,int dy,int dz,wb::Block b) { w.setBlock(x+dx,h+dy,z+dz,b); };
+        for (int i=-20;i<=20;++i) for (int k=-12;k<=18;++k) {
+            set(i,-1,k,wb::Stone);
+            const bool pool = k>=1 && k<=7 && std::abs(i)>1 && std::abs(i)<10;
+            set(i,0,k,pool ? (i < 0 ? lava : wb::Water) : snow);
+            if (k==-10 || std::abs(i)==20) for (int j=1;j<=10;++j) set(i,j,k,wb::Stone);
+        }
+        for (int i=-17;i<=17;++i) for (int j=1;j<=8;++j) {
+            set(i,j,-9,(j==5 && i%6==0) ? (i<0 ? glow : lamp) : wb::Stone);
+            if (std::abs(i)>=4 && std::abs(i)<=10 && j<6)
+                set(i,j,-3,i<0 ? ice : wb::Glass);
+            if (std::abs(i)>=14 && j<7) set(i,j,1,leaves);
+        }
+        // Thin struts behind transparent panes expose depth-ordering errors.
+        for (int i=-12;i<=12;i+=3)
+            for (int j=1;j<=7;++j) set(i,j,-6,j==7 ? lamp : wb::Stone);
+        w.savedCamera = {{"position",QJsonArray{x,h+9,z+17}},{"yaw",0},{"pitch",-20}};
+        path = dir.filePath("FourContinents-Renderer-8K.wbench");
+        check(wb::saveProject(path,w,error), "write gallery project");
+    }
+    window.resize(1280,720);
+    v->setSize({1280,720});
+    v->setShowInstanceIcons(false);
+    v->setMotionBlur(false);
+    v->setScreenGI(true);
+    v->setNavigationScale(false);
+    v->setAntialiasing(false);
+    v->setBlockGrid(false);
+    v->setRenderScale(100);
+    const auto metrics = v->renderMetrics();
+    auto settle = [&] {
+        check(QTest::qWaitFor([&] { return !e.assetBusy() && !e.meshBusy(); },240000), "settle mixed scene");
+    };
+    settle();
+    check(e.open(QUrl::fromLocalFile(path)), "open renderer benchmark");
+    settle();
+    e.setSelectedNode({});
+    const auto &w = e.world();
+    const auto &s = w.creation;
+    check(w.width == 8192 && w.depth == 8192 && !s.roadEdges.empty() && !s.waterNodes.empty() &&
+          !s.volumes.empty() && w.generated && !w.generated->roadSamples.isEmpty(), "benchmark scene intact");
+    const auto gallery = w.savedCamera["position"].toArray();
+    check(gallery.size()==3, "gallery anchor");
+    const int gx = gallery[0].toInt(), gy = gallery[1].toInt()-9, gz = gallery[2].toInt()-17;
+    QJsonObject report{{"mode",mode},{"width",w.width},{"pcg",int(s.volumes.size())},
+        {"water_nodes",int(s.waterNodes.size())},{"roads",int(s.roadNodes.size())},
+        {"objects",int(w.generated->objects.size())},{"scatter",int(w.generated->scatterPoints.size())}};
+    check(w.block(gx+6,gy,gz+5) == wb::Water &&
+          w.palette.at(w.block(gx-6,gy,gz+5)).name == "minecraft:lava" &&
+          w.palette.at(w.block(gx,gy,gz+5)).name == "minecraft:snow_block" &&
+          w.isAir(w.block(gx+6,gy+1,gz+5)), "water, lava and snow are exposed in the saved test area");
+    int fallbackCount = 0;
+    auto capture = [&](QString name,int x,int y,int z,int yaw,int pitch,bool night=false,bool water=true) {
+        check(e.setEnvironment({{"enabled",true},{"night",night},{"cloudSpeed",0},{"waterWaves",false},
+                                {"water",water},{"shadows",true},{"waterReflections",true}}), "fixed atmosphere");
+        const QJsonObject camera{{"position", QJsonArray{x,y,z}}, {"yaw",yaw}, {"pitch",pitch}};
+        const int first = v->frameCounter()->load();
+        v->applyCamera(camera);
+        v->update();
+        QTest::qWait(150);
+        settle();
+        QElapsedTimer clock;
+        clock.start();
+        uint64_t peak=0;
+        int consecutive=0, sampled=-1;
+        const auto ready = QTest::qWaitFor([&] {
+            v->update();
+            peak = std::max(peak,metrics->sharedUploadBytes.load());
+            const int frame = v->frameCounter()->load();
+            if (frame==sampled) return false;
+            sampled=frame;
+            const bool current = !e.meshBusy() && !metrics->uploadPending.load() &&
+                metrics->renderedMeshRevision.load()==e.scene()->revision && frame>first+1;
+            const bool displayed = !present || (metrics->sharedActive.load() &&
+                metrics->sharedToken.load()==metrics->sharedOutputToken.load() && metrics->sharedComplete.load());
+            consecutive = current && displayed ? consecutive+1 : 0;
+            return consecutive>=3 || (current && metrics->sharedFrameDropped.load() && clock.elapsed()>5000);
+        }, 45000);
+        const bool complete = ready && consecutive>=3;
+        if (!complete) ++fallbackCount;
+        const auto image = window.grabWindow();
+        check(!image.isNull() && image.save(dir.filePath(name+".png")), "save frame");
+        int dark=0, light=0, lo=255, hi=0, count=0;
+        double luminance=0;
+        for (int row=0;row<image.height();row+=4)
+            for (int col=0;col<image.width();col+=4) {
+                const int l=qGray(image.pixel(col,row));
+                lo=std::min(lo,l); hi=std::max(hi,l);
+                dark+=l<3; light+=l>252; luminance+=l; ++count;
+            }
+        QJsonObject result{{"camera",camera},{"night",night},{"complete",complete},{"wait_ms",double(clock.elapsed())},
+            {"active",metrics->sharedActive.load()},{"wicked",metrics->sharedWicked.load()},
+            {"token",double(metrics->sharedToken.load())},{"copied",double(metrics->sharedOutputToken.load())},
+            {"complete_copies",double(metrics->sharedComplete.load())},{"visible",double(metrics->sharedVisible.load())},
+            {"drawn",double(metrics->sharedDrawn.load())},{"dropped",double(metrics->sharedFrameDropped.load())},
+            {"pending",double(metrics->sharedPending.load())},{"peak_upload",double(peak)},
+            {"geometry_mib",metrics->sharedResidentBytes.load()/1048576.},
+            {"texture_mib",metrics->sharedTextureBytes.load()/1048576.},
+            {"water_draws",double(metrics->sharedWater.load())},{"alpha_draws",double(metrics->sharedAlpha.load())},
+            {"shadow_draws",double(metrics->sharedShadow.load())},{"mirror_draws",double(metrics->sharedReflections.load())},
+            {"sky_draws",double(metrics->sharedSky.load())},{"instance_draws",double(metrics->sharedInstances.load())},
+            {"mean_luma",luminance/count},{"range",hi-lo},{"black_fraction",double(dark)/count},
+            {"white_fraction",double(light)/count}};
+        if (!reference.isEmpty()) {
+            const QImage base(QDir(reference).filePath(name + ".png"));
+            check(!base.isNull() && base.size() == image.size(), "reference size");
+            const auto a = base.convertToFormat(QImage::Format_RGB32);
+            const auto b = image.convertToFormat(QImage::Format_RGB32);
+            qint64 deviation=0, different=0, severe=0;
+            for (int y=0; y<a.height(); ++y) {
+                auto p=reinterpret_cast<const QRgb *>(a.constScanLine(y));
+                auto q=reinterpret_cast<const QRgb *>(b.constScanLine(y));
+                for (int x=0; x<a.width(); ++x) {
+                    int r=std::abs(qRed(p[x])-qRed(q[x])), g=std::abs(qGreen(p[x])-qGreen(q[x])),
+                        blue=std::abs(qBlue(p[x])-qBlue(q[x]));
+                    deviation+=r+g+blue;
+                    const int delta=std::max({r,g,blue});
+                    different+=delta>32;
+                    severe+=delta>96;
+                }
+            }
+            const double n=double(a.width())*a.height();
+            result["rgb_mae"]=deviation/(3.*n);
+            result["over32_fraction"]=different/n;
+            result["over96_fraction"]=severe/n;
+        }
+        report[name]=result;
+        QFile file(dir.filePath("frames.json"));
+        check(file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(report).toJson())>0, "save frame data");
+        std::cout << name.toStdString() << " " << QJsonDocument(result).toJson(QJsonDocument::Compact).constData() << std::endl;
+        if (!reference.isEmpty())
+            check(result["rgb_mae"].toDouble()<6 && result["over32_fraction"].toDouble()<.04 &&
+                  result["over96_fraction"].toDouble()<.005, "large deviation from reference");
+        check(hi>lo+8 && dark<.99*count && light<.99*count,"nonempty frame");
+        check(peak<=8*1024*1024 && !metrics->uploadFailed.load(), "frame upload budget");
+        if (present && complete)
+            check(metrics->sharedWicked.load()==(mode==2) && metrics->sharedActive.load() &&
+                  metrics->sharedToken.load()==metrics->sharedOutputToken.load(), "correct backend and current frame");
+    };
+    capture("gallery-day",gx,gy+9,gz+17,0,-20);
+    // Project the center of an exposed snow block. Going from the shared
+    // frame to the interactive brush must hit exactly the same authoritative cell.
+    const auto center = (v->viewProjection()*QVector4D(gx+.5f,gy+1.f,gz+5.5f,1)).toVector3DAffine();
+    const QPoint pointer(qRound((1+center.x())*v->width()*.5),qRound((1-center.y())*v->height()*.5));
+    // Deliver the hover to this viewport even when a different test window
+    // owns the native cursor. No OS movement can race this pick.
+    const auto hover = [&](QPoint pt) {
+        QHoverEvent move(QEvent::HoverMove, pt, window.mapToGlobal(pt), QPointF(-1,-1));
+        QCoreApplication::sendEvent(v, &move);
+    };
+    hover(pointer);
+    const auto hit=v->hit();
+    std::cout<<"gallery pick "<<pointer.x()<<","<<pointer.y()<<" valid="<<hit.valid<<" cell="<<hit.x<<","<<hit.y<<","<<hit.z
+             <<" expected="<<gx<<","<<gy<<","<<gz+5<<" block="<<int(hit.block)<<std::endl;
+    check(hit.valid && hit.x==gx && hit.y==gy && hit.z==gz+5 &&
+          w.palette.at(hit.block).name=="minecraft:snow_block","gallery snow pick");
+    e.setTool(0);
+    const int oldFrame=v->frameCounter()->load();
+    hover(pointer);
+    check(QTest::qWaitFor([&]{v->update(); return v->frameCounter()->load()>oldFrame &&
+          !metrics->sharedActive.load();},3000), "live brush switches to editor surface");
+    const auto brush=v->hit();
+    check(brush.valid && brush.x==hit.x && brush.y==hit.y && brush.z==hit.z, "brush pick after handoff");
+    report["brush_pick"]=QJsonArray{brush.x, brush.y, brush.z};
+    e.setTool(-1);
+    capture("gallery-night",gx,gy+9,gz+17,0,-20,true);
+    capture("glass-ice",gx,gy+4,gz+4,0,0,true);
+    capture("pool",gx+6,gy+3,gz+10,0,-26);
+    capture("pool-disabled",gx+6,gy+3,gz+10,0,-26,false,false);
+    const auto r = s.roadNodes.front().position;
+    const int rx=qRound(r.x())+32, ry=qRound(r.y()), rz=qRound(r.z());
+    capture("raised-road",rx,ry+18,rz+32,0,-29);
+    capture("road-lod",rx,ry+190,rz+215,0,-43);
+    const auto n = s.waterNodes.front().position;
+    capture("river",qRound(n.x()),w.height(qRound(n.x()),qRound(n.z()))+34,qRound(n.z())+45,0,-38);
+    capture("ocean",0,w.seaLevel+18,64,0,-12);
+    capture("ocean-disabled",0,w.seaLevel+18,64,0,-12,false,false);
+    capture("continents",0,7500,130,0,-89);
+    capture("edge",w.originX+36,200,w.originZ+48,135,-20);
+    window.resize(1075,683);
+    v->setSize({1075,683});
+    capture("gallery-resized",gx,gy+9,gz+17,0,-20);
+    window.resize(1280,720);
+    v->setSize({1280,720});
+    capture("gallery-return",gx,gy+9,gz+17,0,-20);
+    auto luma = [&](const QString &name) {return report[name].toObject()["mean_luma"].toDouble();};
+    check(std::abs(luma("pool")-luma("pool-disabled"))>.05, "pool visible and toggles");
+    check(std::abs(luma("ocean")-luma("ocean-disabled"))>.05, "ocean visible and toggles");
+    check(luma("gallery-day")>luma("gallery-night")+5., "night lighting is distinct");
+    check(std::abs(luma("gallery-day")-luma("gallery-return"))<1., "static lighting after camera return");
+    check(!fallbackCount,"all camera positions delivered on requested path");
+    std::cout << "renderer benchmark verified" << std::endl;
+}

@@ -41,7 +41,9 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 ## 致谢
 
-感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射采样算法移植到 Qt 渲染管线。可选的 [Windows 离屏验证模块](scripts/build-wicked.ps1) 还直接使用了 Wicked Engine 的 D3D12 设备和共享纹理。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
+感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射采样算法移植到 Qt 渲染管线。可选的 [Windows 预览模块](scripts/build-wicked.ps1) 直接使用 Wicked Engine 的 D3D12 设备、队列和共享纹理。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
+
+带有 `WorldbenchWicked.dll` 的 Windows 版本可用 `Worldbench.exe --wicked-preview` 试用。视角稳定、资源齐全时，主视口显示 D3D12 画面。导航、笔刷和资源更新期间由 Qt 绘制。实验模式会占用额外显存，尚未启用硬件光追。正常启动使用 Qt。构建模块时，为 `scripts/build.ps1` 指定 `-WickedEngineRoot`，指向 [固定源码版本](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a)。
 
 ## 许可
 
@@ -81,7 +83,9 @@ See [TESTING.md](TESTING.md) for verification steps and current limitations. The
 
 ## Acknowledgements
 
-Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting for its Qt renderer. The optional [Windows offscreen module](scripts/build-wicked.ps1) uses the Wicked Engine D3D12 device and shared textures. See the [MIT license](licenses/WickedEngine-MIT.txt).
+Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting for its Qt renderer. The optional [Windows preview module](scripts/build-wicked.ps1) uses Wicked Engine’s D3D12 device, queue and shared textures. See the [MIT license](licenses/WickedEngine-MIT.txt).
+
+On Windows builds that include `WorldbenchWicked.dll`, launch `Worldbench.exe --wicked-preview` to try D3D12 in the main viewport. Qt handles navigation, brush previews and streaming until a complete frame matches the current view. This experiment uses extra video memory and does not enable hardware ray tracing. Normal launches use Qt. To build the module, pass `-WickedEngineRoot` to `scripts/build.ps1` with the local path to the [pinned source](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a).
 
 ## License
 

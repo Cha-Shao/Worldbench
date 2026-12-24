@@ -320,6 +320,8 @@ int waterLevel(const World &, const WaterNode &);
 int roadLevel(const World &, const RoadNode &);
 bool validateRoads(const CreationState &, QString &error);
 bool roadAffected(const World &, const QRect &area);
+// Only for otherwise unchanged terrain. Empty means no safe local hint.
+QRect roadEditArea(const CreationState &before, const CreationState &after);
 int basinLevel(const World &,int x,int z);
 bool splitWater(const World &, CreationState &, const QString &edgeId, const QString &nodeId,
                 const QString &secondId, QString &error);
@@ -350,8 +352,11 @@ struct WaterfallGuide {
     std::vector<QVector3D> lip;
 };
 using RiverLines=QHash<QString,std::vector<QVector3D>>;
+// Terrain edits may reroute an unchanged road outside the brush footprint.
+QRect reroutedRoadArea(const CreationState &,const RiverLines &before,const RiverLines &after);
 using WaterfallGuides=QHash<QString,WaterfallGuide>;
 struct RiverRouteCache;
+struct WaterLayerCache;
 struct RiverRoutes {
     std::shared_ptr<const RiverRouteCache> cache;
     size_t reused=0;
@@ -515,6 +520,8 @@ struct GeneratedCreation {
         QHash<QString,int> cuts;
         std::vector<int> levels;
         RiverRoutes routes;
+        // Immutable water-only pages before road, paint and structure writes.
+        std::shared_ptr<const WaterLayerCache> layer;
     };
     std::shared_ptr<const Channels> channels;
     // World column coordinates. Y is the top ground voxel below the pivot.

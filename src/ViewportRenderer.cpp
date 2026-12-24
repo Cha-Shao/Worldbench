@@ -64,7 +64,64 @@ struct GpuChunk {
 };
 class Renderer final : public QQuickRhiItemRenderer {
 #ifdef Q_OS_WIN
+    const bool m_enablePresentation = qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1;
     wb::Dx12Interop m_interop;
+    QSize m_sharedPixels, m_requestedPixels;
+    QElapsedTimer m_lastResize, m_poseSince;
+    QMatrix4x4 m_lastPose;
+    bool canProduceSharedFrame() {
+        // The producer returns a later frame. During navigation or painting
+        // its result would be discarded. Give those resources to Qt instead.
+        if (!m_enablePresentation) return true;
+        if (!m_poseSince.isValid() || m_matrix != m_lastPose) {
+            m_lastPose = m_matrix;
+            m_poseSince.start();
+        }
+        if (!m_scene || m_scene != m_requestedScene || m_scene->provisional || m_ghost ||
+            m_buildingMesh || m_seaPreview || m_selection.isValid() ||
+            (m_tool >= 0 && m_tool <= 5 && m_hit.valid)) return false;
+        if (m_poseSince.elapsed() < 80 || m_shutter > 0) {
+            update();
+            return false;
+        }
+        return matchSharedSize();
+    }
+    bool matchSharedSize() {
+        if (!m_enablePresentation) return true;
+        const auto pixels = renderTarget()->pixelSize();
+        if (pixels.isEmpty()) return false;
+        if (m_requestedPixels != pixels) {
+            m_requestedPixels = pixels;
+            m_lastResize.start();
+        }
+        if (pixels == m_sharedPixels) return true;
+        // During live resize or navigation scaling Qt already has the correct
+        // target. Reuse the bridge device and assets once the size settles.
+        if (m_sharedPixels.isValid() && m_lastResize.elapsed() < 140) {
+            update();
+            return false;
+        }
+        if (!m_interop.setOutputSize(pixels)) return false;
+        m_presentPipeline.reset();
+        m_presentBindings.reset();
+        m_presentSource = nullptr;
+        m_sharedPixels = pixels;
+        ++m_sharedToken;
+        m_pendingFrames = 0;
+        return true;
+    }
+    QImage m_interopSky;
+    Uniforms m_sharedView{};
+    bool m_sharedGI = false;
+    std::weak_ptr<const wb::MeshScene> m_sharedScene;
+    uint64_t m_sharedToken = 0;
+    int m_pendingFrames = 0;
+    bool m_wasEligible = false;
+    uint64_t m_boundsRevision = 0, m_sharedBoundsRevision = 0;
+    std::unique_ptr<QRhiBuffer> m_presentSize;
+    std::unique_ptr<QRhiShaderResourceBindings> m_presentBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_presentPipeline;
+    QRhiTexture *m_presentSource = nullptr;
 #endif
     int m_textureAnisotropy = 8;
     bool m_blockGrid = false, m_transparentWater = false;
@@ -275,6 +332,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     struct InstanceRange { quint32 offset = 0, count = 1; };
     std::unique_ptr<QRhiBuffer> m_instances;
     size_t m_uploadBytes = 0;
+    std::vector<uint16_t> m_shortIndices;
     int m_draws = 0, m_shadowQuality = 2;
     std::array<int, 2> m_shadowSizes{4096, 2048};
     wb::CreationState m_creation;
@@ -454,7 +512,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
     std::unique_ptr<QRhiGraphicsPipeline> pipeline(const char *vert, const char *frag,
                                                    QRhiShaderResourceBindings *srb, QRhiRenderTarget *rt,
-                                                   bool alpha = false, bool sky = false, bool lines = false) {
+                                                   bool alpha = false, bool sky = false, bool lines = false, bool optional = false) {
         auto p = std::unique_ptr<QRhiGraphicsPipeline>(rhi()->newGraphicsPipeline());
         p->setShaderStages(
             {{QRhiShaderStage::Vertex, shader(vert)}, {QRhiShaderStage::Fragment, shader(frag)}});
@@ -488,8 +546,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         p->setSampleCount(rt->sampleCount());
         p->setShaderResourceBindings(srb);
         p->setRenderPassDescriptor(rt == renderTarget() ? m_mainPass.get() : rt->renderPassDescriptor());
-        if (!p->create())
+        if (!p->create()) {
+            if (optional) return {};
             qFatal("Unable to create terrain/effect graphics pipeline");
+        }
         return p;
     }
     void initialize(QRhiCommandBuffer *) override {
@@ -560,6 +620,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!m_mainPass || m_mainSamples != renderTarget()->sampleCount() || !m_mainPass->isCompatible(pass)) {
             resetScenePipelines();
             m_post.reset();
+#ifdef Q_OS_WIN
+            m_presentPipeline.reset();
+#endif
             m_mainPass.reset(pass->newCompatibleRenderPassDescriptor());
             m_mainSamples = renderTarget()->sampleCount();
         }
@@ -623,6 +686,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (vertices.size() != m_boundsVertices.size() ||
             (!vertices.empty() && std::memcmp(vertices.data(), m_boundsVertices.data(),
                                               vertices.size() * sizeof(wb::Vertex)) != 0)) {
+#ifdef Q_OS_WIN
+            ++m_boundsRevision;
+#endif
             m_boundsVertices = std::move(vertices);
             m_boundsDirty = true;
         }
@@ -848,7 +914,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
     static uint64_t meshGpuBytes(const wb::ChunkMesh &mesh) {
         return (mesh.opaque.size() + mesh.transparent.size() + mesh.water.size()) * sizeof(wb::Vertex) +
-               mesh.opaqueIndices.size() * sizeof(uint32_t) + mesh.surfaceColorBytes();
+               mesh.gpuIndexBytes() + mesh.surfaceColorBytes();
     }
     // Repainted pages can share immutable vertex and index buffers with the
     // displayed scene while their new color texture is staged independently.
@@ -891,7 +957,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             return false;
         dst.indexCount = int(src->opaqueIndices.size());
         if (dst.indexCount && !geometry) {
-            const auto bytes = quint32(src->opaqueIndices.size() * sizeof(uint32_t));
+            const auto bytes = quint32(src->gpuIndexBytes());
             dst.indices.reset(rhi()->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer, bytes));
             if (!dst.indices->create())
                 return false;
@@ -922,7 +988,12 @@ class Renderer final : public QQuickRhiItemRenderer {
             write(src->opaque, dst.opaque.get());
             write(src->transparent, dst.transparent.get());
             write(src->water, dst.water.get());
-            write(src->opaqueIndices, dst.indices.get());
+            if (dst.indexCount && wb::ChunkMesh::shortIndices(src->opaque.size())) {
+                m_shortIndices.assign(src->opaqueIndices.begin(), src->opaqueIndices.end());
+                write(m_shortIndices, dst.indices.get());
+            } else {
+                write(src->opaqueIndices, dst.indices.get());
+            }
         }
         if (dst.colors) {
             updates->uploadTexture(dst.colors.get(), src->surfaceColors);
@@ -1035,7 +1106,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             return;
         const QRhiCommandBuffer::VertexInput input[] = {{v, 0}, {m_instances.get(), instances.offset}};
         if (indices && indexCount) {
-            cb->setVertexInput(0, 2, input, indices, 0, QRhiCommandBuffer::IndexUInt32);
+            cb->setVertexInput(0, 2, input, indices, 0, wb::ChunkMesh::shortIndices(size_t(count))
+                ? QRhiCommandBuffer::IndexUInt16 : QRhiCommandBuffer::IndexUInt32);
             cb->drawIndexed(indexCount, instances.count);
         } else {
             cb->setVertexInput(0, 2, input);
@@ -1055,13 +1127,14 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_draws = 0;
         prepareScenePass();
         auto *updates = rhi()->nextResourceUpdateBatch();
+        std::array<float,24> post{};
         if (m_post) {
             const auto size=m_post->size;
-            float post[24]={m_shutter,rhi()->isYUpInFramebuffer()?1.f:-1.f,
+            post={m_shutter,rhi()->isYUpInFramebuffer()?1.f:-1.f,
                             float(m_blurStrength)*.085f,m_screenGI && m_environment.enabled ? 1.f : 0.f,
                             1.f/size.width(),1.f/size.height(),float(size.width())/size.height(),0};
-            std::memcpy(post+8,m_reproject.constData(),64);
-            updates->updateDynamicBuffer(m_postUniform.get(),0,sizeof(post),post);
+            std::memcpy(post.data()+8,m_reproject.constData(),64);
+            updates->updateDynamicBuffer(m_postUniform.get(),0,sizeof(post),post.data());
         }
         if (!m_whiteReady) {
             updates->uploadTexture(m_white.get(), wb::whiteAtlas());
@@ -1083,6 +1156,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             updates->uploadTexture(m_skyTexture.get(),
                                    QRhiTextureUploadDescription({QRhiTextureUploadEntry(
                                        0, 0, QRhiTextureSubresourceUploadDescription(pixels))}));
+#ifdef Q_OS_WIN
+            if (m_interop.requested()) m_interopSky = valid ? image : QImage{};
+#endif
             m_skyTextureReady = true;
             m_skyTextureValid = valid;
             m_uploadedSkyTexturePath = m_skyTexturePath;
@@ -1416,6 +1492,19 @@ class Renderer final : public QQuickRhiItemRenderer {
         std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> retained;
         std::vector<wb::MeshPtr> visible, reflected;
         std::array<std::vector<wb::MeshPtr>, 2> casters;
+#ifdef Q_OS_WIN
+        const bool sharedEffects = m_interop.requested() && !m_builderActive && !m_inspection && canProduceSharedFrame();
+        if (!sharedEffects && m_wasEligible) {
+            // Force a new token even if the camera returns to its previous pose.
+            m_wasEligible = false;
+            ++m_sharedToken;
+        }
+        if (!sharedEffects && m_interop.available()) m_interop.poll();
+#else
+        constexpr bool sharedEffects = false;
+#endif
+        const bool collectMirror = updateReflection || (sharedEffects && reflection);
+        const bool collectShadow = updateShadow || (sharedEffects && shadows);
         auto isVisible = [&](const wb::MeshPtr &mesh, const QMatrix4x4 &view) {
             auto found = m_objectTransforms.find(mesh);
             return wb::visibleMesh(*mesh, found == m_objectTransforms.end() ? view : view * found->second);
@@ -1425,12 +1514,12 @@ class Renderer final : public QQuickRhiItemRenderer {
                 return;
             retained.insert(mesh);
             const bool mainVisible = isVisible(mesh, m_matrix);
-            const bool reflectedVisible = updateReflection && isVisible(mesh, reflectedView);
+            const bool reflectedVisible = collectMirror && isVisible(mesh, reflectedView);
             bool needed=mainVisible || reflectedVisible;
             std::array<bool,2> casts{};
-            if (updateShadow && !mesh->opaque.empty())
+            if (collectShadow && !mesh->opaque.empty())
                 for (int i = 0; i < 2; ++i) {
-                    casts[i]=updateCascades[i] && isVisible(mesh,m_shadowView[i]);
+                    casts[i]=(sharedEffects || updateCascades[i]) && isVisible(mesh,m_shadowView[i]);
                     needed |= casts[i];
                 }
             if (needed && !upload(mesh, updates)) {
@@ -1441,7 +1530,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (mainVisible)
                 visible.push_back(mesh);
             if (reflectedVisible) reflected.push_back(mesh);
-            if (updateShadow)
+            if (collectShadow)
                 for (int i = 0; i < 2; ++i)
                     if (casts[i]) casters[i].push_back(mesh);
         };
@@ -1496,9 +1585,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 continue;
             }
             gather(mesh, positions, m_matrix, mainRuns, visible);
-            if (updateReflection) gather(mesh, positions, reflectedView, mirrorRuns, reflected);
+            if (collectMirror) gather(mesh, positions, reflectedView, mirrorRuns, reflected);
             for (int i = 0; i < 2; ++i)
-                if (updateCascades[i]) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
+                if (collectShadow && (sharedEffects || updateCascades[i])) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
         }
         batches += int(mainRuns.size());
         const int instanceBytes = int(offsets.size() * 12);
@@ -1654,28 +1743,119 @@ class Renderer final : public QQuickRhiItemRenderer {
             updates->updateDynamicBuffer(m_boundsBuffer.get(), 0, bytes, m_boundsVertices.data());
             m_boundsDirty = false;
         }
+        bool presentShared = false;
 #ifdef Q_OS_WIN
-        if (m_interop.requested()) {
-            std::vector<wb::Dx12Interop::Draw> draws;
-            draws.reserve(std::min<size_t>(visible.size(),512));
-            for (const auto &mesh:visible) {
-                if (draws.size()==512) break;
-                auto &item=draws.emplace_back();
-                if (const auto it=m_objectTransforms.find(mesh); it!=m_objectTransforms.end()) item.transform=it->second;
-                if (const auto it=mainRuns.find(mesh); it!=mainRuns.end())
-                    item.offsets=std::span(offsets).subspan(it->second.offset/12,it->second.count);
+        if (sharedEffects) {
+            using Bridge = wb::Dx12Interop;
+            const auto total = visible.size() + copies.size() + reflected.size() + casters[0].size() + casters[1].size();
+            std::vector<Bridge::Draw> draws;
+            std::vector<wb::MeshPtr> submitted;
+            draws.reserve(std::min(total, Bridge::MaxMeshes));
+            submitted.reserve(std::min(total, Bridge::MaxMeshes + 1));
+            auto append = [&](const auto &list, const auto &runs, uint8_t mask) {
+                for (const auto &mesh : list) {
+                    if (draws.size() == Bridge::MaxMeshes) break;
+                    submitted.push_back(mesh);
+                    auto &item = draws.emplace_back();
+                    item.passes = mask;
+                    const auto transform = m_objectTransforms.find(mesh);
+                    if (transform != m_objectTransforms.end()) item.transform = transform->second;
+                    item.water = m_environment.water &&
+                        (!m_seaPreview || mesh == m_seaPreview || transform != m_objectTransforms.end());
+                    if (const auto it = runs.find(mesh); it != runs.end())
+                        item.offsets = std::span(offsets).subspan(it->second.offset / 12, it->second.count);
+                }
+            };
+            append(visible, mainRuns, Bridge::MainPass);
+            for (const auto &[mesh, transform] : copies) {
+                if (draws.size() == Bridge::MaxMeshes) break;
+                submitted.push_back(mesh);
+                draws.push_back({transform, {}, m_environment.water, Bridge::MainPass});
             }
-            m_interop.probe(rhi(),visible,m_matrix,draws,assets ? &assets->atlas : nullptr);
+            append(reflected, mirrorRuns, Bridge::ReflectionPass);
+            append(casters[0], shadowRuns[0], Bridge::NearShadowPass);
+            append(casters[1], shadowRuns[1], Bridge::FarShadowPass);
+            // The bridge must never report an over-budget partial frame as complete.
+            if (total > Bridge::MaxMeshes) submitted.emplace_back();
+            const bool eligible = m_enablePresentation && m_scene && m_requestedScene == m_scene &&
+                total <= wb::Dx12Interop::MaxMeshes && !m_scene->provisional && !m_ghost &&
+                !m_buildingMesh && !m_seaPreview && !selected && copies.empty() && m_lineCount == int(m_boundsVertices.size()) &&
+                m_shutter <= 0 && !main[24] && !main[32] && (!m_metrics || !m_metrics->uploadFailed.load());
+            auto view = main;
+            view[124] = view[135] = 0; // Clouds and waves animate without changing scene content.
+            if (!main[24]) std::fill(view.begin()+20, view.begin()+24, 0.f);
+            if (!m_sharedToken || m_sharedScene.lock() != m_scene || movedObjects || m_boundsRevision != m_sharedBoundsRevision ||
+                m_sharedView != view || m_sharedGI != (post[3] != 0) || m_wasEligible != eligible) {
+                ++m_sharedToken;
+                m_sharedView = view;
+                m_sharedBoundsRevision = m_boundsRevision;
+                m_sharedGI = post[3] != 0;
+                m_sharedScene = m_scene;
+                m_wasEligible = eligible;
+                m_pendingFrames = 0;
+            }
+            m_interop.probe(rhi(), submitted, m_matrix, draws, assets ? &assets->atlas : nullptr,
+                            main, m_uploadedSeaMask, main[140] ? &m_interopSky : nullptr, m_sharedToken,
+                            m_post ? std::span<const float>(post) : std::span<const float>{},
+                            std::span<const wb::Vertex>(m_boundsVertices).first(m_lineCount));
+            auto *image = m_interop.output();
+            if (eligible && image && m_interop.outputComplete() && m_interop.outputToken() == m_sharedToken) {
+                if (!m_presentSize) {
+                    m_presentSize.reset(rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
+                    if (!m_presentSize->create()) m_presentSize.reset();
+                }
+                if (m_presentSize && (!m_presentBindings || m_presentSource != image)) {
+                    m_presentPipeline.reset();
+                    m_presentSource = image;
+                    m_presentBindings.reset(rhi()->newShaderResourceBindings());
+                    using Binding = QRhiShaderResourceBinding;
+                    m_presentBindings->setBindings({
+                        Binding::uniformBuffer(0, Binding::FragmentStage, m_presentSize.get()),
+                        Binding::sampledTexture(1, Binding::FragmentStage, image, m_linear.get())});
+                    if (!m_presentBindings->create()) m_presentBindings.reset();
+                }
+                if (m_presentBindings && !m_presentPipeline)
+                    m_presentPipeline = pipeline(":/shaders/outline.vert.qsb", ":/shaders/interop.frag.qsb",
+                                                 m_presentBindings.get(), renderTarget(), false, true, false, true);
+                if (m_presentPipeline) {
+                    const auto size = renderTarget()->pixelSize();
+                    float scale[4] = {1.f/size.width(), 1.f/size.height(), 0, 0};
+                    updates->updateDynamicBuffer(m_presentSize.get(), 0, sizeof(scale), scale);
+                    presentShared = true;
+                }
+            } else if (eligible && m_interop.available() && !m_interop.stats().frameDropped && m_pendingFrames++ < 1024) {
+                update(); // Bounded drain for static scenes without animated water.
+            }
         }
         if (m_metrics && m_interop.available()) {
-            const auto s=m_interop.stats();
-            m_metrics->sharedCopies=s.copies;
-            m_metrics->sharedUploads=s.uploads;
-            m_metrics->sharedReuses=s.reuses;
-            m_metrics->sharedBusy=s.busy;
-            m_metrics->sharedSkipped=s.dropped;
+            const auto s = m_interop.stats();
+            m_metrics->sharedCopies = s.copies;
+            m_metrics->sharedUploads = s.uploads;
+            m_metrics->sharedReuses = s.reuses;
+            m_metrics->sharedBusy = s.busy;
+            m_metrics->sharedSkipped = s.dropped;
+            m_metrics->sharedComplete = s.completeCopies;
+            m_metrics->sharedPending = s.pending;
+            m_metrics->sharedFrameDropped = s.frameDropped;
+            m_metrics->sharedVisible = s.visibleMeshes;
+            m_metrics->sharedDrawn = s.drawnMeshes;
+            m_metrics->sharedDrawCalls = s.drawCalls;
+            m_metrics->sharedTextureBytes = s.textureBytes;
+            m_metrics->sharedResidentBytes = s.residentBytes;
+            m_metrics->sharedUploadBytes = s.frameUploadBytes;
+            m_metrics->sharedAlpha = s.transparentDraws;
+            m_metrics->sharedWater = s.waterDraws;
+            m_metrics->sharedSky = s.skyDraws;
+            m_metrics->sharedShadow = s.shadowDraws;
+            m_metrics->sharedReflections = s.reflectionDraws;
+            m_metrics->sharedInstances = s.instanceDraws;
+            m_metrics->sharedWicked = s.wicked;
+            m_metrics->sharedRayCapable = s.raytracing;
+            m_metrics->sharedToken = m_sharedToken;
+            m_metrics->sharedOutputToken = m_interop.outputToken();
         }
 #endif
+        if (m_metrics) m_metrics->sharedActive = presentShared;
         cb->resourceUpdate(updates);
         if (updateShadow) {
             for (int i = 0; i < 2; ++i) {
@@ -1753,84 +1933,97 @@ class Renderer final : public QQuickRhiItemRenderer {
                 drawMask(extraSelections[i].first, m_extraMasks[i].bindings.get());
             cb->endPass();
         }
-        cb->beginPass(sceneTarget(), m_post ? QColor(32,44,59,0) : QColor("#202c3b"), {1, 0});
-        viewport(cb, sceneTarget());
-        if (m_environment.enabled) {
-            cb->setGraphicsPipeline(m_sky.get());
-            cb->setShaderResources(m_skyBindings.get());
+#ifdef Q_OS_WIN
+        if (presentShared) {
+            cb->beginPass(renderTarget(), Qt::black, {1, 0});
+            viewport(cb, renderTarget());
+            cb->setGraphicsPipeline(m_presentPipeline.get());
+            cb->setShaderResources(m_presentBindings.get());
             cb->draw(3);
             ++m_draws;
-        }
-        opaquePass(visible, false);
-        for (size_t i = 0; i < copies.size(); ++i) {
-            const auto &c = m_chunks.at(copies[i].first);
-            cb->setShaderResources(m_copyDraws[i].bindings.get());
-            draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount);
-        }
-        if (!m_boundsVertices.empty()) {
-            cb->setGraphicsPipeline(m_boundsPipe.get());
-            cb->setShaderResources(m_boundsBindings.get());
-            draw(cb, m_boundsBuffer.get(), m_lineCount);
-            if (m_fillPipe && int(m_boundsVertices.size())>m_lineCount) {
-                cb->setGraphicsPipeline(m_fillPipe.get());
-                cb->setShaderResources(m_boundsBindings.get());
-                cb->draw(int(m_boundsVertices.size())-m_lineCount,1,m_lineCount);
+            if (m_metrics) ++m_metrics->sharedPresented;
+        } else
+#endif
+        {
+            cb->beginPass(sceneTarget(), m_post ? QColor(32,44,59,0) : QColor("#202c3b"), {1, 0});
+            viewport(cb, sceneTarget());
+            if (m_environment.enabled) {
+                cb->setGraphicsPipeline(m_sky.get());
+                cb->setShaderResources(m_skyBindings.get());
+                cb->draw(3);
                 ++m_draws;
             }
-        }
-        std::erase_if(visible, [](const wb::MeshPtr &mesh) {
-            return mesh->transparent.empty() && mesh->water.empty();
-        });
-        auto displayedCenter = [&](const wb::MeshPtr &mesh) {
-            const auto found = m_objectTransforms.find(mesh);
-            return found == m_objectTransforms.end() ? mesh->center : found->second.map(mesh->center);
-        };
-        std::sort(visible.begin(), visible.end(), [&](const auto &a, const auto &b) {
-            return (displayedCenter(a) - m_camera).lengthSquared() >
-                   (displayedCenter(b) - m_camera).lengthSquared();
-        });
-        if (m_environment.water) {
-            cb->setGraphicsPipeline(m_water.get());
-            cb->setShaderResources(m_waterBindings.get());
+            opaquePass(visible, false);
+            for (size_t i = 0; i < copies.size(); ++i) {
+                const auto &c = m_chunks.at(copies[i].first);
+                cb->setShaderResources(m_copyDraws[i].bindings.get());
+                draw(cb, c.opaque.get(), c.opaqueCount, c.indices.get(), c.indexCount);
+            }
+            if (!m_boundsVertices.empty()) {
+                cb->setGraphicsPipeline(m_boundsPipe.get());
+                cb->setShaderResources(m_boundsBindings.get());
+                draw(cb, m_boundsBuffer.get(), m_lineCount);
+                if (m_fillPipe && int(m_boundsVertices.size())>m_lineCount) {
+                    cb->setGraphicsPipeline(m_fillPipe.get());
+                    cb->setShaderResources(m_boundsBindings.get());
+                    cb->draw(int(m_boundsVertices.size())-m_lineCount,1,m_lineCount);
+                    ++m_draws;
+                }
+            }
+            std::erase_if(visible, [](const wb::MeshPtr &mesh) {
+                return mesh->transparent.empty() && mesh->water.empty();
+            });
+            auto displayedCenter = [&](const wb::MeshPtr &mesh) {
+                const auto found = m_objectTransforms.find(mesh);
+                return found == m_objectTransforms.end() ? mesh->center : found->second.map(mesh->center);
+            };
+            std::sort(visible.begin(), visible.end(), [&](const auto &a, const auto &b) {
+                return (displayedCenter(a) - m_camera).lengthSquared() >
+                       (displayedCenter(b) - m_camera).lengthSquared();
+            });
+            if (m_environment.water) {
+                cb->setGraphicsPipeline(m_water.get());
+                cb->setShaderResources(m_waterBindings.get());
+                for (const auto &src : visible) {
+                    // Terrain water is replaced during the height gesture; explicit object water stays.
+                    if (m_seaPreview && src != m_seaPreview && !m_objectTransforms.contains(src))
+                        continue;
+                    auto &c = m_chunks.at(src);
+                    cb->setShaderResources(c.objectWaterBindings ? c.objectWaterBindings.get()
+                                                                 : m_waterBindings.get());
+                    draw(cb, c.water.get(), c.waterCount);
+                }
+                for (size_t i = 0; i < copies.size(); ++i) {
+                    if (!m_copyDraws[i].water) continue;
+                    const auto &c = m_chunks.at(copies[i].first);
+                    cb->setShaderResources(m_copyDraws[i].water.get());
+                    draw(cb, c.water.get(), c.waterCount);
+                }
+            }
+            cb->setGraphicsPipeline(m_alpha.get());
+            cb->setShaderResources(m_mainBindings.get());
             for (const auto &src : visible) {
-                // Terrain water is replaced during the height gesture; explicit object water stays.
-                if (m_seaPreview && src != m_seaPreview && !m_objectTransforms.contains(src))
-                    continue;
                 auto &c = m_chunks.at(src);
-                cb->setShaderResources(c.objectWaterBindings ? c.objectWaterBindings.get()
-                                                             : m_waterBindings.get());
-                draw(cb, c.water.get(), c.waterCount);
+                cb->setShaderResources(c.objectUniform ? c.objectBindings.get() : m_mainBindings.get());
+                draw(cb, c.transparent.get(), c.transparentCount);
             }
             for (size_t i = 0; i < copies.size(); ++i) {
-                if (!m_copyDraws[i].water) continue;
                 const auto &c = m_chunks.at(copies[i].first);
-                cb->setShaderResources(m_copyDraws[i].water.get());
-                draw(cb, c.water.get(), c.waterCount);
+                cb->setShaderResources(m_copyDraws[i].bindings.get());
+                draw(cb, c.transparent.get(), c.transparentCount);
             }
-        }
-        cb->setGraphicsPipeline(m_alpha.get());
-        cb->setShaderResources(m_mainBindings.get());
-        for (const auto &src : visible) {
-            auto &c = m_chunks.at(src);
-            cb->setShaderResources(c.objectUniform ? c.objectBindings.get() : m_mainBindings.get());
-            draw(cb, c.transparent.get(), c.transparentCount);
-        }
-        for (size_t i = 0; i < copies.size(); ++i) {
-            const auto &c = m_chunks.at(copies[i].first);
-            cb->setShaderResources(m_copyDraws[i].bindings.get());
-            draw(cb, c.transparent.get(), c.transparentCount);
-        }
-        if (m_post) {
-            cb->endPass();
-            cb->beginPass(renderTarget(),Qt::black,{1,0});
-            viewport(cb,renderTarget());
-            cb->setGraphicsPipeline(m_post->resolve.get());
-            cb->setShaderResources(m_post->bindings.get());
-            cb->draw(3);
-            ++m_draws;
-            if (m_metrics) {
-                if (m_screenGI && m_environment.enabled) ++m_metrics->giFrames;
-                if (m_shutter>0) ++m_metrics->blurFrames;
+            if (m_post) {
+                cb->endPass();
+                cb->beginPass(renderTarget(),Qt::black,{1,0});
+                viewport(cb,renderTarget());
+                cb->setGraphicsPipeline(m_post->resolve.get());
+                cb->setShaderResources(m_post->bindings.get());
+                cb->draw(3);
+                ++m_draws;
+                if (m_metrics) {
+                    if (m_screenGI && m_environment.enabled) ++m_metrics->giFrames;
+                    if (m_shutter>0) ++m_metrics->blurFrames;
+                }
             }
         }
         if (selected) {

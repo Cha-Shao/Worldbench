@@ -276,6 +276,89 @@ void terrainWaterChecks() {
     for(int z=-127;z<42;++z)for(int x=-8;x<=8;++x)w.heights.set(w.column(x,z),90);
     auto &s=w.creation;
     {
+        auto pair=World::create(opts);
+        pair.creation.waterNodes={{"a","A",{-72,26,-20},5,2},{"b","B",{-72,26,20},5,2},
+                                  {"c","C",{72,26,-20},5,2},{"d","D",{72,26,20},5,2}};
+        pair.creation.waterEdges={{"west","a","b"},{"east","c","d"}};
+        auto verify=[&](size_t reused,const char *label) {
+            check(pair.rebuildCreation(error) && pair.generated->channels->routes.reused==reused,label);
+            auto cold=pair;
+            cold.generated.reset();
+            const auto &channels=*pair.generated->channels;
+            check(cold.rebuildCreation(error) && cold.generated->channels->lines==channels.lines &&
+                  cold.generated->channels->cuts==channels.cuts && cold.generated->channels->top==channels.top,
+                  "edited valley matches cold reconstruction");
+        };
+        verify(0,"two disjoint reaches build");
+        const auto straight=pair.generated->channels->lines;
+        pair.heights.set(pair.column(0,0),50);
+        verify(2,"off-window brush preserves both routes");
+        pair.heights.set(pair.column(-52,0),80);
+        verify(1,"off-channel brush inside the western search window still reroutes");
+        pair.heights.set(pair.column(-72,0),80);
+        verify(1,"one modified page cannot invalidate an unrelated reach in the same row");
+        check(pair.generated->channels->lines!=straight,"fixture diverts the river around a raised column");
+        pair.heights.set(pair.column(-72,0),26);
+        verify(1,"undo compares old and new contents on an existing page");
+        auto foundation=std::make_shared<TerrainEdits>(256,256);
+        foundation->heights.set(pair.column(72,0),60);
+        foundation->updateBounds();
+        pair.heights.foundation=foundation;
+        verify(1,"foundation edits invalidate their search windows");
+        pair.heights.foundation.reset();
+        verify(1,"undo of the last foundation edit removes a whole page");
+
+        TerrainInstance terrain;
+        terrain.id="rotated";terrain.name="Rotated";
+        terrain.x=terrain.z=-127;terrain.width=terrain.depth=255;
+        terrain.rotationY=90;terrain.scaleZ=150;
+        terrain.low=0;terrain.high=10;terrain.blend=1;terrain.feather=0;
+        auto image=std::make_shared<HeightmapData>();
+        image->width=image->depth=2;image->values.assign(4,0);
+        terrain.image=image;
+        pair.heights.instances={terrain};
+        verify(0,"adding a terrain instance conservatively resets the cache");
+        auto edits=std::make_shared<TerrainEdits>(65,65);
+        edits->heights.set(20*65+32,70);
+        edits->updateBounds();
+        pair.heights.instances.front().edits=edits;
+        check(pair.heights[pair.column(-72,0)]>60,"rotated sparse edit actually raises the western valley");
+        verify(1,"rotated, scaled bilinear height edit only invalidates the touched valley");
+        pair.heights.instances.front().edits=std::make_shared<TerrainEdits>(*edits);
+        verify(2,"identical sparse height pages keep both valleys");
+        pair.heights.instances.front().edits.reset();
+        verify(1,"undo removes the rotated sparse edit");
+
+        auto saved=pair.generated;
+        for(int z=-96;z<=96;++z)pair.heights.set(pair.column(72,z),60);
+        RiverRoutes pending;
+        bool cancelled=false;
+        try {carveWater(pair,[]{throw std::runtime_error("cancel");},nullptr,nullptr,nullptr,&pending);}
+        catch(const std::runtime_error &){cancelled=true;}
+        check(cancelled && !pending.cache && pair.generated==saved,"cancel leaves the last complete route cache intact");
+        pair.heights.set(pair.column(-72,0),60);
+        verify(0,"next brush includes edits skipped by a cancelled rebuild");
+    }
+    {
+        auto large=opts;
+        large.width=large.depth=512;
+        auto ridge=World::create(large);
+        ridge.creation.waterNodes={{"a","A",{-180,26,0},3,2},{"b","B",{180,26,0},3,2}};
+        ridge.creation.waterEdges={{"r","a","b","natural",55}};
+        check(ridge.rebuildCreation(error),"long reach builds on flat ground");
+        // The 2-block coarse grid misses every cell of this ridge.
+        for(int z=-10;z<=10;++z)ridge.heights.set(ridge.column(7,z),90);
+        check(ridge.rebuildCreation(error) && !ridge.generated->channels->routes.reused &&
+              ridge.generated->channels->cuts.value("r")==0 && ridge.height(7,0)==90,
+              "natural channel detours around a ridge missed by the coarse grid");
+        const auto &surface=ridge.generated->channels->top;
+        bool bypass=false;
+        for(int z=-64;z<=64;++z)if(std::abs(z)>10 && surface.contains(ridge.column(7,z)))bypass=true;
+        check(bypass,"narrow ridge is crossed outside its ends");
+        ridge.creation.waterEdges.front().meander=0;
+        check(!ridge.rebuildCreation(error) && error.contains("下切"),"straight mode preserves its cut limit");
+    }
+    {
         auto slope=World::create(opts);
         for(int z=-4;z<=4;++z)for(int x=-68;x<=68;++x)
             slope.heights.set(slope.column(x,z),26+(68-x)/8);

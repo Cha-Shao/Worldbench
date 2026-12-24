@@ -97,6 +97,10 @@ check(state.roadNodes[0].style().density==.5 && state.roadNodes[1].style().densi
 editor.beginCreationTransform();
 editor.previewCreationTransform({{"y",3}});
 editor.endCreationTransform();
+check(editor.canResumeNetworkDrag() && !editor.paintBlocked(), "continue immediately after release");
+editor.beginCreationTransform();
+editor.previewCreationTransform({{"x",2}});
+editor.endCreationTransform(true);
 waitRoad();
 check(!state.roadNodes[0].followTerrain && wb::roadLevel(editor.world(),state.roadNodes[0])==15,
       "road move supports Y");
@@ -130,6 +134,22 @@ check(state.roadNodes.empty() && state.roadEdges.empty(),"delete road network");
 editor.undo();
 waitRoad();
 check(state.roadNodes.size()==3 && state.roadEdges.size()==2,"undo entire network deletion");
+{
+    const auto original=editor.world().generated;
+    const auto scene=editor.scene()->revision;
+    auto *builder=editor.structureEditor();
+    const auto unrelated=builder->create("unreferenced structure","open");
+    check(!unrelated.isEmpty() && builder->command("shape", {{"size",QVariantList{2,1,2}}}) &&
+          builder->save(), "save unrelated structure with live road");
+    waitRoad();
+    check(editor.world().generated==original && editor.scene()->revision==scene,
+          "unrelated structure does not regenerate a live network");
+    check(builder->open("stone") && builder->command("shape", {{"size",QVariantList{2,1,2}},
+          {"position",QVariantList{1,0,0}}}) && builder->save(), "save live road source");
+    waitRoad();
+    check(editor.world().generated!=original && !editor.world().generated->roadSamples.isEmpty(),
+          "save active template refreshes generation");
+}
 click("tool_water");
 check(editor.placementAsset()=="@water" && v->networkSnapshot()["nodes"].toList().isEmpty(),
       "water tool does not expose road connectors");

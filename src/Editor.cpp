@@ -1,6 +1,7 @@
 #include "Editor.h"
 #include <unordered_set>
 #include "Viewport.h"
+#include "ViewportBindings.h"
 #include <QKeyEvent>
 #include <QKeySequence>
 #include "McpServer.h"
@@ -89,9 +90,61 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
     }
     return same;
 }
+// Only live consumers can invalidate generated voxels. Check both scenes so that
+// disabling/removing an instance cannot strand its old footprint or reservations.
+QSet<QString> activeRoadNodes(const wb::CreationState &s) {
+    QSet<QString> ids;
+    for (const auto &e : s.roadEdges) {
+        if (!e.enabled) continue;
+        ids.insert(e.from);
+        ids.insert(e.to);
+    }
+    return ids;
+}
+void collectStructureInputs(const wb::CreationState &s, QSet<QString> &ids, bool roadsOnly) {
+    const auto connected = activeRoadNodes(s);
+    for (const auto &n : s.roadNodes)
+        if (n.enabled && connected.contains(n.id))
+            for (const auto &choice : n.style().assets)
+                if (!choice.assetId.isEmpty() && choice.weight > 0)
+                    ids.insert(choice.assetId);
+    if (roadsOnly) return;
+    for (const auto &p : s.presets)
+        if (p.enabled) ids.insert(p.assetId);
+    QSet<QString> seen;
+    for (const auto &v : s.volumes) {
+        if (!v.enabled || !v.visible || seen.contains(v.graphId)) continue;
+        seen.insert(v.graphId);
+        if (const auto *g = wb::libraryGraph(s, v.graphId); g && g->enabled)
+            for (const auto &id : wb::scatterReferences(*g)) ids.insert(id);
+    }
+}
+bool sameStructureInputs(const wb::CreationState &a, const wb::CreationState &b, bool roadsOnly) {
+    if (a.assets == b.assets && a.caveMarkers == b.caveMarkers) return true;
+    QSet<QString> ids;
+    collectStructureInputs(a, ids, roadsOnly);
+    collectStructureInputs(b, ids, roadsOnly);
+    if (ids.isEmpty()) return true;
+    QHash<QString, const wb::StructureAsset *> previous;
+    for (const auto &asset : a.assets)
+        if (ids.contains(asset.id)) previous.insert(asset.id, &asset);
+    for (const auto &asset : b.assets) {
+        if (!ids.contains(asset.id)) continue;
+        const auto *old = previous.take(asset.id);
+        if (!old || *old != asset) return false;
+    }
+    if (!previous.isEmpty()) return false;
+    auto markers = [&](const wb::CreationState &state) {
+        std::vector<wb::CaveMarker> active;
+        for (const auto &m : state.caveMarkers)
+            if (ids.contains(m.assetId)) active.push_back(m);
+        return active;
+    };
+    return a.caveMarkers == b.caveMarkers || markers(a) == markers(b);
+}
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
     return a.roadNodes==b.roadNodes && a.roadEdges==b.roadEdges &&
-           (a.roadNodes.empty() || a.assets==b.assets) &&
+           (a.roadEdges.empty() || sameStructureInputs(a, b, true)) &&
            a.riverProfiles==b.riverProfiles && a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
            sameOutput(a, b, "output_surface", affected);
 }
@@ -105,6 +158,12 @@ QRect waterEditArea(const wb::CreationState &a, const wb::CreationState &b) {
         a.assets!=b.assets || a.caveMarkers!=b.caveMarkers) return {};
     return wb::waterFootprint(a, {}, &b).united(wb::waterFootprint(b, {}, &a));
 }
+QRect generationEditArea(const wb::CreationState &before, const wb::CreationState &after) {
+    if (before.waterNodes != after.waterNodes || before.waterEdges != after.waterEdges ||
+        before.riverProfiles != after.riverProfiles || before.bedEdits != after.bedEdits)
+        return waterEditArea(before, after);
+    return wb::roadEditArea(before, after);
+}
 bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
     return a.presets == b.presets && a.assets == b.assets && a.caveMarkers == b.caveMarkers &&
            a.roadNodes.empty() && b.roadNodes.empty() && a.waterNodes.empty() && b.waterNodes.empty() && sameOutput(a, b, "output_scatter");
@@ -112,9 +171,25 @@ bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
 bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationState &after) {
     auto metadata = before;
     metadata.pcgAssets = after.pcgAssets;
-    if (metadata.roadNodes.size()==after.roadNodes.size())
-        for (size_t i=0; i<after.roadNodes.size(); ++i)
-            metadata.roadNodes[i].name=after.roadNodes[i].name;
+    if (before.assets != after.assets || before.caveMarkers != after.caveMarkers) {
+        if (!sameStructureInputs(before, after, false)) return false;
+        metadata.assets = after.assets;
+        metadata.caveMarkers = after.caveMarkers;
+    }
+    if (before.roadNodes != after.roadNodes && before.roadEdges == after.roadEdges) {
+        const auto active = activeRoadNodes(before);
+        auto endpoints = [&](const auto &nodes) {
+            std::vector<wb::RoadNode> used;
+            for (const auto &n : nodes)
+                if (active.contains(n.id)) {
+                    used.push_back(n);
+                    used.back().name.clear();
+                }
+            return used;
+        };
+        if (endpoints(before.roadNodes) != endpoints(after.roadNodes)) return false;
+        metadata.roadNodes = after.roadNodes;
+    }
     if (before.riverProfiles!=after.riverProfiles) {
         QSet<QString> active;
         for (const auto &n:after.waterNodes)
@@ -147,7 +222,8 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
     return metadata == after;
 }
 const QHash<QString,QString> &defaultBindings() {
-    static const QHash<QString, QString> defaults{
+    static const auto defaults = [] {
+        QHash<QString, QString> result{
         {"save", "Ctrl+S"},          {"open", "Ctrl+O"},  {"new", "Ctrl+N"},
         {"copyObjects", "Ctrl+C"}, {"cutObjects", "Ctrl+X"}, {"pasteObjects", "Ctrl+V"},
         {"undo", "Ctrl+Z"},          {"redo", "Ctrl+Y"},  {"clearSelection", "Ctrl+D"},
@@ -156,14 +232,54 @@ const QHash<QString,QString> &defaultBindings() {
         {"toolFlatten", "2"},
         {"toolPaint", "5"},          {"toolSmooth", "6"}, {"toolSelect", "7"},
         {"toolNavigate", "0"}, {"assetLibrary", "Ctrl+Space"}, {"redoAlternate", "Ctrl+Shift+Z"}, {"cancelSelection", "Esc"},
-        {"brushSmaller", "["}, {"brushLarger", "]"}};
+        {"brushSmaller", "["}, {"brushLarger", "]"}, {"frameWorld", ""}, {"resetCamera", ""}};
+        for (const auto &a : viewportInput::mouseActions) result.insert(a.id, a.binding);
+        for (const auto &a : viewportInput::flightActions) result.insert(a.id, a.binding);
+        return result;
+    }();
     return defaults;
 }
 QString defaultShortcut(const QString &action) {
     return defaultBindings().value(action);
 }
 bool sharedShortcut(const QString &a, const QString &b) {
+    // Flying is a separate context. W/E and Blender's S stay available to tools on release.
+    if (viewportInput::flightAction(a) != viewportInput::flightAction(b))
+        return a != "cancelSelection" && b != "cancelSelection";
     return (a == "toolSmooth" && b == "scaleGizmo") || (a == "scaleGizmo" && b == "toolSmooth");
+}
+bool oldBlender(const QVariantMap &map) {
+    return !map.contains("pan") && !map.contains("orbitCursor") &&
+           map.value("toolNavigate") == "W" && map.value("toolCycle") == "E" &&
+           map.value("scaleGizmo") == "S" && map.value("toolSmooth") == "S";
+}
+void upgradeMouseBindings(QVariantMap &map, const QVariant &invert = {}) {
+    if (map.contains("pan") || map.contains("orbitCursor")) return;
+    const bool cursorOrbit = invert.isValid() ? !invert.toBool() : oldBlender(map);
+    map.insert("pan", cursorOrbit ? "Shift+MiddleButton" : "MiddleButton");
+    map.insert("orbitCursor", cursorOrbit ? "MiddleButton" : "Shift+MiddleButton");
+}
+void migrateShortcuts(QSettings &settings) {
+    const auto invert = settings.value("input/invertMiddleShift");
+    settings.beginGroup("shortcuts");
+    if (!settings.contains("pan") && !settings.contains("orbitCursor")) {
+        QVariantMap map;
+        for (const auto &key : settings.childKeys()) map.insert(key, settings.value(key));
+        if (invert.isValid() || oldBlender(map)) {
+            upgradeMouseBindings(map, invert);
+            settings.setValue("pan", map.value("pan"));
+            settings.setValue("orbitCursor", map.value("orbitCursor"));
+        }
+    }
+    settings.endGroup();
+    auto custom = settings.value("keymap/custom").toMap();
+    if (!custom.isEmpty() && !custom.contains("pan")) {
+        upgradeMouseBindings(custom, invert);
+        for (auto i = defaultBindings().cbegin(); i != defaultBindings().cend(); ++i)
+            if (!custom.contains(i.key())) custom.insert(i.key(), i.value());
+        settings.setValue("keymap/custom", custom);
+    }
+    if (invert.isValid()) settings.remove("input/invertMiddleShift");
 }
 bool loadBindings(const QString &path, QString &name, QJsonObject &bindings, QString &error) {
     QFile file(path);
@@ -181,23 +297,26 @@ bool loadBindings(const QString &path, QString &name, QJsonObject &bindings, QSt
             error = "无效的快捷键操作：" + i.key();
             return false;
         }
-    QHash<QString,QString> used;
+    const bool blender = oldBlender(supplied.toVariantMap());
+    QHash<QString,QStringList> used;
     for (auto i = defaults.begin(); i != defaults.end(); ++i) {
         auto text = supplied.value(i.key()).toString(i.value()).trimmed();
+        if (blender && i.key() == "pan") text = "Shift+MiddleButton";
+        if (blender && i.key() == "orbitCursor") text = "MiddleButton";
         if (!text.isEmpty()) {
-            const auto sequence = QKeySequence::fromString(text,QKeySequence::PortableText);
-            const auto value = sequence.toString(QKeySequence::PortableText);
-            if (sequence.count()!=1 || value.isEmpty() || sequence[0].key()==Qt::Key_unknown ||
-                value.compare(text,Qt::CaseInsensitive)!=0) {
+            const auto value = viewportInput::normalize(i.key(), text);
+            if (value.isEmpty()) {
                 error = "无效的快捷键：" + i.key();
                 return false;
             }
-            if (used.contains(value) && !sharedShortcut(used.value(value), i.key())) {
-                error = "快捷键冲突：" + value + " (" + used[value] + ", " + i.key() + ")";
-                return false;
+            for (const auto &owner : used.value(value)) {
+                if (!sharedShortcut(owner, i.key())) {
+                    error = "快捷键冲突：" + value + " (" + owner + ", " + i.key() + ")";
+                    return false;
+                }
             }
             text = value;
-            used.insert(text,i.key());
+            used[value] << i.key();
         }
         bindings[i.key()] = text;
     }
@@ -221,7 +340,7 @@ Editor::Editor(QObject *parent)
     });
     m_surfaceWorkers.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 2, 1, 10));
     QSettings settings;
-    m_invertMiddleShift = settings.value("input/invertMiddleShift", false).toBool();
+    migrateShortcuts(settings);
     m_exactRadiusChunks = std::clamp(settings.value("performance/exactRadiusChunks", 4).toInt(), 1, 12);
     m_terrainMemoryPercent = std::clamp(settings.value("performance/terrainMemoryPercent", 50).toInt(), 5, 80);
     m_layoutTimer.setSingleShot(true);
@@ -285,7 +404,10 @@ Editor::Editor(QObject *parent)
     });
     m_meshTimer.setSingleShot(true);
     m_surfaceProgressTimer.setInterval(150);
-    connect(&m_surfaceProgressTimer, &QTimer::timeout, this, &Editor::changed);
+    connect(&m_surfaceProgressTimer, &QTimer::timeout, this, [this] {
+        if (m_stroke || m_interactiveMesh || !m_pendingStrokes.empty()) emit meshStatusChanged();
+        else emit changed();
+    });
     m_meshTimer.setInterval(8);
     connect(&m_meshTimer, &QTimer::timeout, this, &Editor::startMesh);
     connect(&m_meshWatcher, &QFutureWatcherBase::finished, this, [this] {
@@ -341,11 +463,14 @@ Editor::Editor(QObject *parent)
         m_jobFarRegions.clear();
         m_jobColorPages.clear();
         m_jobColorColumns.clear();
-        if (!m_dirty.empty() || m_farDirty)
-            m_meshTimer.start();
+        if (!m_dirty.empty() || m_farDirty) {
+            if (m_stroke || m_interactiveMesh || !m_pendingStrokes.empty()) queueEditMesh();
+            else m_meshTimer.start();
+        }
         else if (m_status.startsWith("正在构建") || m_status == "正在准备地形…")
-            m_status = "就绪 · 右键 + WASD 漫游，左键雕刻";
-        if (m_streamingJob && valid && sameRevision) emit meshStatusChanged();
+            m_status = tr("就绪 · 在快捷键设置中调整视口导航");
+        if ((m_streamingJob && valid && sameRevision) || m_interactiveMesh || !m_pendingStrokes.empty())
+            emit meshStatusChanged();
         else if (m_stroke) emit placementChanged();
         else emit changed();
     });
@@ -585,13 +710,14 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     const bool reuseScatter = isolated || appendOnly ||
                               (!terrainSceneChanged && !reuseMaterials && materialEditOnly(before, after)) ||
                               (!terrainChanged && independentTransform(m_world, before, after, false));
+    CreationDelta delta;
     const bool prepared = isolated ? candidate.rebuildCreation(error, {}, true, true)
                           : metadataOnly
                               ? wb::validateCreation(candidate.creation, error)
                               : prepareCreation(candidate, error, true, reuseMaterials, reuseScatter,
                                     reuseScatter && !reuseMaterials && previousGenerated &&
                                     !previousGenerated->paint.empty() ? paintChange :
-                                    !terrainSceneChanged && !reuseMaterials ? waterEditArea(before,after) : QRect{});
+                                    !terrainSceneChanged && !reuseMaterials && !reuseScatter ? generationEditArea(before, after) : QRect{}, &delta);
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
     if (!prepared) {
         m_creationPending.reset();
@@ -608,7 +734,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     if (terrainSceneChanged)
         dirtyAll();
     else if (!metadataOnly)
-        dirtyCreation(previousGenerated);
+        dirtyCreation(previousGenerated, &delta);
     pushCommand(std::move(command), false);
     m_status = label + " · Ctrl+Z 撤销";
     if (isolated)
@@ -618,12 +744,23 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     return true;
 }
 
-void Editor::setInvertMiddleShift(bool value) {
-    if (m_invertMiddleShift == value)
-        return;
-    m_invertMiddleShift = value;
-    QSettings().setValue("input/invertMiddleShift", value);
-    emit invertMiddleShiftChanged();
+QString Editor::shortcutType(const QString &action) const {
+    if (viewportInput::mouseAction(action)) return "mouse";
+    if (viewportInput::flightAction(action)) return "flight";
+    return "keyboard";
+}
+bool Editor::validShortcut(const QString &action, const QString &sequence) const {
+    return !viewportInput::normalize(action, sequence).isEmpty();
+}
+QString Editor::mouseShortcut(int buttons, int modifiers) const {
+    return viewportInput::mouseSequence(Qt::MouseButtons::fromInt(buttons), Qt::KeyboardModifiers::fromInt(modifiers));
+}
+QString Editor::shortcutLabel(const QString &sequence) const {
+    if (!sequence.endsWith("Button")) return sequence;
+    auto result = sequence;
+    return result.replace("LeftButton", tr("鼠标左键")).replace("RightButton", tr("鼠标右键"))
+        .replace("MiddleButton", tr("鼠标中键")).replace("BackButton", tr("鼠标后退键"))
+        .replace("ForwardButton", tr("鼠标前进键"));
 }
 
 bool Editor::canShareShortcut(const QString &a, const QString &b) const {
@@ -644,16 +781,14 @@ QString Editor::shortcut(const QString &action) const {
         if (occupied.contains(fallback))
             fallback = occupied.contains("Shift+Space") ? QString{} : QStringLiteral("Shift+Space");
     }
-    if (fallback.isEmpty())
-        return {};
-    return QKeySequence::fromString(QSettings().value("shortcuts/" + action, fallback).toString(),
-                                    QKeySequence::PortableText).toString(QKeySequence::PortableText);
+    if (!defaultBindings().contains(action)) return {};
+    return viewportInput::normalize(action, QSettings().value("shortcuts/" + action, fallback).toString());
 }
 
 void Editor::setShortcut(const QString &action, const QString &sequence) {
-    if (defaultShortcut(action).isEmpty())
-        return;
-    const auto value = QKeySequence::fromString(sequence.trimmed(), QKeySequence::PortableText).toString(QKeySequence::PortableText);
+    if (!defaultBindings().contains(action)) return;
+    const auto value = viewportInput::normalize(action, sequence.trimmed());
+    if (value.isEmpty() && !sequence.trimmed().isEmpty()) return;
     if (shortcut(action) == value) return;
     QSettings settings;
     for (const auto &entry : shortcutPresets()) {
@@ -758,6 +893,7 @@ void Editor::resetShortcuts() {
     QSettings settings;
     settings.remove("shortcuts");
     settings.remove("keymap");
+    settings.remove("input/invertMiddleShift");
     emit shortcutsChanged();
     emit changed();
 }
@@ -773,6 +909,9 @@ bool Editor::eventFilter(QObject *object, QEvent *event) {
         if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
         if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
             auto *key = static_cast<QKeyEvent *>(event);
+            if (event->type() == QEvent::KeyPress && !key->isAutoRepeat())
+                for (const auto &mod : viewportInput::modifiers)
+                    if (key->key() == mod.key) emit shortcutCaptured(mod.name);
             if (event->type() == QEvent::KeyPress && !key->isAutoRepeat() &&
                 key->key() != Qt::Key_unknown && key->key() != Qt::Key_Shift &&
                 key->key() != Qt::Key_Control && key->key() != Qt::Key_Alt &&
@@ -961,8 +1100,7 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
              x <= wb::floorDiv(hit.x + m_radius + 2 - m_world.originX, 16); ++x)
             if (x >= 0 && z >= 0 && x < n && z < m_world.chunksZ())
                 m_dirty.insert(z * n + x);
-    if (!m_meshTimer.isActive())
-        m_meshTimer.start();
+    queueEditMesh();
     // Only the busy/modified indicators change during a stroke. Publishing
     // every stamp to the asset library and inspector stalls pointer input.
     if (notify) emit placementChanged();
@@ -981,10 +1119,14 @@ void Editor::endStroke(bool interactive) {
     const bool edited = !c.cells.empty() || !c.heights.empty() || c.editsAfter || c.creationAfter;
     if (!m_pendingStrokes.empty() ||
         (interactive && edited && !c.creationAfter && wb::creationAffectedByTerrain(m_world, c))) {
+        const bool refreshInspector = m_pendingStrokes.empty() || c.creationAfter;
         if (edited) m_pendingStrokes.push_back(std::move(c));
         m_strokeTimer.start();
         m_status = "正在后台更新创作内容 · 可继续绘制";
-        emit changed();
+        // assetBusy changes only at the ends of a burst. A height-only
+        // stroke has no new scene nodes or library entries to enumerate.
+        if (refreshInspector) emit changed();
+        else emit placementChanged();
         return;
     }
     if (edited &&
@@ -1011,14 +1153,63 @@ bool sameGeneratedPage(const wb::GeneratedCreation &before, const wb::GeneratedC
     if (cells && a->size() == cells->size()) return true;
     return std::all_of(a->begin(), a->end(), [b](const auto &v){return b->contains(v.first);});
 }
+std::vector<int> changedPaintPages(const wb::GeneratedCreation::PaintTiles &before,
+                                   const wb::GeneratedCreation::PaintTiles &after,
+                                   const std::atomic_bool *stop = nullptr) {
+    std::vector<int> pages;
+    for (const auto &[key, tile] : after) {
+        if (stop && stop->load()) return {};
+        const auto it = before.find(key);
+        if (it != before.end() && (tile == it->second ||
+            (tile->biomes == it->second->biomes && tile->heads == it->second->heads &&
+             tile->layers == it->second->layers))) continue;
+        pages.push_back(key);
+    }
+    for (const auto &[key, tile] : before)
+        if (!after.contains(key)) pages.push_back(key);
+    return pages;
+}
 } // namespace
+// Compare immutable sparse layers and dense paint on the generation worker.
+void Editor::compareGeneration(const std::shared_ptr<const wb::GeneratedCreation> &before,
+                               const wb::World &world, CreationDelta &delta, const std::atomic_bool &stop) {
+    const auto &after = world.generated;
+    if (!before || !after || (before->procedural && before->procedural == after->procedural)) return;
+    delta.paintPages = changedPaintPages(before->paint, after->paint, &stop);
+    if (stop.load()) return;
+    if (before->geometryIdentity == after->geometryIdentity) {
+        delta.ready = true;
+        return;
+    }
+    for (const auto &[id, page] : before->cells.pages()) {
+        if (stop.load()) return;
+        if (sameGeneratedPage(*before, *after, id)) delta.equalPages.insert(id);
+    }
+    auto diff = [&](const auto &left, const auto &right) {
+        size_t count = 0;
+        for (const auto &[index, height] : left) {
+            if ((++count & 4095) == 0 && stop.load()) return;
+            const auto other = right.find(index);
+            if (other != right.end() && other->second == height) continue;
+            const int x = index % world.width, z = index / world.width;
+            delta.heightPages.insert((z / 16) * world.chunksX() + x / 16);
+        }
+    };
+    diff(before->heights, after->heights);
+    diff(after->heights, before->heights);
+    delta.ready = !stop.load();
+}
 // Keep at most one outstanding snapshot. New samples cancel it cooperatively;
 // the next job covers every uncommitted stroke, including cancelled work.
 void Editor::startStrokeGeneration() {
-    if (m_pendingStrokes.empty() || m_stroke || m_terrainStart || m_strokeCancel) return;
+    if (m_pendingStrokes.empty() || m_stroke || m_terrainStart || m_creationStart || m_strokeCancel) return;
     QRect area;
     for (const auto &command : m_pendingStrokes) {
-        const auto next = wb::terrainChangeArea(m_world, command);
+        const auto next = command.creationBefore && command.creationAfter &&
+                          (command.creationBefore->roadNodes != command.creationAfter->roadNodes ||
+                           command.creationBefore->waterNodes != command.creationAfter->waterNodes)
+            ? generationEditArea(*command.creationBefore, *command.creationAfter)
+            : wb::terrainChangeArea(m_world, command);
         if (!next.isValid()) { area = {}; break; }
         area |= next;
     }
@@ -1035,17 +1226,7 @@ void Editor::startStrokeGeneration() {
                 if (result.error.isEmpty()) result.error = "无法更新地形关联的创作内容";
                 return result;
             }
-            const auto &after = snapshot->generated;
-            // Large PCG results can be regenerated into different allocations.
-            // Compare their sparse pages here, not during the next mouse event.
-            if (before && after && before->geometryIdentity != after->geometryIdentity &&
-                (!before->procedural || before->procedural != after->procedural)) {
-                for (const auto &[id, page] : before->cells.pages()) {
-                    if (stop->load()) break;
-                    if (sameGeneratedPage(*before, *after, id))
-                        result.equalPages.insert(id);
-                }
-            }
+            compareGeneration(before, *snapshot, result.delta, *stop);
         } catch (const std::exception &e) {
             result.error = QString::fromUtf8(e.what());
         }
@@ -1055,12 +1236,12 @@ void Editor::startStrokeGeneration() {
 void Editor::finishStrokeGeneration() {
     auto result = m_strokeWatcher.future().takeResult();
     // Tool changes may intern a new material without incrementing the revision.
-    const bool stale = m_strokeCancel->load() || result.revision != m_revision || m_stroke || m_terrainStart ||
+    const bool stale = m_strokeCancel->load() || result.revision != m_revision || m_stroke || m_terrainStart || m_creationStart ||
                        m_world.palette.size() != result.basePaletteSize;
     m_strokeCancel.reset();
     if (stale) {
         QThreadPool::globalInstance()->start([discard = std::move(result)] {});
-        if (!m_stroke && !m_terrainStart && !m_strokeTimer.isActive()) m_strokeTimer.start();
+        if (!m_stroke && !m_terrainStart && !m_creationStart && !m_strokeTimer.isActive()) m_strokeTimer.start();
         return;
     }
     auto commands = std::exchange(m_pendingStrokes, {});
@@ -1084,7 +1265,10 @@ void Editor::finishStrokeGeneration() {
     m_world.palette = std::move(result.world->palette);
     m_world.models = std::move(result.world->models);
     ++m_revision;
-    dirtyCreation(previous, &result.equalPages);
+    // The previous mesh still references the old generated layer. Its result
+    // is ineligible after this commit; the watcher restores its dirty regions.
+    if (m_meshActive && m_meshCancel) m_meshCancel->store(true);
+    dirtyCreation(previous, &result.delta);
     for (auto &command : commands) pushCommand(std::move(command), false);
     emit changed();
 }
@@ -1724,8 +1908,8 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
             area = wb::terrainChangeArea(m_world, command);
         else if (reuseScatter && !reuseMaterials && previousGenerated && !previousGenerated->paint.empty())
             area = paintChange;
-        else if (sameGround && !reuseMaterials)
-            area = waterEditArea(before.creation,candidate.creation);
+        else if (sameGround && !reuseMaterials && !reuseScatter)
+            area = generationEditArea(before.creation, candidate.creation);
         std::shared_ptr<const wb::MeshScene> restored;
         bool reused = false;
         if (previousState && !isolated && !m_terrainSolo) {
@@ -1746,8 +1930,9 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         // Keep the edited terrain visible while derived PCG run in the
         // worker. prepareCreation blocks conflicting commands, not rendering or
         // camera input. Restore the prior world only if generation actually fails.
+        CreationDelta delta;
         if (!reused && !(isolated ? candidate.rebuildCreation(error, {}, true, true)
-                       : prepareCreation(candidate, error, false, reuseMaterials, reuseScatter, area))) {
+                       : prepareCreation(candidate, error, false, reuseMaterials, reuseScatter, area, &delta))) {
             m_world = std::move(before);
             --m_revision;
             dirtyAll();
@@ -1774,7 +1959,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         if (command.themeAfter || (command.creationAfter && !terrainMetadataOnly))
             dirtyAll();
         else
-            dirtyCreation(previousGenerated);
+            dirtyCreation(previousGenerated, &delta);
         if ((command.creationAfter && !command.heightArea.isValid()) || command.themeAfter) return true;
     }
     if (!publish(m_world)) return false;
@@ -2007,7 +2192,8 @@ bool refreshPlacementScene(wb::MeshScene &scene, const wb::World &w, const std::
 }
 } // namespace
 void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before,
-                           const std::set<int> *knownEqual) {
+                           const CreationDelta *delta) {
+    if (delta && !delta->ready) delta = nullptr;
     std::set<int> changed, columns;
     bool waterChanged = false;
     // A tall water column can contain hundreds of changed cells. Expand
@@ -2049,28 +2235,16 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     }
     const bool local = before && after && before->procedural && before->procedural == after->procedural;
     const bool sameGeometry = before && after && before->geometryIdentity == after->geometryIdentity;
-    // Dense material pages are not in cells. Invalidate additions, changes AND
-    // removals, without inspecting every voxel or invalidating every far tile.
+    // Keep dense materials in 64x64 pages. The mesh worker checks only
+    // resident exact chunks against these pages and their one-chunk halo.
     if (!local) {
-        const wb::GeneratedCreation::PaintTiles empty;
-        const auto &oldPaint = before ? before->paint : empty;
-        const auto &newPaint = after ? after->paint : empty;
-        auto invalidatePage = [&](int key) {
-            const int x = key % 256 * 64, z = key / 256 * 64;
-            m_colorPages.insert(key);
-            for (int cz = std::max(0,z/16-1); cz < std::min(z/16+5,m_world.chunksZ()); ++cz)
-                for (int cx = std::max(0,x/16-1); cx < std::min(x/16+5,m_world.chunksX()); ++cx)
-                    m_dirty.insert(cz*m_world.chunksX()+cx);
-        };
-        for (const auto &[key, tile] : newPaint) {
-            const auto it = oldPaint.find(key);
-            if (it != oldPaint.end() && (tile == it->second ||
-                (tile->heads == it->second->heads && tile->layers == it->second->layers)))
-                continue;
-            invalidatePage(key);
+        if (delta) {
+            m_colorPages.insert(delta->paintPages.begin(), delta->paintPages.end());
+        } else {
+            const wb::GeneratedCreation::PaintTiles empty;
+            for (int key : changedPaintPages(before ? before->paint : empty, after ? after->paint : empty))
+                m_colorPages.insert(key);
         }
-        for (const auto &[key, tile] : oldPaint)
-            if (!newPaint.contains(key)) invalidatePage(key);
     }
     std::set<int> pages;
     if (local) {
@@ -2147,8 +2321,8 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
             return;
         }
         for (const auto &[id, page] : a->cells.pages()) {
-            if (knownEqual) {
-                if (knownEqual->contains(id)) continue;
+            if (delta) {
+                if (delta->equalPages.contains(id)) continue;
             } else if (a == before && b) {
                 if (sameGeneratedPage(*a, *b, id)) {
                     equalPages.insert(id);
@@ -2160,6 +2334,7 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
             for (const auto &[key, value] : *page)
                 checkCell(key, value);
         }
+        if (delta) return;
         for (auto [column, h] : a->heights)
             if (!b || !b->heights.contains(column) || b->heights.at(column) != h)
                 add(m_world.key(m_world.originX + column % m_world.width, 0,
@@ -2168,6 +2343,10 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     if (!sameGeometry) {
         compare(before, m_world.generated);
         compare(m_world.generated, before);
+        if (delta)
+            for (const int page : delta->heightPages)
+                add(m_world.key(m_world.originX + (page % m_world.chunksX()) * 16, 0,
+                                m_world.originZ + (page / m_world.chunksX()) * 16));
     }
     if (local)
         std::set_symmetric_difference(before->geometryChunks.begin(), before->geometryChunks.end(),
@@ -2285,7 +2464,15 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     m_rejectStaleMeshes = true;
     m_meshTimer.start();
 }
+void Editor::queueEditMesh() {
+    // Coalesce synchronous samples without adding another timer interval
+    // between completed snapshots. The watcher owns any in-flight retry.
+    if (!m_meshActive && (!m_meshTimer.isActive() || m_meshTimer.interval() != 0))
+        m_meshTimer.start(0);
+}
 void Editor::startMesh() {
+    // Keep the ordinary camera/command debounce outside edit gestures.
+    if (m_meshTimer.interval() == 0) m_meshTimer.setInterval(8);
     // Resource restoration replaces the entire atlas. Avoid building a throwaway scene.
     if (m_assetsLoading && m_restoringAssets) return;
     if (m_meshActive || (m_dirty.empty() && !m_farDirty))
@@ -2305,6 +2492,7 @@ void Editor::startMesh() {
     auto old = m_scene;
     const auto serial = ++m_meshSerial;
     const bool interactive = terrainPreviewPending();
+    const QPoint previewCenter(m_previewX, m_previewZ);
     const bool inspection = m_inspectionOnly;
     m_jobEpoch = m_epoch;
     m_jobGesture = m_gesture;
@@ -2341,7 +2529,7 @@ void Editor::startMesh() {
                                                memoryBudget, allFar, wanted, dirty = std::move(dirty),
                                                regions = std::move(regions), cancel, completed, patchSize,
                                                colorPages = m_jobColorPages, colorColumns = m_jobColorColumns,
-                                               interactive, inspection, surfaceWorkers]() {
+                                               interactive, previewCenter, inspection, surfaceWorkers]() {
         QElapsedTimer timer;
         timer.start();
         auto next = std::make_shared<wb::MeshScene>();
@@ -2374,6 +2562,17 @@ void Editor::startMesh() {
                 return next;
             }
             std::map<int, wb::MeshPtr> exactCache;
+            auto chunkChanged = [&](int id) {
+                if (allFar || dirty.contains(id)) return true;
+                if (colorPages.empty()) return false;
+                const int cx = id % snapshot.chunksX(), cz = id / snapshot.chunksX();
+                const int lastX = std::min(snapshot.chunksX() - 1, cx + 1) / 4;
+                const int lastZ = std::min(snapshot.chunksZ() - 1, cz + 1) / 4;
+                for (int z = std::max(0, cz - 1) / 4; z <= lastZ; ++z)
+                    for (int x = std::max(0, cx - 1) / 4; x <= lastX; ++x)
+                        if (colorPages.contains(z * 256 + x)) return true;
+                return false;
+            };
             if (old->assets == snapshot.assets)
                 for (size_t i = 0; i < old->chunkIds.size(); ++i)
                     exactCache[old->chunkIds[i]] = old->chunks[i];
@@ -2382,7 +2581,7 @@ void Editor::startMesh() {
                 const QRect chunk(snapshot.originX + id % snapshot.chunksX() * 16,
                                   snapshot.originZ + id / snapshot.chunksX() * 16, 16, 16);
                 next->exactArea = next->exactArea.isEmpty() ? chunk : next->exactArea.united(chunk);
-                if (allFar || dirty.contains(id) || !exactCache.contains(id))
+                if (chunkChanged(id) || !exactCache.contains(id))
                     exactJobs.push_back(id);
             }
             const auto exactMeshes = QtConcurrent::blockingMapped<std::vector<wb::MeshPtr>>(
@@ -2409,7 +2608,7 @@ void Editor::startMesh() {
                     if (!wanted.contains(id)) {
                         const int cacheId = -id - 1;
                         auto found = exactCache.find(cacheId);
-                        auto mesh = (!allFar && !dirty.contains(id) && found != exactCache.end() &&
+                        auto mesh = (!chunkChanged(id) && found != exactCache.end() &&
                                      (old->generated == snapshot.generated ||
                                       (old->generated && old->generated->procedural &&
                                        old->generated->procedural == snapshot.generated->procedural)))
@@ -2433,7 +2632,7 @@ void Editor::startMesh() {
                     auto found = exactCache.find(cacheId);
                     const QRect area(snapshot.originX + id % snapshot.chunksX() * 16,
                                      snapshot.originZ + id / snapshot.chunksX() * 16, 16, 16);
-                    const bool changed = allFar || dirty.contains(id) ||
+                    const bool changed = chunkChanged(id) ||
                         std::any_of(regions.begin(), regions.end(), [&](const auto &r) {
                             return area.adjusted(-1, -1, 1, 1).intersects(r);
                         });
@@ -2543,7 +2742,32 @@ void Editor::startMesh() {
                     ? old->surfaceMaterials
                     : std::make_shared<const wb::SurfaceMaterials>(wb::surfaceMaterials(snapshot));
             const auto &inputs = *next->surfaceMaterials;
-            const int previewStride = jobs.size() >= 64 ? 16 : 8;
+            std::vector<int> previewStrides(next->farTiles.size());
+            std::vector<Qt::Edges> previewEdges;
+            if (interactive) {
+                // A 4K instance spans hundreds of tiles. Keep the camera region
+                // detailed, but avoid streaming every distant edge each frame.
+                const QRect nearView(previewCenter - QPoint(160,160), QSize(321,321));
+                const int distantStride = jobs.size() >= 128 ? 32 : jobs.size() >= 64 ? 16 : 8;
+                for (int i = 0; i < int(next->farTiles.size()); ++i) {
+                    const auto &tile = next->farTiles[i];
+                    if (tile.mesh) previewStrides[i] = tile.mesh->previewStride;
+                    else if (tileEditAreas(tile.area).empty())
+                        previewStrides[i] = nearView.intersects(tile.area) ? 8 : distantStride;
+                }
+                const int columns = (snapshot.width - 1 + patchSize - 1) / patchSize;
+                previewEdges = wb::matchedPreviewEdges(previewStrides, columns);
+                // A cached neighbour may now border an exact cutout or a
+                // different stride. Replace both sides in the same snapshot.
+                for (int i = 0; i < int(next->farTiles.size()); ++i) {
+                    auto &tile = next->farTiles[i];
+                    if (tile.mesh && tile.mesh->sparseEdges != previewEdges[i]) {
+                        tile.mesh.reset();
+                        jobs.push_back(i);
+                        --(*completed);
+                    }
+                }
+            }
             std::atomic_uint64_t bytes{0};
             std::atomic_bool overBudget{false};
             const uint64_t limit = memoryBudget;
@@ -2579,8 +2803,8 @@ void Editor::startMesh() {
                     auto mesh = recolor[i] == 2 ? wb::recolorSurface(snapshot, tile, inputs, serial, cancel.get())
                               : recolor[i] == 1 ? wb::refreshPlacementSurface(snapshot, tile, inputs,
                                       std::as_const(contacts).at({tile.area.x(),tile.area.y()}), serial, true)
-                              : interactive && edits.empty() ? wb::buildInteractiveSurfaceMesh(snapshot, tile, inputs, serial,
-                                                                              cancel.get(), previewStride)
+                              : previewStrides[i] ? wb::buildInteractiveSurfaceMesh(snapshot, tile, inputs, serial,
+                                                                  cancel.get(), previewStrides[i], previewEdges[i])
                                             : wb::buildSurfaceMesh(snapshot, tile, inputs, serial, 1.f,
                                                                    cancel.get(), cutout, edits);
                     if (mesh) {

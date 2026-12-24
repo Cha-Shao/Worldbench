@@ -41,6 +41,12 @@ struct ChunkMesh {
     }
     std::vector<Vertex> opaque, transparent, water;
     std::vector<uint32_t> opaqueIndices;
+    // CPU editing/export keeps the original indices. Each opaque draw uses a
+    // zero-based vertex range; choose the format from that range in every pass.
+    static constexpr bool shortIndices(size_t count) { return count <= 65536; }
+    size_t gpuIndexBytes() const {
+        return opaqueIndices.size() * (shortIndices(opaque.size()) ? sizeof(uint16_t) : sizeof(uint32_t));
+    }
     // Shared only by recolors of the exact same immutable terrain topology.
     std::shared_ptr<const char> surfaceGeometry;
     bool surfaceLighting = false; // Contact-only recolors must preserve nearby incident light.
@@ -60,6 +66,9 @@ struct ChunkMesh {
     }
     float surfaceError = 0;
     bool provisional = false; // Rebuild this tile at full quality after a gesture.
+    // A reduced edge is valid only against another preview with the same stride.
+    uint8_t previewStride = 0;
+    Qt::Edges sparseEdges;
     uint64_t sampleCount = 0;
     uint64_t revision = 0;
     struct HeightRange {

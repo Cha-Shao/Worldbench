@@ -21,11 +21,15 @@ SurfaceTopology triangulateSurface(const SurfaceGrid &grid, float tolerance, boo
 // Full-resolution source samples feed the error-bounded terrain surface.
 // Patches own sample intervals; adjacent patches share their endpoint samples.
 std::vector<FarTile> planSurfaceTiles(const World &world, int patchSize = 128);
-// Gesture-only approximation. Interior uses sparse samples, perimeter remains
-// per-column to match unchanged reference patches. Never export/certify this.
+// Row-major grid of preview strides. Zero denotes an exact tile. Keep the
+// full border wherever the neighbouring tile uses a different sample lattice.
+std::vector<Qt::Edges> matchedPreviewEdges(std::span<const int> strides, int columns);
+// Gesture-only approximation. Only matched neighbours may share a reduced
+// border. Never export/certify this.
 MeshPtr buildInteractiveSurfaceMesh(const World &world, const FarTile &tile,
                                     const SurfaceMaterials &inputs, uint64_t revision,
-                                    const std::atomic_bool *cancelled = nullptr, int stride = 8);
+                                    const std::atomic_bool *cancelled = nullptr, int stride = 8,
+                                    Qt::Edges sparseEdges = {});
 MeshPtr refreshPlacementSurface(const World &, const FarTile &, const SurfaceMaterials &,
                                 const std::set<int> &columns, uint64_t revision, bool colorOnly = false);
 MeshPtr recolorSurface(const World &, const FarTile &, const SurfaceMaterials &, uint64_t revision,

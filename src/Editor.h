@@ -25,7 +25,6 @@ class McpServer;
 class Editor : public QObject {
     Q_OBJECT
     friend class StructureEditor;
-    Q_PROPERTY(bool invertMiddleShift READ invertMiddleShift WRITE setInvertMiddleShift NOTIFY invertMiddleShiftChanged)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
     Q_PROPERTY(QVariantList languages READ languages CONSTANT)
     Q_PROPERTY(StructureEditor *structureEditor READ structureEditor CONSTANT)
@@ -324,6 +323,7 @@ class Editor : public QObject {
         emit changed();
     }
     Q_INVOKABLE bool placeAt(int x, int y, int z);
+    bool canResumeNetworkDrag() const;
     Q_INVOKABLE void beginCreationTransform();
     void previewCreationTransform(const QVariantMap &changes);
     Q_INVOKABLE void endCreationTransform(bool cancel = false);
@@ -359,8 +359,10 @@ class Editor : public QObject {
     Q_INVOKABLE QVariantMap riverProfile(const QString &id) const;
     Q_INVOKABLE bool addCaveMarker(const QString &assetId, const QString &kind, int x, int y, int z);
     Q_INVOKABLE QVariantMap evaluatePcg(const QString &graphId, double x, double z) const;
-    bool invertMiddleShift() const { return m_invertMiddleShift; }
-    void setInvertMiddleShift(bool value);
+    Q_INVOKABLE QString shortcutType(const QString &action) const;
+    Q_INVOKABLE bool validShortcut(const QString &action, const QString &sequence) const;
+    Q_INVOKABLE QString mouseShortcut(int buttons, int modifiers) const;
+    Q_INVOKABLE QString shortcutLabel(const QString &sequence) const;
     Q_INVOKABLE bool canShareShortcut(const QString &a, const QString &b) const;
     Q_INVOKABLE QString shortcut(const QString &action) const;
     Q_INVOKABLE void setShortcut(const QString &action, const QString &sequence);
@@ -455,7 +457,6 @@ class Editor : public QObject {
     void placementChanged();
     void meshStatusChanged();
     void shortcutsChanged();
-    void invertMiddleShiftChanged();
     void languageChanged();
     void shortcutRecordingChanged();
     void shortcutCaptured(const QString &sequence);
@@ -493,7 +494,6 @@ class Editor : public QObject {
     QFutureWatcher<wb::FullMapRenderResult> m_fullRenderWatcher;
     QTimer m_fullRenderTimer;
     QVariantMap m_fullRenderInfo{{"state", "idle"}, {"busy", false}, {"progress", 0}};
-    bool m_invertMiddleShift = false;
     Language m_language;
     bool m_shortcutRecording = false;
     QVariantMap currentBindings() const;
@@ -502,13 +502,22 @@ class Editor : public QObject {
     bool startHeightRegion(const QRect &area, int offset, QString &error);
     QJsonObject regionJobInfo() const;
     void dirtyAll();
+    struct CreationDelta {
+        std::set<int> equalPages;
+        std::set<int> heightPages;
+        std::vector<int> paintPages;
+        bool ready = false;
+    };
+    static void compareGeneration(const std::shared_ptr<const wb::GeneratedCreation> &before,
+                                  const wb::World &world, CreationDelta &delta, const std::atomic_bool &stop);
     void dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before,
-                       const std::set<int> *knownEqual = nullptr);
+                       const CreationDelta *delta = nullptr);
     void invalidateTerrainBounds(QRectF bounds);
     bool dirtyCommand(const wb::Command &command, bool forward = true, bool publishLibrary = false,
                       uint64_t previousState = 0);
     void rememberGeneration(uint64_t state, const std::shared_ptr<const wb::GeneratedCreation> &generated,
                             bool keepScene);
+    void queueEditMesh();
     void startMesh();
     void resetHistory();
     void pushCommand(wb::Command command, bool notify = true);
@@ -573,7 +582,8 @@ class Editor : public QObject {
     std::shared_ptr<CreationControl> m_creationControl;
     bool m_creationBusy = false, m_creationCancellable = false;
     bool prepareCreation(wb::World &candidate, QString &error, bool cancellable = true,
-                         bool reuseMaterials = false, bool reuseScatter = false, QRect terrainDirty = {});
+                         bool reuseMaterials = false, bool reuseScatter = false, QRect terrainDirty = {},
+                         CreationDelta *delta = nullptr);
     static wb::TerrainInstance importedTerrain(const wb::World &world, const QString &fileName,
                                                std::shared_ptr<const wb::HeightmapData> image);
     bool commitCreation(wb::CreationState next, const QString &label,
@@ -601,7 +611,7 @@ class Editor : public QObject {
         QString error;
         uint64_t revision;
         size_t basePaletteSize;
-        std::set<int> equalPages;
+        CreationDelta delta;
     };
     std::vector<wb::Command> m_pendingStrokes;
     QTimer m_strokeTimer;

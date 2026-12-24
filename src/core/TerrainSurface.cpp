@@ -522,14 +522,35 @@ static bool lightPlacedSurface(const World &w, const QRect &r, QImage *page, Chu
     return changed;
 }
 
+std::vector<Qt::Edges> matchedPreviewEdges(std::span<const int> strides, int columns) {
+    if (columns <= 0 || strides.size() % columns)
+        throw std::invalid_argument("Invalid preview grid");
+    std::vector<Qt::Edges> edges(strides.size());
+    for (int i = 0; i < int(strides.size()); ++i) {
+        if (!strides[i]) continue;
+        if (i % columns && strides[i] == strides[i - 1]) {
+            edges[i] |= Qt::LeftEdge;
+            edges[i - 1] |= Qt::RightEdge;
+        }
+        if (i >= columns && strides[i] == strides[i - columns]) {
+            edges[i] |= Qt::TopEdge;
+            edges[i - columns] |= Qt::BottomEdge;
+        }
+    }
+    return edges;
+}
+
 MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMaterials &in,
-                                    uint64_t revision, const std::atomic_bool *cancelled, int stride) {
+                                    uint64_t revision, const std::atomic_bool *cancelled, int stride,
+                                    Qt::Edges sparseEdges) {
     if (stride < 2 || stride > 32)
         throw std::invalid_argument("Invalid interactive stride");
     const auto r = tile.area;
     auto mesh = std::make_shared<ChunkMesh>();
     mesh->revision = revision;
     mesh->provisional = true;
+    mesh->previewStride = uint8_t(stride);
+    mesh->sparseEdges = sparseEdges;
     auto heights = w.heights;
     std::erase_if(heights.instances, [&](const TerrainInstance &i) {
         return !i.enabled || !i.bounds().intersects(QRectF(r.adjusted(-2, -2, 3, 3)));
@@ -538,8 +559,12 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
     std::vector<int32_t> ids(size_t(side) * (r.height() + 1), -1);
     const int cellsX = (r.width() + stride - 1) / stride;
     const int cellsZ = (r.height() + stride - 1) / stride;
-    mesh->opaque.reserve((cellsX + 1) * (cellsZ + 1) + cellsX * cellsZ + 2 * (r.width() + r.height()));
-    mesh->opaqueIndices.reserve(3 * (4 * cellsX * cellsZ + 2 * (r.width() + r.height())));
+    const bool denseLeft = !sparseEdges.testFlag(Qt::LeftEdge), denseRight = !sparseEdges.testFlag(Qt::RightEdge);
+    const bool denseTop = !sparseEdges.testFlag(Qt::TopEdge), denseBottom = !sparseEdges.testFlag(Qt::BottomEdge);
+    const int extra = (denseLeft + denseRight) * (r.height() - cellsZ) +
+                      (denseTop + denseBottom) * (r.width() - cellsX);
+    mesh->opaque.reserve((cellsX + 1) * (cellsZ + 1) + cellsX * cellsZ + extra);
+    mesh->opaqueIndices.reserve(3 * (4 * cellsX * cellsZ + extra));
     const bool left = r.x() == w.originX, right = r.x() + r.width() == w.originX + w.width - 1;
     const bool top = r.y() == w.originZ, bottom = r.y() + r.height() == w.originZ + w.depth - 1;
     auto vertex = [&](int x, int z) {
@@ -547,7 +572,17 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
         if (id >= 0)
             return uint32_t(id);
         const int wx = r.x() + x, wz = r.y() + z;
-        const int h = heights[w.column(wx, wz)];
+        // The provisional mesh must sample the same road pads and channels as
+        // the final color page. Keep the filtered instance list off those pads.
+        const int column = w.column(wx, wz);
+        const auto *generated = w.generated.get();
+        const int h = [&] {
+            if (generated && !generated->heights.empty()) {
+                const auto it = generated->heights.find(column);
+                if (it != generated->heights.end()) return it->second;
+            }
+            return int(heights[column]);
+        }();
         const auto block = overviewMaterial(w,wx,wz,h);
         auto color = in.colors.at(block);
         if (block == Grass) color = w.grassColor(color,wx,wz);
@@ -586,13 +621,13 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
             // stack storage instead of allocating a vector for every cell.
             std::array<uint32_t, 128> rim;
             size_t rimCount = 0;
-            for (int xx = x; xx < x1; xx += z == 0 ? 1 : x1 - x)
+            for (int xx = x; xx < x1; xx += denseTop && z == 0 ? 1 : x1 - x)
                 rim[rimCount++] = vertex(xx, z);
-            for (int zz = z; zz < z1; zz += x1 == r.width() ? 1 : z1 - z)
+            for (int zz = z; zz < z1; zz += denseRight && x1 == r.width() ? 1 : z1 - z)
                 rim[rimCount++] = vertex(x1, zz);
-            for (int xx = x1; xx > x; xx -= z1 == r.height() ? 1 : x1 - x)
+            for (int xx = x1; xx > x; xx -= denseBottom && z1 == r.height() ? 1 : x1 - x)
                 rim[rimCount++] = vertex(xx, z1);
-            for (int zz = z1; zz > z; zz -= x == 0 ? 1 : z1 - z)
+            for (int zz = z1; zz > z; zz -= denseLeft && x == 0 ? 1 : z1 - z)
                 rim[rimCount++] = vertex(x, zz);
             if (x1 - x > 1 && z1 - z > 1) {
                 const auto center = vertex((x + x1) / 2, (z + z1) / 2);

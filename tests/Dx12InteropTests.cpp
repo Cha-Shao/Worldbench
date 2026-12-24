@@ -5,126 +5,540 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
+#include <d3d12.h>
+#include <d3d12sdklayers.h>
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 #include <stdexcept>
+#include <wrl/client.h>
 
 using namespace wb;
 
-static void check(bool ok,const char *message) {
-    if (!ok) throw std::runtime_error(message);
+static void check(bool ok, const char *message) {
+    if (!ok)
+        throw std::runtime_error(message);
 }
-static MeshPtr triangle(float center,float r,float g,float b,bool indexed,float z=0.f) {
-    auto mesh=std::make_shared<ChunkMesh>();
-    for (const auto p : {QPointF(-.4,-.5),QPointF(0,.5),QPointF(.4,-.5)})
-        mesh->opaque.push_back({center+float(p.x()),float(p.y()),z,0,0,1,r,g,b,1,0,0});
-    if (indexed) mesh->opaqueIndices={0,1,2};
+static MeshPtr triangle(float center, float r, float g, float b, bool indexed, float z = 0.f) {
+    auto mesh = std::make_shared<ChunkMesh>();
+    for (const auto p : {QPointF(-.4, -.5), QPointF(0, .5), QPointF(.4, -.5)})
+        mesh->opaque.push_back({center + float(p.x()), float(p.y()), z, -.45f, .85f, .3f, r, g, b, 1, 0, 0});
+    if (indexed)
+        mesh->opaqueIndices = {0, 1, 2};
     return mesh;
 }
-static QImage readback(QRhi *rhi,QRhiTexture *texture) {
-    check(texture!=nullptr,"missing consumer texture");
-    QRhiCommandBuffer *cb=nullptr;
+static QImage readback(QRhi *rhi, QRhiTexture *texture) {
+    check(texture != nullptr, "missing consumer texture");
+    QRhiCommandBuffer *cb = nullptr;
     QRhiReadbackResult result;
-    check(rhi->beginOffscreenFrame(&cb)==QRhi::FrameOpSuccess,"begin QRhi readback");
-    auto *updates=rhi->nextResourceUpdateBatch();
-    updates->readBackTexture(QRhiReadbackDescription(texture),&result);
+    check(rhi->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess, "begin QRhi readback");
+    auto *updates = rhi->nextResourceUpdateBatch();
+    updates->readBackTexture(QRhiReadbackDescription(texture), &result);
     cb->resourceUpdate(updates);
-    check(rhi->endOffscreenFrame()==QRhi::FrameOpSuccess,"end QRhi readback");
-    check(result.data.size()==512*288*4,"wrong QRhi byte count");
-    return QImage(reinterpret_cast<const uchar *>(result.data.constData()),512,288,QImage::Format_RGBA8888).copy();
+    check(rhi->endOffscreenFrame() == QRhi::FrameOpSuccess, "end QRhi readback");
+    const auto size = texture->pixelSize();
+    check(result.data.size() == size.width() * size.height() * 4, "wrong QRhi byte count");
+    return QImage(reinterpret_cast<const uchar *>(result.data.constData()), size.width(), size.height(),
+                  QImage::Format_RGBA8888)
+        .copy();
 }
-int main(int argc,char **argv) {
-    QGuiApplication app(argc,argv);
+static std::shared_ptr<ChunkMesh> face(float alpha, float z = 0) {
+    auto mesh = std::make_shared<ChunkMesh>(*triangle(0, 1, 1, 1, true, z));
+    mesh->center = QVector3D(0, 0, z);
+    for (auto &v : mesh->opaque) {
+        v.u = .5f + v.x * 1.2f;
+        v.v = .5f - v.y * .95f;
+        v.a = alpha;
+    }
+    return mesh;
+}
+static void expect(QColor pixel, int r, int g, int b, const char *message, int tolerance = 2) {
+    if (std::abs(pixel.red() - r) > tolerance || std::abs(pixel.green() - g) > tolerance ||
+        std::abs(pixel.blue() - b) > tolerance || pixel.alpha() != 255) {
+        std::fprintf(stderr, "Expected RGB %d %d %d, got RGBA %d %d %d %d\n", r, g, b, pixel.red(),
+                     pixel.green(), pixel.blue(), pixel.alpha());
+        throw std::runtime_error(message);
+    }
+}
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv);
     try {
+        const bool gpuValidation = app.arguments().contains("--gpu-validation") ||
+                                   qEnvironmentVariableIntValue("WB_DX12_VALIDATION") == 2;
+        if (gpuValidation || app.arguments().contains("--validation") ||
+            qEnvironmentVariableIntValue("WB_DX12_VALIDATION")) {
+            Microsoft::WRL::ComPtr<ID3D12Debug> debug;
+            check(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))), "D3D12 debug layer unavailable");
+            debug->EnableDebugLayer();
+            if (gpuValidation) {
+                Microsoft::WRL::ComPtr<ID3D12Debug1> validation;
+                check(SUCCEEDED(debug.As(&validation)), "D3D12 GPU validation unavailable");
+                validation->SetEnableGPUBasedValidation(TRUE);
+            }
+            qputenv("WB_DX12_VALIDATION", "1");
+        }
         QRhiD3D11InitParams init;
-        std::unique_ptr<QRhi> qt(QRhi::create(QRhi::D3D11,&init));
-        check(qt!=nullptr,"Qt D3D11 unavailable");
-        std::array<MeshPtr,3> visible{triangle(-.5,1,0,0,false),triangle(.5,0,1,0,true),
-                                     triangle(.5,1,1,0,false,.25f)};
+        std::unique_ptr<QRhi> qt(QRhi::create(QRhi::D3D11, &init));
+        check(qt != nullptr, "Qt D3D11 unavailable");
+        std::vector<MeshPtr> visible{triangle(-.5, 1, 0, 0, false), triangle(.5, 0, 1, 0, true),
+                                     triangle(.5, 1, 1, 0, false, .25f)};
         QMatrix4x4 view;
         qunsetenv("WB_DX12_INTEROP");
         Dx12Interop disabled;
-        disabled.probe(qt.get(),visible,view);
-        check(!disabled.available() && !disabled.output(),"disabled path created graphics resources");
-        const bool wicked=app.arguments().contains("--wicked");
-        qputenv("WB_DX12_INTEROP",wicked ? "2" : "1");
+        disabled.probe(qt.get(), visible, view);
+        check(!disabled.available() && !disabled.output(), "disabled path created graphics resources");
+        // Instrumenting a new PSO for GPU-based validation can itself take
+        // several seconds on its very first submission. Keep the production
+        // timeout independent and record any slow validation steps.
+        const int timeout = gpuValidation ? 30000 : 5000;
+        const bool wicked = app.arguments().contains("--wicked");
+        qputenv("WB_DX12_INTEROP", wicked ? "2" : "1");
         Dx12Interop bridge;
         std::vector<double> cpu;
         std::vector<Dx12Interop::Draw> draws;
-        QImage atlas;
-        auto frame=[&] {
+        QImage atlas, sky;
+        std::array<float, 200> scene{};
+        std::array<float, 24> post{};
+        std::vector<Vertex> lines;
+        std::shared_ptr<const SeaExclusion> sea;
+        uint64_t token = 100;
+        double firstProbeUs = 0;
+        auto frame = [&] {
             QElapsedTimer timer;
             timer.start();
-            const auto submitted=bridge.stats().frames;
-            while (bridge.stats().frames==submitted && timer.elapsed()<5000) {
+            const auto submitted = bridge.stats().frames;
+            ++token;
+            while (bridge.stats().frames == submitted && timer.elapsed() < timeout) {
                 QElapsedTimer call;
                 call.start();
-                bridge.probe(qt.get(),visible,view,draws,&atlas);
-                const auto us=double(call.nsecsElapsed())/1000.;
-                check(bridge.available(),"D3D12 bridge unavailable");
-                if (bridge.stats().frames!=submitted) cpu.push_back(us);
-                else QThread::yieldCurrentThread();
+                bridge.probe(qt.get(), visible, view, draws, &atlas, scene, sea, &sky, token, post, lines);
+                const auto us = double(call.nsecsElapsed()) / 1000.;
+                if (firstProbeUs == 0)
+                    firstProbeUs = us;
+                check(bridge.available(), "D3D12 bridge unavailable");
+                if (bridge.stats().frames != submitted)
+                    cpu.push_back(us);
+                else
+                    QThread::yieldCurrentThread();
             }
-            while (bridge.stats().copies==submitted && timer.elapsed()<5000) {
+            while (bridge.stats().copies == submitted && timer.elapsed() < timeout) {
                 bridge.poll();
+                check(bridge.available(), "DX12 validation failed during copy");
                 QThread::yieldCurrentThread();
             }
-            check(bridge.stats().copies==submitted+1,"shared fence timeout");
+            if (timer.elapsed() >= 500)
+                std::fprintf(stderr, "Submission %llu took %lld ms. frames %llu copies %llu\n", submitted + 1,
+                             timer.elapsed(), bridge.stats().frames, bridge.stats().copies);
+            check(bridge.stats().copies == submitted + 1, "shared fence timeout");
+            check(bridge.outputToken() == token, "stale consumer token");
+            check(bridge.stats().frameUploadBytes <= Dx12Interop::FrameBytes, "upload budget exceeded");
         };
         frame();
-        check(bridge.stats().wicked==wicked,"wrong producer");
-        std::fprintf(stderr,"Wicked device %d, DXR support %d\n",int(wicked),int(bridge.stats().raytracing));
-        const auto first=readback(qt.get(),bridge.output());
-        check(first.pixelColor(128,144)==Qt::red && first.pixelColor(384,144)==Qt::green,
+        check(bridge.stats().wicked == wicked, "wrong producer");
+        std::fprintf(stderr, "Wicked device %d, DXR support %d, first probe %.2f ms\n", int(wicked),
+                     int(bridge.stats().raytracing), firstProbeUs / 1000.);
+        const auto first = readback(qt.get(), bridge.output());
+        check(first.pixelColor(128, 144) == Qt::red && first.pixelColor(384, 144) == Qt::green,
               "incorrect geometry, color, or occlusion");
-        const auto initial=bridge.stats().uploadBytes;
+        const auto initial = bridge.stats().uploadBytes;
+        check(ChunkMesh::shortIndices(65536) && !ChunkMesh::shortIndices(65537) &&
+              visible[1]->gpuIndexBytes() == 6, "index width for small and large vertex ranges");
         frame();
-        check(bridge.stats().uploadBytes==initial,"unchanged frame reuploaded geometry");
-        visible[0]=triangle(-.5,0,0,1,false);
+        check(bridge.stats().uploadBytes == initial, "unchanged frame reuploaded geometry");
+        visible[0] = triangle(-.5, 0, 0, 1, false);
         frame();
-        const auto edit=readback(qt.get(),bridge.output());
-        check(edit.pixelColor(128,144)==Qt::blue && edit.pixelColor(384,144)==Qt::green,
+        const auto edit = readback(qt.get(), bridge.output());
+        check(edit.pixelColor(128, 144) == Qt::blue && edit.pixelColor(384, 144) == Qt::green,
               "incremental upload missed an edit");
-        check(bridge.stats().uploadBytes==initial+3*sizeof(Vertex),"unchanged neighbour reuploaded");
+        check(bridge.stats().uploadBytes == initial + 3 * sizeof(Vertex), "unchanged neighbour reuploaded");
         visible[1].reset();
         frame();
-        check(readback(qt.get(),bridge.output()).pixelColor(384,144)==Qt::yellow,
+        check(readback(qt.get(), bridge.output()).pixelColor(384, 144) == Qt::yellow,
               "removed mesh still occludes background");
-        for(int i=0;i<180;++i) {
+        for (int i = 0; i < 180; ++i) {
             view.setToIdentity();
-            view.translate(.001f*i,0,0);
-            if (!(i%10)) visible[0]=triangle(-.5,0,0,1,false);
+            view.translate(.001f * i, 0, 0);
+            if (!(i % 10))
+                visible[0] = triangle(-.5, 0, 0, 1, false);
             frame();
         }
-        std::sort(cpu.begin(),cpu.end());
-        const auto s=bridge.stats();
-        check(s.uploads==22 && s.frames==184 && s.copies==184,"unexpected transfer count");
-        std::fprintf(stderr,"D3D12-D3D11 QRhi shared texture passed, %llu frames, %llu uploads, %llu reused, "
-                    "%llu bytes, CPU submission p50 %.2f us p95 %.2f us\n",
-                    s.frames,s.uploads,s.reuses,s.uploadBytes,cpu[cpu.size()/2],cpu[cpu.size()*95/100]);
+        std::sort(cpu.begin(), cpu.end());
+        const auto s = bridge.stats();
+        check(s.uploads == 22 && s.frames == 184 && s.copies == 184, "unexpected transfer count");
+        std::fprintf(stderr,
+                     "D3D12-D3D11 QRhi shared texture passed, %llu frames, %llu uploads, %llu reused, "
+                     "%llu bytes, CPU submission p50 %.2f us p95 %.2f us\n",
+                     s.frames, s.uploads, s.reuses, s.uploadBytes, cpu[cpu.size() / 2],
+                     cpu[cpu.size() * 95 / 100]);
         view.setToIdentity();
-        visible={triangle(0,1,1,1,true),nullptr,nullptr};
-        const std::array<std::array<float,3>,2> offsets{{{0,0,0},{1,0,0}}};
+        visible = {triangle(0, 1, 1, 1, true), nullptr, nullptr};
+        const std::array<std::array<float, 3>, 2> offsets{{{0, 0, 0}, {1, 0, 0}}};
         draws.resize(1);
-        draws[0].transform.translate(-.5f,0,0);
-        draws[0].offsets=offsets;
-        atlas=QImage(32,32,QImage::Format_RGBA8888);
-        for (auto color:{Qt::cyan,Qt::magenta}) {
+        draws[0].transform.translate(-.5f, 0, 0);
+        draws[0].offsets = offsets;
+        atlas = QImage(32, 32, QImage::Format_RGBA8888);
+        for (auto color : {Qt::cyan, Qt::magenta}) {
             atlas.fill(color);
             frame();
-            const auto image=readback(qt.get(),bridge.output());
-            check(image.pixelColor(128,144)==color && image.pixelColor(384,144)==color &&
-                  image.pixelColor(256,144)!=color,"bad transform, instance offsets or atlas replacement");
+            const auto image = readback(qt.get(), bridge.output());
+            check(image.pixelColor(128, 144) == color && image.pixelColor(384, 144) == color &&
+                      image.pixelColor(256, 144) != color,
+                  "bad transform, instance offsets or atlas replacement");
         }
-        check(bridge.stats().instanceDraws==s.instanceDraws+4,"instance count mismatch");
-        if (wicked) {
-            Dx12Interop second;
-            second.probe(qt.get(),visible,view,draws,&atlas);
-            check(second.available() && second.stats().wicked,"second Wicked viewport failed");
+        check(bridge.stats().instanceDraws == s.instanceDraws + 4, "instance count mismatch");
+        check(bridge.stats().uploads == s.uploads + 1, "atlas change reuploaded geometry");
+        check(bridge.outputComplete(), "small scene never completed");
+        const auto beforeInstances = bridge.stats();
+        draws[0].transform.setToIdentity();
+        const std::array<std::array<float, 3>, 2> instanced{{{-.5f, 0, 0}, {.5f, 0, 0}}};
+        draws[0].offsets = instanced;
+        frame();
+        const auto batch = readback(qt.get(), bridge.output());
+        check(batch.pixelColor(128, 144) == Qt::magenta && batch.pixelColor(384, 144) == Qt::magenta &&
+                  bridge.stats().drawCalls == beforeInstances.drawCalls + 1,
+              "GPU instance batch");
+        draws.clear();
+        const auto twoTone = [](QImage &image, QColor left, QColor right) {
+            image.fill(left);
+            for (int i = 0; i < image.height(); ++i)
+                for (int j = image.width() / 2; j < image.width(); ++j)
+                    image.setPixelColor(j, i, right);
+        };
+        twoTone(atlas, Qt::red, Qt::green);
+        visible = {face(1)};
+        frame();
+        const auto detail = readback(qt.get(), bridge.output());
+        expect(detail.pixelColor(230, 144), 255, 0, 0, "atlas left texel");
+        expect(detail.pixelColor(282, 144), 0, 255, 0, "atlas right texel");
+        auto bg = face(1, .5f);
+        for (auto &v : bg->opaque) {
+            v.u = v.v = -1;
+            v.r = v.g = 0;
+        }
+        twoTone(atlas, QColor(255, 0, 0, 80), Qt::green);
+        visible = {face(-1), bg};
+        frame();
+        auto image = readback(qt.get(), bridge.output());
+        expect(image.pixelColor(230, 144), 0, 0, 255, "discarded leaf wrote depth");
+        expect(image.pixelColor(282, 144), 0, 255, 0, "covered leaf missed depth");
+        auto page = face(Vertex::SurfacePage);
+        page->surfaceGeometry = std::make_shared<const char>(0);
+        page->surfaceColors = QImage(17, 7, QImage::Format_RGBA8888);
+        twoTone(page->surfaceColors, QColor(255, 0, 0, 0), Qt::blue);
+        visible = {page};
+        frame();
+        image = readback(qt.get(), bridge.output());
+        expect(image.pixelColor(230, 144), 255, 0, 0, "open lava lost coverage");
+        expect(image.pixelColor(282, 144), 0, 0, 255, "far surface UV");
+        const auto beforePaint = bridge.stats();
+        auto paint = std::make_shared<ChunkMesh>(*page);
+        twoTone(paint->surfaceColors, Qt::cyan, Qt::green);
+        visible = {paint};
+        frame();
+        image = readback(qt.get(), bridge.output());
+        expect(image.pixelColor(230, 144), 0, 255, 255, "far paint replacement");
+        check(bridge.stats().uploads == beforePaint.uploads &&
+                  bridge.stats().textureUploads == beforePaint.textureUploads + 1 &&
+                  bridge.stats().mipDispatches > beforePaint.mipDispatches,
+              "color-only paint reuploaded topology");
+        atlas = {};
+        auto transparent = [](float z, QColor color) {
+            auto mesh = face(.5f, z);
+            mesh->transparent = std::move(mesh->opaque);
+            mesh->opaqueIndices.clear();
+            for (auto &v : mesh->transparent) {
+                v.u = v.v = -1;
+                v.r = color.redF();
+                v.g = color.greenF();
+                v.b = color.blueF();
+            }
+            return mesh;
+        };
+        scene[18] = -2;
+        visible = {transparent(-.25f, Qt::red), transparent(.25f, Qt::green), bg,
+                   transparent(.75f, Qt::white)};
+        frame();
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 128, 64, 64,
+               "back-to-front blending, occlusion or preserved window alpha");
+        std::reverse(visible.begin(), visible.end());
+        frame();
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 128, 64, 64,
+               "translucency depends on insertion order");
+        auto water = face(.4f, .02f);
+        water->water = std::move(water->opaque);
+        water->opaqueIndices.clear();
+        for (auto &v : water->water) {
+            v.nx = 0;
+            v.ny = 1;
+            v.nz = 0;
+        }
+        scene = {};
+        scene[17] = 5;
+        scene[152] = 1;
+        visible = {water, bg};
+        frame();
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 46, 0, 204, "water depth blending");
+        auto line = [&](int y, float z) {
+            for (float x : {-.6f, .6f})
+                lines.push_back({x, 1.f - (float(y) + .5f) / 144.f, z, 0, 1, 0, 0, 1, 0, .5f, -1, -1});
+        };
+        line(142, .75f);  // Back edge, behind terrain.
+        line(146, -.25f); // Front edge, before the translucent pass.
+        const auto priorLines = bridge.stats();
+        for (float gi : {0.f, 1.f}) {
+            post[3] = gi;
+            frame();
+            image = readback(qt.get(), bridge.output());
+            expect(image.pixelColor(256, 142), 46, 0, 204, "rear PCG line leaked through terrain");
+            expect(image.pixelColor(256, 146), 46, 102, 102, "front PCG line or water compositing order");
+            check(bridge.outputComplete(), "bounds incorrectly made a frame incomplete");
+        }
+        check(bridge.stats().lineDraws == priorLines.lineDraws + 2, "line submission missing");
+        post = {};
+        lines.pop_back();
+        frame();
+        check(!bridge.outputComplete() && bridge.stats().frameDropped == 1, "unpaired line endpoint");
+        lines.clear();
+        draws.resize(1);
+        draws[0].water = false;
+        frame();
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 0, 0, 255,
+               "hidden water still visible");
+        draws.clear();
+        auto basin = std::make_shared<SeaExclusion>();
+        basin->width = 2;
+        basin->depth = 1;
+        basin->originX = -1;
+        basin->stride = 4;
+        basin->bits = QByteArray(4, 0);
+        basin->bits[0] = 1;
+        scene[151] = -1;
+        scene[163] = 1;
+        sea = basin;
+        frame();
+        image = readback(qt.get(), bridge.output());
+        expect(image.pixelColor(230, 144), 0, 0, 255, "excluded sea column");
+        expect(image.pixelColor(282, 144), 46, 0, 204, "adjacent sea column");
+        sea.reset();
+        scene[163] = 0;
+        scene[51] = scene[56] = scene[59] = scene[47] = 1;
+        scene[40] = scene[41] = scene[42] = scene[43] = 1;
+        scene[140] = 1;
+        sky = QImage(16, 8, QImage::Format_RGBA32FPx4);
+        sky.fill(Qt::magenta);
+        QMatrix4x4 ray;
+        ray.translate(0, 0, 1);
+        std::memcpy(scene.data() + 60, ray.constData(), 64);
+        QMatrix4x4 projected;
+        projected.translate(.5f, .5f, .5f);
+        projected.scale(.5f, -.5f, .5f);
+        for (const int pos : {76, 92, 108})
+            std::memcpy(scene.data() + pos, projected.constData(), 64);
+        scene[126] = scene[128] = 1;
+        scene[129] = scene[164] = 1.f / 256;
+        scene[156] = scene[157] = scene[158] = 1;
+        const auto beforeEffects = bridge.stats();
+        frame();
+        image = readback(qt.get(), bridge.output());
+        expect(image.pixelColor(32, 32), 186, 0, 186, "sky sampling or tonemapping");
+        check(bridge.stats().shadowDraws == beforeEffects.shadowDraws + 2 &&
+                  bridge.stats().reflectionDraws == beforeEffects.reflectionDraws + 1 &&
+                  bridge.stats().skyDraws == beforeEffects.skyDraws + 2 &&
+                  bridge.stats().waterDraws == beforeEffects.waterDraws + 1,
+              "missing sky, reflection or shadow pass");
+        check(bridge.outputComplete(), "effects left an incomplete frame");
+        // A caster inside the mathematical main frustum must still be invisible
+        // if the host supplied it solely for reflection or shadow rendering.
+        scene[51] = 0;
+        scene[140] = 0;
+        auto red = triangle(.6f, 1, 0, 0, false, -.2f);
+        auto green = triangle(-.6f, 0, 1, 0, true, -.2f);
+        visible = {water, bg, red, green, green};
+        draws.resize(visible.size());
+        draws[0].passes = draws[1].passes = Dx12Interop::MainPass;
+        draws[2].passes = Dx12Interop::ReflectionPass;
+        draws[3].passes = Dx12Interop::NearShadowPass;
+        draws[4].passes = Dx12Interop::FarShadowPass;
+        const auto beforeMasked = bridge.stats();
+        frame();
+        image = readback(qt.get(), bridge.output());
+        expect(image.pixelColor(410, 144), 0, 0, 0, "reflection mesh leaked into main pass");
+        expect(image.pixelColor(102, 144), 0, 0, 0, "shadow mesh leaked into main pass");
+        check(bridge.stats().shadowDraws == beforeMasked.shadowDraws + 2 &&
+                  bridge.stats().reflectionDraws == beforeMasked.reflectionDraws + 1 &&
+                  bridge.stats().drawnMeshes == 2 && bridge.stats().drawnEffectMeshes == 3 &&
+                  bridge.outputComplete(),
+              "pass-specific submissions");
+        draws.clear();
+        scene = {};
+        sky = {};
+        // Directional blur must pick up only the projected neighbour along X.
+        atlas = QImage(32, 32, QImage::Format_RGBA8888);
+        twoTone(atlas, Qt::red, Qt::green);
+        visible = {face(1)};
+        frame();
+        const auto sharp = readback(qt.get(), bridge.output());
+        const auto beforePost = bridge.stats();
+        post[0] = 1;
+        post[1] = -1;
+        post[2] = 16;
+        post[3] = 1;
+        QMatrix4x4 previous;
+        previous.translate(.06f, 0.f, 0.f);
+        std::memcpy(post.data() + 8, previous.constData(), 64);
+        frame();
+        const auto motion = readback(qt.get(), bridge.output());
+        check(motion.pixelColor(253, 144).green() > sharp.pixelColor(253, 144).green() + 50 &&
+                  motion.pixelColor(260, 144).red() < 3 &&
+                  bridge.stats().postDraws == beforePost.postDraws + 1,
+              "directional post effect missing or reversed");
+        post[0] = 0;
+        frame();
+        expect(readback(qt.get(), bridge.output()).pixelColor(253, 144), 255, 0, 0,
+               "blur survived zero shutter");
+        atlas = {};
+        // Build a dark receiver with two closer bright green strips. At the
+        // tested point only the green channel should gain indirect light.
+        auto plane = [](float left, float right, float depth, float red, float green, float blue) {
+            auto mesh = std::make_shared<ChunkMesh>();
+            for (auto p : {QPointF(left, -1), QPointF(left, 1), QPointF(right, 1), QPointF(right, -1)}) {
+                const float unit = .57735027f * depth;
+                mesh->opaque.push_back({float(p.x() / 256. - 1.) * unit * 512.f / 288.f, float(p.y()) * unit,
+                                        -depth, -.45f, .85f, .3f, red, green, blue, 1, -1, -1});
+            }
+            mesh->opaqueIndices = {0, 1, 2, 0, 2, 3};
+            return mesh;
+        };
+        view.perspective(60, 512.f / 288.f, .1f, 100.f);
+        visible = {plane(0, 512, 4, .25f, .25f, .25f), plane(164, 199, 3, 0, 1, 0),
+                   plane(313, 348, 3, 0, 1, 0)};
+        post[3] = 0;
+        frame();
+        const auto unlit = readback(qt.get(), bridge.output()).pixelColor(256, 144);
+        post[3] = 1;
+        frame();
+        const auto indirect = readback(qt.get(), bridge.output()).pixelColor(256, 144);
+        std::fprintf(stderr, "GI receiver RGB %d,%d,%d -> %d,%d,%d\n", unlit.red(), unlit.green(),
+                     unlit.blue(), indirect.red(), indirect.green(), indirect.blue());
+        check(indirect.green() > unlit.green() + 1 && std::abs(indirect.red() - unlit.red()) <= 1 &&
+                  std::abs(indirect.blue() - unlit.blue()) <= 1,
+              "missing colored indirect illumination");
+        view.setToIdentity();
+        post = {};
+        auto huge = face(1);
+        huge->opaque.resize(Dx12Interop::FrameBytes / sizeof(Vertex) + 1024);
+        visible = {huge};
+        const auto startLarge = bridge.stats();
+        frame();
+        check(!bridge.outputComplete() && bridge.stats().pending && !bridge.stats().frameDropped &&
+                  bridge.stats().drawnMeshes == 0,
+              "partial mesh drawn or dropped");
+        frame();
+        check(bridge.outputComplete() && bridge.stats().uploads == startLarge.uploads + 1,
+              "large mesh did not finish streaming");
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 255, 255, 255, "large indexed mesh");
+        atlas = QImage(2048, 2048, QImage::Format_RGBA8888);
+        atlas.fill(Qt::green);
+        frame();
+        check(!bridge.outputComplete() && bridge.stats().pending, "oversized atlas not streamed");
+        atlas.fill(Qt::yellow);
+        frame();
+        check(!bridge.outputComplete() && bridge.stats().pending, "old partial atlas was reused");
+        frame();
+        check(bridge.outputComplete() && bridge.stats().uploads == startLarge.uploads + 1,
+              "atlas replacement missed convergence");
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 255, 255, 0,
+               "stale atlas after replacement");
+        atlas = {};
+        visible.assign(Dx12Interop::MaxMeshes + 1, nullptr);
+        visible.back() = huge;
+        frame();
+        check(!bridge.outputComplete() && bridge.stats().frameDropped == 1, "mesh limit not reported");
+        check(!bridge.stats().residentBytes, "evicted geometry stayed allocated");
+        visible = {huge};
+        frame();
+        check(bridge.stats().pending, "missing in-flight geometry");
+        visible = {triangle(0, 1, 0, 0, true)};
+        frame();
+        check(bridge.outputComplete(), "stale partial mesh blocked edit");
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 255, 0, 0,
+               "canceled geometry reappeared");
+        std::vector<std::array<float, 3>> excessive(Dx12Interop::MaxInstances + 1);
+        draws.resize(1);
+        draws[0].offsets = excessive;
+        frame();
+        check(!bridge.outputComplete() && bridge.stats().frameDropped == 1, "instance limit not reported");
+        draws.clear();
+        visible.clear();
+        for (int i = 0; i < 600; ++i)
+            visible.push_back(triangle(0, 0, 1, 0, false));
+        const auto many = bridge.stats();
+        for (int i = 0; i < 16; ++i) {
+            frame();
+            if (bridge.outputComplete())
+                break;
+        }
+        const auto done = bridge.stats();
+        check(bridge.outputComplete() && done.drawnMeshes == 600 && done.uploads == many.uploads + 600,
+              "large scene failed to converge");
+        expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 0, 255, 0, "large draw set");
+        std::fprintf(
+            stderr,
+            "Per-pixel checks passed, %llu copied, %llu complete, %llu mip dispatches, "
+            "%llu blended, %llu water, %llu shadows, %llu reflections, 600 meshes in %llu submissions\n",
+            done.copies, done.completeCopies, done.mipDispatches, done.transparentDraws, done.waterDraws,
+            done.shadowDraws, done.reflectionDraws, done.frames - many.frames);
+        check(!bridge.setOutputSize({-1, 1024}) && !bridge.setOutputSize({4096, 4096}) &&
+                  bridge.outputComplete(), "invalid resize disturbed valid frame");
+        for (auto size : {QSize(811, 507), QSize(1920, 1080), QSize(512, 288)}) {
+            check(bridge.setOutputSize(size) && !bridge.outputComplete() && !bridge.output(),
+                  "old frame exposed while resizing");
+            frame();
+            const auto resized = readback(qt.get(), bridge.output());
+            check(resized.size() == size && bridge.outputComplete() &&
+                      bridge.stats().uploads == done.uploads, "resize evicted geometry");
+            expect(resized.pixelColor(size.width()/2, size.height()/2), 0, 255, 0, "resize changed content");
+        }
+        visible.resize(1);
+        {
+            Dx12Interop second(QSize(641, 361));
+            second.probe(qt.get(), visible, view, draws, &atlas);
+            check(second.available() && second.stats().wicked == wicked, "second viewport failed");
+            QElapsedTimer timer;
+            timer.start();
+            while (!second.output() && timer.elapsed() < timeout) {
+                if (second.stats().frames)
+                    second.poll();
+                else
+                    second.probe(qt.get(), visible, view, draws, &atlas);
+                QThread::yieldCurrentThread();
+            }
+            auto resized = readback(qt.get(), second.output());
+            check(resized.size() == QSize(641, 361), "wrong viewport size");
+            expect(resized.pixelColor(320, 180), 0, 255, 0, "resized projection");
+        }
+        {
+            Dx12Interop closing;
+            closing.probe(qt.get(), visible, view);
+            check(closing.available(), "device recreation failed");
+            QElapsedTimer timer;
+            timer.start();
+            while (!closing.stats().frames && closing.available() && timer.elapsed() < timeout) {
+                closing.probe(qt.get(), visible, view);
+                QThread::yieldCurrentThread();
+            }
+            check(closing.stats().frames == 1 && !closing.output(), "missing in-flight producer");
+            // Destroy before a consumer copy, while the producer may still be busy.
+        }
+        {
+            Dx12Interop startup;
+            startup.probe(qt.get(), visible, view);
+            check(startup.available(), "early shutdown setup failed");
+            // Destroy while the background pipeline creation may be running.
         }
         return 0;
     } catch (const std::exception &e) {
-        std::fprintf(stderr,"FAIL %s\n",e.what());
+        std::fprintf(stderr, "FAIL %s\n", e.what());
         return 1;
     }
 }

@@ -3,6 +3,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <iostream>
@@ -83,6 +84,29 @@ int main(int argc, char **argv) {
             check(!store.commit(error), "non-directory target fails");
             check(bytes(root + "/石柱.wbasset") == original && bytes(root + "/blocked") == "unrelated file",
                   "rollback preserves original and unrelated file");
+        }
+        {
+            // A large unrelated card is scanned twice in the same process.
+            // Replace a byte without changing its size or last-write timestamp.
+            const auto isolated = tmp.filePath("large");
+            check(QDir().mkpath(isolated), "large card directory");
+            const auto file = isolated + "/column.wbasset";
+            auto data = original + QByteArray(2 * 1024 * 1024, 'a');
+            write(file, data);
+            const auto written = QFileInfo(file).lastModified();
+            wb::SharedLibrary store(isolated);
+            check(store.begin(error), "scan large card");
+            auto replacement = row;
+            replacement["name"] = "column";
+            check(store.put(replacement, world, store.entries()[a.id].toObject()["record"].toString(), error),
+                  "stage large replacement");
+            data.back() = 'b';
+            write(file, data);
+            QFile f(file);
+            check(f.open(QIODevice::ReadWrite) && f.setFileTime(written, QFileDevice::FileModificationTime),
+                  "restore last-write timestamp");
+            f.close();
+            check(!store.commit(error) && bytes(file) == data, "cached scan never overwrites external edits");
         }
         // Reject stale snapshots before any write.
         {

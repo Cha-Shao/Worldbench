@@ -63,6 +63,14 @@ def validate(dist, version, source_commit, source_clean):
     for name, key in (("Worldbench.exe", "executable_sha256"), ("WorldbenchMcp.exe", "mcp_sha256")):
         if digest(dist / name) != info.get(key):
             raise ValueError(f"Binary digest mismatch: {name}")
+    module = dist / "WorldbenchWicked.dll"
+    if module.exists() or info.get("wicked_sha256") is not None:
+        if not module.is_file() or digest(module) != info.get("wicked_sha256"):
+            raise ValueError("Wicked module missing or changed")
+        notice = Path(__file__).resolve().parents[1] / "licenses" / "WickedEngine-MIT.txt"
+        installed = dist / "licenses" / notice.name
+        if not installed.is_file() or digest(installed) != digest(notice):
+            raise ValueError("Wicked Engine license missing or changed")
     report = dist / "release-tests.xml"
     if digest(report) != info.get("test_report_sha256") or info.get("tests_passed") is not True:
         raise ValueError("Missing or changed successful test report")

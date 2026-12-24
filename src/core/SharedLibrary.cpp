@@ -10,6 +10,12 @@
 #include <QUuid>
 #include <QtEndian>
 #include <filesystem>
+#include <optional>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <QMutex>
+#include <io.h>
+#endif
 
 namespace wb {
 namespace {
@@ -28,6 +34,58 @@ QJsonArray sortedFolders(const QJsonArray &folders) {
 QString digest(const QString &path) {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(projectDigest(f).toHex()) : QString{};
+}
+// Directory scans repeatedly encounter the same large terrain cards. Cache
+// only their scan result. Reads, replacements, moves and deletes still verify
+// bytes, including a same-size edit with a restored last-write timestamp.
+QString scanDigest(const QFileInfo &file) {
+#ifdef Q_OS_WIN
+    if (file.size() >= (1 << 20)) {
+        struct Entry {
+            quint64 volume, index;
+            qint64 changed, written, size;
+            QString digest;
+        };
+        static QMutex mutex;
+        static QHash<QString, Entry> records;
+        const auto path = file.absoluteFilePath();
+        QFile input(path);
+        if (!input.open(QIODevice::ReadOnly)) return {};
+        const auto h = reinterpret_cast<HANDLE>(_get_osfhandle(input.handle()));
+        auto stamp = [&]() -> std::optional<Entry> {
+            BY_HANDLE_FILE_INFORMATION info{};
+            FILE_BASIC_INFO basic{};
+            if (!GetFileInformationByHandle(h, &info) ||
+                !GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof(basic)) ||
+                !basic.ChangeTime.QuadPart || !(info.nFileIndexHigh || info.nFileIndexLow))
+                return {};
+            return Entry{info.dwVolumeSerialNumber, (quint64(info.nFileIndexHigh)<<32) | info.nFileIndexLow,
+                         basic.ChangeTime.QuadPart, basic.LastWriteTime.QuadPart,
+                         (qint64(info.nFileSizeHigh)<<32) | info.nFileSizeLow, {}};
+        };
+        auto same = [](const Entry &a, const Entry &b) {
+            return a.volume == b.volume && a.index == b.index && a.changed == b.changed &&
+                   a.written == b.written && a.size == b.size;
+        };
+        auto initial = stamp();
+        if (initial) {
+            QMutexLocker guard(&mutex);
+            auto it = records.constFind(path);
+            if (it != records.cend() && same(*it, *initial)) return it->digest;
+        }
+        const auto result = QString::fromLatin1(projectDigest(input).toHex());
+        if (initial && !result.isEmpty()) {
+            auto after = stamp();
+            if (!after || !same(*initial, *after)) return {};
+            initial->digest = result;
+            QMutexLocker guard(&mutex);
+            if (records.size() >= 512) records.erase(records.begin());
+            records.insert(path, *initial);
+        }
+        return result;
+    }
+#endif
+    return digest(file.absoluteFilePath());
 }
 bool regular(QString path) {
     path = QFileInfo(path).absoluteFilePath();
@@ -311,7 +369,12 @@ bool SharedLibrary::read(QString &error) {
                 r["name"] = f.completeBaseName();
                 r["folder"] = folder;
                 r["path"] = rel;
-                r["record"] = digest(f.absoluteFilePath());
+                const auto record = scanDigest(f);
+                if (record.isEmpty()) {
+                    error = "资产读取失败或已变化，请刷新：" + rel;
+                    return false;
+                }
+                r["record"] = record;
                 r["previewKey"] = r.value("record");
                 rows[id] = r;
             }
@@ -523,6 +586,8 @@ bool SharedLibrary::commit(QString &error) {
             continue;
         auto from = QDir(root).filePath(old.value("path").toString()),
              to = QDir(backup).filePath(old.value("path").toString());
+        if (!regular(from) || digest(from) != old.value("record").toString())
+            return fail("资产已被其他窗口修改，请刷新后重试：" + from);
         if (!mkdir(QFileInfo(to).absolutePath()) || !QFile::rename(from, to))
             return fail("无法移动原资产：" + from);
         moved.append({from, to});

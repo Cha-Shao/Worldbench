@@ -265,6 +265,7 @@ Item {
   preventStealing:true
   cursorShape:root.draggingFall?Qt.ClosedHandCursor:root.findFall(Qt.point(mouseX,mouseY))?Qt.OpenHandCursor:root.origin?Qt.CrossCursor:root.socket(Qt.point(mouseX,mouseY))?Qt.PointingHandCursor:Qt.ArrowCursor
   onPressed:function(mouse){
+   if(viewport.handlesNavigation(mouse.buttons,mouse.modifiers)){mouse.accepted=false;return}
    const handle=root.findFall(mouse)
    if(handle && !editor.commandBusy && !(mouse.modifiers&Qt.AltModifier)){
     root.fallAt=handle.percent;root.draggingFall=handle;return

@@ -438,8 +438,7 @@ void Viewport::sampleSculpt(QPointF point) {
         finishSculpt(true);
 }
 bool Viewport::builderPress(QMouseEvent *e) {
-    if (e->modifiers().testFlag(Qt::AltModifier) || e->button() == Qt::MiddleButton ||
-        m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton))
+    if (e->modifiers().testFlag(Qt::AltModifier) || m_gesture != Gesture::None)
         return false;
     if (m_builder->tool() == "block" && e->button() == Qt::RightButton) {
         m_builderRightPending = true;
@@ -669,11 +668,11 @@ void Viewport::beginBuilderNavigation() {
     m_builderRightPending = false;
     if (!m_builder || m_builder->tool() != "block" || m_builder->assetId() != m_builderRightAsset)
         return;
+    if (m_builderRightGesture == Gesture::None) return;
     m_buttons = Qt::RightButton;
-    m_altNav = false;
-    m_anchorGlobal = m_builderRightGlobal;
-    setCursor(QCursor(Qt::BlankCursor));
-    beginRawInput();
+    m_pointer = m_builderRightStart;
+    pick(m_pointer);
+    startNavigation(m_builderRightGesture, m_builderRightGlobal, m_navigationModifiers);
 }
 void Viewport::builderView(const QString &view) {
     if (!m_builder || !m_builder->asset())

@@ -331,7 +331,8 @@ int Viewport::hitGizmo(QPointF p, const QVariantMap &overlay) const {
     return axis;
 }
 bool Viewport::pressGizmo(QPointF p, bool duplicate) {
-    if (!m_editor || (m_editor->assetBusy() && (m_builder || !m_editor->canDragTerrain())) || m_editor->terrainEditing())
+    if (!m_editor || (m_editor->assetBusy() &&
+        (m_builder || (!m_editor->canDragTerrain() && !m_editor->canResumeNetworkDrag()))) || m_editor->terrainEditing())
         return false;
     if (duplicate && (gizmoMode() != 0 || m_editor->commandBusy() || m_editor->exportBusy() ||
                       (m_builder && (m_builder->gestureActive() || m_builder->tool() == "pivot" ||

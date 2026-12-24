@@ -3,6 +3,7 @@
 #include "Drainage.h"
 #include <QHash>
 #include <QSet>
+#include <QTransform>
 #include <algorithm>
 #include <cmath>
 #include <future>
@@ -130,18 +131,18 @@ int valleyRadius(double length,int meander) {
 }
 using Course=std::vector<QPointF>;
 double span(QPointF v) {return std::hypot(v.x(),v.y());}
+QRect valleyBounds(QPointF start,QPointF finish,int meander) {
+    const int radius=valleyRadius(span(finish-start),meander);
+    return QRect(start.toPoint(),finish.toPoint()).normalized().adjusted(-radius,-radius,radius,radius);
+}
 
 Course riverRoute(const World &w,const WaterNode &a,const WaterNode &b,int meander,
                   const std::function<void()> &checkpoint) {
     using namespace terrain;
     const QPointF start(a.position.x(),a.position.z()),finish(b.position.x(),b.position.z());
     const double length=span(finish-start);
-    const int radius=valleyRadius(length,meander);
-    if(!radius||length<6)return {start,finish};
-    const QRect limits=QRect(QPoint(qRound(start.x()),qRound(start.y())),
-                             QPoint(qRound(finish.x()),qRound(finish.y()))).normalized()
-                       .adjusted(-radius,-radius,radius,radius)
-                       .intersected(QRect(w.originX,w.originZ,w.width,w.depth));
+    if(!meander||length<6)return {start,finish};
+    const QRect limits=valleyBounds(start,finish,meander).intersected(QRect(w.originX,w.originZ,w.width,w.depth));
     if(limits.isEmpty())return {start,finish};
     // Adjacent bank probes revisit most columns of a short reach. Cache
     // only this immutable height patch, never an entire map or a past edit.
@@ -259,9 +260,29 @@ Course riverRoute(const World &w,const WaterNode &a,const WaterNode &b,int meand
     int step=1;
     while((limits.width()/step+3LL)*(limits.height()/step+3LL)>70000)++step;
     Course coarse=search(start,finish,limits,step);
-    if(coarse.size()==2||step==1)return coarse;
-    Course fine{start};
+    if(step==1)return coarse;
     int remainingCells=150000;
+    if(coarse.size()==2) {
+        // A flat coarse pass can miss an entire one-block ridge between
+        // sample rows. Check the actual stamp centres before taking the
+        // straight shortcut. Spend only the existing refinement allowance.
+        if(a.basin || b.basin || y0!=y1)return coarse;
+        const QRect direct=QRect(start.toPoint(),QSize(1,1))|QRect(finish.toPoint(),QSize(1,1));
+        for(int pad=64;pad>=8;pad/=2) {
+            const auto rect=direct.adjusted(-pad,-pad,pad,pad).intersected(limits);
+            if((rect.width()+3LL)*(rect.height()+3LL)>remainingCells)continue;
+            const int count=int(std::ceil(length*1.5));
+            for(int i=1;i<count;++i) {
+                if(!(i%1024))checkpoint();
+                const auto point=start+(finish-start)*(double(i)/count);
+                if(std::abs(elevation(qRound(point.x()),qRound(point.y()))-y0)>1)
+                    return search(start,finish,rect,1);
+            }
+            break;
+        }
+        return coarse;
+    }
+    Course fine{start};
     for(size_t i=0;i+1<coarse.size();) {
         const size_t j=std::min(i+10,coarse.size()-1);
         QRect rect;
@@ -283,6 +304,80 @@ Course riverRoute(const World &w,const WaterNode &a,const WaterNode &b,int meand
     return fine;
 }
 
+// Compare immutable height snapshots, including edits skipped by a cancelled
+// build. A caller's most recent brush rectangle alone cannot prove reuse.
+struct ValleyChanges {
+    const std::function<void()> &checkpoint;
+    QRect area;
+    int groups=0,pages=0;
+
+    // Copy-on-write keeps untouched groups and pages identical. Inspect only
+    // changed pages, including removed ones (undo), and cap the comparison.
+    bool changedColumns(const HeightDeltas &a,const HeightDeltas &b,int width,QRect &local) {
+        if(&a==&b)return true;
+        auto compare=[&](const auto &before,const auto &after,bool additions) {
+            for(const auto &[id,group]:before) {
+                if(++groups>65536)return false;
+                if(!(groups%1024))checkpoint();
+                const auto it=after.find(id);
+                const auto *other=it==after.end()?nullptr:it->second.get();
+                if(group.get()==other)continue;
+                for(const auto &[p,page]:group->pages) {
+                    const HeightDeltas::Page *old=nullptr;
+                    if(other) {
+                        const auto prev=other->pages.find(p);
+                        if(prev!=other->pages.end())old=prev->second.get();
+                    }
+                    if(old && (additions || old==page.get()))continue;
+                    if(++pages>4096)return false;
+                    if(!(pages%64))checkpoint();
+                    const int first=(id*HeightDeltas::GroupPages+p)*HeightDeltas::PageColumns;
+                    for(int k=0;k<HeightDeltas::PageColumns;++k) {
+                        if(page->values[k]==(old?old->values[k]:0))continue;
+                        const int col=first+k;
+                        local|=QRect(col%width,col/width,1,1);
+                    }
+                }
+            }
+            return true;
+        };
+        return compare(a.groups(),b.groups(),false) && compare(b.groups(),a.groups(),true);
+    }
+    bool instance(const TerrainInstance &a,const TerrainInstance &b) {
+        if(a.libraryOnly && b.libraryOnly)return true;
+        // Compare the transforms and shared rasters without scanning either
+        // the texture data or voxel paint pages.
+        auto current=b;
+        current.edits=a.edits;
+        const bool same=a.rasters()==b.rasters() && a.previewField==b.previewField && a==current;
+        if(same && a.edits==b.edits)return true;
+        // A tilted surface uses a vertical ray intersection. Its support is
+        // height-dependent, so fall back to a cold search for these edits.
+        if(a.rotationX || a.rotationZ || b.rotationX || b.rotationZ)return false;
+        const auto *grid=a.edits?a.edits.get():b.edits.get();
+        if(!same || (a.edits && b.edits &&
+            (a.edits->width!=b.edits->width || a.edits->depth!=b.edits->depth))) {
+            area|=a.bounds().toAlignedRect().adjusted(-1,-1,1,1);
+            area|=b.bounds().toAlignedRect().adjusted(-1,-1,1,1);
+            return true;
+        }
+        const HeightDeltas empty;
+        QRect local;
+        if(!changedColumns(a.edits?a.edits->heights:empty,b.edits?b.edits->heights:empty,grid->width,local))return false;
+        if(local.isEmpty())return true;
+        // A changed sample influences both neighbouring interpolation cells.
+        // Project that support through the same yaw and scale as surface().
+        const double dx=std::max(1,grid->width-1),dz=std::max(1,grid->depth-1);
+        const QRectF uv(QPointF((local.left()-1)/dx-.5,(local.top()-1)/dz-.5),
+                        QPointF((local.right()+1)/dx-.5,(local.bottom()+1)/dz-.5));
+        QTransform toWorld;
+        toWorld.translate(a.x+(a.width-1)*.5,a.z+(a.depth-1)*.5);
+        toWorld.rotate(-a.rotationY);
+        toWorld.scale(std::max(1,a.width-1)*a.scaleX/100.,std::max(1,a.depth-1)*a.scaleZ/100.);
+        area|=toWorld.mapRect(uv).toAlignedRect().adjusted(-1,-1,1,1);
+        return true;
+    }
+};
 }
 // Keep only raw valley paths, never stamped water columns. Width profiles,
 // mouths, bed edits, cooling, and cut limits are applied on every rebuild.
@@ -303,23 +398,28 @@ struct RiverRouteCache {
     QHash<QString,Entry> paths;
     size_t bytes=0;
     explicit RiverRouteCache(const World &w):terrain(w.heights),bounds(w.originX,w.originZ,w.width,w.depth),seaLevel(w.seaLevel) {}
-    bool matches(const World &w) const {
+    bool changes(const World &w,ValleyChanges &diff) const {
         // Terrain snapshots share immutable rasters and copy-on-write edits.
         // HeightField::operator== can fall back to scanning the whole world.
         const auto &a=terrain,&b=w.heights;
         if(seaLevel!=w.seaLevel || bounds!=QRect(w.originX,w.originZ,w.width,w.depth) ||
            a.width!=b.width || a.depth!=b.depth || a.originX!=b.originX || a.originZ!=b.originZ ||
            a.seed!=b.seed || a.generator!=b.generator || a.baseHeight!=b.baseHeight ||
-           a.variation!=b.variation || a.flat!=b.flat || a.dense!=b.dense || a.foundation!=b.foundation ||
+           a.variation!=b.variation || a.flat!=b.flat || a.dense!=b.dense ||
            a.soloTarget!=b.soloTarget || a.layers.size()!=b.layers.size() || a.instances.size()!=b.instances.size())return false;
+        QRect local;
+        if(a.foundation!=b.foundation) {
+            const HeightDeltas empty;
+            if(!diff.changedColumns(a.foundation?a.foundation->heights:empty,b.foundation?b.foundation->heights:empty,
+                                    w.width,local))return false;
+        }
         for(size_t i=0;i<a.layers.size();++i) {
             const auto &x=a.layers[i],&y=b.layers[i];
-            if(x.id!=y.id || x.enabled!=y.enabled || x.deltas!=y.deltas)return false;
+            if(x.id!=y.id || x.enabled!=y.enabled || !diff.changedColumns(*x.deltas,*y.deltas,w.width,local))return false;
         }
-        for(size_t i=0;i<a.instances.size();++i) {
-            const auto &x=a.instances[i],&y=b.instances[i];
-            if(x.rasters()!=y.rasters() || x.edits!=y.edits || x.previewField!=y.previewField || x!=y)return false;
-        }
+        diff.area=local.translated(w.originX,w.originZ);
+        for(size_t i=0;i<a.instances.size();++i)
+            if(!diff.instance(a.instances[i],b.instances[i]))return false;
         return true;
     }
 };
@@ -379,7 +479,7 @@ struct ChannelHit {
     int bed=0,level=0,bank=0;
     QString material, owner, style;
     int reference=-9999;
-    bool side=false,painted=false,mouth=false;
+    bool side=false,painted=false,mouth=false,fallChannel=false;
     int band=-1;
     float along=0;
     int ground=0;
@@ -820,7 +920,9 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                     if (seen.insert(k).second && ground(k)<y) queue.push_back(k);
             }
             if (open) continue;
+            size_t filled=0;
             for (int i:queue) {
+                if(!(++filled%4096))checkpoint();
                 auto &h=hits[i];
                 if (h.distance<0 && h.level>=y) continue;
                 h={-1.,ground(i),y,node.bank,node.bed,node.id,node.id};
@@ -832,7 +934,8 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         stamp({p.x()+shift,p.z()+shift,0,node.width*.5,y,y,node.depth,node.bank},node,node.id);
     }
     auto previous=routes && w.generated && w.generated->channels ? w.generated->channels->routes.cache : nullptr;
-    if(previous && !previous->matches(w))previous.reset();
+    ValleyChanges changed{checkpoint};
+    if(previous && !previous->changes(w,changed))previous.reset();
     std::shared_ptr<RiverRouteCache> nextRoutes;
     size_t reused=0;
     struct Job {
@@ -853,7 +956,12 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
         Job job{&edge,a,b,fromLevel,toLevel,{a->position,b->position,a->width,b->width,edge.meander,a->basin,b->basin},{}};
         if(previous && job.needsRoute()) {
             const auto it=previous->paths.constFind(edge.id);
-            if(it!=previous->paths.cend() && it->parameters==job.params) {
+            // All elevation and bank probes, including refinement, are
+            // clamped to the search window. A change off the path but inside
+            // the window may open a better valley and must still reroute.
+            if(it!=previous->paths.cend() && it->parameters==job.params &&
+               (changed.area.isEmpty() || !changed.area.intersects(valleyBounds(
+                   {a->position.x(),a->position.z()},{b->position.x(),b->position.z()},edge.meander)))) {
                 job.course=it->course;
                 ++reused;
             }
@@ -1067,11 +1175,11 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     using Ring=std::unordered_map<int,Shore>;
     Ring ring;
     auto neighbours=[&](int col,auto fn) {
-        const int x=w.originX+col%w.width,z=w.originZ+col/w.width;
-        for(const auto &delta:std::array<QPoint,4>{{{1,0},{-1,0},{0,1},{0,-1}}}) {
-            const int i=x+delta.x(),j=z+delta.y();
-            if(w.contains(i,0,j))fn(w.column(i,j));
-        }
+        const int x=col%w.width;
+        if(x+1<w.width)fn(col+1);
+        if(x)fn(col-1);
+        if(col<(w.depth-1)*w.width)fn(col+w.width);
+        if(col>=w.width)fn(col-w.width);
     };
     // Only enter edited columns connected to a live reach. A waterfall's
     // vertical curtain must never act as the level for lateral expansion.
@@ -1082,15 +1190,19 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     };
     // Derive the protected strip from the unedited footprint. Old bed edits
     // can otherwise erase the very drop needed to identify the waterfall.
-    std::unordered_set<int> fallChannel;
     std::vector<int> strip;
+    size_t processed=0;
     for (auto &[col,h]:hits) {
+        if(!(++processed%4096))checkpoint();
         if (h.distance<0) continue;
         neighbours(col,[&](int c) {
             const auto it=hits.find(c);
             if(it==hits.end())return;
             const auto &other=it->second;
-            if(std::abs(other.level-h.level)>1 && fallChannel.insert(col).second)strip.push_back(col);
+            if(!h.fallChannel && std::abs(other.level-h.level)>1) {
+                h.fallChannel=true;
+                strip.push_back(col);
+            }
             // Wet voxels occupy (bed,level]. A one-deep step can otherwise
             // touch only at an edge. Extend the upper reach down one voxel
             // without lifting the downstream surface or reshaping lake beds.
@@ -1104,20 +1216,24 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     for (size_t first=0,pass=0;pass<16 && first<strip.size();++pass) {
         const auto end=strip.size();
         for (;first<end;++first) {
+            if(!(++processed%4096))checkpoint();
             const int col=strip[first];
             neighbours(col,[&](int c) {
                 auto it=hits.find(c);
-                if (it!=hits.end() && it->second.distance>=0 && fallChannel.insert(c).second)
+                if (it!=hits.end() && it->second.distance>=0 && !it->second.fallChannel) {
+                    it->second.fallChannel=true;
                     strip.push_back(c);
+                }
             });
         }
     }
     if(!s.bedEdits.isEmpty()) {
         std::vector<int> frontier;
         for(auto &[col,h]:hits) {
+            if(!(++processed%4096))checkpoint();
             if(const auto *edit=editAt(col,h.owner)) {
                 const int height=edit->resolve(h.bed);
-                h.bed=fallChannel.contains(col) ? std::min(height,h.level-1) : height;
+                h.bed=h.fallChannel ? std::min(height,h.level-1) : height;
                 if(!edit->material.isEmpty()) {h.material=edit->material;h.painted=true;}
             }
             if(h.bed<h.level)frontier.push_back(col);
@@ -1143,6 +1259,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 });
                 if (downstream) return;
                 auto next=src;
+                next.fallChannel=false; // New bank cells were outside the protected strip.
                 next.bed=height;
                 next.reference=ground;
                 next.painted=!edit->material.isEmpty();
@@ -1154,8 +1271,8 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             });
         }
     }
-    auto offer=[](Ring &r,int index,Shore candidate){
-        auto [it,created]=r.emplace(index,candidate);
+    auto offer=[](Ring &r,int index,const Shore &candidate){
+        auto [it,created]=r.try_emplace(index,candidate);
         const auto &old=it->second;
         if(!created && (candidate.level>old.level || (candidate.level==old.level && (candidate.width>old.width || (candidate.width==old.width && candidate.owner<old.owner)))))
             it->second=candidate;
@@ -1182,16 +1299,15 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
             }
         });
         auto &column=out[col];
-        column={h.bed,h.level,curtain,h.material,h.owner,0,h.style,fallChannel.contains(col),h.reference,h.side,h.painted,h.band};
+        column={h.bed,h.level,curtain,h.material,h.owner,0,h.style,h.fallChannel,h.reference,h.side,h.painted,h.band};
         if(!travel.isEmpty())column.flowDistance=float(travel.value(h.owner)+h.along);
     }
-    std::unordered_set<int> seen;
+    // Every stamped column and every earlier ring is already in out.
     for(int distance=1;!ring.empty();++distance) {
         Ring next;
         for(const auto &[col,shore]:ring) {
             if(!(++inspected%4096))checkpoint();
             if(inspected>1000000)throw std::runtime_error("河岸覆盖超过 100 万列，请调小岸坡宽度");
-            seen.insert(col);
             const int ground=w.heights[col];
             const auto *style=nodes.value(shore.style);
             const auto *edit=editAt(col,shore.owner);
@@ -1202,7 +1318,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                       style->basin?-9999:ground,false,painted};
             if(distance<shore.width)
                 neighbours(col,[&](int c){
-                    if(!hits.contains(c) && !ring.contains(c) && !seen.contains(c))offer(next,c,shore);
+                    if(!out.contains(c) && !ring.contains(c))offer(next,c,shore);
                 });
         }
         ring.swap(next);

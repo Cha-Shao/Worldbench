@@ -323,10 +323,21 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
     changed(before.creation.graphs, after.creation.graphs);
     changed(before.creation.pcgAssets, after.creation.pcgAssets);
     changed(before.creation.riverProfiles, after.creation.riverProfiles);
-    if (before.creation.caveMarkers != after.creation.caveMarkers)
+    if (before.creation.caveMarkers != after.creation.caveMarkers) {
+        // A marker is serialized only in its owning structure. Avoid rewriting
+        // unrelated records or conflicting with their versions in other windows.
+        auto byOwner = [](const auto &markers) {
+            QHash<QString, std::vector<wb::CaveMarker>> grouped;
+            for (const auto &marker : markers) grouped[marker.assetId].push_back(marker);
+            return grouped;
+        };
+        const auto old = byOwner(before.creation.caveMarkers);
+        const auto current = byOwner(after.creation.caveMarkers);
         for (const auto &a : after.creation.assets)
-            if (!ids.contains(a.id))
+            if ((old.contains(a.id) || current.contains(a.id)) && old.value(a.id) != current.value(a.id) &&
+                !ids.contains(a.id))
                 ids.append(a.id);
+    }
     for (const auto &t : after.heights.instances) {
         if (!t.librarySourceId.isEmpty())
             continue;

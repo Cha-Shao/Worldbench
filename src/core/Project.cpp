@@ -473,6 +473,10 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         auto stamp = payload->manifestDigest;
         if (!w.creation.archivedNetworks.value("roadEdges").toArray().isEmpty())
             stamp = projectDigest(stamp + "/no-network");
+        // Earlier builds left holes in surface tiles at every raised road column.
+        // Keep the cache for projects whose surface evaluation is unchanged.
+        if (!w.creation.roadEdges.empty())
+            stamp = projectDigest(stamp + "/road-surface-v1");
         cache = paintFile(stamp);
     }
     const size_t paletteCount=w.palette.size();

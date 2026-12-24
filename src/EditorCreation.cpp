@@ -1915,9 +1915,23 @@ bool Editor::creationFile(const QString &action, const QString &id, const QUrl &
     return true;
 }
 
+bool Editor::canResumeNetworkDrag() const {
+    if (m_pendingStrokes.empty() || paintBlocked() || m_stroke || m_terrainStart || m_creationStart ||
+        m_environmentStart || m_seaStart || m_parameterStart || !m_dragInstances.empty() || exportBusy() ||
+        (m_structureEditor && m_structureEditor->gestureActive())) return false;
+    const auto &s = m_world.creation;
+    const auto selected = [&](const auto &n) { return n.id == m_selectedNode; };
+    return std::any_of(s.roadNodes.begin(), s.roadNodes.end(), selected) ||
+           std::any_of(s.waterNodes.begin(), s.waterNodes.end(), selected);
+}
 void Editor::beginCreationTransform() {
-    if (!m_creationStart && !commandBusy())
-        m_creationStart = std::make_shared<const wb::CreationState>(m_world.creation);
+    const bool resume = canResumeNetworkDrag();
+    if (!resume && commandBusy()) return;
+    if (resume) {
+        m_strokeTimer.stop();
+        if (m_strokeCancel) m_strokeCancel->store(true);
+    }
+    m_creationStart = std::make_shared<const wb::CreationState>(m_world.creation);
 }
 void Editor::previewCreationTransform(const QVariantMap &changes) {
     if (!m_creationStart)
@@ -1999,18 +2013,37 @@ void Editor::endCreationTransform(bool cancel) {
         return;
     auto before = m_creationStart;
     m_creationStart.reset();
-    if (*before == m_world.creation)
+    if (cancel || *before == m_world.creation) {
+        if (cancel) m_world.creation = *before;
+        if (!m_pendingStrokes.empty()) m_strokeTimer.start();
+        if (cancel) emit changed();
         return;
+    }
+    // Dragging either network changes the node pose without writing an asset.
+    // A following drag or stroke cancels the worker, never its undo record.
+    if (before->waterNodes != m_world.creation.waterNodes ||
+        (before->roadNodes != m_world.creation.roadNodes &&
+         (!m_pendingStrokes.empty() || !before->roadEdges.empty()))) {
+        wb::Command move;
+        move.label = "变换创作实例";
+        move.creationBefore = std::move(before);
+        move.creationAfter = std::make_shared<const wb::CreationState>(m_world.creation);
+        m_pendingStrokes.push_back(std::move(move));
+        ++m_revision;
+        m_rejectStaleMeshes = true;
+        m_strokeTimer.start();
+        emit changed();
+        return;
+    }
     const auto next = m_world.creation;
     m_world.creation = *before;
-    if (cancel || !commitCreation(next, "变换创作实例"))
-        emit changed();
+    if (!commitCreation(next, "变换创作实例")) emit changed();
 }
 
 // The snapshot is computed on a worker. A guarded event loop keeps the native
 // synchronous GUI/MCP command contract while allowing progress and cancellation.
 // All mutating entry points see assetBusy; revision is checked again at publish.
-bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty) {
+bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty, CreationDelta *delta) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
         candidate.creation.waterNodes.empty() && candidate.creation.roadNodes.empty())
         return candidate.rebuildCreation(error);
@@ -2027,15 +2060,22 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     timer.setInterval(80);
     connect(&timer, &QTimer::timeout, this, &Editor::creationProgressChanged);
     connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
-    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter, terrainDirty] {
+    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter, terrainDirty, delta] {
         if (reuseScatter && !wb::validateCreation(candidate.creation, error)) return false;
-        return candidate.rebuildCreation(
+        const auto previous = candidate.generated;
+        const bool ok = candidate.rebuildCreation(
             error,
             [control](int percent, const QString &) {
                 control->progress = percent;
                 return !control->cancelled.load();
             },
             reuseMaterials, reuseScatter, terrainDirty);
+        if (ok && delta) compareGeneration(previous, candidate, *delta, control->cancelled);
+        if (ok && control->cancelled.load()) {
+            error = "已取消生成";
+            return false;
+        }
+        return ok;
     }));
     timer.start();
     loop.exec();

@@ -51,6 +51,7 @@ static void check(bool b, const char *what) {
 #include "TerrainEditingUiTests.h"
 #include "TerrainPerformance.h"
 #include "EditLatency.h"
+#include "RoadLatency.h"
 // clang-format on
 class UpdateServiceTests {
   public:
@@ -288,6 +289,11 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--asset-shelf-performance")) {
             const int at = app.arguments().indexOf("--asset-shelf-performance");
             assetShelfPerformance(editor, win, app.arguments().value(at + 1), settingsRoot);
+            return 0;
+        }
+        if (app.arguments().contains("--road-latency")) {
+            const int at = app.arguments().indexOf("--road-latency");
+            roadLatency(editor, win, app.arguments().value(at + 1), app.arguments().value(at + 2));
             return 0;
         }
         if (app.arguments().contains("--edit-latency")) {
@@ -1670,10 +1676,16 @@ int main(int argc, char **argv) {
                 const auto file=QUrl::fromLocalFile(temp.filePath("我的布局.json"));
                 editor.setShortcut("focus","Alt+J");
                 editor.setShortcut("toolCycle","");
+                editor.setShortcut("orbit","Ctrl+Alt+LeftButton");
+                editor.setShortcut("orbitCursor","");
+                editor.setShortcut("flyForward","I");
+                editor.setShortcut("flyFast","Ctrl");
                 check(editor.exportShortcuts(file),"export portable keymap");
                 editor.resetShortcuts();
                 check(editor.importShortcuts(file) && editor.shortcut("toolCycle").isEmpty() &&
-                      editor.shortcut("focus")=="Alt+J","keymap round trip retains explicit unbindings");
+                      editor.shortcut("focus")=="Alt+J" && editor.shortcut("orbit")=="Ctrl+Alt+LeftButton" &&
+                      editor.shortcut("orbitCursor").isEmpty() && editor.shortcut("flyForward")=="I" &&
+                      editor.shortcut("flyFast")=="Ctrl","keymap round trip retains gestures and explicit unbindings");
                 QFile bad(file.toLocalFile());
                 check(bad.open(QIODevice::WriteOnly),"bad preset fixture");
                 bad.write(R"({"schema":1,"name":"collision","bindings":{"focus":"Ctrl+S"}})");
@@ -1681,7 +1693,21 @@ int main(int argc, char **argv) {
                 {
                     const QSignalBlocker blockModalError(&editor);
                     check(!editor.importShortcuts(file) && editor.shortcut("focus")=="Alt+J","invalid preset rollback");
+                    for (const auto &entry : {R"("orbit":"MiddleButton")", R"("orbit":"LeftButton")",
+                                              R"("pan":"Ctrl+P")", R"("flyForward":"A")", R"("flyUp":"Shift+W")"}) {
+                        check(bad.open(QIODevice::WriteOnly), "write invalid navigation fixture");
+                        bad.write(QByteArray(R"({"schema":1,"name":"invalid","bindings":{)") + entry + "}}");
+                        bad.close();
+                        check(!editor.importShortcuts(file) && editor.shortcut("orbit")=="Ctrl+Alt+LeftButton",
+                              "gesture type and contextual conflicts reject the entire preset");
+                    }
                 }
+                check(bad.open(QIODevice::WriteOnly),"old keymap fixture");
+                bad.write(R"({"schema":1,"name":"legacy","bindings":{"save":"Alt+J","focus":""}})");
+                bad.close();
+                check(editor.importShortcuts(file) && editor.shortcut("save")=="Alt+J" &&
+                      editor.shortcut("focus").isEmpty() && editor.shortcut("pan")=="MiddleButton",
+                      "legacy keymaps retain custom keys and receive Worldbench navigation");
                 editor.resetShortcuts();
                 const auto presets=editor.shortcutPresets();
                 const auto blender = QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/keymaps/blender.json");
@@ -1765,9 +1791,11 @@ int main(int argc, char **argv) {
             check(editor.physicalMemoryGiB() > 0 && editor.terrainMemoryPercent() == 50 &&
                       std::abs(editor.terrainMemoryGiB() * 2 - editor.physicalMemoryGiB()) < .00001,
                   "default budget uses half the detected physical memory");
-            auto *invert = win->findChild<QObject *>("invertMiddleShift");
-            check(invert && !editor.invertMiddleShift(), "middle mouse defaults to orbit");
-            for (bool inverted : {false, true}) {
+            const auto blenderMap = QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/keymaps/blender.json");
+            check(editor.shortcut("pan")=="MiddleButton" && editor.shortcut("orbit")=="Alt+LeftButton",
+                  "Worldbench defaults to middle pan and Alt-left center orbit");
+            for (bool blender : {false, true}) {
+                if (blender) check(editor.importShortcuts(blenderMap), "switch to Blender for real drags");
                 for (bool shift : {false, true}) {
                     v->resetCamera();
                     const auto start = v->mapToScene({v->width()*.56, v->height()*.58}).toPoint();
@@ -1785,8 +1813,10 @@ int main(int argc, char **argv) {
                     QTest::mouseRelease(win, Qt::MiddleButton, mods, end);
                     const auto delta = v->camera() - camera;
                     check(delta.length() > .01, "middle drag moves camera");
-                    if (shift != inverted) {
+                    if (shift == blender) {
                         check((v->orbitPivot() - pivot - delta).length() < .001, "pan translates pivot with camera");
+                        check((before.column(0) - v->viewProjection().column(0)).length() < .001,
+                              "pan never rotates the view");
                     } else {
                         const auto clip = QVector4D(pivot, 1);
                         check(v->orbitPivot() == pivot &&
@@ -1795,10 +1825,53 @@ int main(int argc, char **argv) {
                               "orbit keeps the picked point at the same screen position");
                     }
                 }
-                check(QMetaObject::invokeMethod(invert, "toggle") &&
-                      QMetaObject::invokeMethod(invert, "toggled") && editor.invertMiddleShift() != inverted &&
-                      QSettings().value("input/invertMiddleShift").toBool() != inverted,
-                      "middle Shift checkbox updates and persists");
+            }
+            editor.resetShortcuts();
+            {
+                const auto origin = v->mapToScene({v->width()*.56, v->height()*.58}).toPoint();
+                const auto end = origin + QPoint(34, 10);
+                auto drag = [&](Qt::MouseButton button, Qt::KeyboardModifiers mods) {
+                    QTest::mousePress(win, button, mods, origin);
+                    QMouseEvent move(QEvent::MouseMove, end, win->mapToGlobal(end), Qt::NoButton, button, mods);
+                    QCoreApplication::sendEvent(win, &move);
+                    QTest::mouseRelease(win, button, mods, end);
+                };
+                v->resetCamera();
+                const auto before = v->cameraState();
+                drag(Qt::LeftButton, Qt::AltModifier);
+                check(v->cameraState()["position"] != before["position"] && v->cameraState()["yaw"] != before["yaw"],
+                      "Alt-left rotates and moves the camera");
+                const auto after = v->cameraState();
+                editor.setShortcut("orbit", "Ctrl+MiddleButton");
+                drag(Qt::LeftButton, Qt::AltModifier);
+                check(v->cameraState() == after, "rebinding disables Alt-left");
+                drag(Qt::MiddleButton, Qt::ControlModifier);
+                check(v->cameraState()["position"] != after["position"] && v->cameraState()["yaw"] != after["yaw"],
+                      "remapped orbit responds to the exact modifier");
+                const auto dollyStart = v->cameraState();
+                drag(Qt::RightButton, Qt::AltModifier);
+                check(v->cameraState()["position"] != dollyStart["position"] && v->cameraState()["yaw"] == dollyStart["yaw"],
+                      "dolly moves without rotation");
+                editor.setShortcut("look", "Shift+RightButton");
+                editor.setShortcut("flyUp", "F");
+                const auto lookStart = v->cameraState();
+                drag(Qt::RightButton, Qt::NoModifier);
+                check(v->cameraState() == lookStart, "the old look binding is inactive");
+                drag(Qt::RightButton, Qt::ShiftModifier);
+                check(v->cameraState()["position"] == lookStart["position"] && v->cameraState()["yaw"] != lookStart["yaw"],
+                      "custom look rotates in place");
+                QTest::mousePress(win, Qt::RightButton, Qt::ShiftModifier, origin);
+                const auto flightStart = v->camera();
+                QTest::keyPress(win, Qt::Key_F);
+                check(QTest::qWaitFor([&]{return v->camera().y() > flightStart.y()+.01f;},2000) &&
+                      v->camera().x() == flightStart.x() && v->camera().z() == flightStart.z(),
+                      "a remapped flight key takes priority over focus only during navigation");
+                QTest::mouseRelease(win, Qt::RightButton, Qt::ShiftModifier, origin);
+                QTest::keyRelease(win, Qt::Key_F);
+                const auto stopped = v->camera();
+                QTest::qWait(80);
+                check(v->camera()==stopped, "releasing remapped look cancels flight");
+                editor.resetShortcuts();
             }
             v->resetCamera();
             settings->setProperty("page", "performance");
@@ -1872,6 +1945,33 @@ int main(int argc, char **argv) {
             check(editor.shortcutRecording() && candidate && candidate->property("text").toString() == "Ctrl+S",
                   "Save All row opens the recorder with its own binding");
             click("shortcutCancel");
+            auto recordMouse = [&](Qt::MouseButton button, Qt::KeyboardModifiers mods) {
+                auto *pad = visualItem(win->contentItem(), "shortcutMousePad");
+                check(pad && pad->isVisible(), "mouse recorder is visible");
+                QTest::mouseClick(win, button, mods, pad->mapToScene({pad->width()/2,pad->height()/2}).toPoint());
+            };
+            capture("orbit", "环绕");
+            recordMouse(Qt::MiddleButton, Qt::ControlModifier | Qt::ShiftModifier);
+            click("shortcutSave");
+            check(editor.shortcut("orbit") == "Ctrl+Shift+MiddleButton", "record modifiers and a mouse button");
+            capture("pan", "平移");
+            recordMouse(Qt::MiddleButton, Qt::ControlModifier | Qt::ShiftModifier);
+            click("shortcutSave");
+            check(editor.shortcut("pan") == "MiddleButton" && !editor.shortcut("orbit").isEmpty(),
+                  "mouse conflict waits for confirmation");
+            click("shortcutSave");
+            check(editor.shortcut("pan") == "Ctrl+Shift+MiddleButton" && editor.shortcut("orbit").isEmpty(),
+                  "confirmed mouse conflict only unbinds the previous action");
+            capture("flyForward", "漫游前进");
+            QTest::keyClick(win, Qt::Key_F);
+            click("shortcutSave");
+            check(editor.shortcut("flyForward")=="F" && editor.shortcut("focus")=="F",
+                  "flight context can share regular command keys");
+            capture("flyFast", "漫游加速");
+            QTest::keyClick(win, Qt::Key_Control);
+            click("shortcutSave");
+            check(editor.shortcut("flyFast")=="Ctrl", "record a standalone boost modifier");
+            editor.resetShortcuts();
             capture("assetLibrary", "资产库");
             QTest::keyClick(win, Qt::Key_S, Qt::ControlModifier);
             check(editor.projectPath().isEmpty(), "recording Ctrl S does not save");
@@ -2174,7 +2274,7 @@ int main(int argc, char **argv) {
         QTest::mouseMove(win, point + QPoint(15, 10), 20);
         QTest::qWait(40);
         QTest::mouseRelease(win, Qt::MiddleButton, Qt::NoModifier, point + QPoint(15, 10));
-        check((v->camera() - panBefore).length() > .1, "MMB orbit");
+        check((v->camera() - panBefore).length() > .1, "MMB pan");
         auto stopped = v->camera();
         QTest::qWait(100);
         check((v->camera() - stopped).length() < .001, "flight stops after release");

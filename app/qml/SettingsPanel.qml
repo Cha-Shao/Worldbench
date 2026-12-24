@@ -18,8 +18,13 @@ Item {
     }
 
     property int shortcutRevision: 0
+    property bool navigationOnly: false
+    onPageChanged: {
+        if (page !== "shortcuts") navigationOnly = false
+        if (contentScroll.contentItem) contentScroll.contentItem.contentY = 0
+    }
     Connections {target:editor;function onShortcutsChanged(){panel.shortcutRevision++}}
-    function binding(action){shortcutRevision;return editor.shortcut(action)}
+    function binding(action){shortcutRevision;editor.language;return editor.shortcutLabel(editor.shortcut(action))}
     FileDialog {
         id:readPreset
         title:qsTr("导入快捷键预设")
@@ -35,7 +40,7 @@ Item {
     }
     function recordShortcut(action,label){
         capture.action=action;capture.actionLabel=label;capture.candidate=editor.shortcut(action)
-        capture.conflicts=[];capture.open()
+        capture.conflicts=[];capture.invalid=false;capture.open()
     }
     Controls.Dialog {
         id:capture;objectName:"shortcutCaptureDialog";parent:Overlay.overlay
@@ -45,6 +50,12 @@ Item {
         property string actionLabel:""
         property string candidate:""
         property var conflicts:[]
+        property bool invalid:false
+        readonly property string inputType:editor.shortcutType(action)
+        function record(sequence) {
+            invalid = !editor.validShortcut(action,sequence)
+            if(!invalid) candidate=sequence
+        }
         function saveBinding(){
             const found=[]
             if(candidate.length) for(let i=0;i<shortcutModel.count;++i){
@@ -61,18 +72,43 @@ Item {
         onAboutToShow:editor.shortcutRecording=true
         onClosed:editor.shortcutRecording=false
         Component.onDestruction:editor.shortcutRecording=false
-        Connections {target:editor;function onShortcutCaptured(sequence){if(capture.visible&&!capture.conflicts.length)capture.candidate=sequence}}
+        Connections {
+            target:editor
+            function onShortcutCaptured(sequence) {
+                if(!capture.visible || capture.conflicts.length || capture.inputType==="mouse") return
+                if(capture.action!=="flyFast" && ["Ctrl","Alt","Shift","Meta"].includes(sequence)) return
+                capture.record(sequence)
+            }
+        }
         contentItem:ColumnLayout {
             spacing:16
-            Label {text:capture.conflicts.length?qsTr("此快捷键已被占用"):qsTr("按下需要绑定的快捷键");color:Theme.text;font.pixelSize:17;Layout.fillWidth:true}
-            Label {objectName:"shortcutCandidate";text:capture.candidate||qsTr("未绑定");color:Theme.accent;font.pixelSize:22;Layout.fillWidth:true}
+            Label {
+                text: capture.conflicts.length ? qsTr("此快捷键已被占用")
+                    : capture.inputType==="mouse" ? qsTr("按住修饰键（可选），在下方区域按鼠标键。单独左键保留给编辑工具。")
+                    : capture.action==="flyFast" ? qsTr("按一个键，可单独使用 Shift、Ctrl、Alt 或 Meta。")
+                    : capture.inputType==="flight" ? qsTr("按一个键。漫游时优先使用此绑定。")
+                    : qsTr("按下需要绑定的快捷键")
+                color:Theme.text;font.pixelSize:16;Layout.fillWidth:true;wrapMode:Text.WordWrap
+            }
+            Rectangle {
+                visible:capture.inputType==="mouse" && !capture.conflicts.length
+                Layout.fillWidth:true;Layout.preferredHeight:70;radius:5
+                color:Theme.panel;border.color:mousePad.containsMouse?Theme.accent:Theme.border
+                Label {anchors.centerIn:parent;color:Theme.secondary;text:qsTr("在此按下鼠标键或组合键")}
+                MouseArea {
+                    id:mousePad;objectName:"shortcutMousePad";anchors.fill:parent;hoverEnabled:true
+                    acceptedButtons:Qt.LeftButton|Qt.RightButton|Qt.MiddleButton|Qt.BackButton|Qt.ForwardButton
+                    onPressed: mouse => capture.record(editor.mouseShortcut(mouse.buttons,mouse.modifiers))
+                }
+            }
+            Label {objectName:"shortcutCandidate";text:capture.invalid?qsTr("无法绑定，请重新输入"):editor.shortcutLabel(capture.candidate)||qsTr("未绑定");color:Theme.accent;font.pixelSize:22;Layout.fillWidth:true;wrapMode:Text.WrapAnywhere}
             Label {visible:capture.conflicts.length>0;text:qsTr("占用功能：")+capture.conflicts.map(row=>row.label).join("、")+qsTr("\n确认将解除以上绑定，优先绑定到“")+capture.actionLabel+"”。";wrapMode:Text.WordWrap;color:Theme.secondary;Layout.fillWidth:true}
             RowLayout {
                 Layout.fillWidth:true
-                WorkbenchButton {objectName:"shortcutClear";text:qsTr("清除绑定");visible:!capture.conflicts.length;onClicked:capture.candidate=""}
+                WorkbenchButton {objectName:"shortcutClear";text:qsTr("清除绑定");visible:!capture.conflicts.length;onClicked:{capture.invalid=false;capture.candidate=""}}
                 Item {Layout.fillWidth:true}
                 WorkbenchButton {objectName:"shortcutCancel";text:qsTr("取消");onClicked:capture.close()}
-                WorkbenchButton {objectName:"shortcutSave";text:capture.conflicts.length?qsTr("确认"):qsTr("保存");onClicked:capture.conflicts.length?capture.commitBinding():capture.saveBinding()}
+                WorkbenchButton {objectName:"shortcutSave";enabled:!capture.invalid;text:capture.conflicts.length?qsTr("确认"):qsTr("保存");onClicked:capture.conflicts.length?capture.commitBinding():capture.saveBinding()}
             }
         }
     }
@@ -154,16 +190,13 @@ Item {
                     }
                     SettingRow {
                         WorkbenchCheckBox { text: qsTr("飞行惯性（平滑加速 / 减速）"); checked: editor.cameraController ? editor.cameraController.flightInertia : true; onToggled: if (editor.cameraController) editor.cameraController.flightInertia = checked }
-                        HelpIcon { hint: qsTr("松开方向键时短暂减速；松开右键、Esc 或切换窗口立即停止。") }
+                        HelpIcon { hint: qsTr("松开方向键时短暂减速。松开漫游键、取消操作或切换窗口立即停止。") }
                     }
                     SettingRow {
-                        WorkbenchCheckBox {
-                            objectName: "invertMiddleShift"
-                            text: qsTr("反转中键平移与旋转的 Shift 键")
-                            checked: editor.invertMiddleShift
-                            onToggled: editor.invertMiddleShift = checked
+                        WorkbenchButton {
+                            text: qsTr("编辑视口导航快捷键…")
+                            onClicked: { panel.page = "shortcuts"; panel.navigationOnly = true }
                         }
-                        HelpIcon { hint: editor.invertMiddleShift ? qsTr("中键平移，Shift + 中键围绕鼠标指向的位置旋转") : qsTr("中键围绕鼠标指向的位置旋转，Shift + 中键平移") }
                     }
                     Label { text: qsTr("旋转灵敏度  ") + (editor.cameraController ? editor.cameraController.sensitivity.toFixed(2) : "") + qsTr(" °/计数"); color: Theme.secondary; Layout.leftMargin: 20 }
                     WorkbenchSlider { Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; from: .01; to: .5; stepSize: .01; value: editor.cameraController ? editor.cameraController.sensitivity : .12; onMoved: if (editor.cameraController) editor.cameraController.sensitivity = value }
@@ -286,6 +319,15 @@ Item {
                         Label {id:presetStatus;Layout.fillWidth:true;color:Theme.accent;elide:Text.ElideRight}
                         Connections {target:editor;function onShortcutsChanged(){presetStatus.text="";presets.refresh()}}
                     }
+                    SettingRow {
+                        WorkbenchCheckBox {
+                            objectName:"navigationShortcutsOnly"
+                            text:qsTr("仅显示视口导航")
+                            checked:panel.navigationOnly
+                            onToggled:panel.navigationOnly=checked
+                        }
+                        HelpIcon { hint:qsTr("按住转向键后，方向键和加速键优先用于漫游。滚轮调整漫游速度。") }
+                    }
                     ListModel { id: shortcutModel
                         ListElement { action: "save"; label: "保存全部…" }
                         ListElement { action: "copyObjects"; label: "复制实例或部件" }
@@ -303,6 +345,21 @@ Item {
                         ListElement { action: "brushLarger"; label: "增大笔刷" }
                         ListElement { action: "deleteTerrain"; label: "删除地貌实例" }
                         ListElement { action: "focus"; label: "聚焦" }
+                        ListElement { action: "orbit"; label: "环绕（视口中心）" }
+                        ListElement { action: "orbitCursor"; label: "环绕（光标指向点）" }
+                        ListElement { action: "pan"; label: "平移视口" }
+                        ListElement { action: "panAlternate"; label: "平移视口（备用）" }
+                        ListElement { action: "dolly"; label: "推拉视口" }
+                        ListElement { action: "look"; label: "转向 / 按住漫游" }
+                        ListElement { action: "flyForward"; label: "漫游前进" }
+                        ListElement { action: "flyBackward"; label: "漫游后退" }
+                        ListElement { action: "flyLeft"; label: "漫游向左" }
+                        ListElement { action: "flyRight"; label: "漫游向右" }
+                        ListElement { action: "flyUp"; label: "漫游上升" }
+                        ListElement { action: "flyDown"; label: "漫游下降" }
+                        ListElement { action: "flyFast"; label: "漫游加速" }
+                        ListElement { action: "frameWorld"; label: "显示全图" }
+                        ListElement { action: "resetCamera"; label: "重置视角" }
                         ListElement { action: "translateGizmo"; label: "位移操纵器" }
                         ListElement { action: "rotateGizmo"; label: "旋转操纵器" }
                         ListElement { action: "scaleGizmo"; label: "缩放操纵器" }
@@ -317,11 +374,14 @@ Item {
                         id: shortcutRow
                         required property string action
                         required property string label
+                        visible: !panel.navigationOnly || editor.shortcutType(action)!=="keyboard" ||
+                                 ["focus","frameWorld","resetCamera"].includes(action)
                         Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
-                        Label { text: qsTranslate("Shortcuts",shortcutRow.label); Layout.fillWidth: true; color: Theme.text }
+                        Label { text: qsTranslate("Shortcuts",shortcutRow.label); Layout.fillWidth: true; color: Theme.text; wrapMode: Text.WordWrap }
                         WorkbenchButton {
                             objectName:"shortcutBind-"+shortcutRow.action
-                            text: panel.binding(shortcutRow.action)||qsTr("未绑定");Layout.preferredWidth:170
+                            text: panel.binding(shortcutRow.action)||qsTr("未绑定");Layout.preferredWidth:205
+                            ToolTip.visible:hovered;ToolTip.delay:400;ToolTip.text:text
                             onClicked:panel.recordShortcut(shortcutRow.action,qsTranslate("Shortcuts",shortcutRow.label))
                         }
                     }}

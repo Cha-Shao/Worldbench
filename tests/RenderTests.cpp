@@ -17,6 +17,7 @@
 #include <iostream>
 #include <private/qzipwriter_p.h>
 #include <stdexcept>
+#include "RendererBenchmark.h"
 
 class SelectionInputTrace : public QObject {
 public:
@@ -77,6 +78,11 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        if (app.arguments().contains("--renderer-benchmark")) {
+            const auto at = app.arguments().indexOf("--renderer-benchmark");
+            rendererBenchmark(editor, v, window, app.arguments().value(at + 1), app.arguments().value(at + 2), check);
+            return 0;
+        }
         if (app.arguments().contains("--ice-motion") || app.arguments().size()==1) {
             // Force the translucent pipeline to draw fully covered ice texels.
             // In an FP16 scene, blending with depth as opacity causes overflows.

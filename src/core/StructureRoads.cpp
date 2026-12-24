@@ -136,6 +136,39 @@ QRect searchArea(QPoint a, QPoint b) {
     const int pad = std::clamp(32 + span(a, b) / 2, 32, 512);
     return QRect(a, b).normalized().adjusted(-pad, -pad, pad, pad).united(QRect(a, QSize(1, 1))).united(QRect(b, QSize(1, 1)));
 }
+// Match the discretised pivot, scale, mirrors and quarter turns in place().
+// A pivot may be outside the structure, so width alone is not a safe halo.
+int stampRadius(const StructureAsset &a) {
+    auto extent=[](int length, float pivot, float scale) {
+        const int k=std::clamp(qRound(std::abs(scale)),1,8);
+        const int start=-int(pivot)*k;
+        return std::max(std::abs(start),std::abs(start+length*k-1));
+    };
+    return std::max(extent(a.width,a.pivot.x(),a.defaultScale.x()),
+                    extent(a.depth,a.pivot.z(),a.defaultScale.z()));
+}
+struct RoadIndex {
+    QHash<QString,const RoadNode *> nodes;
+    QHash<QString,const RoadEdge *> edges;
+    QHash<QString,const StructureAsset *> assets;
+    explicit RoadIndex(const CreationState &s) {
+        for (const auto &n:s.roadNodes) nodes.insert(n.id,&n);
+        for (const auto &e:s.roadEdges) edges.insert(e.id,&e);
+        for (const auto &a:s.assets) assets.insert(a.id,&a);
+    }
+    QRect footprint(const RoadEdge &edge) const {
+        const auto *a=nodes.value(edge.from), *b=nodes.value(edge.to);
+        if (!edge.enabled || !a || !b || !a->enabled || !b->enabled) return {};
+        int radius=0;
+        for (const auto *n:{a,b})
+            for (const auto &choice:n->style().assets)
+                if (const auto *asset=assets.value(choice.assetId))
+                    radius=std::max(radius,stampRadius(*asset));
+        // Width is interpolated independently from the selected structure.
+        const int halo=radius+std::max(a->style().widthOverflow,b->style().widthOverflow)+1;
+        return searchArea(columnOf(*a),columnOf(*b)).adjusted(-halo,-halo,halo,halo);
+    }
+};
 uint32_t mixBits(uint32_t n) {
     n ^= n >> 16;
     n *= 0x7feb352du;
@@ -160,6 +193,7 @@ struct Path {
     int h0, h1, d0, d1;
     QRect area;
     RoadBudget &budget;
+    bool gradedFill=false;
     int ground(QPoint p) const { return w.heights[w.column(p.x(), p.y())]; }
     int level(QPoint p) const {
         // Interpolate the user offsets rather than raw heights. Both
@@ -169,6 +203,14 @@ struct Path {
         if (!d0 && !d1) return h;
         const auto dir = end-start;
         const auto q = p-start;
+        if (gradedFill) {
+            // The dominant coordinate advances by at most one block per
+            // step. Interpolate the two explicit elevations and never cut a
+            // ridge to make room for the fill.
+            const double t=std::abs(dir.x())>=std::abs(dir.y())
+                ? double(q.x())/dir.x() : double(q.y())/dir.y();
+            return std::max(h,qRound(std::lerp(double(h0),double(h1),std::clamp(t,0.,1.))));
+        }
         const double t = std::clamp(double(QPoint::dotProduct(q,dir)) /
                                     std::max(1,QPoint::dotProduct(dir,dir)),0.,1.);
         h += qRound(std::lerp(double(d0),double(d1),t));
@@ -234,17 +276,31 @@ struct Path {
         }
         return true;
     }
+    bool safeGrade(const std::vector<QPoint> &line) const {
+        if (line.empty() || level(start)!=h0 || level(end)!=h1) return false;
+        int previous=h0;
+        for (size_t i=1;i<line.size();++i) {
+            const int h=level(line[i]);
+            if (!traversable(line[i-1],line[i],previous,h)) return false;
+            previous=h;
+        }
+        return true;
+    }
+    std::vector<QPoint> raisedFallback() {
+        // Two raised, fixed nodes can span a steep valley that has no route
+        // when interpolating offsets from the underlying terrain. Only use
+        // a supported grade after the terrain-following search has failed.
+        if (a.followTerrain || b.followTerrain || d0<=0 || d1<=0 ||
+            start==end || std::abs(h1-h0)>span(start,end)) return {};
+        gradedFill=true;
+        auto line=guide();
+        if (!safeGrade(line)) return {};
+        return line;
+    }
     std::vector<QPoint> route() {
         const auto preferred = guide();
         if (preferred.empty() || level(start)!=h0 || level(end)!=h1) return {};
-        bool safe = true;
-        int previous = h0;
-        for (size_t i = 1; i < preferred.size(); ++i) {
-            const int h = level(preferred[i]);
-            if (!traversable(preferred[i-1], preferred[i], previous, h)) { safe=false; break; }
-            previous=h;
-        }
-        if (safe) return preferred;
+        if (safeGrade(preferred)) return preferred;
         // Bounded sparse A*: no world-sized fields even for 16K projects.
         struct Visit { double cost; int parent; bool done; };
         struct Entry {
@@ -304,21 +360,77 @@ struct Path {
 
 bool roadAffected(const World &w, const QRect &area) {
     if (w.creation.roadEdges.empty()) return false;
-    QHash<QString, QPoint> points;
-    for (const auto &n : w.creation.roadNodes)
-        if (n.enabled) points.insert(n.id, columnOf(n));
-    int padding = 0;
-    for (const auto &asset : w.creation.assets)
-        padding = std::max(padding, 8 * std::max(asset.width, asset.depth));
-    int margin=0;
-    for (const auto &n : w.creation.roadNodes)
-        if (n.enabled) margin=std::max(margin,n.style().widthOverflow);
-    padding+=margin;
+    const RoadIndex index(w.creation);
     for (const auto &edge : w.creation.roadEdges)
-        if (edge.enabled && points.contains(edge.from) && points.contains(edge.to) &&
-            searchArea(points.value(edge.from), points.value(edge.to))
-                .adjusted(-padding,-padding,padding,padding).intersects(area)) return true;
+        if (index.footprint(edge).intersects(area)) return true;
     return false;
+}
+
+QRect roadEditArea(const CreationState &before, const CreationState &after) {
+    if ((before.roadNodes.empty() && after.roadNodes.empty()) ||
+        before.volumes!=after.volumes || before.graphs!=after.graphs || before.presets!=after.presets ||
+        before.waterNodes!=after.waterNodes || before.waterEdges!=after.waterEdges ||
+        before.riverProfiles!=after.riverProfiles || before.bedEdits!=after.bedEdits)
+        return {};
+    const RoadIndex from(before), to(after);
+    QSet<QString> changedAssets;
+    for (const auto &a:before.assets) {
+        const auto *other=to.assets.value(a.id);
+        if (!other || a!=*other) changedAssets.insert(a.id);
+    }
+    for (const auto &a:after.assets)
+        if (!from.assets.contains(a.id)) changedAssets.insert(a.id);
+    if (before.caveMarkers!=after.caveMarkers)
+        for (const auto *s:{&before,&after})
+            for (const auto &marker:s->caveMarkers) changedAssets.insert(marker.assetId);
+    // A changed template can alter every winner and collision in a PCG field.
+    if (!changedAssets.isEmpty())
+        for (const auto &graph:after.graphs)
+            for (const auto &id:scatterReferences(graph))
+                if (changedAssets.contains(id)) return {};
+
+    // Reordering surviving edges can change junction and overlapping stamp ownership.
+    auto order=[](const CreationState &s,const RoadIndex &other) {
+        QStringList ids;
+        for (const auto &edge:s.roadEdges)
+            if (other.edges.contains(edge.id)) ids.push_back(edge.id);
+        return ids;
+    };
+    const bool reordered=order(before,to)!=order(after,from);
+    QRect affected, isolated;
+    auto include=[&](const CreationState &s,const RoadIndex &here,const RoadIndex &other) {
+        QSet<QString> changed;
+        for (const auto &n:s.roadNodes) {
+            const auto *previous=other.nodes.value(n.id);
+            if (!previous || n!=*previous ||
+                std::any_of(n.style().assets.begin(),n.style().assets.end(),
+                            [&](const auto &choice){return changedAssets.contains(choice.assetId);})) {
+                changed.insert(n.id);
+                isolated |= QRect(columnOf(n),QSize(1,1));
+            }
+        }
+        for (const auto &e:s.roadEdges) {
+            const auto *previous=other.edges.value(e.id);
+            if (reordered || !previous || e!=*previous || changed.contains(e.from) || changed.contains(e.to))
+                affected |= here.footprint(e);
+        }
+    };
+    include(before,from,to);
+    include(after,to,from);
+    return affected.isEmpty()?isolated:affected;
+}
+
+QRect reroutedRoadArea(const CreationState &s,const RiverLines &before,const RiverLines &after) {
+    if (s.roadEdges.empty() || before==after) return {};
+    const RoadIndex index(s);
+    QRect area;
+    for (const auto &edge:s.roadEdges) {
+        const auto a=before.constFind(edge.id),b=after.constFind(edge.id);
+        if ((a==before.cend())!=(b==after.cend()) ||
+            (a!=before.cend() && b!=after.cend() && *a!=*b))
+            area |= index.footprint(edge);
+    }
+    return area;
 }
 
 void generateStructureRoads(const World &w, GeneratedCreation &out, const RoadPlacement &place,
@@ -348,7 +460,8 @@ void generateStructureRoads(const World &w, GeneratedCreation &out, const RoadPl
         }
         Path path{w,*a,*b,start,end,h0,h1,h0-w.heights[w.column(start.x(),start.y())],
                   h1-w.heights[w.column(end.x(),end.y())],searchArea(start,end).intersected(bounds),budget};
-        const auto route = path.route();
+        auto route = path.route();
+        if (route.empty()) route=path.raisedFallback();
         if (route.empty()) {
             issue("未找到坡度不超过 45° 的路线，请调整节点高度或添加途经点");
             continue;
