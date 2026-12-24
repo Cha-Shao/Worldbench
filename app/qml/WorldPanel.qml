@@ -47,7 +47,7 @@ Pane {
      const nodes=(sourceNodes||[]).filter(n=>!n.parent || !collapsed[n.parent])
      for(let i=0;i<nodes.length;++i){
       const n=nodes[i]
-      const row={nodeId:String(n.id),nodeName:String(n.name),nodeKind:String(n.kind),nodeVisible:!!n.visible,nodeActive:!!n.active,nodeBasin:!!n.basin,nodeExcludeSea:!!n.excludeSea}
+      const row={nodeId:String(n.id),nodeName:String(n.name),nodeKind:String(n.kind),nodeVisible:!!n.visible,nodeActive:!!n.active,nodeBasin:!!n.basin,nodeExcludeSea:!!n.excludeSea,nested:!!n.parent}
       if(i===sceneModel.count)sceneModel.append(row)
       else {
        const current=sceneModel.get(i)
@@ -65,8 +65,10 @@ Pane {
      required property bool nodeActive
      required property bool nodeBasin
      required property bool nodeExcludeSea
-     readonly property bool group:nodeKind==="water-system"
-     leftPadding:nodeKind==="water-node"&&!nodeExcludeSea?28:8
+     required property bool nested
+     readonly property bool road:nodeKind==="road-node" || nodeKind==="road-network"
+     readonly property bool group:nodeKind==="water-system" || nodeKind==="road-network"
+     leftPadding:nested && (nodeKind==="water-node" || road)?28:8
      id:node;objectName:"outline_"+nodeId
      enabled:!editor.regionBusy
      width:sceneList.rowWidth;implicitHeight:30;text:nodeName;rightPadding:38;highlighted:editor.selectedNodes.includes(nodeId)
@@ -75,15 +77,15 @@ Pane {
       spacing:8
       Text {visible:node.group;text:sceneList.collapsed[node.nodeId]?"▸":"▾";color:Theme.secondary}
       WorkbenchGlyph {
-       visible:node.group||node.nodeKind==="water-node";kind:node.group?"river":(node.nodeExcludeSea?"excludeSea":node.nodeBasin?"lake":"river")
-       ink:node.nodeVisible?"#89cde5":Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16
+       visible:node.group||node.nodeKind==="water-node"||node.road;kind:node.road?"road":node.group?"river":(node.nodeExcludeSea?"excludeSea":node.nodeBasin?"lake":"river")
+       ink:node.nodeVisible?(node.road?"#ebc598":"#89cde5"):Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16
       }
       Canvas {
        property string glyphKind:node.nodeKind
        property bool glyphActive:node.nodeActive
        onGlyphKindChanged:requestPaint()
        onGlyphActiveChanged:requestPaint()
-       visible:!node.group && node.nodeKind!=="water-node"
+       visible:!node.group && node.nodeKind!=="water-node" && !node.road
        Layout.preferredWidth:16;Layout.preferredHeight:16
        onPaint:{let c=getContext("2d");c.reset();c.strokeStyle=node.nodeKind==="environment"?Theme.warning:node.nodeActive?Theme.accent:Theme.secondary;c.lineWidth=1.2;c.beginPath();if(node.nodeKind==="environment"){c.arc(8,8,4,0,Math.PI*2);c.moveTo(8,0);c.lineTo(8,2);c.moveTo(8,14);c.lineTo(8,16)}else if(node.nodeKind==="heightmap"||node.nodeKind==="layer"){c.moveTo(1,13);c.lineTo(6,3);c.lineTo(10,10);c.lineTo(13,7);c.lineTo(16,13);c.closePath()}else{c.rect(2,2,12,12);c.moveTo(2,6);c.lineTo(14,6)}c.stroke()}
       }

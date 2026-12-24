@@ -56,6 +56,7 @@ QVariantList Editor::sceneNodes() const {
             nodes << QVariantMap{{"id", it->id},
                              {"name", it->name + (it->enabled ? "" : "（隐藏）")},
                              {"kind", "heightmap"},
+                             {"librarySourceId", it->librarySourceId.isEmpty() ? it->id : it->librarySourceId},
                              {"visible", it->enabled},
                              {"active", it->id == m_world.heights.activeTarget}};
     for (auto it = m_world.heights.layers.rbegin(); it != m_world.heights.layers.rend(); ++it)
@@ -96,6 +97,24 @@ QVariantList Editor::sceneNodes() const {
             nodes << QVariantMap{{"id",id},{"parent",parent},{"name",child->name},{"kind","water-node"},
                                  {"basin",child->basin},{"visible",child->enabled}};
         }
+    }
+    QHash<QString, std::vector<const wb::RoadNode *>> networks;
+    auto appendRoad = [&](const wb::RoadNode &n, const QString &parent){
+        nodes << QVariantMap{{"id",n.id},{"name",n.name},{"kind","road-node"},
+                             {"visible",n.enabled},{"parent",parent}};
+    };
+    for (const auto &n : m_world.creation.roadNodes)
+        if (n.network.isEmpty()) appendRoad(n,{});
+        else networks[n.network].push_back(&n);
+    for (const auto &n : m_world.creation.roadNodes) {
+        if (n.network.isEmpty()) continue;
+        const auto it=networks.constFind(n.network);
+        if (it==networks.cend() || it->front()!=&n) continue;
+        const QString parent="road-network:"+n.network;
+        const bool visible=std::any_of(it->begin(),it->end(),[](auto *child){return child->enabled;});
+        nodes << QVariantMap{{"id",parent},{"kind","road-network"},{"visible",visible},
+                             {"name",QString("路网 · %1  (%2)").arg(n.name).arg(it->size())}};
+        for (const auto *child : *it) appendRoad(*child,parent);
     }
     const auto e = environmentDetails();
     nodes << QVariantMap{

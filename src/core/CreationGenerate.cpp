@@ -465,7 +465,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
-    if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.waterNodes.empty())
+    if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.waterNodes.empty() && w.creation.roadEdges.empty())
         return out;
     try {
         size_t ticks = 0;
@@ -536,7 +536,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         // Palette states depend on the quarter turn and mirrors, not tree position.
         std::array<QHash<QString, Block>, 16> rotatedBlocks;
         ScatterReplay replay;
-        auto place = [&](const AssetPreset &p, bool scatter, int embed = 0, QString owner = {}) -> bool {
+        auto place = [&](const AssetPreset &p, bool scatter, int embed = 0, QString owner = {},
+                         const QString &roadBlend = {}) -> bool {
+            const bool road = !roadBlend.isEmpty();
+            const bool clip = road && roadBlend != "normal";
+            const bool cut = roadBlend == "difference";
             auto a = assets.value(p.assetId);
             if (!a || a->placement == "ignore")
                 return false;
@@ -597,7 +601,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 writes.reserve(a->blocks.size() * sx * sy * sz);
                 QString previousState;
                 Block value = Air;
+                size_t work = 0;
                 for (auto &b : a->blocks) {
+                    if (road && (++work & 2047) == 0) checkpoint(18, "准备道路结构");
                     if (air(b.state))
                         continue;
                     if (previousState != b.state || previousState.isEmpty()) {
@@ -630,7 +636,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                                     {"z", nbtInt("z", int(v.z()))}})});
                             }
                 }
-                if (a->placement == "cave") {
+                if (!clip && a->placement == "cave") {
                     if (!caves.contains(a->id))
                         caves[a->id] = analyzeAssetCave(*a, w.creation.caveMarkers);
                     auto &analysis = caves[a->id];
@@ -649,13 +655,51 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     {pos(x * sx + xx, y * sy + yy, z * sz + zz), Air});
                             }
                 }
-                if (!scatter && cachedStampCells + writes.size() <= 262144) {
+                if (!road && !scatter && cachedStampCells + writes.size() <= 262144) {
                     out->stamps.insert(p.id, std::make_shared<const GeneratedCreation::PlacementStamp>(
                                                  GeneratedCreation::PlacementStamp{p, writes, nbtWrites}));
                     cachedStampCells += writes.size();
                 }
             }
-            if (!scatter)
+            if (road) {
+                // Clip only the repeated instances at world edges. A tiny
+                // overlap must not invalidate the rest of the network.
+                const auto outside = [&](const auto &row) {
+                    const auto &v = row.first;
+                    return !w.contains(int(v.x()),int(v.y()),int(v.z())) || int(v.y()) == World::MinY;
+                };
+                std::erase_if(writes, outside);
+                if (writes.empty()) return false;
+                const int x0=int(p.position.x()), z0=int(p.position.z());
+                const int surface=int(p.position.y())-int(!clip);
+                const bool lowered=!clip && surface<baseHeight(x0,z0);
+                // Preserve natural overhangs. A raised or lowered road bed
+                // follows the occupied base columns of each transformed stamp.
+                if (!clip || surface>baseHeight(x0,z0)) {
+                    for (const auto &[v,b] : writes) {
+                        if (b==Air || v.y()>p.position.y()) continue;
+                        const int x=int(v.x()), z=int(v.z()), index=w.column(x,z);
+                        const int pad=std::min(surface,int(v.y())-int(!clip));
+                        const int old=height(x,z);
+                        if (pad > World::MinY && (old<pad || (lowered && old>pad)))
+                            out->heights[index]=pad;
+                    }
+                }
+                if (clip) {
+                    // Test the terrain, never voxels written by a previous
+                    // road stamp. Water and air are not solid intersections.
+                    std::erase_if(writes,[&](const auto &row) {
+                        const auto &v=row.first;
+                        const int x=int(v.x()), y=int(v.y()), z=int(v.z()), h=height(x,z);
+                        if (y>h) return true;
+                        const auto terrain=w.terrainBlock(x,y,z,h);
+                        return w.isAir(terrain) || terrain==Water || w.palette[terrain].name=="minecraft:lava";
+                    });
+                    if (writes.empty()) return false;
+                    if (cut) for (auto &row : writes) row.second=Air;
+                }
+            }
+            if (!road && !scatter)
                 for (auto &[v, b] : writes)
                     if (!w.contains(int(v.x()), int(v.y()), int(v.z())) || int(v.y()) == World::MinY)
                         throw std::runtime_error("结构超出地图或高度边界；移动范围后重试，未裁掉任何方块");
@@ -689,7 +733,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             return false;
                         }
                 }
-            if (a->groundBlend != 0 && !a->isOpen() && a->placement == "place" && !scatter) {
+            if (a->groundBlend != 0 && !a->isOpen() && a->placement == "place" && !scatter && !road) {
                 std::map<std::pair<int, int>, int> bottom;
                 // Only the marked base/root plane may grow a foundation.
                 // Canopies, overhangs and balconies must never sprout stone.
@@ -717,7 +761,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 }
             }
             const size_t objectIndex = out->objects.size();
-            const bool solidInstance = a->placement == "place" || a->placement == "cave";
+            const bool solidInstance = !cut && (a->placement == "place" || a->placement == "cave");
             if (scatter && solidInstance && out->footprintsComplete)
                 out->scatterFootprints.back().owner = int(objectIndex);
             if (solidInstance)
@@ -729,9 +773,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (solidInstance && b != Air)
                     out->objectCells[w.key(int(v.x()), int(v.y()), int(v.z()))] = objectIndex;
             }
-            for (auto &[v, raw] : nbtWrites)
-                out->blockEntities[w.key(int(v.x()), int(v.y()), int(v.z()))] = raw;
-            if (a->placement == "place")
+            for (auto &[v, raw] : nbtWrites) {
+                if (road && !w.contains(int(v.x()), int(v.y()), int(v.z()))) continue;
+                const auto key = w.key(int(v.x()), int(v.y()), int(v.z()));
+                if (!road || (solidInstance && out->objectCells.contains(key) && out->objectCells.at(key)==objectIndex))
+                    out->blockEntities[key] = raw;
+            }
+            if (!clip && a->placement == "place")
                 for (auto &e : a->entities) {
                     QVector3D v((e.position.x() - a->pivot.x()) * sx, (e.position.y() - a->pivot.y()) * sy,
                                 (e.position.z() - a->pivot.z()) * sz);
@@ -742,13 +790,15 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     for (int i = 0; i < turn; ++i)
                         v = {-v.z(), v.y(), v.x()};
                     v += p.position;
-                    if (!w.contains(int(std::floor(v.x())), int(std::floor(v.y())), int(std::floor(v.z()))))
+                    if (!w.contains(int(std::floor(v.x())), int(std::floor(v.y())), int(std::floor(v.z())))) {
+                        if (road) continue;
                         throw std::runtime_error("实体超出工程边界");
+                    }
                     QByteArray identity = p.id.toUtf8() + QByteArray::number(v.x()) + "," +
                                           QByteArray::number(v.y()) + "," + QByteArray::number(v.z()) + e.nbt;
                     out->entities.push_back({v, transformEntityNbt(e.nbt, v, turn, mx, mz, identity)});
                 }
-            if (a->placement == "cave")
+            if (!clip && a->placement == "cave")
                 for (auto &m : w.creation.caveMarkers)
                     if (m.assetId == a->id && m.enabled && (m.kind == "portal" || m.kind == "exit")) {
                         auto v =
@@ -939,6 +989,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (levels.size()>12) levels.resize(12);
                 if (!columns.empty()) out->channels=std::move(channels);
             }
+            if (!w.creation.roadEdges.empty()) {
+                generateStructureRoads(w, *out, [&](const auto &p, const auto &node, const auto &blend) {
+                    place(p, false, 0, node, blend);
+                }, [&]{checkpoint(18, "沿地形铺设道路结构");});
+            }
             // A lake can grow, split or disappear far from its seed. Compare
             // the resolved ground used by PCG, including removed columns and
             // equal-height columns that now suppress a material/scatter layer.
@@ -1007,7 +1062,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
                                   w.generated->materialRuns && w.generated->materialRuns->empty() &&
-                                   w.creation.waterNodes.empty() &&
+                                   w.creation.waterNodes.empty() && w.creation.roadEdges.empty() && w.generated->roadLines.isEmpty() &&
                                   !w.generated->excludedSea && !w.generated->channels &&
                                   w.generated->procedural->heights.empty();
             bool probe = canShare && !repaintOnly && localMaterials && !reuseMaterials &&
@@ -1121,6 +1176,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (phase == 1 && canShare && repaintOnly) break;
                 if (phase == 1 && !probe && localMaterials && !reuseMaterials && !repaintOnly &&
                     w.generated->procedural && w.creation.presets.empty() &&
+                    w.creation.roadEdges.empty() && w.generated->roadLines.isEmpty() &&
                     w.generated->materialRuns->empty() && out->materialRuns->empty() &&
                     int64_t(scatterDirty.width()) * scatterDirty.height() <= 1048576)
                     replay.prepare(w, scatterDirty);

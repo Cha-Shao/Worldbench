@@ -105,9 +105,45 @@ int main(int argc, char **argv) {
             zip.addFile("assets/minecraft/blockstates/ice.json",R"({"variants":{"":{"model":"minecraft:block/ice"}}})");
             zip.addFile("assets/minecraft/models/block/ice.json",
                 R"({"textures":{"a":"minecraft:block/ice"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#a"},"down":{"texture":"#a"}}}]})");
+            for (const auto *id : {"packed_ice","blue_ice","frosted_ice"}) {
+                zip.addFile(QString("assets/minecraft/blockstates/%1.json").arg(id),
+                            R"({"variants":{"":{"model":"minecraft:block/ice"}}})");
+            }
             zip.close();
             editor.importResource(QUrl::fromLocalFile(pack),false);
             settle();
+            {
+                auto w=editor.world();
+                for (const auto *name : {"minecraft:packed_ice","minecraft:blue_ice"})
+                    check(!w.models[w.intern({name,{}})]->translucent,"solid ice writes depth");
+                const auto frosted=w.intern({"minecraft:frosted_ice",{}});
+                check(w.models[frosted]->translucent,"frosted ice remains transparent");
+                // The wall and the ice touch exactly on a chunk boundary.
+                // Give the transparent fixture six cullable faces.
+                auto iceCube=std::make_shared<wb::BlockModel>(*w.models[wb::Glass]);
+                w.models[block]=iceCube;
+                w.setBlock(-1,16,1,block);
+                auto g=std::make_shared<wb::GeneratedCreation>(w.width,w.depth);
+                g->objects.push_back({"closed","closed",{}});
+                const auto k=w.key(0,16,1);
+                g->cells[k]=wb::Stone;
+                g->objectCells[k]=0;
+                w.generated=g;
+                auto contact=[&] {
+                    const auto m=wb::buildChunkMesh(w,-1,0,5,false,false,true);
+                    return std::count_if(m->transparent.begin(),m->transparent.end(),[](const auto &v){
+                        return v.x==0 && v.nx>.99f && v.y>=16 && v.z>=1 && v.z<=2;
+                    });
+                };
+                check(contact()==0,"no extra ice layer touching solid generated wall");
+                g->cells[k]=block;
+                check(contact()==0,"no duplicate surface between identical ice from separate meshes");
+                const auto object=wb::buildCreationMeshes(w,6);
+                check(object.size()==1 && object[0].mesh->transparent.size()==30,
+                      "structure also culls the shared ice face");
+                w.generated.reset();
+                check(contact()==6,"moving structure off ice restores boundary face");
+            }
             check(editor.world().models[block]->translucent && editor.world().models[wb::Glass]->translucent,
                   "test uses the ice and glass alpha pass");
             auto camera=[&](float x,float z) {

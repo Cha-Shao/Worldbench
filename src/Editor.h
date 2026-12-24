@@ -105,6 +105,11 @@ class Editor : public QObject {
     QVariantList libraryAssets() const;
     Q_PROPERTY(QVariantList referenceAssets READ referenceAssets NOTIFY changed)
     QVariantList referenceAssets() const;
+    Q_PROPERTY(QString selectedLibraryAsset READ selectedLibraryAsset WRITE setSelectedLibraryAsset NOTIFY librarySelectionChanged)
+    QString selectedLibraryAsset() const { return m_selectedLibraryAsset; }
+    void setSelectedLibraryAsset(const QString &id);
+    Q_INVOKABLE bool locateReferenceAsset(const QString &id, bool preferProject);
+    Q_INVOKABLE bool prepareReferenceAsset(const QString &id, const QString &collection, const QString &kind);
     Q_INVOKABLE QVariantMap materialReference(const QString &state) const;
     Q_INVOKABLE QVariantMap fieldGraph(const QString &id) const;
     Q_INVOKABLE QString requestAssetThumbnail(const QString &id, const QString &key);
@@ -322,6 +327,8 @@ class Editor : public QObject {
     QVariantList pcgVolumes() const;
     QVariantList structureAssets() const;
     QVariantList assetPresets() const;
+    Q_INVOKABLE bool placeRoad(int x, int z, const QString &from = {});
+    Q_INVOKABLE bool connectRoadNodes(const QString &from, const QString &to);
     QVariantList waterNodes() const;
     QVariantList waterEdges() const;
     Q_INVOKABLE bool placeWater(int x,int y,int z,bool lake=false,const QString &profileId={},bool excludeSea=false);
@@ -449,6 +456,8 @@ class Editor : public QObject {
     void shortcutCaptured(const QString &sequence);
     void sceneChanged();
     void worldReset();
+    void librarySelectionChanged();
+    void assetLocationRequested(const QString &id);
     void failure(const QString &message);
     void exported(const QString &path);
     void exportStarted(const QString &path, bool selection);
@@ -549,6 +558,7 @@ class Editor : public QObject {
     mutable std::weak_ptr<const wb::GeneratedCreation> m_creationSummaryGeneration;
     mutable QVariantMap m_creationSummary;
     bool m_libraryNeedsSetup = false;
+    QString m_selectedLibraryAsset;
     mutable uint64_t m_libraryRevision = 0;
     mutable QVariantList m_libraryRows, m_referenceRows;
     struct CreationControl {

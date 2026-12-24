@@ -34,7 +34,7 @@ class NetworkDots final : public QQuickItem {
         setFlag(ItemHasContents);
         setClip(true);
     }
-    struct Dot { QPointF pos; float radius; };
+    struct Dot { QPointF pos; float radius; bool road; };
     std::vector<Dot> dots;
   protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override {
@@ -57,8 +57,8 @@ class NetworkDots final : public QQuickItem {
                 const float r=d.radius-pass*std::min(1.f,d.radius*.25f);
                 for (auto offset : {QPointF(-r,0),QPointF(0,-r),QPointF(r,0),QPointF(r,0),QPointF(0,r),QPointF(-r,0)}) {
                     const auto p=d.pos+offset;
-                    (v++)->set(float(p.x()),float(p.y()),pass?95:28,
-                               pass?218:42,pass?255:57,255);
+                    (v++)->set(float(p.x()),float(p.y()),pass?(d.road?239:95):28,
+                               pass?(d.road?193:218):42,pass?(d.road?125:255):57,255);
                 }
             }
         }
@@ -89,8 +89,18 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8)
         m_textureAnisotropy = 8;
     m_showInstanceIcons = QSettings().value("rendering/instanceIcons", true).toBool();
-    m_instanceIconOptions = QSettings().value("rendering/instanceIconOptions", int(DefaultIcons)).toInt()
+    QSettings iconPreferences;
+    m_instanceIconOptions = iconPreferences.value("rendering/instanceIconOptions", int(DefaultIcons)).toInt()
                             & (DefaultIcons | SelectedIconsOnly);
+    // Saved pre.65 filters could not include roads. Migrate once so an
+    // explicit decision to hide the new category survives future launches.
+    if (!iconPreferences.value("rendering/structureRoadIconsAvailable", false).toBool()) {
+        if (iconPreferences.contains("rendering/instanceIconOptions")) {
+            m_instanceIconOptions |= RoadIcons;
+            iconPreferences.setValue("rendering/instanceIconOptions", m_instanceIconOptions);
+        }
+        iconPreferences.setValue("rendering/structureRoadIconsAvailable", true);
+    }
     connect(this, &Viewport::cameraChanged, this, [this] { refreshIcons(); if (m_builder) update(); });
     connect(this, &Viewport::editorChanged, this, [this] { refreshIcons(true); });
     m_transparentWater = QSettings().value("rendering/transparentWater", false).toBool();
@@ -879,6 +889,11 @@ void Viewport::focusTarget() {
         center={n.position.x()+.5f,float(wb::waterLevel(w,n)+1),n.position.z()+.5f};
         span={float(n.width),float(n.depth),float(n.width)};
     }
+    for (const auto &n:w.creation.roadNodes)
+        if (n.id==id) {
+            center=roadAnchor(n);
+            span={6,6,6};
+        }
     for (const auto &t : w.heights.instances)
         if (t.id == id) {
             const auto bounds = t.bounds();
@@ -946,7 +961,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_anchorGlobal = e->globalPosition();
         setCursor(QCursor(Qt::BlankCursor));
         beginRawInput();
-    } else if (e->button() == Qt::LeftButton && m_editor && !m_editor->placementAsset().isEmpty() && m_editor->placementAsset()!="@water" &&
+    } else if (e->button() == Qt::LeftButton && m_editor && !m_editor->placementAsset().isEmpty() && m_editor->placementAsset()!="@water" && m_editor->placementAsset()!="@road" &&
                m_hit.valid) {
         m_editor->placeAt(m_hit.x, m_hit.y, m_hit.z);
     } else if (e->button() == Qt::LeftButton && m_editor && m_editor->tool() == 6 && m_hit.valid) {
@@ -964,7 +979,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_editor->stamp(m_hit, m_reverse);
         m_stampClock.restart();
     } else if (e->button() == Qt::LeftButton && m_editor && m_editor->tool() == -1 &&
-               !m_editor->inspectionOnly() && (m_editor->placementAsset().isEmpty() || m_editor->placementAsset()=="@water")) {
+               !m_editor->inspectionOnly() && (m_editor->placementAsset().isEmpty() || m_editor->placementAsset()=="@water" || m_editor->placementAsset()=="@road")) {
         m_editor->selectSceneNode(pickCreation(e->position()), e->modifiers().testFlag(Qt::ShiftModifier));
     }
     e->accept();
@@ -1306,7 +1321,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
                     e->accept();
                     return;
                 }
-                if (i==0 && m_editor->placementAsset()=="@water")
+                if (i==0 && (m_editor->placementAsset()=="@water" || m_editor->placementAsset()=="@road"))
                     m_editor->beginPlacement("");
                 else
                     m_editor->setTool(i == 0 ? -1 : i);
@@ -1683,6 +1698,18 @@ bool Viewport::dropWater(bool lake,double x,double y,bool excludeSea) {
     const auto bed=m_editor->world().raycast(m_camera,farPoint.toVector3DAffine()-m_camera,100000,true);
     return bed.valid && m_editor->placeWater(bed.x,bed.y,bed.z,lake,{},excludeSea);
 }
+bool Viewport::dropRoad(const QString &from, QPointF point) {
+    if (!m_editor || m_builder || m_editor->inspectionOnly() || m_editor->commandBusy() ||
+        m_editor->placementAsset()!="@road" || !boundingRect().contains(point) ||
+        !std::isfinite(point.x()) || !std::isfinite(point.y()) || width()<1 || height()<1) return false;
+    const auto farPoint=viewProjection().inverted()*QVector4D(float(point.x()/width()*2-1),
+                                                               float(1-point.y()/height()*2),1,1);
+    const auto bed=m_editor->world().raycast(m_camera,farPoint.toVector3DAffine()-m_camera,100000,true);
+    return bed.valid && m_editor->placeRoad(bed.x,bed.z,from);
+}
+QVector3D Viewport::roadAnchor(const wb::RoadNode &n) const {
+    return {n.position.x()+.5f, float(wb::roadLevel(m_editor->world(),n)+1), n.position.z()+.5f};
+}
 bool Viewport::dropAsset(const QString &id, double x, double y) {
     if (!m_editor)
         return false;
@@ -1822,6 +1849,11 @@ void Viewport::rebuildMarkerGroups() const {
         const auto members = wb::waterSystems(creation).value(primary.sliced(13));
         for (const auto &id : members) selected.insert(id);
     }
+    const bool road=m_editor->placementAsset()=="@road";
+    if (primary.startsWith("road-network:")) {
+        const QString network=primary.sliced(13);
+        for (const auto &n:creation.roadNodes) if (n.network==network) selected.insert(n.id);
+    }
     const int opts = m_instanceIconOptions;
     // 256-block cells let the camera reject whole groups in a single clip
     // test. Group zero is reserved for terrain and selected or sparse items.
@@ -1832,7 +1864,8 @@ void Viewport::rebuildMarkerGroups() const {
     auto add = [&](const QString &id, const QString &name, QVector3D center, const char *kind,
                    int category, bool enabled = true, const QString &glyph = {}) {
         if (!(opts & category)) return;
-        const bool active = water && (category & (WaterIcons | LavaIcons | SeaExclusionIcons));
+        const bool active = (water && (category & (WaterIcons | LavaIcons | SeaExclusionIcons))) ||
+                            (road && category==RoadIcons);
         const int priority = id == primary || id == "placement-preview" ? 0 :
                              selected.contains(id) ? 1 : active ? 2 : 3;
         if ((opts & SelectedIconsOnly) && priority > 1) return;
@@ -1881,6 +1914,8 @@ void Viewport::rebuildMarkerGroups() const {
             if (p.enabled) add(p.id, p.name, p.position, "asset", StructureIcons, true,
                                open.contains(p.assetId) ? "open" : "closed");
     }
+    if (!water && (opts & RoadIcons)) for (const auto &n : creation.roadNodes)
+        if (n.enabled) add(n.id,n.name,roadAnchor(n),"road",RoadIcons);
     if (water) for (const auto &n : creation.waterNodes) {
         const int category = n.excludeSea ? SeaExclusionIcons : n.lava ? LavaIcons : WaterIcons;
         if (n.enabled && (opts & category))
@@ -1965,7 +2000,7 @@ QVariantList Viewport::creationOverlay() const {
                 }
                 if(slot.blocked) {
                     // An asset pivot may sit inside its own model.
-                    const auto *id=world.generated && !std::strcmp(item.kind,"asset")
+                    const auto *id=world.generated && (!std::strcmp(item.kind,"asset") || !std::strcmp(item.kind,"road"))
                         ?world.generated->objectCells.get(world.key(c[0],c[1],c[2])):nullptr;
                     if(!id || *id>=world.generated->objects.size() ||
                        world.generated->objects[*id].ownerId!=item.id) {
@@ -2008,7 +2043,7 @@ QVariantList Viewport::creationOverlay() const {
             auto sight=item.position;
             if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
                 sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7)));
-            const bool networkNode=!std::strcmp(item.kind,"water");
+            const bool networkNode=!std::strcmp(item.kind,"water") || !std::strcmp(item.kind,"road");
             const float distance=(item.position-m_camera).length();
             const float scale=compact && networkNode && item.priority!=0
                 ? std::min(1.f,1.f-(distance-28.f)*(.69f/220.f)) : 1.f;
@@ -2026,7 +2061,7 @@ QVariantList Viewport::creationOverlay() const {
     // network controls if the batch actually exceeds the interaction budget.
     const int limit = compact ? 96 : 512;
     auto network = [](const MarkerAnchor &m) {
-        return !std::strcmp(m.kind,"water");
+        return !std::strcmp(m.kind,"water") || !std::strcmp(m.kind,"road");
     };
     if (candidates.size()>size_t(limit)) {
         std::stable_sort(candidates.begin(), candidates.end(), [](const auto &a,const auto &b) {
@@ -2046,7 +2081,7 @@ QVariantList Viewport::creationOverlay() const {
         const float scale=item.scale;
         if (networkNode && detailed>=limit && item.marker->priority!=0) {
             item.marker->detailed=false;
-            layer->dots.push_back({item.pos,12.f*scale});
+            layer->dots.push_back({item.pos,12.f*scale,!std::strcmp(item.marker->kind,"road")});
             m_denseTargets.push_back({item.pos,item.marker->id,2.f+12.f*scale});
             continue;
         }
@@ -2069,20 +2104,21 @@ QVariantMap Viewport::networkSnapshot() const {
     const auto &world = m_editor->world();
     const auto &creation = m_editor->renderCreation();
     const bool water = m_editor->placementAsset() == "@water";
-    if (!water || creation.waterNodes.empty()) return {};
+    const bool road=m_editor->placementAsset()=="@road";
+    if (water ? creation.waterNodes.empty() : (!road || creation.roadNodes.empty())) return {};
     QHash<QString, QVariantMap> byId;
     const auto markers = creationOverlay();
     for (const auto &marker : markers) {
         const auto row = marker.toMap();
         const auto kind = row.value("kind").toString();
-        if (kind != "water" && kind != "lake") continue;
+        if (water ? (kind != "water" && kind != "lake") : kind!="road") continue;
         if (ports) nodes.append(marker);
         if (wires) byId.insert(row.value("id").toString(), row);
     }
     // Send one bounded snapshot to QML. Avoid exposing thousands of live
     // list elements to JS on every frame.
     int segments = 640;
-    if (wires && byId.size() >= 2) {
+    if (water && wires && byId.size() >= 2) {
         const auto projected = m_gizmoDragging ? QVariantMap{} : riverLines();
         for (const auto &edge : creation.waterEdges) {
             if (!segments) break;
@@ -2100,6 +2136,54 @@ QVariantMap Viewport::networkSnapshot() const {
                                      {"b", byId.value(edge.to)}, {"points", points}});
         }
         if (!m_gizmoDragging) falls = waterfallHandles();
+    } else if (wires && byId.size() >= 2) {
+        const auto transform = viewProjection();
+        const auto distance = [](const QVector3D &a, const QVector3D &b) {
+            return double((a-b).length());
+        };
+        int samples = 131072;
+        for (const auto &edge : creation.roadEdges) {
+            if (segments <= 0 || samples <= 0) break;
+            if (!edge.enabled || !byId.contains(edge.from) || !byId.contains(edge.to)) continue;
+            QVariantList points;
+            bool splittable = false;
+            if (!m_gizmoDragging && world.generated) {
+                const auto &lines = world.generated->roadLines;
+                const auto it = lines.constFind(edge.id);
+                if (it != lines.cend() && it->size() > size_t(samples)) continue;
+                if (it == lines.cend() || it->size() < 2) {
+                    // An unsolved route must still be selectable for disconnect.
+                    --segments;
+                    links.append(QVariantMap{{"edge",QVariantMap{{"id",edge.id},{"unresolved",true}}},
+                        {"a",byId.value(edge.from)},{"b",byId.value(edge.to)},{"points",points}});
+                    continue;
+                }
+                const auto &line = *it;
+                samples -= int(line.size());
+                double length = 0;
+                for (size_t i = 1; i < line.size(); ++i) length += distance(line[i-1], line[i]);
+                if (length <= .001) continue;
+                const double spacing = length / std::min(96, segments);
+                double d = 0, next = spacing;
+                bool visible = true;
+                for (size_t i = 1; i + 1 < line.size(); ++i) {
+                    d += distance(line[i-1], line[i]);
+                    if (d < next || d >= length) continue;
+                    next = d + spacing;
+                    const auto q = transform * QVector4D(line[i] + QVector3D(.5f,1,.5f), 1);
+                    if (!(q.w() > .15f && q.z() > -q.w() && q.z() < q.w())) { visible = false; break; }
+                    points.append(QVariantMap{{"x", (q.x()/q.w()+1)*width()*.5},
+                        {"y", (1-q.y()/q.w())*height()*.5}, {"w", q.w()}, {"ratio", d/length}});
+                    if (points.size()+1 >= segments) break;
+                }
+                if (!visible) continue;
+                splittable = line.size() > 2;
+            }
+            segments -= int(points.size()) + 1;
+            const QVariantMap row{{"id",edge.id},{"splittable",splittable}};
+            links.append(QVariantMap{{"edge", row}, {"a", byId.value(edge.from)},
+                                     {"b", byId.value(edge.to)}, {"points", points}});
+        }
     }
     return {{"nodes", nodes}, {"links", links}, {"falls", falls}};
 }

@@ -13,6 +13,8 @@ namespace wb {
 class Dx12Interop {
 public:
     struct Stats {
+        bool wicked = false, raytracing = false;
+        uint64_t instanceDraws = 0;
         uint64_t frames = 0, copies = 0, uploadBytes = 0, residentBytes = 0;
         uint64_t uploads = 0, reuses = 0, dropped = 0, busy = 0;
     };
@@ -21,7 +23,13 @@ public:
     Dx12Interop(const Dx12Interop &) = delete;
     Dx12Interop &operator=(const Dx12Interop &) = delete;
 
-    void probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatrix4x4 &viewProjection);
+    struct Draw {
+        QMatrix4x4 transform;
+        std::span<const std::array<float,3>> offsets;
+    };
+    bool requested() const { return enabled; }
+    void probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatrix4x4 &viewProjection,
+               std::span<const Draw> draws = {}, const QImage *atlas = nullptr);
     // Polling never blocks or queues an extra draw.
     void poll();
     QRhiTexture *output() const;

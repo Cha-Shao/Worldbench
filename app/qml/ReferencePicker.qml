@@ -46,9 +46,27 @@ Item {
         const revision=catalogRevision
         return controller && material && selected ? controller.materialReference(selected) : ({})
     }
-    readonly property var entries:material||!visible?[]:options||controller.referenceAssets.filter(a=>
-        a.id!==excludeId && (!filterKind||a.kind===filterKind) &&
-        a.collection===(kind==="graph"?"graphs":kind==="riverProfile"?"riverProfiles":"assets"))
+    readonly property string collection:kind==="graph"?"graphs":kind==="riverProfile"?"riverProfiles":
+                                        kind==="structure"?"assets":kind==="terrain"?"terrains":""
+    readonly property bool assetReference:!!collection
+    function accepts(a) {
+        return !!a && a.id!==excludeId && (!filterKind||a.kind===filterKind) && a.collection===collection
+    }
+    readonly property var entries:material||!visible?[]:options||controller.referenceAssets.filter(a=>accepts(a))
+    readonly property string browserId:assetReference&&visible?controller.selectedLibraryAsset:""
+    readonly property var browserEntry:browserId?controller.libraryAssets.find(a=>a.id===browserId):null
+    // Unlike the other fields, terrain bindings target a placed scene instance.
+    // With several instances of one source, let the operator pick the exact one.
+    readonly property var matches:!accepts(browserEntry)?[]:kind==="terrain"?
+        entries.filter(a=>a.librarySourceId===browserId||a.id===browserId):entries.filter(a=>a.id===browserId)
+    readonly property string location:kind==="terrain"?(active.librarySourceId||key):key
+    function applySelection() {
+        if(!matches.length || controller.commandBusy || controller.exportBusy)return
+        if(matches.length>1){open();popup.instancesOnly=true;return}
+        const id=matches[0].id
+        if(kind!=="terrain" && !controller.prepareReferenceAsset(id,collection,filterKind))return
+        chosen(id)
+    }
     readonly property var active:(material?swatch:entries?.find(a=>a.id===key))||({})
     readonly property string caption:label||active.title||active.name||selected||
         (material?qsTr("选择材质"):kind==="graph"?qsTr("选择子图"):qsTr("选择结构"))
@@ -63,13 +81,18 @@ Item {
     }
     function commitPick(value) {
         if(!popup.visible)return
-        if(!material && !options && value && !entries.find(a=>a.id===value)?.loaded && !controller.prepareLibraryAsset(value))return
+        if(!material && value) {
+            const entry=entries.find(a=>a.id===value)
+            if(!entry)return
+            if(!options && !entry.loaded && !controller.prepareReferenceAsset(value,collection,filterKind))return
+        }
         popup.close()
         chosen(value)
     }
     Button {
         id:button;objectName:root.objectName+"Button"
-        anchors.fill:parent;hoverEnabled:true;padding:5
+        anchors.fill:parent;anchors.rightMargin:actions.visible?actions.width+3:0
+        hoverEnabled:true;padding:5
         Accessible.name:root.caption
         background:Rectangle {color:button.hovered?Theme.hover:Theme.field;radius:3;border.color:popup.visible?Theme.accent:Theme.border}
         contentItem:RowLayout {
@@ -83,6 +106,7 @@ Item {
             Label {text:"▾";color:Theme.secondary;Layout.rightMargin:3}
         }
         onClicked:{
+            popup.instancesOnly=false
             const p=button.mapToItem(popup.parent,0,0)
             popup.x=Math.max(6,Math.min(p.x,popup.parent.width-popup.width-6))
             popup.y=Math.max(6,Math.min(p.y+height+3,popup.parent.height-popup.height-6))
@@ -92,16 +116,72 @@ Item {
             popup.open()
         }
     }
+    component ReferenceAction: Item {
+        id:iconSlot
+        required property Item picker
+        required property string glyph
+        required property string hint
+        required property string tag
+        required property bool available
+        signal triggered()
+        width:iconSlot.picker.width<190?22:26;height:iconSlot.picker.height
+        HoverHandler {id:tipHover}
+        ToolTip.visible:tipHover.hovered
+        ToolTip.delay:350
+        ToolTip.text:hint
+        WorkbenchButton {
+            id:iconButton
+            objectName:iconSlot.picker.objectName+iconSlot.tag
+            anchors.fill:parent
+            flat:true;padding:0;leftPadding:0;rightPadding:0
+            Accessible.name:iconSlot.hint
+            enabled:iconSlot.available && !iconSlot.picker.controller.commandBusy && !iconSlot.picker.controller.exportBusy
+            contentItem:Item {
+                WorkbenchGlyph {
+                    anchors.centerIn:parent
+                    ink:!iconButton.enabled?Theme.disabled:iconButton.hovered?Theme.accent:Theme.secondary
+                    kind:iconSlot.glyph
+                }
+            }
+            onClicked:iconSlot.triggered()
+        }
+    }
+    Row {
+        id:actions
+        visible:root.assetReference
+        anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
+        spacing:1
+        ReferenceAction {
+            picker:root
+            tag:"UseSelected";glyph:"applySelection"
+            available:root.matches.length>0
+            hint:!root.browserId?qsTr("应用选中 · 请先在资产浏览器中选中资产"):
+                 !root.accepts(root.browserEntry)?qsTr("应用选中 · 此处不能引用选中的资产"):
+                 !available?qsTr("应用选中 · 请先将该地形放入场景"):
+                 root.matches.length>1?qsTr("应用选中 · 请选择对应的地形实例"):
+                 qsTr("应用选中 · ")+(root.browserEntry?.name||"")
+            onTriggered:root.applySelection()
+        }
+        ReferenceAction {
+            picker:root
+            tag:"Locate";glyph:"browseReference"
+            available:!!root.location
+            hint:qsTr("在资产浏览器中定位")
+            onTriggered:Qt.callLater(root.controller.locateReferenceAsset,root.location,!!root.active.loaded || root.kind==="terrain")
+        }
+    }
     Popup {
         id:popup;objectName:root.objectName+"Popup"
         parent:Overlay.overlay;focus:true;padding:6;modal:true;dim:false
         width:Math.min(364,parent?parent.width-12:364)
         height:Math.min(430,parent?parent.height-12:430)
         background:MenuSurface {}
+        property bool instancesOnly:false
+        onInstancesOnlyChanged:if(visible)load()
         function load(){
             const term=query.text.trim().toLowerCase()
             results.model=root.material ? controller.blockCatalog(term).filter(m=>m.name!=="minecraft:air" && !root.excludedBlocks.includes(m.name) && (!root.fullBlocksOnly || m.full))
-                :root.entries.filter(a=>(a.name+" "+a.id+" "+(a.folder||"")+" "+(a.subtitle||"")).toLowerCase().includes(term))
+                :(instancesOnly?root.matches:root.entries).filter(a=>(a.name+" "+a.id+" "+(a.folder||"")+" "+(a.subtitle||"")).toLowerCase().includes(term))
             const selected=term?-1:results.model.findIndex(a=>(root.material?a.name:a.id)===root.key)
             results.currentIndex=selected>=0?selected:(results.count?0:-1)
             if(results.currentIndex>=0)results.positionViewAtIndex(results.currentIndex,ListView.Contain)

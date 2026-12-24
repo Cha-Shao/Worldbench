@@ -249,6 +249,24 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 check(key not in network, "retired collection omitted from inspection")
                 mutate("creation", {"action":"edit","operation":"add","data":{"kind":key,
                     "changes":{"id":"retired"}}},True)
+            for node_id, x in (("west",0),("east",12)):
+                water_edit("structureRoadNodes", {"id":node_id,"position":[x,64,0],"followTerrain":True})
+            def road_edit(operation, data):
+                mutate("creation", {"action":"edit","operation":operation,"data":data})
+            road_edit("connectRoad", {"from":"west","to":"east"})
+            road_edit("roadSettings", {"id":"west","changes":{"density":.25,"seed":73}})
+            road_edit("roadSettings", {"id":"east","changes":{"individual":True}})
+            road_edit("roadSettings", {"id":"east","changes":{"blend":"difference"}})
+            ready()
+            roads=bridge.call("creation",{"action":"inspect"})["creation"]
+            nodes={n["id"]:n for n in roads["structureRoadNodes"]}
+            check(len(roads["structureRoadEdges"])==1 and nodes["west"]["network"] and
+                  nodes["west"]["network"]==nodes["east"]["network"] and
+                  nodes["east"]["common"]["seed"]==73 and nodes["east"]["settings"]["blend"]=="difference"
+                  and nodes["west"]["common"]["blend"]=="normal", "MCP road network and individual override")
+            for _ in range(6): mutate("undo")
+            ready()
+            check(not bridge.call("creation",{"action":"inspect"})["creation"]["structureRoadNodes"], "road edits undo")
             budget_info = initial_info["preview"]
             check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
                   abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,

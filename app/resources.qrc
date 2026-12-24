@@ -55,6 +55,7 @@
 <file alias="PcgGraphEditor.qml">qml/PcgGraphEditor.qml</file>
 <file alias="AssetEditor.qml">qml/AssetEditor.qml</file>
 <file alias="CreationDetails.qml">qml/CreationDetails.qml</file>
+<file alias="RoadDetails.qml">qml/RoadDetails.qml</file>
 <file alias="CreationBoundsOverlay.qml">qml/CreationBoundsOverlay.qml</file>
 <file alias="Theme.js">qml/Theme.js</file>
 <file alias="WindowButton.qml">qml/WindowButton.qml</file>

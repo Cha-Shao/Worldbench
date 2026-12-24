@@ -577,7 +577,10 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                         // Movable assets have separate meshes. Keep terrain
                         // contact faces so dragging an asset cannot reveal a hole.
                         const auto neighborKey = w.key(x + n[0], y + n[1], z + n[2]);
-                        if (omitObjects && w.contains(x + n[0], y + n[1], z + n[2]) && w.generated &&
+                        // A blended contact quad would also be visible from behind
+                        // through the ice. Keep the real neighbour for these faces.
+                        if (omitObjects && (!m.translucent || b == Water) &&
+                            w.contains(x + n[0], y + n[1], z + n[2]) && w.generated &&
                             w.generated->objectCells.contains(neighborKey) &&
                             !w.explicitOverride(neighborKey))
                             nb = Air;

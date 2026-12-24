@@ -32,6 +32,13 @@ Rectangle {
    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:"water";ink:"#8acde5"}}
    onClicked:editor.beginPlacement(checked?"":"@water")
   }
+  WorkbenchButton {
+   objectName:"tool_road"
+   width:36;height:36;flat:true;checked:editor.placementAsset==="@road"
+   ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:qsTr("路网 · 沿线放置结构");Accessible.name:ToolTip.text
+   contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:"road";ink:"#ebc598"}}
+   onClicked:editor.beginPlacement(checked?"":"@road")
+  }
   WorkbenchButton{width:36;height:30;text:"F";ToolTip.visible:hovered;ToolTip.text:qsTr("聚焦选中实例或地形落点");onClicked:if(editor.cameraController)editor.cameraController.focusTarget()}
  }
 }

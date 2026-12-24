@@ -414,6 +414,52 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
         m_ownedLibraryIds.insert(id);
     return true;
 }
+void Editor::setSelectedLibraryAsset(const QString &id) {
+    if (id == m_selectedLibraryAsset || (!id.isEmpty() && !m_sharedCatalog["entries"].toObject().contains(id)))
+        return;
+    m_selectedLibraryAsset = id;
+    emit librarySelectionChanged();
+}
+
+bool Editor::locateReferenceAsset(const QString &id, bool preferProject) {
+    if (id.isEmpty() || commandBusy() || exportBusy()) return false;
+    // Only switch libraries when the target actually exists there. Project
+    // copies and shared originals can have the same id but different content.
+    const auto other = libraryScope() == "shared" ? QStringLiteral("project") : QStringLiteral("shared");
+    const auto path = other == "project" ? m_projectContentPath : m_globalLibraryPath;
+    const bool inCurrent = m_sharedCatalog["entries"].toObject().contains(id);
+    if (!path.isEmpty() && (!inCurrent || (preferProject && other == "project"))) {
+        wb::SharedLibrary candidate(path);
+        QString error;
+        if (!candidate.read(error)) {
+            emit failure(error);
+            return false;
+        }
+        if (candidate.entries().contains(id)) {
+            setLibraryScope(other);
+            if (libraryScope() != other) return false;
+        }
+    }
+    if (!m_sharedCatalog["entries"].toObject().contains(id)) {
+        emit failure("资产库中找不到此引用。它可能是工程内嵌的副本，或原文件已移除。");
+        return false;
+    }
+    emit assetLocationRequested(id);
+    return true;
+}
+
+bool Editor::prepareReferenceAsset(const QString &id, const QString &collection, const QString &kind) {
+    if (id.isEmpty() || commandBusy() || exportBusy()) return false;
+    const auto row = m_sharedCatalog["entries"].toObject()[id].toObject();
+    if (row["collection"].toString() != collection || (!kind.isEmpty() && row["kind"].toString() != kind))
+        return false;
+    // Match drag-and-drop semantics. Reject conflicting project copies and
+    // verify the loaded revision before emitting a field edit.
+    if (!m_projectContentPath.isEmpty() && libraryScope() == "shared" && !copyLibraryAsset(id, "project"))
+        return false;
+    return prepareLibraryAsset(id);
+}
+
 bool Editor::prepareLibraryAsset(const QString &id) {
     if (commandBusy() || exportBusy())
         return false;
@@ -572,6 +618,10 @@ QString Editor::libraryDeleteReason(const QString &id, const QString &folder) co
     for (const auto &t : m_world.heights.instances)
         if (!t.libraryOnly && ids.contains(t.librarySourceId))
             return "当前场景正在使用这个目录内的地形资产，请先移除相应实例";
+    for (const auto &node : m_world.creation.roadNodes)
+        for (const auto *style : {&node.common,&node.settings})
+            for (const auto &entry : style->assets)
+                if (ids.contains(entry.assetId)) return "路网或道路节点保留的设置仍引用此结构，请先解除引用";
     for (const auto &n:m_world.creation.waterNodes)
         if (ids.contains(n.bedGraph) || ids.contains(n.shoreGraph) || ids.contains(n.profileId) ||
             ids.contains(n.alternate["profileId"].toString()) || ids.contains(n.alternate["bedGraph"].toString()) ||

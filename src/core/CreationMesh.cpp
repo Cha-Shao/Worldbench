@@ -342,10 +342,14 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
             (int64_t(qRound(root.y())) * w.depth + qRound(root.z())) * w.width + qRound(root.x());
         auto shape = std::make_shared<std::vector<std::pair<int64_t, Block>>>();
         shape->reserve(keys[i].size());
-        for (auto key : keys[i])
-            shape->emplace_back(int64_t(key) - origin, w.generated->cells.at(key));
+        bool dependsOnContact = false;
+        for (auto key : keys[i]) {
+            const Block b = w.generated->cells.at(key);
+            shape->emplace_back(int64_t(key) - origin, b);
+            dependsOnContact |= b != Water && w.models[b]->translucent;
+        }
         const bool scatter = object.ownerId != object.id;
-        if (scatter) {
+        if (scatter && !dependsOnContact) {
             const auto &previous = existing[object.placement.assetId];
             if (auto it = previous.find(*shape); it != previous.end()) {
                 auto entry = *it->second;
@@ -377,7 +381,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         auto found = cached.constFind(object.id);
         if (found == cached.cend() && object.ownerId == object.placement.id)
             found = cached.constFind(exemplar.value(object.placement.assetId));
-        if (found != cached.cend()) {
+        if (!dependsOnContact && found != cached.cend()) {
             const auto *old = found->front();
             const auto delta = root - old->placement.position;
             if (old->shape && *shape == *old->shape && old->placement.assetId == object.placement.assetId &&
@@ -429,17 +433,23 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
             for (auto key : cells) {
                 int x, y, z;
                 w.decode(key, x, y, z);
+                const auto block = sample(x, y, z);
                 auto ownNeighbor = [&](int nx, int ny, int nz) -> Block {
                     if (!w.contains(nx, ny, nz))
                         return Air;
                     const auto neighborKey = w.key(nx, ny, nz);
                     const auto owner = w.generated->objectCells.get(neighborKey);
-                    return owner && *owner == i && !w.explicitOverride(neighborKey) ? sample(nx, ny, nz) : Air;
+                    if (owner && *owner == i && !w.explicitOverride(neighborKey)) return sample(nx, ny, nz);
+                    // Suppress coincident translucent boundaries at an object
+                    // seam. The committed terrain retains its solid backing.
+                    if (block != Water && w.models[block]->translucent)
+                        return w.block(nx, ny, nz);
+                    return Air;
                 };
                 // Complete exterior faces remain available while a cached object
                 // moves away from terrain or another object. Depth testing hides
                 // the contact faces in the committed scene.
-                cellMesh(w, *mesh, x, y, z, sample(x, y, z), ownNeighbor);
+                cellMesh(w, *mesh, x, y, z, block, ownNeighbor);
             }
             lights.illuminate(w, *mesh, [&](int x, int y, int z) -> Block {
                 if(!w.contains(x,y,z))
@@ -456,7 +466,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                 throw std::runtime_error("单资产显示网格超过128MiB预算");
             account(mesh);
             MeshScene::Object entry{object.id, object.ownerId, object.placement, mesh, {}, shape};
-            if (scatter && !tiled && mesh->transparent.empty() && mesh->water.empty()) {
+            if (scatter && !dependsOnContact && !tiled && mesh->transparent.empty() && mesh->water.empty()) {
                 entry.instanced = true;
                 prototypes[object.placement.assetId].emplace(*shape, result.size());
             }

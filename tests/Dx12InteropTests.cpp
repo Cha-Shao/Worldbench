@@ -46,9 +46,12 @@ int main(int argc,char **argv) {
         Dx12Interop disabled;
         disabled.probe(qt.get(),visible,view);
         check(!disabled.available() && !disabled.output(),"disabled path created graphics resources");
-        qputenv("WB_DX12_INTEROP","1");
+        const bool wicked=app.arguments().contains("--wicked");
+        qputenv("WB_DX12_INTEROP",wicked ? "2" : "1");
         Dx12Interop bridge;
         std::vector<double> cpu;
+        std::vector<Dx12Interop::Draw> draws;
+        QImage atlas;
         auto frame=[&] {
             QElapsedTimer timer;
             timer.start();
@@ -56,7 +59,7 @@ int main(int argc,char **argv) {
             while (bridge.stats().frames==submitted && timer.elapsed()<5000) {
                 QElapsedTimer call;
                 call.start();
-                bridge.probe(qt.get(),visible,view);
+                bridge.probe(qt.get(),visible,view,draws,&atlas);
                 const auto us=double(call.nsecsElapsed())/1000.;
                 check(bridge.available(),"D3D12 bridge unavailable");
                 if (bridge.stats().frames!=submitted) cpu.push_back(us);
@@ -69,6 +72,8 @@ int main(int argc,char **argv) {
             check(bridge.stats().copies==submitted+1,"shared fence timeout");
         };
         frame();
+        check(bridge.stats().wicked==wicked,"wrong producer");
+        std::fprintf(stderr,"Wicked device %d, DXR support %d\n",int(wicked),int(bridge.stats().raytracing));
         const auto first=readback(qt.get(),bridge.output());
         check(first.pixelColor(128,144)==Qt::red && first.pixelColor(384,144)==Qt::green,
               "incorrect geometry, color, or occlusion");
@@ -94,9 +99,29 @@ int main(int argc,char **argv) {
         std::sort(cpu.begin(),cpu.end());
         const auto s=bridge.stats();
         check(s.uploads==22 && s.frames==184 && s.copies==184,"unexpected transfer count");
-        std::printf("D3D12-D3D11 QRhi shared texture passed, %llu frames, %llu uploads, %llu reused, "
+        std::fprintf(stderr,"D3D12-D3D11 QRhi shared texture passed, %llu frames, %llu uploads, %llu reused, "
                     "%llu bytes, CPU submission p50 %.2f us p95 %.2f us\n",
                     s.frames,s.uploads,s.reuses,s.uploadBytes,cpu[cpu.size()/2],cpu[cpu.size()*95/100]);
+        view.setToIdentity();
+        visible={triangle(0,1,1,1,true),nullptr,nullptr};
+        const std::array<std::array<float,3>,2> offsets{{{0,0,0},{1,0,0}}};
+        draws.resize(1);
+        draws[0].transform.translate(-.5f,0,0);
+        draws[0].offsets=offsets;
+        atlas=QImage(32,32,QImage::Format_RGBA8888);
+        for (auto color:{Qt::cyan,Qt::magenta}) {
+            atlas.fill(color);
+            frame();
+            const auto image=readback(qt.get(),bridge.output());
+            check(image.pixelColor(128,144)==color && image.pixelColor(384,144)==color &&
+                  image.pixelColor(256,144)!=color,"bad transform, instance offsets or atlas replacement");
+        }
+        check(bridge.stats().instanceDraws==s.instanceDraws+4,"instance count mismatch");
+        if (wicked) {
+            Dx12Interop second;
+            second.probe(qt.get(),visible,view,draws,&atlas);
+            check(second.available() && second.stats().wicked,"second Wicked viewport failed");
+        }
         return 0;
     } catch (const std::exception &e) {
         std::fprintf(stderr,"FAIL %s\n",e.what());

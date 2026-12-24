@@ -562,7 +562,8 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
         return f;
     }
     m->translucent = state.name.contains("glass") && !state.name.contains("pane") ||
-                     state.name.contains("ice") || state.name.contains("slime") ||
+                     state.name.endsWith(":ice") || state.name.endsWith(":frosted_ice") ||
+                     state.name.contains("slime") ||
                      state.name.contains("honey_block");
     for (const auto &application : applied) {
         auto model = inherited(qualified(application["model"].toString()));

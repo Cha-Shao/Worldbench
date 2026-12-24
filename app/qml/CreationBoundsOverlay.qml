@@ -7,12 +7,18 @@ Item {
  required property var viewport
  DropArea {anchors.fill:parent;keys:["worldbench-asset","application/x-worldbench-asset"];onDropped:function(drop){let id=drop.source&&drop.source.assetId?drop.source.assetId:drop.getDataAsString("application/x-worldbench-asset");if(id){viewport.dropAsset(id,drop.x,drop.y);drop.acceptProposedAction()}}}
  readonly property bool placingWater:editor.placementAsset==="@water"
+ readonly property bool placingRoad:editor.placementAsset==="@road"
+ onPlacingRoadChanged:{
+  origin=""
+  if(placingRoad){reachMenu.close();viewport.gizmoMode=0;viewport.forceActiveFocus()}
+  else roadMenu.close()
+ }
  onPlacingWaterChanged:{
   origin="";draggingFall=null
-  if(placingWater){viewport.gizmoMode=0;viewport.forceActiveFocus()}
+  if(placingWater){roadMenu.close();viewport.gizmoMode=0;viewport.forceActiveFocus()}
   else reachMenu.close()
  }
- Label {anchors.top:parent.top;anchors.topMargin:16;anchors.left:parent.left;anchors.leftMargin:12;visible:!!editor.placementAsset && !root.placingWater;text:qsTr("点击地表放置资产 · Esc 取消");color:"#ddf2e9";padding:8;background:Rectangle{color:"#d0344b4b";radius:4}}
+ Label {anchors.top:parent.top;anchors.topMargin:16;anchors.left:parent.left;anchors.leftMargin:12;visible:!!editor.placementAsset && !root.placingWater && !root.placingRoad;text:qsTr("点击地表放置资产 · Esc 取消");color:"#ddf2e9";padding:8;background:Rectangle{color:"#d0344b4b";radius:4}}
  // Ports sit clear of the transform origin. A single grab owner survives
  // projection changes and fresh model lists while dragging.
  readonly property var network:{
@@ -25,7 +31,7 @@ Item {
  Connections {
   target:root.viewport
   function onInstanceIconOptionsChanged(){
-   root.origin="";root.draggingFall=null;reachMenu.close()
+   root.origin="";root.draggingFall=null;reachMenu.close();roadMenu.close()
   }
  }
  readonly property var segments:{
@@ -48,7 +54,10 @@ Item {
    const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy)))
    const d=Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
    if(d<dist){
-    closest=link
+    // Recover the distance along the sampled road, correcting for perspective.
+    const u=link.a.kind==="road"?t*a.w/((1-t)*b.w+t*a.w):0
+    const ratio=(1-u)*(a.ratio??0)+u*(b.ratio??1)
+    closest={edge:link.edge,a:link.a,b:link.b,ratio:ratio}
     dist=d
    }
   }
@@ -65,13 +74,13 @@ Item {
     readonly property var link:part?.link||null
     readonly property real dx:part?part.b.x-part.a.x:0
     readonly property real dy:part?part.b.y-part.a.y:0
-    readonly property bool hot:!!link && (link.a.selected||link.b.selected||
+    readonly property bool hot:!!link && (link.a.selected||link.b.selected||roadMenu.visible && link.edge.id===roadMenu.edge.id||
         reachMenu.visible && link.edge.id===reachMenu.edge.id)
     x:part?part.a.x:0;y:(part?part.a.y:0)-height/2
     width:Math.hypot(dx,dy)+1;height:hot?4.5:3.5
     transformOrigin:Item.Left;rotation:Math.atan2(dy,dx)*180/Math.PI
     antialiasing:true;color:"#a0142833"
-    Rectangle {anchors.fill:parent;anchors.topMargin:1;anchors.bottomMargin:1;color:parent.hot?"#ffd472":"#8deaff";antialiasing:true}
+    Rectangle {anchors.fill:parent;anchors.topMargin:1;anchors.bottomMargin:1;color:parent.link?.edge.unresolved?"#e77e6f":parent.hot?"#ffd472":parent.link?.a.kind==="road"?"#ebc598":"#8deaff";antialiasing:true}
    }
   }
  }
@@ -139,6 +148,36 @@ Item {
    }
   }
  }
+ Popup {
+  id:roadMenu;objectName:"roadLinkMenu"
+  property var edge:({})
+  property real ratio:.5
+  property string endpoints:""
+  width:Math.min(282,root.width)
+  padding:10
+  background:MenuSurface {}
+  contentItem:ColumnLayout {
+   spacing:8
+   Label {text:roadMenu.endpoints;Layout.fillWidth:true;elide:Text.ElideMiddle;font.bold:true}
+   Label {
+    visible:!!roadMenu.edge.unresolved
+    Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.warning
+    text:qsTr("未能铺设这段道路。请降低落差或调整节点。")
+   }
+   RowLayout {
+    Layout.fillWidth:true
+    WorkbenchButton {
+     objectName:"splitRoad";text:qsTr("＋ 插入节点");Layout.fillWidth:true
+     enabled:!!roadMenu.edge.splittable
+     onClicked:{roadMenu.close();editor.creationEdit("splitRoad",{id:roadMenu.edge.id,ratio:roadMenu.ratio})}
+    }
+    WorkbenchButton {
+     objectName:"disconnectRoad";text:qsTr("断开");Layout.fillWidth:true
+     onClicked:{roadMenu.close();editor.creationEdit("remove",{kind:"roadEdges",id:roadMenu.edge.id})}
+    }
+   }
+  }
+ }
  property var draggingFall:null
  property int fallAt:50
  function findFall(point){
@@ -188,7 +227,7 @@ Item {
   return nodes.find(n=>Math.hypot(n.x+24*n.scale-p.x,n.y-24*n.scale-p.y)<=10*n.scale)
  }
  function target(p) {
-  return nodes.find(n=>n.id!==origin && (Math.hypot(n.x-p.x,n.y-p.y)<=17*n.scale || Math.hypot(n.x+24*n.scale-p.x,n.y-24*n.scale-p.y)<=12*n.scale))
+  return nodes.find(n=>n.id!==origin && (n.kind==="road")===(first?.kind==="road") && (Math.hypot(n.x-p.x,n.y-p.y)<=17*n.scale || Math.hypot(n.x+24*n.scale-p.x,n.y-24*n.scale-p.y)<=12*n.scale))
  }
  onFirstChanged:if(!first)origin=""
  onVisibleChanged:if(!visible){origin="";draggingFall=null}
@@ -203,11 +242,11 @@ Item {
    visible:index<socketPool.countNeeded
    required property int index
    readonly property var modelData:root.nodes[index]||({x:-50,y:-50})
-   objectName:index<socketPool.countNeeded?"waterSocket_"+modelData.id:""
+   objectName:index<socketPool.countNeeded?(modelData.kind==="road"?"road":"water")+"Socket_"+modelData.id:""
    scale:modelData.scale||1
    x:modelData.x+24*scale-10;y:modelData.y-24*scale-10;width:20;height:20;radius:10
    border.width:1;border.color:"#96d7df"
-   color:root.origin===modelData.id||root.hoverTarget?.id===modelData.id?Theme.accent:"#146885"
+   color:root.origin===modelData.id||root.hoverTarget?.id===modelData.id?Theme.accent:modelData.kind!=="road"?"#146885":"#213b46"
    HoverHandler {cursorShape:Qt.PointingHandCursor}
    Text {anchors.centerIn:parent;text:"+";font.pixelSize:15;color:"white"}
   }
@@ -234,8 +273,9 @@ Item {
    if(!port && !editor.commandBusy && !(mouse.modifiers&Qt.AltModifier)){
     const link=root.linkAt(mouse)
     if(link && !viewport.overGizmo(Qt.point(mouse.x,mouse.y))){
-     const menu=reachMenu
+     const menu=link.a.kind==="road"?roadMenu:reachMenu
      menu.edge=link.edge
+     if(menu===roadMenu)roadMenu.ratio=link.ratio
      menu.endpoints=link.a.name+"  —  "+link.b.name
      menu.x=Math.max(0,Math.min(mouse.x,root.width-menu.width))
      menu.y=Math.max(0,Math.min(mouse.y,root.height-menu.implicitHeight))
@@ -258,9 +298,15 @@ Item {
      editor.creationEdit("patch",{kind:"waterEdges",id:handle.id,changes:{mode:"falls",fallAt:root.fallAt}})
     return
    }
-   const from=root.origin,to=root.target(mouse)
+   const from=root.origin,to=root.target(mouse),start=root.first
    root.origin=""
-   if(from && to)editor.connectWater(from,to.id,mouse.modifiers&Qt.ShiftModifier?"falls":"auto")
+   if(from && to){
+    if(to.kind!=="road")editor.connectWater(from,to.id,mouse.modifiers&Qt.ShiftModifier?"falls":"auto")
+    else editor.connectRoadNodes(from,to.id)
+   } else if(from && start?.kind==="road" && Math.hypot(mouse.x-start.x-24*start.scale,mouse.y-start.y+24*start.scale)>12
+             && Math.hypot(mouse.x-start.x,mouse.y-start.y)>17){
+    viewport.dropRoad(from,Qt.point(mouse.x,mouse.y))
+   }
   }
  }
 }

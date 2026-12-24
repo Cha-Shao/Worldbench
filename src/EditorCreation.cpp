@@ -162,6 +162,11 @@ QVariantMap Editor::creationState() const {
     data["riverProfiles"]=profiles;
     data["waterNodes"]=QJsonArray::fromVariantList(waterNodes());
     data["waterEdges"]=QJsonArray::fromVariantList(waterEdges());
+    QJsonArray roads, links;
+    for (const auto &node : m_world.creation.roadNodes) roads.append(node.toJson());
+    for (const auto &edge : m_world.creation.roadEdges) links.append(edge.toJson());
+    data["structureRoadNodes"] = roads;
+    data["structureRoadEdges"] = links;
     QJsonArray pcgAssets;
     for (const auto &a : m_world.creation.pcgAssets)
         pcgAssets.append(a.toJson());
@@ -181,6 +186,29 @@ QVariantMap Editor::creationState() const {
 }
 QVariantMap Editor::creationDetails() const {
     const auto &state = renderCreation();
+    const bool network = m_selectedNode.startsWith("road-network:");
+    if (!m_selectedNode.isEmpty()) {
+        const auto networkId = network ? m_selectedNode.sliced(13) : QString{};
+        for (const auto &n : state.roadNodes) {
+            if (network ? networkId.isEmpty() || n.network != networkId : n.id != m_selectedNode) continue;
+            auto row = network ? QVariantMap{} : n.toJson().toVariantMap();
+            row["valid"] = true;
+            row["id"] = m_selectedNode;
+            row["kind"] = network ? "roadNetworks" : "roadNodes";
+            row["style"] = (network ? n.common : n.style()).toJson().toVariantMap();
+            row["systemId"] = n.network.isEmpty() ? QString{} : "road-network:" + n.network;
+            if (network) {
+                row["count"] = int(std::count_if(state.roadNodes.begin(), state.roadNodes.end(),
+                    [&](const auto &item){ return item.network == networkId; }));
+            } else {
+                row["position"] = QVariantList{qRound(n.position.x()),wb::roadLevel(m_world,n),qRound(n.position.z())};
+                row["minX"]=m_world.originX;row["maxX"]=m_world.originX+m_world.width-1;
+                row["minZ"]=m_world.originZ;row["maxZ"]=m_world.originZ+m_world.depth-1;
+                row["minY"]=wb::World::MinY+1;row["maxY"]=wb::World::MaxY-2;
+            }
+            return row;
+        }
+    }
     if (m_selectedNode.startsWith("water-system:")) {
         const auto members=wb::waterSystems(state).value(m_selectedNode.sliced(13));
         const QSet<QString> ids(members.begin(),members.end());
@@ -661,6 +689,103 @@ void Editor::endCreationParameterEdit(bool cancel) {
     // Also restore value bindings after cancellation/no-op/failed validation.
     emit changed();
 }
+namespace {
+// Rebuild only after topology changes. A newly split component keeps its own
+// copy of the shared settings. Single nodes are editable without a parent.
+void groupRoads(wb::CreationState &state) {
+    QHash<QString, QStringList> neighbors;
+    QHash<QString, wb::RoadNode *> lookup;
+    for (auto &n : state.roadNodes) lookup.insert(n.id, &n);
+    for (const auto &e : state.roadEdges) {
+        neighbors[e.from].append(e.to);
+        neighbors[e.to].append(e.from);
+    }
+    QSet<QString> visited, claimed;
+    for (auto &first : state.roadNodes) {
+        if (visited.contains(first.id)) continue;
+        visited.insert(first.id);
+        QStringList queue{first.id};
+        for (qsizetype i=0; i<queue.size(); ++i) {
+            for (const auto &id : neighbors.value(queue[i])) {
+                if (visited.contains(id) || !lookup.contains(id)) continue;
+                visited.insert(id);
+                queue.append(id);
+            }
+        }
+        if (queue.size()==1) {
+            first.network.clear();
+            first.common=first.style();
+            first.individual=false;
+            continue;
+        }
+        auto network=first.network;
+        if (network.isEmpty() || claimed.contains(network)) network=fresh("network");
+        claimed.insert(network);
+        for (const auto &id : queue) lookup.value(id)->network=network;
+    }
+}
+
+bool joinRoads(wb::CreationState &state, const QString &from, const QString &to, QString &error) {
+    auto node=[&](const QString &id){
+        return std::find_if(state.roadNodes.begin(),state.roadNodes.end(),[&](const auto &n){return n.id==id;});
+    };
+    auto a=node(from), b=node(to);
+    if (a==state.roadNodes.end() || b==state.roadNodes.end() || a==b) {
+        error="请连接两个不同的道路节点";
+        return false;
+    }
+    for (const auto &e : state.roadEdges)
+        if ((e.from==from && e.to==to) || (e.from==to && e.to==from)) {
+            error="这两个道路节点已连接";
+            return false;
+        }
+    // Prefer the source network. Extending into a fresh, empty node may
+    // also be done in reverse, without losing a configured destination.
+    const auto left=a->network, right=b->network;
+    const auto common=(left.isEmpty() && (!right.isEmpty() ||
+        (a->common.assets.empty() && !b->common.assets.empty()))) ? b->common : a->common;
+    const auto network=!left.isEmpty() ? left : !right.isEmpty() ? right : fresh("network");
+    for (auto &n : state.roadNodes)
+        if (n.id==from || n.id==to || (!n.network.isEmpty() && (n.network==left || n.network==right))) {
+            n.network=network;
+            n.common=common;
+        }
+    state.roadEdges.push_back({fresh("road-edge"),from,to});
+    return true;
+}
+} // namespace
+
+bool Editor::placeRoad(int x, int z, const QString &from) {
+    if (commandBusy() || exportBusy() || !m_world.contains(x,0,z)) return false;
+    auto next=m_world.creation;
+    wb::RoadNode n;
+    n.id=fresh("road-node");
+    n.name=QString("道路节点 · %1").arg(next.roadNodes.size()+1);
+    n.position={float(x),float(m_world.height(x,z)),float(z)};
+    next.roadNodes.push_back(n);
+    QString error;
+    if (!from.isEmpty() && !joinRoads(next,from,n.id,error)) {
+        emit failure(error);
+        return false;
+    }
+    if (!commitCreation(std::move(next),from.isEmpty()?"放置道路节点":"延伸道路")) return false;
+    setSelectedNode(n.id);
+    return true;
+}
+
+bool Editor::connectRoadNodes(const QString &from, const QString &to) {
+    if (commandBusy() || exportBusy()) return false;
+    auto next=m_world.creation;
+    QString error;
+    if (!joinRoads(next,from,to,error)) {
+        emit failure(error);
+        return false;
+    }
+    if (!commitCreation(std::move(next),"连接道路节点")) return false;
+    setSelectedNode(to);
+    return true;
+}
+
 bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     if (assetBusy() || m_creationStart || (m_parameterStart && !m_previewingParameter)) {
         emit failure("请等待当前创作操作完成");
@@ -669,6 +794,67 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
+    if (action=="connectRoad") return connectRoadNodes(d["from"].toString(),d["to"].toString());
+    if (action=="splitRoad") {
+        const auto id=d["id"].toString();
+        const auto it=std::find_if(next.roadEdges.begin(),next.roadEdges.end(),[&](const auto &e){return e.id==id;});
+        if (it==next.roadEdges.end() || !m_world.generated) return false;
+        auto path=m_world.generated->roadLines.constFind(id);
+        if (path==m_world.generated->roadLines.cend() || path->size()<3) return false;
+        auto source=std::find_if(next.roadNodes.begin(),next.roadNodes.end(),[&](const auto &n){return n.id==it->from;});
+        if (source==next.roadNodes.end()) return false;
+        const auto &line=*path;
+        const double ratio=std::clamp(d["ratio"].toDouble(.5),0.,1.);
+        double distance=0.;
+        for (size_t i=1;i<line.size();++i) distance+=(line[i]-line[i-1]).length();
+        double target=distance*ratio;
+        size_t index=1;
+        while (index+2<line.size() && target>(line[index]-line[index-1]).length()) {
+            target-=(line[index]-line[index-1]).length();
+            ++index;
+        }
+        wb::RoadNode n=*source;
+        n.id=fresh("road-node");
+        n.name=QString("道路节点 · %1").arg(next.roadNodes.size()+1);
+        n.position={float(qRound(line[index].x())),float(qRound(line[index].y())),float(qRound(line[index].z()))};
+        n.followTerrain=n.position.y()==m_world.height(qRound(n.position.x()),qRound(n.position.z()));
+        next.roadNodes.push_back(n);
+        const auto dest=it->to;
+        it->to=n.id;
+        next.roadEdges.push_back({fresh("road-edge"),n.id,dest});
+        if (!commitCreation(std::move(next),"插入道路节点")) return false;
+        setSelectedNode(n.id);
+        return true;
+    }
+    if (action=="roadSettings") {
+        const auto id=d["id"].toString();
+        if (id.isEmpty() || !d["changes"].isObject()) return false;
+        const bool network=id.startsWith("road-network:");
+        const QString group=network ? id.sliced(13) : QString{};
+        auto it=std::find_if(next.roadNodes.begin(),next.roadNodes.end(),[&](const auto &n){
+            return network ? !group.isEmpty() && n.network==group : n.id==id;
+        });
+        if (it==next.roadNodes.end()) return false;
+        const auto changes=d["changes"].toObject();
+        if (changes.contains("individual")) {
+            if (network || it->network.isEmpty() || !changes["individual"].isBool()) return false;
+            if (it->individual==changes["individual"].toBool()) return true;
+            if (!it->individual && it->settings==wb::RoadSettings{}) it->settings=it->common;
+            it->individual=!it->individual;
+        } else {
+            auto base=(network ? it->common : it->style()).toJson();
+            for(auto c=changes.begin();c!=changes.end();++c) {
+                if (!base.contains(c.key())) return false;
+                base[c.key()]=c.value();
+            }
+            wb::RoadSettings style;
+            if (!wb::RoadSettings::fromJson(base,style,error)) { emit failure(error); return false; }
+            if (!network && it->individual) it->settings=style;
+            else if (it->network.isEmpty()) it->common=style;
+            else for (auto &n:next.roadNodes) if(n.network==it->network) n.common=style;
+        }
+        return commitCreation(std::move(next),"调整路网设置");
+    }
     if(action=="fluid") {
         const auto id=d["id"].toString();
         if(!d["changes"].isObject())return false;
@@ -806,6 +992,29 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
         else if (kind == "presets")
             ok = edit(next.presets);
         else if(kind=="riverProfiles")ok=edit(next.riverProfiles);
+        else if (kind=="roadNodes" || kind=="structureRoadNodes") {
+            if (action=="patch" && (changes.contains("network") || changes.contains("common") ||
+                changes.contains("individual") || changes.contains("settings"))) {
+                emit failure("请通过路网设置修改道路参数");
+                return false;
+            }
+            ok=edit(next.roadNodes);
+            if (ok && action=="remove") {
+                std::erase_if(next.roadEdges,[&](const auto &e){return e.from==id || e.to==id;});
+                groupRoads(next);
+            }
+        } else if (kind=="roadEdges" || kind=="structureRoadEdges") {
+            if (action=="add") return connectRoadNodes(changes["from"].toString(),changes["to"].toString());
+            if (changes.contains("from") || changes.contains("to")) return false;
+            ok=edit(next.roadEdges);
+            if (ok && action=="remove") groupRoads(next);
+        } else if (kind=="roadNetworks" && action=="remove" && id.startsWith("road-network:") && id.size()>13) {
+            QSet<QString> members;
+            for (const auto &n:next.roadNodes) if (n.network==id.sliced(13)) members.insert(n.id);
+            ok=!members.isEmpty();
+            std::erase_if(next.roadNodes,[&](const auto &n){return members.contains(n.id);});
+            std::erase_if(next.roadEdges,[&](const auto &e){return members.contains(e.from) || members.contains(e.to);});
+        }
         else if(kind=="waterNodes")ok=edit(next.waterNodes);
         else if(kind=="waterEdges")ok=edit(next.waterEdges);
         else if (kind == "caveMarkers")
@@ -833,6 +1042,9 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             if (kind == "assets") {
                 std::erase_if(next.presets, [&](auto &v) { return v.assetId == id; });
                 std::erase_if(next.caveMarkers, [&](auto &v) { return v.assetId == id; });
+                for (auto &n : next.roadNodes)
+                    for (auto *style : {&n.settings,&n.common})
+                        std::erase_if(style->assets,[&](const auto &choice){return choice.assetId==id;});
             }
         }
     } else {
@@ -1610,7 +1822,7 @@ QVariantMap Editor::evaluatePcg(const QString &id, double x, double z) const {
     return {{"ok", false}, {"error", "图不存在"}};
 }
 bool Editor::placeAt(int x, int y, int z) {
-    if (m_placementAsset=="@water") return false;
+    if (m_placementAsset=="@water" || m_placementAsset=="@road") return false;
     if (m_placementAsset.isEmpty())
         return false;
     bool ok = placeAssetInstance(m_placementAsset, x, y + 1, z);
@@ -1761,6 +1973,20 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
                     n.position[axis]+=float(std::round(changes.value(positions[axis],0).toDouble()));
             if (!n.basin && !n.excludeSea) n.position.setY(wb::waterLevel(m_world,n));
         }
+    for (auto &n:next.roadNodes)
+        if (n.id==m_selectedNode) {
+            found=true;
+            const float dy=std::round(changes.value("y",0).toFloat());
+            if (dy!=0.f) {
+                n.position.setY(std::clamp(float(wb::roadLevel(m_world,n))+dy,float(wb::World::MinY+1),float(wb::World::MaxY-2)));
+                n.followTerrain=false;
+            }
+            n.position.setX(std::clamp(n.position.x()+std::round(changes.value("x",0).toFloat()),
+                                      float(m_world.originX),float(m_world.originX+m_world.width-1)));
+            n.position.setZ(std::clamp(n.position.z()+std::round(changes.value("z",0).toFloat()),
+                                      float(m_world.originZ),float(m_world.originZ+m_world.depth-1)));
+            if (n.followTerrain) n.position.setY(wb::roadLevel(m_world,n));
+        }
     if (!found || next == m_world.creation)
         return;
     // A gesture updates transforms only. The renderer moves the cached mesh;
@@ -1786,7 +2012,7 @@ void Editor::endCreationTransform(bool cancel) {
 // All mutating entry points see assetBusy; revision is checked again at publish.
 bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
-        candidate.creation.waterNodes.empty())
+        candidate.creation.waterNodes.empty() && candidate.creation.roadNodes.empty())
         return candidate.rebuildCreation(error);
     const auto revision = m_revision;
     auto control = std::make_shared<CreationControl>();

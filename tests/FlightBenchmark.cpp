@@ -182,7 +182,7 @@ int main(int argc, char **argv) {
         {"dpr", window->devicePixelRatio()},
         {"environment_enabled", w.environment.enabled},
         {"exact_radius", editor.exactRadiusChunks()}};
-    if (qEnvironmentVariableIntValue("WB_DX12_INTEROP")==1) {
+    if (qEnvironmentVariableIntValue("WB_DX12_INTEROP")>=1) {
         const auto stats=v->renderMetrics();
         QJsonObject bridge{{"copies",double(stats->sharedCopies.load())},
                            {"uploads",double(stats->sharedUploads.load())},

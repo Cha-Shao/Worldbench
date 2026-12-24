@@ -79,6 +79,7 @@ Canvas {
             line([2,15,7,13,12,15,17,13,22,15]);line([3,20,7,18,12,20,17,18,21,20]);line([2,10,8,4,13,10,17,6,22,10]);break
         case "falls":
             line([2,5,10,5,10,17,16,17]);line([2,9,6,9,6,21,22,21]);line([14,4,14,13]);line([18,6,18,13]);line([21,11,18,14,15,11]);break
+        case "road":line([3,21,8,3]);line([21,21,16,3]);line([12,4,12,8]);line([12,13,12,19]);break
         case "riverProfile":case "river":
             c.moveTo(5,2);c.bezierCurveTo(20,10,-6,15,9,22)
             c.moveTo(14,2);c.bezierCurveTo(29,10,3,15,18,22);break
@@ -106,6 +107,10 @@ Canvas {
             line([4,3,16,3,21,8,21,21,4,21,4,3]);c.rect(8,13,9,8);c.rect(8,3,7,5);break
         case "filter":line([2,4,22,4,14,13,14,19,10,21,10,13,2,4]);break
         case "search":ring(10,10,6.7);line([15,15,21,21]);break
+        case "applySelection":line([21,12,4,12]);line([11,5,4,12,11,19]);break
+        case "browseReference":
+            line([3,5,9,5,11,7,20,7,20,10]);line([3,5,3,18,9,18]);line([3,9,11,9])
+            ring(15,14,4.5);line([18.5,17.5,22,21]);break
         case "all":for(let x of [4,14])for(let y of [4,14])c.rect(x,y,6,6);break
         default:ring(5,6,2.5);ring(5,18,2.5);ring(19,12,2.5);line([8,6,12,6,12,18,8,18]);line([12,12,16,12])
         }

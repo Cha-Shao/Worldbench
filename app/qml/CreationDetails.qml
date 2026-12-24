@@ -30,16 +30,21 @@ ColumnLayout {
  }
  PanelHeading {
   Layout.leftMargin:12;Layout.rightMargin:8
-  title:root.objectKind==="waterSystems"?qsTr("水系 · ")+root.detailsData.count+qsTr(" 个节点"):root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?qsTr("地表材质范围"):qsTr("PCG 范围")):root.objectKind==="presets"?qsTr("结构实例"):root.objectKind==="waterNodes"?(root.detailsData.excludeSea?qsTr("排除海水"):root.detailsData.basin?qsTr("湖泊"):qsTr("河道节点")):""
-  glyph:root.objectKind==="waterSystems"?"water":root.objectKind==="waterNodes"?(root.detailsData.excludeSea?"excludeSea":root.detailsData.basin?"lake":"river"):root.objectKind==="presets"?"open":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"material":"graph"):""
+  title:root.objectKind==="roadNetworks"?qsTr("路网 · ")+root.detailsData.count+qsTr(" 个节点"):root.objectKind==="roadNodes"?qsTr("道路节点"):root.objectKind==="waterSystems"?qsTr("水系 · ")+root.detailsData.count+qsTr(" 个节点"):root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?qsTr("地表材质范围"):qsTr("PCG 范围")):root.objectKind==="presets"?qsTr("结构实例"):root.objectKind==="waterNodes"?(root.detailsData.excludeSea?qsTr("排除海水"):root.detailsData.basin?qsTr("湖泊"):qsTr("河道节点")):""
+  glyph:["roadNetworks","roadNodes"].includes(root.objectKind)?"road":root.objectKind==="waterSystems"?"water":root.objectKind==="waterNodes"?(root.detailsData.excludeSea?"excludeSea":root.detailsData.basin?"lake":"river"):root.objectKind==="presets"?"open":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"material":"graph"):""
   hint:root.objectKind==="volumes"?qsTr("资产保留节点图、依赖、尺寸、过渡和参数。跨工程时解除地貌绑定，从资产库拖入后可重新绑定。"):
        ""
  }
- WorkbenchTextField {visible:root.objectKind!=="waterSystems";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
+ WorkbenchTextField {visible:!["roadNetworks","waterSystems"].includes(root.objectKind);Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
  Loader {
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   active:["waterNodes","waterSystems"].includes(root.objectKind);visible:active
   sourceComponent:Component{WaterDetails {source:root.detailsData}}
+ }
+ Loader {
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+  active:["roadNodes","roadNetworks"].includes(root.objectKind);visible:active
+  sourceComponent:Component{RoadDetails {source:root.detailsData}}
  }
  ColumnLayout {
   id:reference
@@ -105,6 +110,7 @@ ColumnLayout {
    ReferencePicker {
     Layout.fillWidth:true;Layout.minimumWidth:0
     version:root.detailsData.terrainKey||""
+    objectName:"boundTerrain"
     kind:"terrain";options:visible&&root.detailsData.valid?editor.sceneNodesSnapshot().filter(n=>n.kind==="heightmap"):[]
     selected:root.detailsData.sourceId||""
     label:selected?"":qsTr("独立范围");allowClear:true
@@ -116,5 +122,5 @@ ColumnLayout {
  WorkbenchButton {objectName:"storePcgAsset";Layout.margins:12;text:qsTr("将范围加入资产库");visible:root.objectKind==="volumes";onClicked:editor.storePcgAsset(root.detailsData.id)}
  WorkbenchButton {Layout.margins:12;text:qsTr("保存为资产预设…");visible:root.objectKind==="presets";onClicked:{presetFile.currentFolder=editor.dialogFolder("assetPresetSave");presetFile.open()}}
  FileDialog{id:presetFile;fileMode:FileDialog.SaveFile;nameFilters:[qsTr("Worldbench资产 (*.wbasset)")];onRejected:editor.rememberDialogFolder("assetPresetSave",currentFolder,true);onAccepted:{editor.rememberDialogFolder("assetPresetSave",selectedFile);editor.saveAssetPreset(root.detailsData.id,selectedFile)}}
- WorkbenchButton {Layout.margins:12;text:qsTr("删除此对象");visible:root.objectKind!=="waterSystems";onClicked:editor.creationEdit("remove",{kind:root.detailsData.kind,id:root.detailsData.id})}
+ WorkbenchButton {Layout.margins:12;text:root.objectKind==="roadNetworks"?qsTr("删除整个路网"):qsTr("删除此对象");visible:root.objectKind!=="waterSystems";onClicked:editor.creationEdit("remove",{kind:root.detailsData.kind,id:root.detailsData.id})}
 }

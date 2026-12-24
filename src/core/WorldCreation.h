@@ -230,6 +230,39 @@ struct WaterEdge {
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, WaterEdge &, QString &error);
 };
+// A network uses ordinary structure assets. Common settings are mirrored on
+// its nodes so a detached branch can keep the style it inherited.
+struct RoadChoice {
+    QString assetId;
+    double weight = 1.;
+    bool operator==(const RoadChoice &) const = default;
+};
+struct RoadSettings {
+    double density = 1., bend = 0.;
+    int seed = 1;
+    QString blend = "normal";
+    std::vector<RoadChoice> assets;
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &, RoadSettings &, QString &error);
+    bool operator==(const RoadSettings &) const = default;
+};
+struct RoadNode {
+    QString id, name, network;
+    QVector3D position;
+    bool enabled = true, individual = false, followTerrain = true;
+    RoadSettings settings, common;
+    const RoadSettings &style() const { return individual ? settings : common; }
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &, RoadNode &, QString &error);
+    bool operator==(const RoadNode &) const = default;
+};
+struct RoadEdge {
+    QString id, from, to;
+    bool enabled = true;
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
+    bool operator==(const RoadEdge &) const = default;
+};
 struct CaveMarker {
     QString id, assetId, kind = "portal"; // portal, interior, seal, exit
     QVector3D position;
@@ -271,6 +304,8 @@ struct CreationState {
     std::vector<RiverProfile> riverProfiles;
     // Old projects retain inactive data exactly as loaded, for future migration.
     QJsonObject archivedNetworks;
+    std::vector<RoadNode> roadNodes;
+    std::vector<RoadEdge> roadEdges;
     std::vector<WaterNode> waterNodes;
     std::vector<WaterEdge> waterEdges;
     QMap<QPair<int,int>, BedEdit> bedEdits;
@@ -281,6 +316,9 @@ struct CreationState {
 class World;
 std::vector<WaterNode> resolvedWaterNodes(const CreationState &);
 int waterLevel(const World &, const WaterNode &);
+int roadLevel(const World &, const RoadNode &);
+bool validateRoads(const CreationState &, QString &error);
+bool roadAffected(const World &, const QRect &area);
 int basinLevel(const World &,int x,int z);
 bool splitWater(const World &, CreationState &, const QString &edgeId, const QString &nodeId,
                 const QString &secondId, QString &error);
@@ -478,6 +516,8 @@ struct GeneratedCreation {
         RiverRoutes routes;
     };
     std::shared_ptr<const Channels> channels;
+    // World column coordinates. Y is the top ground voxel below the pivot.
+    RiverLines roadLines, roadSamples;
     bool hasMolten=false;
     std::shared_ptr<const SeaExclusion> excludedSea;
     std::vector<QVector3D> scatterPoints;
@@ -489,6 +529,9 @@ struct GeneratedCreation {
     std::unordered_map<uint64_t, QByteArray> blockEntities;
     std::vector<StructureEntity> entities;
 };
+using RoadPlacement = std::function<void(const AssetPreset &, const QString &, const QString &)>;
+void generateStructureRoads(const World &, GeneratedCreation &, const RoadPlacement &,
+                            const std::function<void()> &checkpoint);
 using CreationProgress = std::function<bool(int, const QString &)>;
 std::shared_ptr<const GeneratedCreation> generateCreation(World &world, QString &error,
                                                           const CreationProgress &progress = {},

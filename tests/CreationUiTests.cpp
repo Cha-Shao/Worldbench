@@ -43,6 +43,8 @@ QByteArray digest(const QString &path) {
     return hash.result();
 }
 } // namespace
+#include "AssetReferenceUi.h"
+
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setOrganizationName("WorldbenchTest");
@@ -1340,6 +1342,7 @@ int main(int argc, char **argv) {
         // Keep the enlarged canopy inside the world for the mesh budget regression.
         patch("presets", placedId, {{"position", QJsonArray{0, 25, 0}}, {"scale", QJsonArray{8, 8, 8}}});
         settle();
+        checkAssetReferences(editor, window, shelf, placedId, treeId, graph.id, cardPoint, settle);
         const auto &largeTree = editor.scene()->objects.back().mesh;
         check(largeTree->upper.y() - largeTree->lower.y() == 80, "8x tree retains exact height");
         std::cout << "8x tree exact mesh bytes " << largeTree->opaque.size() * sizeof(wb::Vertex)

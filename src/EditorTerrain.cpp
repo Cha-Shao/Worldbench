@@ -421,7 +421,7 @@ void Editor::endTerrainEdit(bool cancel) {
         return;
     }
     if (moved && !cancel && (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-                              !m_world.creation.waterNodes.empty())) {
+                              !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty())) {
         // During the gesture workers kept the last committed PCG and structures.
         // Validate their new ground contact once, with the final elevation field.
         auto candidate = m_world;
@@ -513,6 +513,17 @@ void Editor::setNodeVisible(const QString &id, bool visible) {
             commitCreation(std::move(creation), "切换资产实例可见性");
             return;
         }
+    const bool roadGroup=id.startsWith("road-network:") && id.size()>13;
+    bool roadChanged=false;
+    for (auto &n : creation.roadNodes) {
+        if (roadGroup ? n.network!=id.sliced(13) : n.id!=id) continue;
+        n.enabled=visible;
+        roadChanged=true;
+    }
+    if (roadChanged) {
+        commitCreation(std::move(creation),"切换道路可见性");
+        return;
+    }
     if (id.startsWith("water-system:")) {
         const auto members=wb::waterSystems(creation).value(id.sliced(13));
         const QSet<QString> ids(members.cbegin(),members.cend());

@@ -157,6 +157,8 @@ int main(int argc, char **argv) {
     KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtQuick);
     qmlRegisterType<Viewport>("Worldbench", 1, 0, "VoxelViewport");
     qmlRegisterUncreatableType<Editor>("Worldbench", 1, 0, "WorldEditor", "Application instance only");
+    if (app.arguments().contains("--structure-road-ui"))
+        QSettings().setValue("rendering/instanceIconOptions", int(Viewport::DefaultIcons & ~Viewport::RoadIcons));
     if (app.arguments().contains("--terrain-library-only")) {
         const auto blocked = settingsRoot.filePath("blocked-library");
         QFile file(blocked);
@@ -453,6 +455,9 @@ int main(int argc, char **argv) {
             verifyWarnings(folder);
             std::cout<<"PASS "<<assets.size()<<" asset types"<<std::endl;
             return 0;
+        }
+        if (app.arguments().contains("--structure-road-ui")) {
+#include "RoadUi66.h"
         }
         if (app.arguments().contains("--water-macros")) {
             const auto folder=app.arguments().value(app.arguments().indexOf("--water-macros")+1);

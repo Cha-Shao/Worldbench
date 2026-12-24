@@ -598,6 +598,7 @@ Rectangle {
            required property var modelData
            Layout.fillWidth:true
            ReferencePicker {
+            objectName:"pcgWeighted_"+row.modelData+"_"+entry.index
             Layout.fillWidth:true;kind:weights.blocks?"block":"structure";selected:entry.modelData[weights.key]||""
             onChosen:value=>weights.change(entry.index,weights.key,value)
            }

@@ -550,6 +550,13 @@ QJsonObject saveCreation(const CreationState &s) {
             {"riverProfiles",profiles},
             {"waterNodes",waterNodes},{"waterEdges",waterEdges},{"bedEdits",beds},
             {"caveMarkers", c}};
+    if (!s.roadNodes.empty() || !s.roadEdges.empty()) {
+        QJsonArray nodes, edges;
+        for (const auto &n : s.roadNodes) nodes.append(n.toJson());
+        for (const auto &e : s.roadEdges) edges.append(e.toJson());
+        out["structureRoadNodes"] = nodes;
+        out["structureRoadEdges"] = edges;
+    }
     for (const auto *key : {"roadStyles", "roadNodes", "roadEdges"})
         if (s.archivedNetworks.contains(key)) out[key] = s.archivedNetworks.value(key);
     return out;
@@ -629,6 +636,18 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
             }
             s.bedEdits.insert({x,z},BedEdit{row.at(2).toString(),h,row.at(4).toString(),reference});
         }
+    }
+    for (auto key : {"structureRoadNodes", "structureRoadEdges"})
+        if (o.contains(key) && !arr(key)) { error = "路网节点或连接列表无效"; return false; }
+    for (const auto &v : o["structureRoadNodes"].toArray()) {
+        RoadNode n;
+        if (!RoadNode::fromJson(v.toObject(), n, error)) return false;
+        s.roadNodes.push_back(std::move(n));
+    }
+    for (const auto &v : o["structureRoadEdges"].toArray()) {
+        RoadEdge e;
+        if (!RoadEdge::fromJson(v.toObject(), e, error)) return false;
+        s.roadEdges.push_back(std::move(e));
     }
     for (auto key:{"waterNodes","waterEdges"})
         if (o.contains(key) && !arr(key)) {error="水系数据列表无效";return false;}

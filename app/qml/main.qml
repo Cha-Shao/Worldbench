@@ -376,6 +376,7 @@ ApplicationWindow {
             Action {icon.name:"river";text:qsTr("新建河道截面");enabled:!editor.commandBusy;onTriggered:{const id=editor.createRiverProfile("",{});if(id)win.openAsset(id)}}
             MenuSeparator {}
             Action {icon.name:"water";text:qsTr("水体 · 河道、湖泊与排除海水");onTriggered:{win.activate("");editor.beginPlacement("@water")}}
+            Action {icon.name:"road";text:qsTr("路网 · 沿线放置结构");onTriggered:{win.activate("");editor.beginPlacement("@road")}}
         }
         WorkbenchMenu {
             title: qsTr("视图")
@@ -585,38 +586,39 @@ ApplicationWindow {
             objectName: "leftBrushSettings"
             id:toolSettings
             readonly property bool water:editor.placementAsset==="@water"
-            visible: win.sceneVisible && (editor.tool >= 0 || water)
+            readonly property bool road:editor.placementAsset==="@road"
+            visible: win.sceneVisible && (editor.tool >= 0 || water || road)
             Layout.preferredWidth: Math.min(256, win.width * .36); Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
             WorkbenchScrollView {
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth
-                readonly property int activeMode:toolSettings.water?7:editor.tool
+                readonly property int activeMode:toolSettings.road?8:toolSettings.water?7:editor.tool
                 onActiveModeChanged:if(contentItem)contentItem.contentY=0
                 Column {
                     width:brushScroll.availableWidth
                     spacing:0
                     PanelHeading {
                         x:12; width:parent.width-20; height:40
-                        glyph:toolSettings.water?"water":"tool"+editor.tool
-                        title:toolSettings.water?qsTr("水体设置"):([qsTr("抬升 / 降低"),qsTr("整平地表"),qsTr("挖掘"),qsTr("填充"),qsTr("材质涂绘"),qsTr("平滑地形"),qsTr("矩形选区")][editor.tool]||"")
+                        glyph:toolSettings.road?"road":toolSettings.water?"water":"tool"+editor.tool
+                        title:toolSettings.road?qsTr("路网设置"):toolSettings.water?qsTr("水体设置"):([qsTr("抬升 / 降低"),qsTr("整平地表"),qsTr("挖掘"),qsTr("填充"),qsTr("材质涂绘"),qsTr("平滑地形"),qsTr("矩形选区")][editor.tool]||"")
                         helpName:"sceneToolHelp"
-                        hint:toolSettings.water?qsTr("拖动 ＋ 沿地势连线，Shift 连线指定瀑布。点击连线插点、断开或设置河段。"):
+                        hint:toolSettings.road?qsTr("从节点的 ＋ 拖到地面延伸，拖到另一节点连接。点击连线可插入节点或断开。"):toolSettings.water?qsTr("拖动 ＋ 沿地势连线，Shift 连线指定瀑布。点击连线插点、断开或设置河段。"):
                             ([qsTr("左键抬升地表，Shift + 左键降低。"),qsTr("左键整平至落笔高度，可选择仅抬高或降低。"),qsTr("从笔刷范围内挖去方块。"),qsTr("在笔刷范围内填充方块。"),qsTr("左键涂绘表面材质。"),qsTr("柔化局部高度差，保留地下空腔和瀑布落差。"),qsTr("按住左键拖出矩形。选区只在本次会话有效，可用于限制笔刷和导出。")][editor.tool]||"")
                     }
                     Rectangle {width:parent.width-24;x:12;height:1;color:Theme.border}
                     Item {width:1;height:10}
-                    ToolPanel{width:parent.width;visible:!toolSettings.water && editor.tool<=5}
-                    SelectionPanel{width:parent.width;visible:!toolSettings.water && editor.tool===6}
+                    ToolPanel{width:parent.width;visible:!toolSettings.water && !toolSettings.road && editor.tool<=5}
+                    SelectionPanel{width:parent.width;visible:!toolSettings.water && !toolSettings.road && editor.tool===6}
                     ColumnLayout {
-                        visible:toolSettings.water
+                        visible:toolSettings.water || toolSettings.road
                         width:parent.width;spacing:10
                         Repeater {
-                            model:[["water",qsTr("河道"),"river",qsTr("拖到地面，连接节点开挖河道")],["lake",qsTr("湖泊"),"lake",qsTr("拖到洼地，按水位填水")],
+                            model:toolSettings.road?[["road",qsTr("道路节点"),"road",qsTr("拖到地面放置节点")]]:[["water",qsTr("河道"),"river",qsTr("拖到地面，连接节点开挖河道")],["lake",qsTr("湖泊"),"lake",qsTr("拖到洼地，按水位填水")],
                                    ["excludeSea",qsTr("排除海水"),"excludeSea",qsTr("拖到海平面以下的封闭盆地，仅排除自动海水，保留河道和湖泊")]]
                             delegate:Rectangle {
                                 id:waterCard
                                 required property var modelData
-                                objectName:"waterPlacement_"+modelData[0]
+                                objectName:toolSettings.road?"roadPlacement_road":"waterPlacement_"+modelData[0]
                                 Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
                                 implicitHeight:42;radius:Theme.radius
                                 ToolTip.visible:grab.containsMouse && !grab.pressed
@@ -627,7 +629,7 @@ ApplicationWindow {
                                 Accessible.name:modelData[1]
                                 RowLayout {
                                     anchors.fill:parent;anchors.margins:9;spacing:10
-                                    WorkbenchGlyph {kind:waterCard.modelData[2];ink:"#8acde5";Layout.preferredWidth:22;Layout.preferredHeight:22}
+                                    WorkbenchGlyph {kind:waterCard.modelData[2];ink:toolSettings.road?"#ebc598":"#8acde5";Layout.preferredWidth:22;Layout.preferredHeight:22}
                                     Label {text:waterCard.modelData[1];Layout.fillWidth:true;Layout.leftMargin:4}
                                     WorkbenchGlyph {kind:"grip";ink:Theme.muted}
                                 }
@@ -647,22 +649,29 @@ ApplicationWindow {
                                     onCanceled:dragging=false
                                     onReleased:mouse=>{
                                         const view=editor.cameraController
-                                        const drop=dragging && view && view.visible && toolSettings.water && win.sceneVisible
+                                        const drop=dragging && view && view.visible && (toolSettings.water || toolSettings.road) && win.sceneVisible
                                         dragging=false
                                         if(!drop)return
                                         const p=mapToItem(view,mouse.x,mouse.y)
                                         if(p.x>=0 && p.y>=0 && p.x<view.width && p.y<view.height){
                                             view.forceActiveFocus()
-                                            view.dropWater(waterCard.modelData[0]==="lake",p.x,p.y,waterCard.modelData[0]==="excludeSea")
+                                            if(toolSettings.road)view.dropRoad("",p)
+                                            else view.dropWater(waterCard.modelData[0]==="lake",p.x,p.y,waterCard.modelData[0]==="excludeSea")
                                         }
                                     }
                                 }
                                 Rectangle {
-                                    id:ghost;parent:win.contentItem;z:9999;visible:grab.dragging && toolSettings.water
+                                    id:ghost;parent:win.contentItem;z:9999;visible:grab.dragging && (toolSettings.water || toolSettings.road)
                                     width:32;height:32;radius:16;color:"#d5202c3b";border.color:"#82cfdd"
-                                    WorkbenchGlyph{anchors.centerIn:parent;kind:waterCard.modelData[2];ink:"#8acde5"}
+                                    WorkbenchGlyph{anchors.centerIn:parent;kind:waterCard.modelData[2];ink:toolSettings.road?"#ebc598":"#8acde5"}
                                 }
                             }
+                        }
+                        Label {
+                            visible:toolSettings.road
+                            Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+                            color:Theme.secondary;wrapMode:Text.Wrap
+                            text:qsTr("拖动 ＋ 延伸或连接节点。在大纲选择路网，添加结构并调整采样密度。")
                         }
                     }
                 }

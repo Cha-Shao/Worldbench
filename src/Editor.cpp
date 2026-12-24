@@ -90,7 +90,9 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
     return same;
 }
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
-    return a.riverProfiles==b.riverProfiles && a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
+    return a.roadNodes==b.roadNodes && a.roadEdges==b.roadEdges &&
+           (a.roadNodes.empty() || a.assets==b.assets) &&
+           a.riverProfiles==b.riverProfiles && a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
            sameOutput(a, b, "output_surface", affected);
 }
 QRect waterEditArea(const wb::CreationState &a, const wb::CreationState &b) {
@@ -98,18 +100,21 @@ QRect waterEditArea(const wb::CreationState &a, const wb::CreationState &b) {
     // both lake fills and river carving. A distant lake no longer forces a full repaint.
     const bool changedWater=a.waterNodes!=b.waterNodes || a.waterEdges!=b.waterEdges ||
                             a.riverProfiles!=b.riverProfiles || a.bedEdits!=b.bedEdits;
-    if (!changedWater ||
+    if (!changedWater || a.roadNodes!=b.roadNodes || a.roadEdges!=b.roadEdges ||
         a.volumes!=b.volumes || a.graphs!=b.graphs || a.presets!=b.presets ||
         a.assets!=b.assets || a.caveMarkers!=b.caveMarkers) return {};
     return wb::waterFootprint(a, {}, &b).united(wb::waterFootprint(b, {}, &a));
 }
 bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
     return a.presets == b.presets && a.assets == b.assets && a.caveMarkers == b.caveMarkers &&
-           a.waterNodes.empty() && b.waterNodes.empty() && sameOutput(a, b, "output_scatter");
+           a.roadNodes.empty() && b.roadNodes.empty() && a.waterNodes.empty() && b.waterNodes.empty() && sameOutput(a, b, "output_scatter");
 }
 bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationState &after) {
     auto metadata = before;
     metadata.pcgAssets = after.pcgAssets;
+    if (metadata.roadNodes.size()==after.roadNodes.size())
+        for (size_t i=0; i<after.roadNodes.size(); ++i)
+            metadata.roadNodes[i].name=after.roadNodes[i].name;
     if (before.riverProfiles!=after.riverProfiles) {
         QSet<QString> active;
         for (const auto &n:after.waterNodes)
@@ -880,7 +885,7 @@ void Editor::setTool(int v) {
     if (v == 2 || v == 3) return; // Retired volume brushes; retain old project data.
     endStroke();
     saveBrushProfile();
-    if (v>=0 && m_placementAsset=="@water") m_placementAsset.clear();
+    if (v>=0 && (m_placementAsset=="@water" || m_placementAsset=="@road")) m_placementAsset.clear();
     m_tool = m_inspectionOnly ? -1 : std::clamp(v, -1, 6);
     restoreBrushProfile();
     emit changed();
@@ -984,7 +989,7 @@ void Editor::endStroke(bool interactive) {
     }
     if (edited &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-         !m_world.creation.waterNodes.empty()) &&
+         !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty()) &&
         !dirtyCommand(c))
         return;
     pushCommand(std::move(c));
@@ -1623,6 +1628,8 @@ void Editor::rememberGeneration(uint64_t state, const std::shared_ptr<const wb::
     const uint64_t budget = std::min<uint64_t>(terrainMemoryBytes()/8, 2ull << 30);
     uint64_t cost = g->cells.size()*256ull + g->objects.size()*1024ull + g->heights.size()*96ull +
                     g->scatterFootprints.size()*64ull + g->reservationWitnesses.size()*32ull;
+    for (const auto &line:g->roadLines) cost+=line.capacity()*sizeof(QVector3D);
+    for (const auto &samples:g->roadSamples) cost+=samples.capacity()*sizeof(QVector3D);
     if (g->excludedSea) cost += g->excludedSea->bits.size();
     if (g->channels) cost += g->channels->surface.size() * (sizeof(wb::WaterColumn)+48ull);
     for (const auto &[id, page] : g->paint)
@@ -1684,7 +1691,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.seaAfter && !command.themeAfter)
         return publish(m_world);
     if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-                                  !m_world.creation.waterNodes.empty()) &&
+                                  !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty()) &&
                                      wb::creationAffectedByTerrain(m_world, command))) {
         QString error;
         auto candidate = m_world;

@@ -99,10 +99,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setShowInstanceIcons(bool enabled);
     // Persist these independent visibility flags by value, not by menu order.
     enum IconOption {
-        TerrainIcons = 1, VolumeIcons = 2, StructureIcons = 4,
+        TerrainIcons = 1, VolumeIcons = 2, StructureIcons = 4, RoadIcons = 8,
         WaterIcons = 16, LavaIcons = 32, SeaExclusionIcons = 64,
         PortIcons = 128, NetworkLinks = 256, CompactIcons = 512, SelectedIconsOnly = 1024,
-        DefaultIcons = TerrainIcons | VolumeIcons | StructureIcons | WaterIcons |
+        DefaultIcons = TerrainIcons | VolumeIcons | StructureIcons | RoadIcons | WaterIcons |
                        LavaIcons | SeaExclusionIcons | PortIcons | NetworkLinks | CompactIcons
     };
     Q_ENUM(IconOption)
@@ -130,6 +130,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int shadowQuality() const { return m_shadowQuality; }
     void setRenderScale(int value);
     void setShadowQuality(int value);
+    Q_INVOKABLE bool dropRoad(const QString &from, QPointF point);
+    QVector3D roadAnchor(const wb::RoadNode &node) const;
     Q_INVOKABLE bool dropWater(bool lake,double x,double y,bool excludeSea=false);
     Q_INVOKABLE void previewAsset(const QString &id, double x, double y);
     Q_INVOKABLE void clearAssetPreview();
@@ -354,7 +356,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable bool m_anchorsDirty = true;
     void rebuildMarkerGroups() const;
     struct GizmoIndices {
-        int terrain = -2, volume = -2, preset = -2, water = -2;
+        int terrain = -2, volume = -2, preset = -2, water = -2, road = -2;
     };
     mutable GizmoIndices m_gizmoIndices;
     mutable QVariantList m_visibleMarkers;

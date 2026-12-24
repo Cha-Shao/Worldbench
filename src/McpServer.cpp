@@ -36,6 +36,12 @@ QJsonArray toolList() {
         {}, {}, true);
     add("creation",
         "Inspect or edit the shared PCG/asset/water/cave creation state. For water, add/patch/remove waterNodes (name, position [x,y,z], rivers ignore y and cut into terrain, width, depth, bed, bedLayers 1-16, side, sideWidth 0-32, bank, shore, bedGraph, shoreGraph, basin=true fills an enclosed depression to position Y, excludeSea=true instead removes automatic sea water in a closed depression below sea level while preserving rivers and lakes, no edges allowed) and waterEdges (from, to, mode auto/river/falls/natural, fallAt, meander, maxCut). Auto routes between the supplied nodes using local runoff and slope. Use falls for a deliberate drop. River profiles use riverProfiles, profileId and useProfile. For an entire system use edit operation fluid with data.id and changes.kind water/lava, speed, viscosity, cooling, crust, accretion, glow and contact. For shared style use edit operation waterStyle with data.id water-system:<first node id>, basin and changes. For local settings use node id with changes.individual=true first. Use edit operation splitWater with data.id of a reach to insert a bend node. "
+        "For structure roads use action=edit with operation=add, data.kind=structureRoadNodes, changes={id, name, position:[x,y,z], followTerrain:true}. "
+        "Join two nodes with operation=connectRoad and data={from,to}. Use operation=roadSettings with data={id,changes} "
+        "for density (0.001..1 per block), bend (0..100), seed, blend (normal/intersect/difference), assets:[{assetId,weight}]. "
+        "The id may be road-network:<network> or a node id. Set individual=true on a linked node first for local settings. "
+        "For manual height use operation=patch with kind=structureRoadNodes, id and changes={position:[x,y,z], followTerrain:false}. "
+        "Use operation=remove with kind=structureRoadEdges and id to disconnect. "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/"
         "edit/file/"
         "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem "

@@ -21,7 +21,43 @@ Rectangle {
     property var folder:"" // null shows all assets; the empty string is the root.
     property var collapsed:[]
     property string scope:editor.libraryScope
-    onScopeChanged:{folder="";collapsed=[];filters=[]}
+    readonly property string selectedId:editor.selectedLibraryAsset
+    property string pendingLocation:""
+    onScopeChanged:{
+        editor.selectedLibraryAsset=""
+        pendingLocation=""
+        folder=""
+        collapsed=[]
+        filters=[]
+    }
+    onEntriesChanged:if(selectedId && !entries.some(a=>a.id===selectedId))editor.selectedLibraryAsset=""
+    function locate(id) {
+        const asset=entries.find(a=>a.id===id)
+        if(!asset)return
+        search.clear()
+        filters=[]
+        folder=asset.folder||""
+        collapsed=collapsed.filter(path=>!folder.startsWith(path+"/") && path!==folder)
+        expanded=true
+        editor.selectedLibraryAsset=id
+        pendingLocation=id
+        Qt.callLater(scrollToReference)
+        if(!home && root.Window.window)root.Window.window.raise()
+    }
+    function scrollToReference() {
+        if(!expanded || !pendingLocation || !grid.visible || grid.height<1)return
+        const index=grid.model.findIndex(a=>!a.isFolder && a.id===pendingLocation)
+        if(index<0)return
+        grid.forceLayout()
+        grid.currentIndex=index
+        grid.positionViewAtIndex(index,GridView.Contain)
+        const dir=folderList.model.indexOf(folder)
+        if(dir>=0)folderList.positionViewAtIndex(dir,ListView.Contain)
+    }
+    Timer {
+        id:finishLocation;interval:300
+        onTriggered:{root.scrollToReference();root.pendingLocation=""}
+    }
     onFoldersChanged:if(folder && !folders.includes(folder)) folder=""
     function visibleFolders(){return folders.filter(f=>!collapsed.some(c=>f.startsWith(c+"/")))}
     function folderUnderPoint(point) {
@@ -65,6 +101,8 @@ Rectangle {
     }
     Connections {
         target:editor
+        function onWorldReset(){editor.selectedLibraryAsset="";root.pendingLocation=""}
+        function onAssetLocationRequested(id){root.locate(id);finishLocation.restart()}
         function onTerrainBuildFinished(success,message){if(!success)root.terrainFolder=""}
         function onTerrainCreated(id){
             if(root.terrainFolder)editor.moveLibraryAsset(id,root.terrainFolder)
@@ -162,7 +200,7 @@ Rectangle {
     signal importRequested()
     signal graphRequested(bool material)
     function kindName(kind) {
-        return ({graph:qsTr("PCG 图"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),riverProfile:qsTr("河道截面")})[kind] || kind
+        return ({graph:qsTr("PCG 范围"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),riverProfile:qsTr("河道截面")})[kind] || kind
     }
     color:Theme.window
     property string saveId:""
@@ -364,9 +402,12 @@ Rectangle {
                 WorkbenchButton{text:qsTr("回收目录");flat:true;onClicked:editor.revealLibraryPath("@trash")}
             }
             MouseArea {
-                anchors.fill:parent;anchors.topMargin:crumbs.height;acceptedButtons:Qt.RightButton
+                anchors.fill:parent;anchors.topMargin:crumbs.height;acceptedButtons:Qt.LeftButton|Qt.RightButton
                 id:emptySpace
-                onClicked:mouse=>createMenu.popup(emptySpace,mouse.x,mouse.y)
+                onClicked:mouse=>{
+                    if(mouse.button===Qt.RightButton)createMenu.popup(emptySpace,mouse.x,mouse.y)
+                    else editor.selectedLibraryAsset=""
+                }
             }
             GridView {
                 boundsBehavior:Flickable.StopAtBounds
@@ -374,10 +415,16 @@ Rectangle {
                 clip:true;cellWidth:150;cellHeight:142
                 onContentYChanged: root.tooltipCard = null
                 model:root.showingBody?root.items():[]
+                onHeightChanged:if(root.pendingLocation)Qt.callLater(root.scrollToReference)
+                onModelChanged:if(root.pendingLocation)Qt.callLater(root.scrollToReference)
                 ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate:Rectangle {
                     id:card;required property var modelData;objectName:"libraryCard-"+modelData.id
-                    width:140;height:132;radius:3;color:drag.hovered?Theme.hover:Theme.panel;border.color:drag.dragging?Theme.accent:Theme.border
+                    readonly property bool selected:!modelData.isFolder && modelData.id===root.selectedId
+                    width:140;height:132;radius:3
+                    color:selected?(drag.hovered?Theme.selectionHover:Theme.selection):(drag.hovered?Theme.hover:Theme.panel)
+                    border.width:selected?2:1
+                    border.color:selected||drag.dragging?Theme.accent:Theme.border
                     Column {
                         anchors.fill:parent;anchors.margins:9;spacing:5
                         Rectangle {
@@ -429,7 +476,11 @@ Rectangle {
                         cursorShape:dragging?Qt.DragCopyCursor:Qt.OpenHandCursor
                         onEntered: root.tooltipCard = card
                         onExited: if(root.tooltipCard === card) root.tooltipCard = null
-                        onPressed:function(mouse){root.tooltipCard=null;if(mouse.button===Qt.RightButton){if(card.modelData.isFolder){folderMenu.path=card.modelData.path;folderMenu.popup()}else{assetMenu.assetId=card.modelData.id;assetMenu.collection=card.modelData.collection;assetMenu.popup()}return;}root.dragCancelled=false;startPoint=Qt.point(mouse.x,mouse.y);dragging=false}
+                        onPressed:function(mouse){
+                            root.tooltipCard=null
+                            root.pendingLocation=""
+                            editor.selectedLibraryAsset=card.modelData.isFolder?"":card.modelData.id
+                            if(mouse.button===Qt.RightButton){if(card.modelData.isFolder){folderMenu.path=card.modelData.path;folderMenu.popup()}else{assetMenu.assetId=card.modelData.id;assetMenu.collection=card.modelData.collection;assetMenu.popup()}return;}root.dragCancelled=false;startPoint=Qt.point(mouse.x,mouse.y);dragging=false}
                         onPositionChanged:function(mouse){
                             if(!pressedButtons) root.tooltipCard=card
                             if(!root.dragCancelled&&(pressedButtons&Qt.LeftButton)&&Math.hypot(mouse.x-startPoint.x,mouse.y-startPoint.y)>8){dragging=true;root.dragActive=true}

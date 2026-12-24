@@ -1,5 +1,7 @@
 #include "Dx12Interop.h"
 #include <QDebug>
+#include <QCoreApplication>
+#include <QLibrary>
 #include <algorithm>
 #include <bitset>
 #include <cstring>
@@ -50,6 +52,16 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource *resource, D3D12_RESOURCE_STATE
 
 struct Dx12Interop::Impl {
     QRhi *rhi;
+    struct Engine {
+        QLibrary library{QCoreApplication::applicationDirPath()+"/WorldbenchWicked.dll"};
+        using Open = void *(*)(unsigned,unsigned,ID3D12CommandQueue **,ID3D12Resource **,HANDLE *,int *);
+        using Close = void (*)(void *);
+        Close close = nullptr;
+        void *surface = nullptr;
+        HANDLE shared = nullptr;
+        ~Engine() { if (surface) close(surface); }
+    };
+    std::unique_ptr<Engine> engine;
     ComPtr<ID3D11Device5> consumer;
     ComPtr<ID3D11DeviceContext4> context;
     ComPtr<ID3D11Texture2D> imported;
@@ -75,6 +87,33 @@ struct Dx12Interop::Impl {
     };
     std::map<const ChunkMesh *, Range> resident;
     std::bitset<Pages> used;
+    qint64 atlasKey = 0;
+
+    // Approximate albedo at upload time. Far pages have their own UV space.
+    // Never read back from the write-combined staging heap.
+    void stage(uint8_t *dest, const ChunkMesh &mesh, const QImage *atlas) {
+        const bool page = !mesh.surfaceColors.isNull();
+        const QImage *image = page ? &mesh.surfaceColors : atlas;
+        for (auto v : mesh.opaque) {
+            if (image && !image->isNull() && v.u>=0.f && v.v>=0.f && v.u<=1.f && v.v<=1.f) {
+                auto sample = [page](float uv, int size) {
+                    int p = (std::min)(int(uv * size),size-1);
+                    // Atlas vertices are at tile corners. Avoid the gutter.
+                    return !page && size>=32 ? (std::min)((p/32)*32+16,size-1) : p;
+                };
+                const auto tint=image->pixelColor(sample(v.u,image->width()),sample(v.v,image->height()));
+                v.r*=tint.redF();
+                v.g*=tint.greenF();
+                v.b*=tint.blueF();
+            }
+            const auto light=Vertex::incident(v.a);
+            v.r*=1+light.x();
+            v.g*=1+light.y();
+            v.b*=1+light.z();
+            std::memcpy(dest,&v,sizeof v);
+            dest+=sizeof v;
+        }
+    }
     explicit Impl(QRhi *rhi) : rhi(rhi) {}
     ~Impl() {
         // An in-flight D3D12 command list does not retain its resources.
@@ -98,14 +137,32 @@ struct Dx12Interop::Impl {
         ComPtr<IDXGIAdapter> adapter;
         verify(consumer.As(&dxgi), "DXGI");
         verify(dxgi->GetAdapter(&adapter), "Qt adapter");
-        verify(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&device)), "D3D12 device");
+        if (qEnvironmentVariableIntValue("WB_DX12_INTEROP")==2) {
+            engine=std::make_unique<Engine>();
+            engine->library.setLoadHints(QLibrary::PreventUnloadHint);
+            auto open=reinterpret_cast<Engine::Open>(engine->library.resolve("wbWickedOpen"));
+            engine->close=reinterpret_cast<Engine::Close>(engine->library.resolve("wbWickedClose"));
+            if (!open || !engine->close) throw Failure{E_NOINTERFACE,"Wicked surface library"};
+            int rt=0;
+            ID3D12CommandQueue *q=nullptr;
+            ID3D12Resource *color=nullptr;
+            engine->surface=open(Width,Height,&q,&color,&engine->shared,&rt);
+            if (!engine->surface || !q || !color || !engine->shared) throw Failure{E_FAIL,"Wicked target"};
+            queue=q;
+            target=color;
+            verify(queue->GetDevice(IID_PPV_ARGS(&device)),"Wicked D3D12 device");
+            stats.wicked=true;
+            stats.raytracing=rt!=0;
+        } else {
+            verify(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&device)), "D3D12 device");
+        }
         DXGI_ADAPTER_DESC info{};
         verify(adapter->GetDesc(&info), "adapter description");
         const auto luid = device->GetAdapterLuid();
         if (luid.LowPart != info.AdapterLuid.LowPart || luid.HighPart != info.AdapterLuid.HighPart)
             throw Failure{E_FAIL,"adapter mismatch"};
         D3D12_COMMAND_QUEUE_DESC desc{};
-        verify(device->CreateCommandQueue(&desc,IID_PPV_ARGS(&queue)), "graphics queue");
+        if (!queue) verify(device->CreateCommandQueue(&desc,IID_PPV_ARGS(&queue)), "graphics queue");
         verify(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)), "allocator");
         verify(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator.Get(),nullptr,
                                          IID_PPV_ARGS(&commands)), "list");
@@ -133,11 +190,14 @@ struct Dx12Interop::Impl {
         image.Format = Format;
         image.SampleDesc.Count = 1;
         image.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-        verify(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_SHARED,&image,D3D12_RESOURCE_STATE_COMMON,
-                                               nullptr,IID_PPV_ARGS(&target)), "shared color");
         SharedHandle handle;
-        verify(device->CreateSharedHandle(target.Get(),nullptr,GENERIC_ALL,nullptr,&handle.value), "color handle");
-        verify(consumer->OpenSharedResource1(handle.value,IID_PPV_ARGS(&imported)), "import color");
+        if (!engine) {
+            verify(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_SHARED,&image,D3D12_RESOURCE_STATE_COMMON,
+                                                   nullptr,IID_PPV_ARGS(&target)), "shared color");
+            verify(device->CreateSharedHandle(target.Get(),nullptr,GENERIC_ALL,nullptr,&handle.value), "color handle");
+        }
+        verify(consumer->OpenSharedResource1(engine ? engine->shared : handle.value,
+                                             IID_PPV_ARGS(&imported)), "import color");
         texture.reset(rhi->newTexture(QRhiTexture::RGBA8,{Width,Height},1,QRhiTexture::UsedAsTransferSource));
         if (!texture->create() || !texture->nativeTexture().object)
             throw Failure{E_FAIL,"QRhi color"};
@@ -225,13 +285,20 @@ struct Dx12Interop::Impl {
         ++stats.copies;
         return false;
     }
-    void draw(std::span<const MeshPtr> visible, const QMatrix4x4 &camera) {
+    void draw(std::span<const MeshPtr> visible, const QMatrix4x4 &camera, std::span<const Draw> draws, const QImage *atlas) {
         if (!ready()) {
             ++stats.busy;
             return;
         }
         verify(allocator->Reset(),"reset allocator");
         verify(commands->Reset(allocator.Get(),pipeline.Get()),"reset list");
+        const qint64 currentKey=atlas ? atlas->cacheKey() : 0;
+        if (atlasKey!=currentKey) {
+            resident.clear();
+            used.reset();
+            stats.residentBytes=0;
+            atlasKey=currentKey;
+        }
         // Only mirror a bounded prefix of the visible draw set. Remove stale
         // entries before trying to reuse address keys from expired snapshots.
         const auto selected = visible.first((std::min)(visible.size(),size_t(Pages)));
@@ -274,7 +341,7 @@ struct Dx12Interop::Impl {
             page=page+1-pages;
             for (UINT j=0;j<pages;++j) used.set(page+j);
             resident.emplace(mesh.get(),Range{page,pages,UINT(vertexSize),UINT(indexSize),mesh});
-            std::memcpy(mapped+cursor,mesh->opaque.data(),vertexSize);
+            stage(mapped+cursor,*mesh,atlas);
             if (indexSize) std::memcpy(mapped+cursor+vertexSize,mesh->opaqueIndices.data(),indexSize);
             // Buffer promotion from COMMON to COPY_DEST is implicit. Submit
             // through a single direct command list so resources decay to COMMON.
@@ -305,15 +372,34 @@ struct Dx12Interop::Impl {
         const auto mvp=rhi->clipSpaceCorrMatrix()*camera;
         commands->SetGraphicsRoot32BitConstants(0,16,mvp.constData(),0);
         commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        for (const auto &[key,r] : resident) {
+        size_t remaining=4096;
+        for (size_t i=0;i<selected.size() && remaining;++i) {
+            const auto it=resident.find(selected[i].get());
+            if (it==resident.end()) continue;
+            const auto &r=it->second;
             const auto base=geometry->GetGPUVirtualAddress()+r.page*Page;
             const D3D12_VERTEX_BUFFER_VIEW vertices{base,r.vertexBytes,sizeof(Vertex)};
             commands->IASetVertexBuffers(0,1,&vertices);
             if (r.indexBytes) {
                 const D3D12_INDEX_BUFFER_VIEW indices{base+r.vertexBytes,r.indexBytes,DXGI_FORMAT_R32_UINT};
                 commands->IASetIndexBuffer(&indices);
-                commands->DrawIndexedInstanced(r.indexBytes/4,1,0,0,0);
-            } else commands->DrawInstanced(r.vertexBytes/sizeof(Vertex),1,0,0);
+            }
+            auto submit=[&](const QMatrix4x4 &model) {
+                const auto matrix=mvp*model;
+                commands->SetGraphicsRoot32BitConstants(0,16,matrix.constData(),0);
+                if (r.indexBytes) commands->DrawIndexedInstanced(r.indexBytes/4,1,0,0,0);
+                else commands->DrawInstanced(r.vertexBytes/sizeof(Vertex),1,0,0);
+                ++stats.instanceDraws;
+                --remaining;
+            };
+            if (i>=draws.size()) submit(QMatrix4x4{});
+            else if (draws[i].offsets.empty()) submit(draws[i].transform);
+            else for (const auto &offset:draws[i].offsets) {
+                if (!remaining) break;
+                auto model=draws[i].transform;
+                model.translate(offset[0],offset[1],offset[2]);
+                submit(model);
+            }
         }
         auto end=transition(target.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COMMON);
         commands->ResourceBarrier(1,&end);
@@ -326,7 +412,10 @@ struct Dx12Interop::Impl {
     }
 };
 
-Dx12Interop::Dx12Interop() : enabled(qEnvironmentVariableIntValue("WB_DX12_INTEROP")==1) {}
+Dx12Interop::Dx12Interop() {
+    const auto mode=qEnvironmentVariableIntValue("WB_DX12_INTEROP");
+    enabled=mode==1 || mode==2;
+}
 Dx12Interop::~Dx12Interop()=default;
 bool Dx12Interop::available() const { return enabled && d!=nullptr; }
 Dx12Interop::Stats Dx12Interop::stats() const { return d ? d->stats : Stats{}; }
@@ -339,7 +428,8 @@ void Dx12Interop::poll() {
         qWarning()<<"DX12 interop disabled"<<e.op<<Qt::hex<<unsigned(e.hr);
     }
 }
-void Dx12Interop::probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatrix4x4 &viewProjection) {
+void Dx12Interop::probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatrix4x4 &viewProjection,
+                        std::span<const Draw> draws, const QImage *atlas) {
     if (!enabled || !rhi || rhi->backend()!=QRhi::D3D11) return;
     try {
         if (!d) {
@@ -347,7 +437,7 @@ void Dx12Interop::probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatr
             d->initialize();
         }
         if (rhi!=d->rhi) throw Failure{E_FAIL,"device changed"};
-        d->draw(visible,viewProjection);
+        d->draw(visible,viewProjection,draws,atlas);
     } catch (const Failure &e) {
         enabled=false;
         qWarning()<<"DX12 interop disabled"<<e.op<<Qt::hex<<unsigned(e.hr);

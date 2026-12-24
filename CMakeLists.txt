@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.65" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.66" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -49,7 +49,7 @@ add_library(worldbench_core STATIC
   src/core/TerrainLayers.cpp
   src/core/FullMapRender.cpp
   src/core/MinecraftImport.cpp src/core/ProjectDigest.cpp src/core/ProjectChunks.cpp src/core/ProjectCompression.cpp src/core/HeightDeltas.cpp src/core/RegionEdit.cpp
-  src/core/Environment.cpp src/core/RenderSupport.cpp src/core/World.cpp src/core/WorldCreation.cpp src/core/StructureModel.cpp src/core/ShapeGeometry.cpp src/core/Pcg.cpp src/core/StructureImport.cpp src/core/CreationGenerate.cpp src/core/NbtPayload.cpp src/core/SkyImage.cpp src/core/SurfaceTheme.cpp src/core/HeightField.cpp src/core/Heightmap.cpp src/core/HeightmapRay.cpp src/core/TerrainProject.cpp src/core/TerrainGraph.cpp src/core/TerrainOps.cpp src/core/TerrainColor.cpp src/core/TerrainLandforms.cpp src/core/TerrainFilters.cpp src/core/Drainage.cpp src/core/Search.cpp src/core/Assets.cpp src/core/Project.cpp src/core/Mesh.cpp src/core/MinecraftExport.cpp)
+  src/core/Environment.cpp src/core/RenderSupport.cpp src/core/World.cpp src/core/WorldCreation.cpp src/core/StructureRoads.cpp src/core/StructureModel.cpp src/core/ShapeGeometry.cpp src/core/Pcg.cpp src/core/StructureImport.cpp src/core/CreationGenerate.cpp src/core/NbtPayload.cpp src/core/SkyImage.cpp src/core/SurfaceTheme.cpp src/core/HeightField.cpp src/core/Heightmap.cpp src/core/HeightmapRay.cpp src/core/TerrainProject.cpp src/core/TerrainGraph.cpp src/core/TerrainOps.cpp src/core/TerrainColor.cpp src/core/TerrainLandforms.cpp src/core/TerrainFilters.cpp src/core/Drainage.cpp src/core/Search.cpp src/core/Assets.cpp src/core/Project.cpp src/core/Mesh.cpp src/core/MinecraftExport.cpp)
 target_include_directories(worldbench_core PUBLIC src)
 target_link_libraries(worldbench_core PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate meshoptimizer)
 if(WIN32)
@@ -116,6 +116,7 @@ add_test(NAME worldbench_preferences COMMAND worldbench_ui_tests --preferences-o
 add_test(NAME worldbench_update_ui COMMAND worldbench_ui_tests --updates-only)
 add_test(NAME worldbench_stability_ui COMMAND worldbench_ui_tests --stability-only)
 add_test(NAME worldbench_water_macros COMMAND worldbench_ui_tests --water-macros "${CMAKE_CURRENT_BINARY_DIR}/water-macro-evidence")
+add_test(NAME worldbench_structure_road_ui COMMAND worldbench_ui_tests --structure-road-ui)
 add_test(NAME worldbench_marker_ui COMMAND worldbench_ui_tests --marker-workflow "${CMAKE_CURRENT_BINARY_DIR}/marker-evidence")
 add_test(NAME worldbench_builder_ui COMMAND worldbench_ui_tests --builder-only)
 set_tests_properties(worldbench_builder_ui PROPERTIES TIMEOUT 240 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
@@ -165,6 +166,9 @@ add_test(NAME worldbench_smart_blend COMMAND worldbench_smart_blend_tests)
 add_executable(worldbench_far_scene_tests tests/FarSceneTests.cpp)
 target_link_libraries(worldbench_far_scene_tests PRIVATE worldbench_core)
 add_test(NAME worldbench_far_scene COMMAND worldbench_far_scene_tests)
+add_executable(worldbench_structure_roads_tests tests/StructureRoadTests.cpp)
+target_link_libraries(worldbench_structure_roads_tests PRIVATE worldbench_core Qt6::Core Qt6::CorePrivate)
+add_test(NAME worldbench_structure_roads COMMAND worldbench_structure_roads_tests)
 add_executable(worldbench_creation_tests tests/CreationTests.cpp)
 target_link_libraries(worldbench_creation_tests PRIVATE worldbench_core Qt6::Core Qt6::CorePrivate)
 add_test(NAME worldbench_creation COMMAND worldbench_creation_tests)
@@ -206,7 +210,7 @@ set_tests_properties(worldbench_creation_ui PROPERTIES TIMEOUT 300 LABELS "deskt
 set_tests_properties(worldbench_ui worldbench_preferences worldbench_update_ui worldbench_stability_ui
   worldbench_render worldbench_display_options worldbench_water worldbench_surface_preview worldbench_creation_ui
   PROPERTIES LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
-set_tests_properties(worldbench_water_macros worldbench_marker_ui worldbench_stability_ui worldbench_instance_gestures worldbench_pcg_preview PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
+set_tests_properties(worldbench_water_macros worldbench_structure_road_ui worldbench_marker_ui worldbench_stability_ui worldbench_instance_gestures worldbench_pcg_preview PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 add_test(NAME worldbench_release_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/ReleaseGateTests.py)
 add_test(NAME worldbench_executable_mcp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/McpExecutableTests.py $<TARGET_FILE:Worldbench>)
 set_tests_properties(worldbench_executable_mcp PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)

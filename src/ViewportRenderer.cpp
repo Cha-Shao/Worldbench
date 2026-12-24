@@ -1655,7 +1655,18 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_boundsDirty = false;
         }
 #ifdef Q_OS_WIN
-        m_interop.probe(rhi(),visible,m_matrix);
+        if (m_interop.requested()) {
+            std::vector<wb::Dx12Interop::Draw> draws;
+            draws.reserve(std::min<size_t>(visible.size(),512));
+            for (const auto &mesh:visible) {
+                if (draws.size()==512) break;
+                auto &item=draws.emplace_back();
+                if (const auto it=m_objectTransforms.find(mesh); it!=m_objectTransforms.end()) item.transform=it->second;
+                if (const auto it=mainRuns.find(mesh); it!=mainRuns.end())
+                    item.offsets=std::span(offsets).subspan(it->second.offset/12,it->second.count);
+            }
+            m_interop.probe(rhi(),visible,m_matrix,draws,assets ? &assets->atlas : nullptr);
+        }
         if (m_metrics && m_interop.available()) {
             const auto s=m_interop.stats();
             m_metrics->sharedCopies=s.copies;

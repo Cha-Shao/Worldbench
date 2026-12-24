@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 ## 致谢
 
-感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射采样算法移植到 Qt 渲染管线。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
+感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射采样算法移植到 Qt 渲染管线。可选的 [Windows 离屏验证模块](scripts/build-wicked.ps1) 还直接使用了 Wicked Engine 的 D3D12 设备和共享纹理。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
 
 ## 许可
 
@@ -81,7 +81,7 @@ See [TESTING.md](TESTING.md) for verification steps and current limitations. The
 
 ## Acknowledgements
 
-Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting for its Qt renderer. See the [MIT license](licenses/WickedEngine-MIT.txt).
+Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting for its Qt renderer. The optional [Windows offscreen module](scripts/build-wicked.ps1) uses the Wicked Engine D3D12 device and shared textures. See the [MIT license](licenses/WickedEngine-MIT.txt).
 
 ## License
 

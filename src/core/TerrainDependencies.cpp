@@ -56,7 +56,7 @@ QRect terrainChangeArea(const World &world, const Command &command) {
         // changed terrain's footprint need not bound the affected PCG output.
         const auto &state = world.creation;
         if (command.creationAfter || command.seaAfter || command.themeAfter ||
-            !state.waterNodes.empty() || !state.presets.empty() ||
+            !state.waterNodes.empty() || !state.roadNodes.empty() || !state.presets.empty() ||
             std::any_of(state.volumes.begin(), state.volumes.end(),
                         [](const auto &volume) { return !volume.sourceId.isEmpty(); }))
             return {};
@@ -130,6 +130,7 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
             return true;
     }
     for (const auto &n:world.creation.waterNodes) if (n.enabled && (n.basin || n.excludeSea)) return true;
+    if (roadAffected(world, area)) return true;
     if (!waterFootprint(world.creation, area).isEmpty()) return true;
     return false;
 }
