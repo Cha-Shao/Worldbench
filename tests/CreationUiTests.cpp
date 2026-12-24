@@ -1387,26 +1387,6 @@ int main(int argc, char **argv) {
         write("creation", {{"action", "import_asset"}, {"path", presetPath}});
         check(editor.world().creation.assets.back().defaultRotation.y() == 90,
               "portable preset restores transform default");
-        add("roadNodes",
-            QJsonObject{{"id", "road-a"}, {"name", "道路 A"}, {"position", QJsonArray{-45, 25, 0}}});
-        add("roadNodes",
-            QJsonObject{{"id", "road-b"}, {"name", "道路 B"}, {"position", QJsonArray{45, 25, 0}}});
-        add("roadNodes",
-            QJsonObject{{"id", "road-c"}, {"name", "道路 C"}, {"position", QJsonArray{0, 25, -45}}});
-        wb::RoadEdge road;
-        road.id = "road-ab";
-        road.from = "road-a";
-        road.to = "road-b";
-        road.width = 5;
-        add("roadEdges", road.toJson());
-        road.id = "road-bc";
-        road.from = "road-c";
-        add("roadEdges", road.toJson());
-        check(editor.world().palette[editor.world().block(0, editor.world().height(0, 0), 0)].name ==
-                  "minecraft:gravel",
-              "road surface preserved against PCG paint");
-        editor.setSelectedNode("road-b");
-        capture("04-road-network");
         wb::StructureAsset cave;
         cave.id = "fixture-cave";
         cave.name = "岩洞 · 入口标记";
@@ -1627,15 +1607,7 @@ int main(int argc, char **argv) {
               "scaling mirrored local axis preserves sign");
         write("undo", {});
         write("undo", {});
-        editor.setSelectedNode("road-a");
-        gesture(0, 0, false);
-        check(editor.world().creation.roadNodes.front().position.x() !=
-                  baseline.roadNodes.front().position.x(),
-              "road arrow moves real node");
-        write("undo", {});
         check(editor.world().creation == baseline, "creation gizmo regressions leave scene intact");
-        viewport->setGizmoMode(2);
-        check(!viewport->gizmoOverlay()["active"].toBool(), "road node does not advertise scaling");
         viewport->setGizmoMode(0);
         write("creation", {{"action", "store_pcg_asset"}, {"id", volume.id}});
         auto project = out + "/creation-demo.wbench";
@@ -1893,7 +1865,7 @@ int main(int argc, char **argv) {
         check(window->grabWindow().save(out + "/10-compact-scene.png"), "compact scene capture");
         int page = 0;
         for (const auto &id : {editor.world().creation.graphs.front().id,
-                               editor.world().creation.assets.front().id, QString("@road")}) {
+                               editor.world().creation.assets.front().id}) {
             ++page;
             QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, id));
             QTest::qWait(100);

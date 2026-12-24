@@ -487,139 +487,6 @@ bool WaterEdge::fromJson(const QJsonObject &o, WaterEdge &e, QString &error) {
     e.enabled=o["enabled"].toBool(true);
     return true;
 }
-bool RoadStyle::validateSamples(QString &error) const {
-    if (width < 1 || width > 64 || length < 1 || length > 64 || samples.size() > size_t(width * length)) {
-        error = "道路采样图案的宽度与重复长度须在 1 到 64 格内";
-        return false;
-    }
-    QSet<int> occupied;
-    for (const auto &s : samples) {
-        if (s.x < 0 || s.x >= width || s.z < 0 || s.z >= length || s.chance < 0 || s.chance > 100 ||
-            occupied.contains(s.x + width * s.z)) {
-            error = "道路采样点坐标越界、重复或铺设概率不在 0 到 100 之间";
-            return false;
-        }
-        occupied.insert(s.x + width * s.z);
-        BlockState state;
-        if (!s.block.isEmpty() && !parseCreationBlock(s.block, state, error)) return false;
-    }
-    return true;
-}
-QJsonObject RoadStyle::toJson() const {
-    QJsonArray points;
-    for (const auto &s : samples)
-        points.append(QJsonObject{{"x",s.x},{"z",s.z},{"block",s.block},{"chance",s.chance}});
-    return {{"id",id},{"name",name},{"width",width},{"surface",surface},{"bend",bend},{"bendSeed",bendSeed},
-            {"length", length}, {"samples", points}};
-}
-bool RoadStyle::fromJson(const QJsonObject &o, RoadStyle &out, QString &error) {
-    if (!text(o, "id", out.id) || !text(o, "name", out.name) ||
-        !text(o, "surface", out.surface) || o["width"].toInt()<1 || o["width"].toInt()>64) {
-        error = "道路资产需要名称、路面方块和 1 到 64 格的宽度";
-        return false;
-    }
-    out.width = o["width"].toInt();
-    out.bend = std::clamp(o["bend"].toInt(),0,128);
-    out.bendSeed = std::clamp(o["bendSeed"].toInt(42),0,999999);
-    out.length = 1;
-    out.samples.clear();
-    if ((o.contains("length") && !readInteger(o["length"], out.length, 1, 64)) ||
-        (o.contains("samples") && (!o["samples"].isArray() || o["samples"].toArray().size() > out.width * out.length))) {
-        error = "道路采样图案长度或数量无效";
-        return false;
-    }
-    for (const auto &v : o["samples"].toArray()) {
-        const auto p = v.toObject();
-        RoadSample s;
-        if (!readInteger(p["x"], s.x, 0, out.width - 1) || !readInteger(p["z"], s.z, 0, out.length - 1) ||
-            !text(p,"block",s.block) || (p.contains("chance") && !readInteger(p["chance"], s.chance, 0, 100))) {
-            error = "道路采样点坐标、方块或概率无效";
-            return false;
-        }
-        out.samples.push_back(std::move(s));
-    }
-    return out.validateSamples(error);
-}
-QJsonObject RoadNode::toJson() const {
-    return {{"id", id}, {"name", name}, {"position", vec3(position)}, {"enabled", enabled}, {"styleId",styleId},
-            {"lift",lift},{"curve",curve},{"autoRoute",autoRoute}};
-}
-bool RoadNode::fromJson(const QJsonObject &o, RoadNode &out, QString &error) {
-    out.lift = out.curve = 0;
-    out.autoRoute = o["autoRoute"].toBool();
-    if (!text(o, "id", out.id) || !text(o, "name", out.name, false) ||
-        (o.contains("lift") && !readInteger(o["lift"],out.lift,0,64)) ||
-        (o.contains("curve") && !readInteger(o["curve"],out.curve,0,100)) ||
-        (o.contains("autoRoute") && !o["autoRoute"].isBool()) ||
-        !readVec3(o["position"], out.position)) {
-        error = "道路节点数据无效";
-        return false;
-    }
-    out.enabled = o["enabled"].toBool(true);
-    out.styleId = o["styleId"].toString();
-    return true;
-}
-QJsonObject RoadEdge::toJson() const {
-    QJsonObject result{{"id", id},
-            {"from", from},
-            {"to", to},
-            {"styleId",styleId},
-            {"followTerrain",followTerrain},{"bend",bend},{"bendSeed",bendSeed},
-            {"width", width},
-            {"surface", surface},
-            {"bridge", bridge},
-            {"tunnel", tunnel},
-            {"enabled", enabled},
-            {"maxSlope", maxSlope},
-            {"clearance", clearance}, {"autoRoute", autoRoute}, {"maxCut", maxCut},
-            {"bendOverride", bendOverride}};
-    if (!guide.empty()) {
-        QJsonArray points;
-        for (auto p : guide) points.append(vec3(p));
-        result["guide"] = points;
-    }
-    if (sampleOffset != 0) result["sampleOffset"] = sampleOffset;
-    return result;
-}
-bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
-    if (!text(o, "id", out.id) || !text(o, "from", out.from) || !text(o, "to", out.to) ||
-        !text(o, "surface", out.surface, false)) {
-        error = "道路连接数据无效";
-        return false;
-    }
-    out.width = std::clamp(o["width"].toInt(5), 1, 64);
-    out.styleId = o["styleId"].toString();
-    out.followTerrain = o["followTerrain"].toBool(false);
-    out.bend = std::clamp(o["bend"].toInt(),0,128);
-    out.bendSeed = std::clamp(o["bendSeed"].toInt(42),0,999999);
-    out.bridge = o["bridge"].toBool(false);
-    out.tunnel = o["tunnel"].toBool(false);
-    out.maxSlope = float(o["maxSlope"].toDouble(30));
-    out.clearance = o["clearance"].toInt(5);
-    out.enabled = o["enabled"].toBool(true);
-    out.autoRoute = o["autoRoute"].toBool();
-    out.bendOverride = o["bendOverride"].toBool();
-    out.sampleOffset = o["sampleOffset"].toDouble();
-    out.maxCut = 8;
-    if ((o.contains("maxCut") && !readInteger(o["maxCut"], out.maxCut, 0, 64)) ||
-        (o.contains("sampleOffset") && !o["sampleOffset"].isDouble()) ||
-        (o.contains("autoRoute") && !o["autoRoute"].isBool()) ||
-        (o.contains("bendOverride") && !o["bendOverride"].isBool()) ||
-        (o.contains("guide") && (!o["guide"].isArray() || o["guide"].toArray().size() > 65537))) {
-        error = "道路选线参数或控制线无效";
-        return false;
-    }
-    out.guide.clear();
-    for (const auto &point : o["guide"].toArray()) {
-        QVector3D p;
-        if (!readVec3(point, p)) {
-            error = "道路控制点坐标无效";
-            return false;
-        }
-        out.guide.push_back(p);
-    }
-    return validateRoadGuide(out, error);
-}
 QJsonObject CaveMarker::toJson() const {
     return {{"id", id},         {"assetId", assetId}, {"kind", kind}, {"position", vec3(position)},
             {"end", vec3(end)}, {"enabled", enabled}, {"name",name}, {"rotation",vec3(rotation)}};
@@ -644,10 +511,9 @@ bool CaveMarker::fromJson(const QJsonObject &o, CaveMarker &out, QString &error)
 }
 
 QJsonObject saveCreation(const CreationState &s) {
-    QJsonArray g, v, a, p, n, e, c, styles;
+    QJsonArray g, v, a, p, c;
     QJsonArray profiles;
     for (const auto &profile:s.riverProfiles) profiles.append(profile.toJson());
-    for (const auto &style : s.roadStyles) styles.append(style.toJson());
     for (auto &x : s.graphs)
         g.append(x.toJson());
     for (auto &x : s.volumes)
@@ -656,10 +522,6 @@ QJsonObject saveCreation(const CreationState &s) {
         a.append(x.toJson());
     for (auto &x : s.presets)
         p.append(x.toJson());
-    for (auto &x : s.roadNodes)
-        n.append(x.toJson());
-    for (auto &x : s.roadEdges)
-        e.append(x.toJson());
     QJsonArray waterNodes,waterEdges;
     for (const auto &x:s.waterNodes) waterNodes.append(x.toJson());
     for (const auto &x:s.waterEdges) waterEdges.append(x.toJson());
@@ -677,7 +539,7 @@ QJsonObject saveCreation(const CreationState &s) {
     QJsonObject foldersByAsset;
     for (auto it = s.assetFolders.cbegin(); it != s.assetFolders.cend(); ++it)
         foldersByAsset[it.key()] = it.value();
-    return {{"folders", QJsonArray::fromStringList(s.folders)},
+    QJsonObject out{{"folders", QJsonArray::fromStringList(s.folders)},
             {"assetFolders", foldersByAsset},
             {"pcgAssets", library},
             {"version", 1},
@@ -685,11 +547,12 @@ QJsonObject saveCreation(const CreationState &s) {
             {"volumes", v},
             {"assets", a},
             {"presets", p},
-            {"riverProfiles",profiles},{"roadStyles", styles},
-            {"roadNodes", n},
-            {"roadEdges", e},
+            {"riverProfiles",profiles},
             {"waterNodes",waterNodes},{"waterEdges",waterEdges},{"bedEdits",beds},
             {"caveMarkers", c}};
+    for (const auto *key : {"roadStyles", "roadNodes", "roadEdges"})
+        if (s.archivedNetworks.contains(key)) out[key] = s.archivedNetworks.value(key);
+    return out;
 }
 bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
     if (o.isEmpty()) {
@@ -697,7 +560,7 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
         return true;
     }
     auto arr = [&](const char *k) { return o[k].isArray() && o[k].toArray().size() <= 4096; };
-    for (auto k : {"graphs", "volumes", "assets", "presets", "roadNodes", "roadEdges", "caveMarkers"})
+    for (auto k : {"graphs", "volumes", "assets", "presets", "caveMarkers"})
         if (!arr(k)) {
             error = "创作数据数组无效";
             return false;
@@ -738,33 +601,13 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
         if (!RiverProfile::fromJson(v.toObject(),x,error)) return false;
         s.riverProfiles.push_back(std::move(x));
     }
-    if (o.contains("roadStyles") && !arr("roadStyles")) {error="道路资产列表无效";return false;}
-    size_t roadSamples = 0;
-    for (const auto &v : o["roadStyles"].toArray()) {
-        RoadStyle x;
-        if (!RoadStyle::fromJson(v.toObject(),x,error)) return false;
-        if ((roadSamples += x.samples.size()) > 262144) {
-            error = "道路图案采样点总量超过 262144";
+    for (const auto *key : {"roadStyles", "roadNodes", "roadEdges"}) {
+        if (!o.contains(key)) continue;
+        if (!arr(key)) {
+            error = "旧版场景数据无效";
             return false;
         }
-        s.roadStyles.push_back(std::move(x));
-    }
-    for (const auto &v : o["roadNodes"].toArray()) {
-        RoadNode x;
-        if (!RoadNode::fromJson(v.toObject(), x, error))
-            return false;
-        s.roadNodes.push_back(std::move(x));
-    }
-    size_t roadPoints = 0;
-    for (const auto &v : o["roadEdges"].toArray()) {
-        RoadEdge x;
-        if (!RoadEdge::fromJson(v.toObject(), x, error))
-            return false;
-        if ((roadPoints += x.guide.size()) > 262144) {
-            error = "拆分道路控制点总量过大，请减少路段";
-            return false;
-        }
-        s.roadEdges.push_back(std::move(x));
+        s.archivedNetworks.insert(key, o.value(key));
     }
     if (o.contains("bedEdits")) {
         const auto beds=o.value("bedEdits").toArray();
@@ -893,78 +736,4 @@ CaveAnalysis analyzeCave(const std::vector<uint8_t> &solid, int width, int heigh
     return analyzeAssetCave(asset, markers);
 }
 
-std::vector<QVector3D> buildRoadPolyline(const std::vector<RoadNode> &nodes, const RoadEdge &edge,
-                                         float spacing) {
-    auto a = std::find_if(nodes.begin(), nodes.end(), [&](const auto &n) { return n.id == edge.from; });
-    auto b = std::find_if(nodes.begin(), nodes.end(), [&](const auto &n) { return n.id == edge.to; });
-    if (a == nodes.end() || b == nodes.end())
-        return {};
-    return buildRoadPolyline(*a, *b, edge, spacing);
-}
-
-std::vector<QVector3D> buildRoadPolyline(const RoadNode &start, const RoadNode &end, const RoadEdge &edge,
-                                         float spacing) {
-    auto a = &start, b = &end;
-    if (edge.guide.size() >= 2) {
-        auto line = edge.guide;
-        // Keep authored samples exact until a node moves. Endpoint drags
-        // displace the rest of the guide without rerolling the bend seed.
-        const auto shiftA = a->position - line.front(), shiftB = b->position - line.back();
-        for (size_t i = 0; i < line.size(); ++i) {
-            float t = float(i) / float(line.size() - 1);
-            line[i] += shiftA * (1 - t) + shiftB * t;
-        }
-        line.front() = a->position;
-        line.back() = b->position;
-        return line;
-    }
-    // Sample in a canonical direction so reconnecting the same two nodes
-    // from the other end gives the same path, including at grid boundaries.
-    const bool reverse = a->id>b->id;
-    if (reverse) std::swap(a,b);
-    const QVector3D delta = b->position - a->position;
-    const float length = delta.length();
-    const int count = std::max(2, int(std::ceil(length / std::max(.25f, spacing))) + 1);
-    std::vector<QVector3D> out;
-    out.reserve(count);
-    for (int i = 0; i < count; ++i)
-        out.push_back(a->position + delta * (float(i) / (count - 1)));
-    const float horizontal=std::hypot(delta.x(),delta.z());
-    if ((edge.bend>0 || a->curve || b->curve) && horizontal>=4) {
-        const QVector3D normal(-delta.z()/horizontal,0,delta.x()/horizontal);
-        // Fade to zero offset and zero lateral velocity at junctions. Cap
-        // displacement on short spans and keep bends broader than the road.
-        const float cap = std::min(128.f,horizontal*.15f);
-        const float startAmplitude = std::min(float(edge.bend) + cap*a->curve*.01f,cap);
-        const float endAmplitude = std::min(float(edge.bend) + cap*b->curve*.01f,cap);
-        const float amplitude = std::max(startAmplitude,endAmplitude);
-        const float span=std::max({16.f,amplitude*4.f,edge.width*2.f});
-        const int spans=std::max(2,int(std::round(horizontal/span)));
-        uint32_t hash=uint32_t(edge.bendSeed);
-        for(const auto &id:{a->id,b->id})
-            for(const auto ch:id) hash=(hash^ch.unicode())*16777619u;
-        auto random=[&] {
-            hash+=0x9e3779b9u;
-            auto h=hash;
-            h=(h^(h>>16))*0x7feb352du;
-            h=(h^(h>>15))*0x846ca68bu;
-            return float((h^(h>>16))>>8)/16777216.f;
-        };
-        std::vector<float> offsets(spans+1);
-        float side=random()<.5f?-1.f:1.f;
-        for(int k=1;k<spans;++k) {
-            offsets[k]=side*(.38f+.62f*random());
-            if(random()<.8f)side=-side;
-        }
-        for(int i=1;i<count-1;++i) {
-            const float u=float(i)*spans/(count-1);
-            const int k=std::min(spans-1,int(u));
-            const float t=u-k;
-            const float strength = std::lerp(startAmplitude,endAmplitude,float(i)/(count-1));
-            out[i]+=normal*(strength*std::lerp(offsets[k],offsets[k+1],t*t*(3-2*t)));
-        }
-    }
-    if(reverse)std::reverse(out.begin(),out.end());
-    return out;
-}
 } // namespace wb

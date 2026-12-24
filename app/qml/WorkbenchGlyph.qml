@@ -106,7 +106,6 @@ Canvas {
             line([4,3,16,3,21,8,21,21,4,21,4,3]);c.rect(8,13,9,8);c.rect(8,3,7,5);break
         case "filter":line([2,4,22,4,14,13,14,19,10,21,10,13,2,4]);break
         case "search":ring(10,10,6.7);line([15,15,21,21]);break
-        case "road":line([3,21,8,3]);line([21,21,16,3]);line([12,4,12,8]);line([12,13,12,19]);break
         case "all":for(let x of [4,14])for(let y of [4,14])c.rect(x,y,6,6);break
         default:ring(5,6,2.5);ring(5,18,2.5);ring(19,12,2.5);line([8,6,12,6,12,18,8,18]);line([12,12,16,12])
         }

@@ -77,6 +77,92 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        if (app.arguments().contains("--ice-motion") || app.arguments().size()==1) {
+            // Force the translucent pipeline to draw fully covered ice texels.
+            // In an FP16 scene, blending with depth as opacity causes overflows.
+            auto ice=wb::World::create({128,42,-60,12,0,true});
+            const auto block=ice.intern({"minecraft:ice",{}});
+            for(int z=-12;z<12;++z) for(int x=-16;x<16;++x)
+                ice.setBlock(x,13,z,x<10 ? block : wb::Glass);
+            ice.environment.enabled=true;
+            ice.environment.night=true;
+            ice.environment.atmosphere=false;
+            ice.environment.clouds=false;
+            QString why;
+            const auto path=temp.filePath("ice.wbench");
+            check(wb::saveProject(path,ice,why) && editor.open(QUrl::fromLocalFile(path)), "ice scene loads");
+            settle();
+            QImage tile(32,32,QImage::Format_RGBA8888);
+            for(int y=0;y<32;++y)for(int x=0;x<32;++x)
+                tile.setPixelColor(x,y,QColor(125,185,225,(x/8+y/8)%2?190:255));
+            QByteArray png;
+            QBuffer output(&png);
+            output.open(QIODevice::WriteOnly);
+            check(tile.save(&output,"PNG"),"encode ice fixture");
+            const auto pack=temp.filePath("ice.zip");
+            QZipWriter zip(pack);
+            zip.addFile("assets/minecraft/textures/block/ice.png",png);
+            zip.addFile("assets/minecraft/blockstates/ice.json",R"({"variants":{"":{"model":"minecraft:block/ice"}}})");
+            zip.addFile("assets/minecraft/models/block/ice.json",
+                R"({"textures":{"a":"minecraft:block/ice"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#a"},"down":{"texture":"#a"}}}]})");
+            zip.close();
+            editor.importResource(QUrl::fromLocalFile(pack),false);
+            settle();
+            check(editor.world().models[block]->translucent && editor.world().models[wb::Glass]->translucent,
+                  "test uses the ice and glass alpha pass");
+            auto camera=[&](float x,float z) {
+                v->applyCamera({{"position",QJsonArray{x,31,z}},{"yaw",0},{"pitch",-89}});
+            };
+            camera(.5f,.5f);
+            settle();
+            auto lit=window.grabWindow();
+            int clipped=0;
+            for(int y=lit.height()/4;y<lit.height()*3/4;y+=2)
+                for(int x=lit.width()/8;x<lit.width()*7/8;x+=2) {
+                    auto c=lit.pixelColor(x,y);
+                    if(std::max({c.red(),c.green(),c.blue()})>245) ++clipped;
+                }
+            std::cout<<"Ice clipped samples "<<clipped<<std::endl;
+            check(lit.save("test-output/ice-night.png") && !clipped, "translucent ice never blends with camera distance");
+            v->setMotionBlur(true);
+            v->setMotionBlurStrength(100);
+            camera(0,.5f);
+            camera(.5f,.5f);
+            check(v->shutterFraction()>0 && v->cameraDelta().x()>.4f,"horizontal motion recorded");
+            auto motion=window.grabWindow();
+            check(motion.save("test-output/ice-motion.png"),"capture camera motion");
+            camera(.5f,0);
+            camera(.5f,.5f);
+            auto vertical=window.grabWindow();
+            check(vertical.save("test-output/ice-vertical.png"),"capture vertical camera motion");
+            // With the same end pose, only edges perpendicular to travel
+            // should lose their contrast. Detect isotropic blur and stale frames.
+            auto energy=[](const QImage &im, int dx, int dy) {
+                double total=0;
+                for (int y=im.height()/3; y<2*im.height()/3; ++y)
+                    for (int x=im.width()/3; x<2*im.width()/3; ++x) {
+                        int d=qBlue(im.pixel(x+dx,y+dy))-qBlue(im.pixel(x,y));
+                        total+=d*d;
+                    }
+                return total;
+            };
+            const double ex=energy(lit,1,0), ey=energy(lit,0,1);
+            const double hx=energy(motion,1,0), hy=energy(motion,0,1);
+            const double vx=energy(vertical,1,0), vy=energy(vertical,0,1);
+            std::cout<<"Motion edge energy X/Y, horizontal "<<hx/ex<<" "<<hy/ey
+                     <<" vertical "<<vx/ex<<" "<<vy/ey<<std::endl;
+            check(ex>0 && ey>0 && hx<.7*vx && vy<.7*hy && hy>.4*ey && vx>.4*ex,
+                  "camera blur follows the projected motion axis");
+            QTest::qWait(90);
+            check(v->shutterFraction()==0,"still camera drops exposure");
+            camera(.5f,.5f);
+            camera(.5f,42);
+            check(v->shutterFraction()==0,"camera cut has no motion trail");
+            v->setMotionBlur(false);
+            editor.removeResource(0);
+            settle();
+            if (app.arguments().contains("--ice-motion")) return 0;
+        }
         // Match a night-time room with lamps flush with a masonry wall. Check
         // rendered pixels beside the lamp, not the bright emitter itself.
         if (app.arguments().contains("--lantern-room") || app.arguments().size()==1) {

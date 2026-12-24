@@ -26,8 +26,7 @@ ApplicationWindow {
     readonly property bool inScene: activeId === "" && !projectHubOpen
     readonly property int openAssetCount: openTabs.count
     property var catalog: editor.libraryAssets
-    readonly property var activeAsset: activeId === "@road" ? {id:"@road",kind:"road",name:qsTr("道路网络")} :
-                                               catalog.find(a => a.id === activeId) || {}
+    readonly property var activeAsset: catalog.find(a => a.id === activeId) || {}
     property var editorSplit
     property var browserSplit
     readonly property bool alongside: !!activeId && !!editorSplit && editorSplit.mode!=="home"
@@ -66,8 +65,8 @@ ApplicationWindow {
         }
     }
     function openAsset(id) {
-        const asset = id === "@road" ? {id:id,kind:"road",name:qsTr("道路网络")} : editor.libraryAssets.find(a => a.id === id)
-        if (!asset || (id !== "@road" && !editor.prepareLibraryAsset(id))) return
+        const asset = editor.libraryAssets.find(a => a.id === id)
+        if (!asset || !editor.prepareLibraryAsset(id)) return
         for (let i=0; i<openTabs.count; ++i)
             if (openTabs.get(i).assetId === id) { activate(id); tabStrip.positionViewAtIndex(i,ListView.Contain); return }
         openTabs.append({assetId:id,caption:asset.name,assetKind:asset.kind||"open"})
@@ -89,7 +88,6 @@ ApplicationWindow {
     function syncTabs() {
         for (let i=openTabs.count-1; i>=0; --i) {
             const tab=openTabs.get(i)
-            if (tab.assetId === "@road") continue
             const asset=catalog.find(a => a.id === tab.assetId)
             if (!asset) closeTab(tab.assetId)
             else if (asset.name !== tab.caption) openTabs.setProperty(i,"caption",asset.name)
@@ -376,8 +374,6 @@ ApplicationWindow {
             Action {icon.name:"material"; text:qsTr("新建地表材质"); enabled:!editor.commandBusy; onTriggered:win.newGraph(true) }
             Action {icon.name:qsTr("输入"); text:qsTr("导入资产…"); enabled:!editor.commandBusy; onTriggered:win.importAsset() }
             Action {icon.name:"river";text:qsTr("新建河道截面");enabled:!editor.commandBusy;onTriggered:{const id=editor.createRiverProfile("",{});if(id)win.openAsset(id)}}
-            Action {icon.name:"road"; text:qsTr("新建路网资产");enabled:!editor.commandBusy;onTriggered:{const id=editor.createRoadStyle("");if(id)win.openAsset(id)} }
-            Action {icon.name:"road"; text:qsTr("道路网络"); onTriggered:win.openAsset("@road") }
             MenuSeparator {}
             Action {icon.name:"water";text:qsTr("水体 · 河道、湖泊与排除海水");onTriggered:{win.activate("");editor.beginPlacement("@water")}}
         }

@@ -245,21 +245,10 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(len(network["waterNodes"])==3 and len(network["waterEdges"])==2 and
                   sum(e["mode"]=="falls" for e in network["waterEdges"])==1,"MCP split keeps one waterfall")
             for _ in range(6): mutate("undo")
-            for key,x in (("start-road",-9), ("end-road",9)):
-                mutate("creation", {"action":"edit","operation":"add","data":{"kind":"roadNodes",
-                    "changes":{"id":key,"name":key,"position":[x,72,0]}}})
-            segment = {"from":"start-road","to":"end-road","id":"seg","width":3,"surface":"minecraft:stone",
-                       "followTerrain":True,"bend":3}
-            def add_segment(edge, error=False):
-                mutate("creation", {"action":"edit","operation":"add","data":{"kind":"roadEdges",
-                    "changes":edge}}, error)
-            add_segment(segment)
-            add_segment({**segment,"id":"reverse","from":"end-road","to":"start-road"},True)
-            mutate("creation", {"action":"edit","operation":"splitRoad","data":{"id":"seg","ratio":0}},True)
-            roads = mutate("creation", {"action":"edit","operation":"splitRoad","data":{"id":"seg","ratio":.4}})["creation"]
-            check(len(roads["roadNodes"])==3 and len(roads["roadEdges"])==2 and
-                  all(e.get("guide") for e in roads["roadEdges"]), "MCP split retains road guides")
-            for _ in range(4): mutate("undo")
+            for key in ("roadNodes","roadEdges","roadStyles"):
+                check(key not in network, "retired collection omitted from inspection")
+                mutate("creation", {"action":"edit","operation":"add","data":{"kind":key,
+                    "changes":{"id":"retired"}}},True)
             budget_info = initial_info["preview"]
             check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
                   abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,

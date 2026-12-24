@@ -467,7 +467,14 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
     }
     try { w.refreshTerrainCells(); }
     catch (const std::exception &e) { return fail(QString::fromUtf8(e.what())); }
-    const auto cache=(payload && !w.creation.volumes.empty())?paintFile(payload->manifestDigest):QString{};
+    // Old surface caches may contain paint influenced by the removed network.
+    QString cache;
+    if (payload && !w.creation.volumes.empty()) {
+        auto stamp = payload->manifestDigest;
+        if (!w.creation.archivedNetworks.value("roadEdges").toArray().isEmpty())
+            stamp = projectDigest(stamp + "/no-network");
+        cache = paintFile(stamp);
+    }
     const size_t paletteCount=w.palette.size();
     const bool reused=restorePaint(w,cache);
     if (!w.rebuildCreation(error,{},reused))

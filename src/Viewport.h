@@ -11,6 +11,7 @@
 struct RenderMetrics {
     std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0};
     std::atomic_int previewCopies{0}, blurFrames{0}, giFrames{0};
+    std::atomic<uint64_t> sharedCopies{0}, sharedUploads{0}, sharedReuses{0}, sharedBusy{0}, sharedSkipped{0};
     std::atomic_int submitMicros{0}, uploadKiB{0}, residentKiB{0}, draws{0};
     std::atomic_int effectKiB{0}, shadowUpdates{0}, reflectionUpdates{0};
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
@@ -51,8 +52,6 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(bool motionBlur READ motionBlur WRITE setMotionBlur NOTIFY cameraChanged)
     Q_PROPERTY(bool screenGI READ screenGI WRITE setScreenGI NOTIFY cameraChanged)
     Q_PROPERTY(int motionBlurStrength READ motionBlurStrength WRITE setMotionBlurStrength NOTIFY cameraChanged)
-    Q_PROPERTY(qreal blurZoom READ blurZoom NOTIFY blurStepChanged)
-    Q_PROPERTY(QPointF blurStep READ blurStep NOTIFY blurStepChanged)
     Q_PROPERTY(int renderScale READ renderScale WRITE setRenderScale NOTIFY cameraChanged)
     Q_PROPERTY(int shadowQuality READ shadowQuality WRITE setShadowQuality NOTIFY cameraChanged)
   public:
@@ -100,10 +99,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setShowInstanceIcons(bool enabled);
     // Persist these independent visibility flags by value, not by menu order.
     enum IconOption {
-        TerrainIcons = 1, VolumeIcons = 2, StructureIcons = 4, RoadIcons = 8,
+        TerrainIcons = 1, VolumeIcons = 2, StructureIcons = 4,
         WaterIcons = 16, LavaIcons = 32, SeaExclusionIcons = 64,
         PortIcons = 128, NetworkLinks = 256, CompactIcons = 512, SelectedIconsOnly = 1024,
-        DefaultIcons = TerrainIcons | VolumeIcons | StructureIcons | RoadIcons | WaterIcons |
+        DefaultIcons = TerrainIcons | VolumeIcons | StructureIcons | WaterIcons |
                        LavaIcons | SeaExclusionIcons | PortIcons | NetworkLinks | CompactIcons
     };
     Q_ENUM(IconOption)
@@ -118,14 +117,15 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setAntialiasing(bool enabled);
     bool navigationScale() const { return m_navigationScale; }
     bool motionBlur() const { return m_motionBlur; }
-    QPointF blurStep() const { return m_blurStep; }
     void setNavigationScale(bool);
     void setMotionBlur(bool);
     bool screenGI() const { return m_screenGI; }
     void setScreenGI(bool);
+    QMatrix4x4 previousProjection() const { return m_previousProjection; }
+    QVector3D cameraDelta() const { return m_cameraDelta; }
+    float shutterFraction() const { return m_shutterFraction; }
     int motionBlurStrength() const { return m_motionBlurStrength; }
     void setMotionBlurStrength(int value);
-    qreal blurZoom() const { return m_blurZoom; }
     int renderScale() const { return m_renderScale; }
     int shadowQuality() const { return m_shadowQuality; }
     void setRenderScale(int value);
@@ -162,7 +162,6 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     // otherwise re-enter a C++ property reader once per element.
     Q_INVOKABLE QVariantMap gizmoSnapshot() const { return gizmoOverlay(); }
     Q_INVOKABLE QVariantMap networkSnapshot() const;
-    Q_INVOKABLE bool extendRoadAt(const QString &from, QPointF point);
     Q_PROPERTY(QVariantList waterfallHandles READ waterfallHandles NOTIFY cameraChanged)
     QVariantList waterfallHandles() const;
     Q_PROPERTY(QVariantMap riverLines READ riverLines NOTIFY cameraChanged)
@@ -202,7 +201,6 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void transparentWaterChanged();
     void instanceIconOptionsChanged();
     void iconProjectionChanged();
-    void blurStepChanged();
     void cameraChanged();
 
   protected:
@@ -356,17 +354,14 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable bool m_anchorsDirty = true;
     void rebuildMarkerGroups() const;
     struct GizmoIndices {
-        int terrain = -2, volume = -2, preset = -2, road = -2, water = -2;
+        int terrain = -2, volume = -2, preset = -2, water = -2;
     };
     mutable GizmoIndices m_gizmoIndices;
     mutable QVariantList m_visibleMarkers;
     QQuickItem *m_dotLayer = nullptr;
     struct DenseTarget { QPointF pos; QString id; float radius; };
     mutable std::vector<DenseTarget> m_denseTargets;
-    mutable QHash<QString, QVector3D> m_roadEndpoints;
-    mutable std::weak_ptr<const wb::GeneratedCreation> m_endpointSource;
     static QVector3D gizmoAnchor(const wb::TerrainInstance &i);
-    QVector3D roadAnchor(const wb::RoadNode &n) const;
     void refreshIcons(bool force = false);
     int m_renderScale = 100, m_shadowQuality = 2;
     bool m_screenGI=true,m_navigationScale=true,m_motionBlur=false,m_reducePixels=false;
@@ -374,11 +369,12 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QPoint m_detailCenter;
     uint64_t m_centerRevision=~uint64_t(0);
     QElapsedTimer m_lastMotion;
-    QPointF m_blurStep;
-    QVector3D m_previousCamera;
+    // Translation-free matrices keep sub-block motion precise on large maps.
+    QMatrix4x4 m_previousProjection, m_lastProjection;
+    QVector3D m_cameraDelta, m_lastCamera, m_lastForward;
+    QSizeF m_lastViewport;
+    float m_shutterFraction=0;
     int m_motionBlurStrength=100;
-    qreal m_blurZoom=0;
-    float m_previousYaw=0,m_previousPitch=0;
     void noteMotion();
     void updateRenderSize();
     QString m_ghostId, m_ghostName, m_ghostGlyph;

@@ -220,7 +220,7 @@ struct ReceiverLights {
         const float peak = std::max({total.x(), total.y(), total.z()});
         return total / (1.f + .9f * peak);
     }
-    float material(VoxelVolume &volume, Key p, int axis, int sign) const {
+    float material(VoxelVolume &volume, Key p, int axis, int sign, VoxelLights::Pass pass) const {
         if (!count)
             return 1.f;
         const auto occupant = volume.solid(p);
@@ -234,7 +234,7 @@ struct ReceiverLights {
         // both legs to one reach budget so edit invalidation stays local.
         constexpr int rays[][3] = {{8, 0, 0}, {5, 7, 0},  {5, -7, 0}, {5, 0, 7},  {5, 0, -7},
                                    {6, 5, 4}, {6, -5, 4}, {6, 5, -4}, {6, -5, -4}};
-        if (occupant == Air) {
+        if (occupant == Air && pass == VoxelLights::Pass::Full) {
             for (const auto &ray : rays) {
                 Key d;
                 d[axis] = ray[0] * sign;
@@ -353,15 +353,7 @@ void VoxelLights::illuminate(const World &w, ChunkMesh &mesh,
     auto &v = mesh.opaque;
     if (v.empty() || buckets.empty())
         return;
-    constexpr int side = VoxelVolume::side;
-    constexpr int reach = World::LavaReach;
-    constexpr int cell = 3;
-    struct Face {
-        int index;
-        Key p;
-        int axis, sign;
-    };
-    std::map<Key, std::vector<Face>> faces;
+    Receivers faces;
     for (int i = 0; i + 5 < int(v.size()); i += 6) {
         const auto &p = v[i], &q = v[i + 2];
         if (p.a != 1.f)
@@ -376,8 +368,22 @@ void VoxelLights::illuminate(const World &w, ChunkMesh &mesh,
         const auto [x, y, z] = outside;
         faces[key(x, y, z)].push_back({i, outside, axis, n > 0 ? 1 : -1});
     }
+    illuminate(w, faces, sample);
+    for (const auto &[k, group] : faces)
+        for (const auto &face : group)
+            for (int i = 0; i < 6; ++i)
+                v[face.index + i].a = face.material;
+}
+
+void VoxelLights::illuminate(const World &w, Receivers &faces,
+                             const std::function<Block(int, int, int)> &sample,
+                             Pass pass, const std::atomic_bool *cancelled) const {
+    constexpr int side = VoxelVolume::side;
+    constexpr int reach = World::LavaReach;
+    constexpr int cell = 3;
     VoxelVolume volume{w, sample, {}, {}, {}};
-    for (const auto &[k, group] : faces) {
+    for (auto &[k, group] : faces) {
+        if (cancelled && cancelled->load()) return;
         const auto [tx, ty, tz] = k;
         volume.origin = {tx * tile - reach, ty * tile - reach, tz * tile - reach};
         std::vector<const Source *> local;
@@ -397,7 +403,7 @@ void VoxelLights::illuminate(const World &w, ChunkMesh &mesh,
             continue;
         volume.cells.assign(side * side * side, std::numeric_limits<Block>::max());
         std::map<Key, ReceiverLights> lists;
-        for (const auto &face : group) {
+        for (auto &face : group) {
             const auto [x, y, z] = face.p;
             const Key center{floorDiv(x, cell) * cell + cell / 2, floorDiv(y, cell) * cell + cell / 2,
                              floorDiv(z, cell) * cell + cell / 2};
@@ -410,9 +416,7 @@ void VoxelLights::illuminate(const World &w, ChunkMesh &mesh,
                 auto &set = it->second;
                 std::sort_heap(set.nearest.begin(), set.nearest.begin() + set.count);
             }
-            const auto a = it->second.material(volume, face.p, face.axis, face.sign);
-            for (int i = 0; i < 6; ++i)
-                v[face.index + i].a = a;
+            face.material = it->second.material(volume, face.p, face.axis, face.sign, pass);
         }
     }
 }

@@ -92,15 +92,12 @@ class Editor : public QObject {
     Q_PROPERTY(QVariantMap creationDetails READ creationDetails NOTIFY placementChanged)
     Q_PROPERTY(QVariantList pcgNodeTypes READ pcgNodeTypes CONSTANT)
     Q_PROPERTY(QString placementAsset READ placementAsset NOTIFY changed)
-    Q_PROPERTY(bool roadPlacement READ roadPlacement NOTIFY changed)
     Q_PROPERTY(QVariantList pcgGraphs READ pcgGraphs NOTIFY changed)
     Q_PROPERTY(QVariantList pcgVolumes READ pcgVolumes NOTIFY changed)
     Q_PROPERTY(QVariantList structureAssets READ structureAssets NOTIFY changed)
     Q_PROPERTY(QVariantList assetPresets READ assetPresets NOTIFY placementChanged)
     Q_PROPERTY(QVariantList waterNodes READ waterNodes NOTIFY changed)
     Q_PROPERTY(QVariantList waterEdges READ waterEdges NOTIFY changed)
-    Q_PROPERTY(QVariantList roadNodes READ roadNodes NOTIFY changed)
-    Q_PROPERTY(QVariantList roadEdges READ roadEdges NOTIFY changed)
     Q_PROPERTY(QVariantList caveMarkers READ caveMarkers NOTIFY changed)
   public:
     StructureEditor *structureEditor();
@@ -207,9 +204,6 @@ class Editor : public QObject {
     QVariantList sceneNodes() const;
     // A sequence read through a QML property can re-run its getter for each index.
     Q_INVOKABLE QVariantList sceneNodesSnapshot() const { return sceneNodes(); }
-    Q_INVOKABLE QVariantList roadNodesSnapshot() const { return roadNodes(); }
-    Q_INVOKABLE QVariantList roadEdgesSnapshot() const { return roadEdges(); }
-    Q_INVOKABLE bool extendRoad(const QString &from, int x, int y, int z);
     QVariantMap environmentDetails() const;
     Q_INVOKABLE bool setEnvironment(const QVariantMap &changes);
     Q_INVOKABLE void beginEnvironmentEdit();
@@ -313,10 +307,8 @@ class Editor : public QObject {
     Q_INVOKABLE QVariantMap caveAnalysis(const QString &id);
     Q_INVOKABLE bool creationFile(const QString &action, const QString &id, const QUrl &url);
     QString placementAsset() const { return m_placementAsset; }
-    bool roadPlacement() const { return m_roadPlacement; }
     Q_INVOKABLE void beginPlacement(const QString &id) {
         m_placementAsset = id;
-        m_roadPlacement = id == "@road" || (!id.isEmpty() && !roadStyle(id).isEmpty());
         setTool(-1);
         emit changed();
     }
@@ -341,8 +333,6 @@ class Editor : public QObject {
     Q_INVOKABLE QVariantMap importGraphMacro(const QUrl &file,bool terrain);
     Q_SIGNAL void macroLibraryChanged();
     Q_INVOKABLE QString themeBlockName(int index) const;
-    QVariantList roadNodes() const;
-    QVariantList roadEdges() const;
     QVariantList caveMarkers() const;
     Q_INVOKABLE bool splitMixedGraph(const QString &id);
     Q_INVOKABLE bool createPcgGraph(const QString &name = QString(), bool surfaceMaterial = false);
@@ -354,11 +344,6 @@ class Editor : public QObject {
     Q_INVOKABLE bool placeAssetInstance(const QString &assetId, int x = 0, int y = 0, int z = 0);
     Q_INVOKABLE QString createRiverProfile(const QString &folder = {},const QVariantMap &settings = {});
     Q_INVOKABLE QVariantMap riverProfile(const QString &id) const;
-    Q_INVOKABLE QString createRoadStyle(const QString &folder = {});
-    Q_INVOKABLE QVariantMap roadStyle(const QString &id) const;
-    Q_INVOKABLE bool placeRoadNode(const QString &styleId, int x, int y, int z);
-    Q_INVOKABLE bool addRoadNode(int x, int y, int z);
-    Q_INVOKABLE bool connectRoadNodes(const QString &from, const QString &to, int width = 5);
     Q_INVOKABLE bool addCaveMarker(const QString &assetId, const QString &kind, int x, int y, int z);
     Q_INVOKABLE QVariantMap evaluatePcg(const QString &graphId, double x, double z) const;
     Q_INVOKABLE QString shortcut(const QString &action) const;
@@ -566,7 +551,6 @@ class Editor : public QObject {
                          bool reuseMaterials = false, bool reuseScatter = false, QRect terrainDirty = {});
     static wb::TerrainInstance importedTerrain(const wb::World &world, const QString &fileName,
                                                std::shared_ptr<const wb::HeightmapData> image);
-    bool appendRoad(wb::CreationState next, const QString &from, const QString &to, int width);
     bool commitCreation(wb::CreationState next, const QString &label,
                         const std::vector<wb::TerrainInstance> *terrains = nullptr);
     std::shared_ptr<const wb::CreationState> m_creationStart;
@@ -574,7 +558,6 @@ class Editor : public QObject {
     bool m_previewingParameter = false;
     std::shared_ptr<const wb::CreationState> m_creationPending;
     QString m_placementAsset;
-    bool m_roadPlacement = false;
     std::shared_ptr<const std::vector<wb::TerrainInstance>> m_terrainStart;
     std::shared_ptr<const wb::Environment> m_environmentStart;
     std::optional<int> m_seaStart;

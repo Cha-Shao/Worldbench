@@ -269,9 +269,7 @@ QString Editor::requestAssetThumbnail(const QString &id, const QString &key) {
             }
         for (const auto &style : m_world.creation.riverProfiles)
             if (style.id == id) {payload.creation.riverProfiles.push_back(style); break;}
-        for (const auto &style : m_world.creation.roadStyles)
-            if (style.id == id) {payload.creation.roadStyles.push_back(style); break;}
-        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty() && payload.creation.riverProfiles.empty()) {
+        if (payload.creation.assets.empty() && payload.creation.riverProfiles.empty()) {
             if (const auto *graph = wb::libraryGraph(m_world.creation, id)) {
                 payload.creation.graphs.push_back(*graph);
                 for (const auto &preset : m_world.creation.pcgAssets)
@@ -280,7 +278,7 @@ QString Editor::requestAssetThumbnail(const QString &id, const QString &key) {
                 for (const auto &t : m_world.heights.instances)
                     if (t.id == id) { payload.heights.instances.push_back(t); break; }
         }
-        if (payload.creation.assets.empty() && payload.creation.roadStyles.empty() && payload.creation.riverProfiles.empty() && payload.creation.graphs.empty() &&
+        if (payload.creation.assets.empty() && payload.creation.riverProfiles.empty() && payload.creation.graphs.empty() &&
             payload.heights.instances.empty()) return {};
     }
     m_pendingThumbnails.insert(cacheKey);
@@ -331,19 +329,6 @@ QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id
             painter.fillRect(QRectF(x,11+h,dx,p.bedLayers*dy),
                              QColor(band>=(p.width+1)/2-p.sideWidth?"#a6b3ba":"#ab7754"));
         }
-    }
-    for (const auto &style : world.creation.roadStyles) {
-        if (style.id!=id) continue;
-        painter.setRenderHint(QPainter::Antialiasing);
-        const auto sprite=blockSprite(world.assets.get(),style.surface);
-        for(int i=0;i<7;++i) {
-            const int x=10+i*23,y=52-int(std::sin(i*.9)*13);
-            painter.drawImage(QRect(x-20,y-22,44,44),sprite);
-        }
-        painter.setPen(QPen(QColor("#9ccddb"),2));
-        painter.setBrush(QColor("#1d3243"));
-        painter.drawEllipse(QPoint(12,52),5,5);
-        painter.drawEllipse(QPoint(148,62),5,5);
     }
     for (const auto &a : world.creation.assets)
         if (a.id == id)

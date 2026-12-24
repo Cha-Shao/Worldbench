@@ -91,84 +91,25 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
 }
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
     return a.riverProfiles==b.riverProfiles && a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
-           a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges && a.roadStyles == b.roadStyles &&
            sameOutput(a, b, "output_surface", affected);
 }
-// Samples are held by the style, not copied into every segment. Changing a
-// sample must invalidate all its users even when their edge records match.
-QSet<QString> changedRoadStyles(const wb::CreationState &a, const wb::CreationState &b) {
-    QSet<QString> changed;
-    if (a.roadStyles == b.roadStyles) return changed;
-    QHash<QString,const wb::RoadStyle *> old;
-    for (const auto &s : a.roadStyles) old.insert(s.id, &s);
-    for (const auto &s : b.roadStyles) {
-        const auto *prior = old.take(s.id);
-        if (!prior || prior->width != s.width || prior->length != s.length || prior->surface != s.surface ||
-            prior->bend != s.bend || prior->bendSeed != s.bendSeed || prior->samples != s.samples)
-            changed.insert(s.id);
-    }
-    for (const auto &id : old.keys()) changed.insert(id);
-    return changed;
-}
-// Only the old and new footprints need fresh ground paint. Road generation
-// still runs before scatter so vegetation cannot survive on a new road.
-QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b, const wb::GeneratedCreation *generated) {
+QRect waterEditArea(const wb::CreationState &a, const wb::CreationState &b) {
     // generateCreation expands this hint to the actual changed ground after
     // both lake fills and river carving. A distant lake no longer forces a full repaint.
     const bool changedWater=a.waterNodes!=b.waterNodes || a.waterEdges!=b.waterEdges ||
                             a.riverProfiles!=b.riverProfiles || a.bedEdits!=b.bedEdits;
-    const auto changedStyles = changedRoadStyles(a, b);
-    if ((!changedWater && changedStyles.isEmpty() && a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
+    if (!changedWater ||
         a.volumes!=b.volumes || a.graphs!=b.graphs || a.presets!=b.presets ||
         a.assets!=b.assets || a.caveMarkers!=b.caveMarkers) return {};
-    QRect result;
-    if (changedWater) result = wb::waterFootprint(a, {}, &b).united(wb::waterFootprint(b, {}, &a));
-    auto include=[&](const auto &state,const auto &other) {
-        QHash<QString,const wb::RoadNode *> nodes;
-        QHash<QString,wb::RoadNode> previous;
-        QHash<QString,wb::RoadEdge> edges;
-        for(const auto &n:other.roadNodes)previous.insert(n.id,n);
-        for(const auto &e:other.roadEdges)edges.insert(e.id,e);
-        QSet<QString> changed;
-        for(const auto &n:state.roadNodes) {
-            nodes[n.id]=&n;
-            if(previous.value(n.id)!=n)changed.insert(n.id);
-        }
-        for(const auto &e:state.roadEdges) {
-            if (!e.enabled || (!changedStyles.contains(e.styleId) && edges.value(e.id)==e &&
-                !changed.contains(e.from) && !changed.contains(e.to))) continue;
-            const auto *from=nodes.value(e.from), *to=nodes.value(e.to);
-            if (!from || !to) continue;
-            const int shoulder=std::max(from->lift,to->lift);
-            // A sample edit can leave the entire detour's centreline intact.
-            if (generated) {
-                const auto old = generated->roadBounds.value(e.id);
-                if (old.isValid()) result |= old.adjusted(-shoulder,-shoulder,shoulder,shoulder);
-            }
-            auto at=[](const QVector3D &p) { return QPoint(qRound(p.x()),qRound(p.z())); };
-            const int r=e.width/2+3+e.bend+shoulder;
-            auto bounds = QRect(at(from->position),at(to->position)).normalized();
-            for (const auto &point : e.guide)
-                bounds |= QRect(qRound(point.x()), qRound(point.z()), 1, 1);
-            result |= bounds.adjusted(-r,-r,r,r);
-        }
-    };
-    include(a,b);
-    include(b,a);
-    return result;
+    return wb::waterFootprint(a, {}, &b).united(wb::waterFootprint(b, {}, &a));
 }
 bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
     return a.presets == b.presets && a.assets == b.assets && a.caveMarkers == b.caveMarkers &&
-           a.waterNodes.empty() && b.waterNodes.empty() && a.roadEdges.empty() && b.roadEdges.empty() && sameOutput(a, b, "output_scatter");
+           a.waterNodes.empty() && b.waterNodes.empty() && sameOutput(a, b, "output_scatter");
 }
 bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationState &after) {
     auto metadata = before;
     metadata.pcgAssets = after.pcgAssets;
-    const auto changedStyles = changedRoadStyles(before, after);
-    if (!changedStyles.isEmpty())
-        for (const auto &e : after.roadEdges)
-            if (e.enabled && changedStyles.contains(e.styleId)) return false;
-    metadata.roadStyles = after.roadStyles;
     if (before.riverProfiles!=after.riverProfiles) {
         QSet<QString> active;
         for (const auto &n:after.waterNodes)
@@ -187,21 +128,6 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
             n.alternate=after.waterNodes[i].alternate;
             n.individual=after.waterNodes[i].individual;
         }
-    // Unconnected nodes never change the road surface.
-    if (before.roadEdges == after.roadEdges) {
-        QSet<QString> connectedIds;
-        for (const auto &edge : after.roadEdges)
-            if (edge.enabled) {
-                connectedIds.insert(edge.from);
-                connectedIds.insert(edge.to);
-            }
-        auto connected = [&](const wb::CreationState &state) {
-            auto nodes = state.roadNodes;
-            std::erase_if(nodes,[&](const auto &node) { return !connectedIds.contains(node.id); });
-            return nodes;
-        };
-        if (connected(before)==connected(after)) metadata.roadNodes=after.roadNodes;
-    }
     metadata.folders = after.folders;
     metadata.assetFolders = after.assetFolders;
     if (before.volumes != after.volumes || before.graphs != after.graphs) {
@@ -213,9 +139,6 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
     if (metadata.presets.size() == after.presets.size())
         for (size_t i=0; i<after.presets.size(); ++i)
             metadata.presets[i].name = after.presets[i].name;
-    if (metadata.roadNodes.size() == after.roadNodes.size())
-        for (size_t i=0; i<after.roadNodes.size(); ++i)
-            metadata.roadNodes[i].name = after.roadNodes[i].name;
     return metadata == after;
 }
 const QHash<QString,QString> &defaultBindings() {
@@ -571,20 +494,6 @@ bool independentTransform(const wb::World &world, const wb::CreationState &befor
     }
     return moved && wb::canReuseScatter(world, *previous, *moved);
 }
-// Keep legacy projects editable, but reject newly introduced duplicate or collapsed segments.
-QSet<QString> invalidRoadEdges(const wb::CreationState &state) {
-    QHash<QString, QPoint> positions;
-    for (const auto &n : state.roadNodes)
-        positions.insert(n.id, QPoint(qRound(n.position.x()), qRound(n.position.z())));
-    QSet<QPair<QString,QString>> seen;
-    QSet<QString> invalid;
-    for (const auto &e : state.roadEdges) {
-        const auto pair = qMakePair(std::min(e.from,e.to), std::max(e.from,e.to));
-        if (seen.contains(pair) || positions.value(e.from)==positions.value(e.to)) invalid.insert(e.id);
-        seen.insert(pair);
-    }
-    return invalid;
-}
 } // namespace
 bool Editor::commitCreation(wb::CreationState next, const QString &label,
                             const std::vector<wb::TerrainInstance> *terrains) {
@@ -598,13 +507,6 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
         m_parameterPending = std::make_shared<const wb::CreationState>(std::move(next));
         emit placementChanged(); // Refresh the preview and stable detail controls, without generation.
         return true;
-    }
-    if (next.roadNodes != m_world.creation.roadNodes || next.roadEdges != m_world.creation.roadEdges) {
-        auto invalid = invalidRoadEdges(next);
-        if (!invalid.isEmpty() && !invalid.subtract(invalidRoadEdges(m_world.creation)).isEmpty()) {
-            emit failure("道路不能重复连接或连接同一列上的节点");
-            return false;
-        }
     }
     for(const auto &p:next.presets)if(p.enabled){
         auto previous=std::find_if(m_world.creation.presets.begin(),m_world.creation.presets.end(),[&](auto &v){return v.id==p.id;});
@@ -680,7 +582,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
                               : prepareCreation(candidate, error, true, reuseMaterials, reuseScatter,
                                     reuseScatter && !reuseMaterials && previousGenerated &&
                                     !previousGenerated->paint.empty() ? paintChange :
-                                    !terrainSceneChanged && !reuseMaterials ? roadEditArea(before,after,previousGenerated.get()) : QRect{});
+                                    !terrainSceneChanged && !reuseMaterials ? waterEditArea(before,after) : QRect{});
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
     if (!prepared) {
         m_creationPending.reset();
@@ -1018,7 +920,7 @@ void Editor::endStroke(bool interactive) {
     }
     if (edited &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-         !m_world.creation.roadEdges.empty() || !m_world.creation.waterNodes.empty()) &&
+         !m_world.creation.waterNodes.empty()) &&
         !dirtyCommand(c))
         return;
     pushCommand(std::move(c));
@@ -1718,7 +1620,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.seaAfter && !command.themeAfter)
         return publish(m_world);
     if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-                                  !m_world.creation.roadEdges.empty() || !m_world.creation.waterNodes.empty()) &&
+                                  !m_world.creation.waterNodes.empty()) &&
                                      wb::creationAffectedByTerrain(m_world, command))) {
         QString error;
         auto candidate = m_world;
@@ -1744,7 +1646,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         else if (reuseScatter && !reuseMaterials && previousGenerated && !previousGenerated->paint.empty())
             area = paintChange;
         else if (sameGround && !reuseMaterials)
-            area = roadEditArea(before.creation,candidate.creation,previousGenerated.get());
+            area = waterEditArea(before.creation,candidate.creation);
         std::shared_ptr<const wb::MeshScene> restored;
         bool reused = false;
         if (previousState && !isolated && !m_terrainSolo) {
@@ -1762,7 +1664,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
                 break;
             }
         }
-        // Keep the edited terrain visible while derived PCG/roads run in the
+        // Keep the edited terrain visible while derived PCG run in the
         // worker. prepareCreation blocks conflicting commands, not rendering or
         // camera input. Restore the prior world only if generation actually fails.
         if (!reused && !(isolated ? candidate.rebuildCreation(error, {}, true, true)
@@ -2044,6 +1946,19 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
                     changed.insert(cz * m_world.chunksX() + cx);
             }
     };
+    // A suspended lamp can change terrain light without touching any terrain.
+    // Invalidate both the previous and new footprints once per emitter page.
+    std::unordered_set<int> lightPages;
+    auto invalidateLight = [&](uint64_t key) {
+        int x, y, z;
+        m_world.decode(key, x, y, z);
+        const int cx = (x - m_world.originX) / 16, cz = (z - m_world.originZ) / 16;
+        if (!lightPages.insert(cz * m_world.chunksX() + cx).second) return;
+        constexpr int radius = (wb::World::LavaReach + 15) / 16;
+        for (int iz = std::max(0, cz - radius); iz <= std::min(m_world.chunksZ() - 1, cz + radius); ++iz)
+            for (int ix = std::max(0, cx - radius); ix <= std::min(m_world.chunksX() - 1, cx + radius); ++ix)
+                changed.insert(iz * m_world.chunksX() + ix);
+    };
     std::unordered_map<int, int> surfaceHeights;
     const auto &after = m_world.generated;
     const auto oldSea=before ? before->excludedSea : nullptr;
@@ -2095,6 +2010,8 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
                 a->objectCells.contains(key) == b->objectCells.contains(key) &&
                 a->caveAir.contains(key) == b->caveAir.contains(key))
                 return;
+            if (value < m_world.models.size() && m_world.models[value] && m_world.models[value]->emission > 0)
+                invalidateLight(key);
             if (a->objectCells.contains(key)) {
                 int x, y, z;
                 m_world.decode(key, x, y, z);
@@ -2121,8 +2038,8 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
                 m_world.decode(key, x, y, z);
                 const int c = m_world.column(x, z);
                 const int h = m_world.heights[c];
-                const auto road = after->heights.find(c);
-                if (y == h || (road != after->heights.end() && y == road->second))
+                const auto surface = after->heights.find(c);
+                if (y == h || (surface != after->heights.end() && y == surface->second))
                     columns.insert(c);
                 if (y == m_world.seaLevel || y == m_world.seaLevel + 1) {
                     auto wet = [&](const wb::GeneratedCreation *layer) {
@@ -2181,7 +2098,8 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     QElapsedTimer publishTimer;
     publishTimer.start();
     auto publishLocal = [&]() -> bool {
-        if (local && m_scene && m_scene->generated == before && !m_scene->provisional && !meshBusy() &&
+        if (local && lightPages.empty() && m_scene && m_scene->generated == before &&
+            !m_scene->provisional && !meshBusy() &&
             m_scene->creation.presets.size() == m_world.creation.presets.size()) {
             auto oldState = m_scene->creation;
             int index = -1;

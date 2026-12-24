@@ -75,7 +75,7 @@ Pane {
       spacing:8
       Text {visible:node.group;text:sceneList.collapsed[node.nodeId]?"▸":"▾";color:Theme.secondary}
       WorkbenchGlyph {
-       visible:node.group||node.nodeKind==="water-node"||node.nodeKind==="road-node";kind:node.group?"river":node.nodeKind==="water-node"?(node.nodeExcludeSea?"excludeSea":node.nodeBasin?"lake":"river"):"road"
+       visible:node.group||node.nodeKind==="water-node";kind:node.group?"river":(node.nodeExcludeSea?"excludeSea":node.nodeBasin?"lake":"river")
        ink:node.nodeVisible?"#89cde5":Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16
       }
       Canvas {
@@ -83,7 +83,7 @@ Pane {
        property bool glyphActive:node.nodeActive
        onGlyphKindChanged:requestPaint()
        onGlyphActiveChanged:requestPaint()
-       visible:!node.group && node.nodeKind!=="water-node"&&node.nodeKind!=="road-node"
+       visible:!node.group && node.nodeKind!=="water-node"
        Layout.preferredWidth:16;Layout.preferredHeight:16
        onPaint:{let c=getContext("2d");c.reset();c.strokeStyle=node.nodeKind==="environment"?Theme.warning:node.nodeActive?Theme.accent:Theme.secondary;c.lineWidth=1.2;c.beginPath();if(node.nodeKind==="environment"){c.arc(8,8,4,0,Math.PI*2);c.moveTo(8,0);c.lineTo(8,2);c.moveTo(8,14);c.lineTo(8,16)}else if(node.nodeKind==="heightmap"||node.nodeKind==="layer"){c.moveTo(1,13);c.lineTo(6,3);c.lineTo(10,10);c.lineTo(13,7);c.lineTo(16,13);c.closePath()}else{c.rect(2,2,12,12);c.moveTo(2,6);c.lineTo(14,6)}c.stroke()}
       }

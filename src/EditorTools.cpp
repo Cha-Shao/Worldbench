@@ -97,11 +97,6 @@ QVariantList Editor::sceneNodes() const {
                                  {"basin",child->basin},{"visible",child->enabled}};
         }
     }
-    for (auto it = m_world.creation.roadNodes.rbegin(); it != m_world.creation.roadNodes.rend(); ++it)
-        nodes << QVariantMap{{"id", it->id},
-                             {"name", it->name.isEmpty() ? "道路节点" : it->name},
-                             {"kind", "road-node"},
-                             {"visible", it->enabled}};
     const auto e = environmentDetails();
     nodes << QVariantMap{
         {"id", "environment"}, {"name", "环境"}, {"kind", "environment"}, {"visible", e["enabled"]}};
@@ -940,10 +935,6 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                                     integer(args["x"], m_world.originX, m_world.originX + m_world.width - 1),
                                     integer(args["y"], -63, 319),
                                     integer(args["z"], m_world.originZ, m_world.originZ + m_world.depth - 1));
-        else if (action == "road_node")
-            ok = placeRoadNode(args["asset_id"].toString(), integer(args["x"], m_world.originX, m_world.originX + m_world.width - 1),
-                             integer(args["y"], -63, 319),
-                             integer(args["z"], m_world.originZ, m_world.originZ + m_world.depth - 1));
         else if (action == "file")
             ok = creationFile(args["operation"].toString(), args["id"].toString(),
                               QUrl::fromLocalFile(args["path"].toString()));

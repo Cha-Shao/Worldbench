@@ -435,7 +435,6 @@ int main(int argc, char **argv) {
                 const auto kind=asset.value("kind").toString();
                 if (!kind.isEmpty() && !assets.contains(kind)) assets[kind]=asset.value("id").toString();
             }
-            assets["road"]="@road";
             check(assets.contains("closed") && assets.contains("open"),"both structure types present");
             bool fit=true;
             for(auto it=assets.cbegin();it!=assets.cend();++it) {
@@ -1096,27 +1095,26 @@ int main(int argc, char **argv) {
             std::cout<<"PASS water and macro UI "<<checks<<std::endl;
             return 0;
         }
-        if (app.arguments().contains("--road-workflow")) {
-            const auto folder=app.arguments().value(app.arguments().indexOf("--road-workflow")+1);
-            check(!folder.isEmpty() && QDir().mkpath(folder), "road evidence folder");
+        if (app.arguments().contains("--marker-workflow")) {
+            const auto folder=app.arguments().value(app.arguments().indexOf("--marker-workflow")+1);
+            check(!folder.isEmpty() && QDir().mkpath(folder), "marker evidence folder");
             auto named=[&](QString name){return visualItem(win->contentItem(),name);};
             auto wait=[&]{
-                check(QTest::qWaitFor([&]{return !editor.assetBusy() && !editor.meshBusy();},30000),"road scene ready");
+                check(QTest::qWaitFor([&]{return !editor.assetBusy() && !editor.meshBusy();},30000),"marker scene ready");
                 check(QTest::qWaitFor([&]{return !win->property("autoCloseResources").toBool();},10000),
-                    "resource progress closed before road gesture");
+                    "resource progress closed before marker gesture");
                 QTest::qWait(120);
             };
             const auto resource=qEnvironmentVariable("WB_REAL_PACK");
             if (!resource.isEmpty()) QSettings().setValue("resources/defaultSources",QStringList{resource});
-            check(editor.createWorld(128,42,10,4,-60,false),"undulating test ground");
+            check(editor.createWorld(128,42,12,0,-60,true),"flat marker test ground");
             editor.setTool(-1);
             win->resize(1550,900);
             win->setProperty("projectHubOpen",false);
             wait();
-            const auto style=editor.createRoadStyle("");
-            check(!style.isEmpty(),"create road asset");
-            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"road asset tab");
-            check(QTest::qWaitFor([&]{return named("roadAssetWidth") && named("roadAssetWidth")->isVisible();}),"road asset inspector");
+            const auto style=editor.createRiverProfile();
+            check(!style.isEmpty(),"create river profile");
+            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"profile tab");
             wait();
 
             auto clickItem=[&](const QString &key) {
@@ -1129,81 +1127,6 @@ int main(int argc, char **argv) {
                 QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,item->mapToScene({item->width()/2,item->height()/2}).toPoint());
                 QTest::qWait(150);
             };
-            clickItem("roadNaturalBends");
-            check(editor.roadStyle(style)["bend"].toInt()==8,"enable automatic bends");
-            auto pointOnPattern=[&](int x,int z){
-                auto *canvas=named("roadSampleGrid");
-                check(canvas && canvas->isVisible(),"road sample grid is visible");
-                const auto step=canvas->property("step").toDouble();
-                return canvas->mapToScene({canvas->property("ox").toDouble()+(x+.5)*step,
-                                          canvas->property("oy").toDouble()+(z+.5)*step}).toPoint();
-            };
-            auto patternSamples=[&]{return editor.roadStyle(style)["samples"].toList();};
-            check(editor.roadStyle(style)["length"].toInt()==8,"new style exposes eight rows");
-            auto *chance=named("roadChance");
-            check(chance && chance->setProperty("value",47),"set brush probability");
-            const auto paintStart=pointOnPattern(0,1), paintEnd=pointOnPattern(0,5);
-            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,paintStart);
-            QTest::mouseMove(win,paintEnd,25);
-            check(patternSamples().isEmpty(),"preview does not rebuild under the brush");
-            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,paintEnd);
-            wait();
-            check(patternSamples().size()==5 && patternSamples().first().toMap()["chance"].toInt()==47 &&
-                  patternSamples().first().toMap()["block"]=="minecraft:dirt_path",
-                  "a fast stroke paints every crossed cell with its probability and material");
-            editor.undo();wait();
-            check(patternSamples().isEmpty(),"one undo clears one whole road stroke");
-            editor.redo();wait();
-            QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,pointOnPattern(0,3));
-            wait();
-            check(patternSamples().size()==4,"right button restores the inherited surface");
-            clickItem("roadBrushTool1");
-            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,pointOnPattern(4,7));
-            wait();
-            check(patternSamples().size()==5 && patternSamples().last().toMap()["chance"].toInt()==0,
-                  "gap differs from removing an override");
-            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
-                  {"changes",QVariantMap{{"width",4},{"length",6}}}}) && patternSamples().size()==4,
-                  "resize keeps in-bounds samples");
-            editor.undo();wait();
-            check(patternSamples().size()==5,"undo resize restores cropped road points");
-            clickItem("roadBrokenEdges");
-            clickItem("roadInterval");
-            check(patternSamples().size()>10,"build broken edges and repeated gaps");
-            win->grabWindow().save(folder+"/road-pattern.png");
-            clickItem("roadResetPattern");
-            check(patternSamples().isEmpty(),"reset road sample overrides");
-            win->grabWindow().save(folder+"/road-style.png");
-            clickItem("roadMaterialButton");
-            check(named("roadMaterialSearch") && named("roadMaterialSearch")->hasActiveFocus(),"road material search focused");
-            named("roadMaterialSearch")->setProperty("text","stone");
-            QTest::qWait(350);
-            win->grabWindow().save(folder+"/road-picker.png");
-            if (!resource.isEmpty()) {
-                named("roadMaterialSearch")->setProperty("text","minecraft:oak_log");
-                check(QTest::qWaitFor([&]{
-                    auto *row=named("state_minecraft:oak_log");
-                    return row && row->isVisible() && row->width()>0;
-                },2500),"wait for material results to refresh");
-                QTest::qWait(120);
-                win->grabWindow().save(folder+"/road-log-results.png");
-                clickItem("state_minecraft:oak_log");
-                auto *axis=named("roadMaterialState_axis");
-                check(axis && axis->isVisible(),"real material exposes orientation");
-                axis->forceActiveFocus();
-                QTest::keyClick(win,axis->property("currentIndex").toInt()==0?Qt::Key_Down:Qt::Key_Up);
-                QTest::qWait(120);
-                const auto direction=axis->property("currentText").toString();
-                check(direction=="x" || direction=="z","set horizontal log in state menu");
-                win->grabWindow().save(folder+"/material-state.png");
-                clickItem("roadMaterialApplyState");
-                wait();
-                check(editor.roadStyle(style)["surface"].toString()=="minecraft:oak_log[axis="+direction+"]",
-                      "road material stores the selected orientation");
-                const auto chosen=editor.roadStyle(style)["surface"].toString();
-                editor.selectBlock(chosen);
-                check(editor.structureMaterial()==chosen,"brush and structure editors preserve configured block orientation");
-            } else QTest::keyClick(win,Qt::Key_Escape);
             if(!named("assetShelfSearch")->isVisible())clickItem("assetShelfToggle");
             named("assetShelfSearch")->setProperty("text","no-matches-36");
             QTest::qWait(300);
@@ -1211,28 +1134,29 @@ int main(int argc, char **argv) {
             QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,grid->mapToScene({45,50}).toPoint());
             QTest::qWait(250);
             win->grabWindow().save(folder+"/blank-menu.png");
-            check(named("createRoadAction") && named("createRoadAction")->isVisible(),"empty space opens create menu");
+            check(named("createRiverProfileAction") && named("createRiverProfileAction")->isVisible(),"empty space opens create menu");
             QTest::keyClick(win,Qt::Key_Escape);
             named("assetShelfSearch")->setProperty("text","");
             clickItem("assetFilter");
-            clickItem("assetFilter_road");
+            clickItem("assetFilter_riverProfile");
             clickItem("assetFilter_terrain");
             check(named("assetShelf")->property("filters").value<QJSValue>().toVariant().toList().size()==2,
                   "two filters active without reopening");
             win->grabWindow().save(folder+"/filters.png");
             QTest::keyClick(win,Qt::Key_Escape);
             clickItem("assetShelfToggle");
-            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
-                {"changes",QVariantMap{{"width",4},{"surface","minecraft:stone_bricks"}}}}),"configure road asset");
             check(QMetaObject::invokeMethod(win,"activate",Q_ARG(QVariant,QVariant(QString()))),"scene tab");
             v->setShowInstanceIcons(true);
             v->applyCamera({{"position",QJsonArray{0,85,58}},{"yaw",0.},{"pitch",-53.}});
             wait();
             auto drop=[&](double u,double t){
-                check(v->dropAsset(style,v->width()*u,v->height()*t),"drop road asset on ground");
+                check(v->dropAsset(style,v->width()*u,v->height()*t),"drop river profile on ground");
                 return editor.selectedNode();
             };
             QTest::qWait(240);
+            // Keep the water toolbox open on both sides of the drawer measurement.
+            editor.beginPlacement("@water");
+            wait();
             const auto viewportSize=v->size();
             auto *shelf=named("assetShelf");
             shelf->setProperty("expanded",true);
@@ -1258,35 +1182,26 @@ int main(int argc, char **argv) {
             QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,targetPos);
             QTest::qWait(260);
             check(!shelf->property("temporarilyHidden").toBool() && shelf->property("expanded").toBool()
-                  && v->size()==viewportSize && editor.world().creation.roadNodes.size()==1,
+                  && v->size()==viewportSize && editor.world().creation.waterNodes.size()==1,
                   "dropping commits once and restores the drawer");
             const auto first=editor.selectedNode();
             shelf->setProperty("expanded",false);
             QTest::qWait(230);
             const auto second=drop(.63,.56);
-            check(first!=second && editor.world().creation.roadNodes.size()==2,"two independent nodes");
-            check(editor.world().creation.roadNodes.back().autoRoute,"new road nodes use terrain routing");
-            for (const auto &id : {first,second})
-                check(editor.creationEdit("patch",{{"kind","roadNodes"},{"id",id},
-                      {"changes",QVariantMap{{"autoRoute",false}}}}),"switch off routing to exercise exact ground following");
+            check(first!=second && editor.world().creation.waterNodes.size()==2,"two independent nodes");
             wait();
-            auto port=[&](const QString &id){
-                auto *p=named("roadSocket_"+id);
-                check(p && p->isVisible(),"visible road connection port");
-                return p->mapToScene({10,10}).toPoint();
-            };
             editor.setSelectedNode(second);
             clickItem("instanceIconsFilter");
-            clickItem("instanceIconOption8");
-            check(!(v->instanceIconOptions() & Viewport::RoadIcons) && !named("roadSocket_"+first),
-                  "road category hides its badges and sockets");
+            clickItem("instanceIconOption"+QString::number(Viewport::WaterIcons));
+            check(!(v->instanceIconOptions() & Viewport::WaterIcons) && !named("waterSocket_"+first),
+                  "marker category hides its badges and sockets");
             check(QSettings().value("rendering/instanceIconOptions").toInt()==v->instanceIconOptions(),
                   "view preference persists independently of the project");
             check(v->gizmoOverlay().value("active").toBool(),"hidden icons leave the selected transform usable");
-            clickItem("instanceIconOption8");
-            clickItem("instanceIconOption128");
-            check(!named("roadSocket_"+first) && v->creationOverlay().size()>=2,"hide sockets but keep badges");
-            clickItem("instanceIconOption1024");
+            clickItem("instanceIconOption"+QString::number(Viewport::WaterIcons));
+            clickItem("instanceIconOption"+QString::number(Viewport::PortIcons));
+            check(!named("waterSocket_"+first) && v->creationOverlay().size()>=2,"hide sockets but keep badges");
+            clickItem("instanceIconOption"+QString::number(Viewport::SelectedIconsOnly));
             const auto filtered=v->creationOverlay();
             if(filtered.size()!=1 || filtered.front().toMap().value("id")!=second) {
                 qWarning() << v->instanceIconOptions() << first << second << editor.selectedNodes() << filtered;
@@ -1299,160 +1214,41 @@ int main(int argc, char **argv) {
             QTest::keyClick(win,Qt::Key_Escape);
             wait();
             clickItem("instanceIconsToggle");
-            check(v->creationOverlay().isEmpty() && !named("roadSocket_"+first),"master toggle also hides ports");
+            check(v->creationOverlay().isEmpty() && !named("waterSocket_"+first),"master toggle also hides ports");
             clickItem("instanceIconsToggle");
             const int rev=v->iconRevision();
             QTest::mouseMove(win,v->mapToScene({v->width()*.51,v->height()*.51}).toPoint(),10);
             QTest::qWait(50);
             check(v->iconRevision()==rev,"hover does not invalidate projected icons");
-            const auto a=port(first),b=port(second);
-            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,a);
-            QTest::mouseMove(win,(a+b)/2,15);
-            QTest::mouseMove(win,b,15);
-            QTest::qWait(150);
-            win->grabWindow().save(folder+"/road-drag.png");
-            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,b);
             wait();
-            const auto &world=editor.world();
-            check(world.creation.roadEdges.size()==1,"drag connects road");
-            check(world.creation.roadEdges[0].bend==8 && world.creation.roadEdges[0].width==4 && world.creation.roadEdges[0].followTerrain &&
-                world.creation.roadEdges[0].surface=="minecraft:stone_bricks","uses source style");
-            check(!editor.connectRoadNodes(second,first,5),"no duplicate reverse road");
-            if(auto *dialog=win->findChild<QObject *>("errorDialog"))QMetaObject::invokeMethod(dialog,"close");
-            check(!world.generated->heights.empty(),"road paint exists");
-            for (auto [index,h]:world.generated->heights) {
-                const int x=world.originX+index%world.width,z=world.originZ+index/world.width;
-                check(h==int(world.heights[index]) && world.palette[world.block(x,h,z)].name=="minecraft:stone_bricks",
-                    "road follows each terrain column");
-            }
-            editor.setSelectedNode(second);
-            wait();
-            const auto links=v->networkSnapshot().value("links").toList();
-            check(links.size()==1,"selected road shows one projected link");
-            const auto path=links.front().toMap().value("points").toList();
-            check(!path.empty(),"road link follows sampled bends");
-            const auto middle=path[path.size()/2].toMap();
-            const auto mp=v->mapToScene({middle.value("x").toDouble(),middle.value("y").toDouble()}).toPoint();
-            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,mp);
-            QTest::qWait(200);
-            win->grabWindow().save(folder+"/road-link-menu.png");
-            clickItem("splitRoad");
-            wait();
-            check(world.creation.roadEdges.size()==2 && world.creation.roadNodes.size()==3,
-                  "split road at projected centerline");
-            const auto junction=editor.selectedNode();
-            check(!world.creation.roadEdges.front().guide.empty(),"split retains the sampled route");
-            check(editor.creationEdit("patch",{{"kind","roadNodes"},{"id",junction},
-                    {"changes",QVariantMap{{"curve",25},{"lift",1}}}}) &&
-                    world.creation.roadEdges.front().guide.empty() && world.creation.roadEdges.back().guide.empty(),
-                  "editing a junction releases both guides");
-            editor.undo();wait();
-            check(!world.creation.roadEdges.front().guide.empty(),"undo restores guide geometry");
-            editor.undo();wait();
-            check(world.creation.roadEdges.size()==1 && world.creation.roadNodes.size()==2,"undo road split");
-            const auto from=port(second);
-            const auto target=v->mapToScene({v->width()*.47,v->height()*.69}).toPoint();
-            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,from);
-            QTest::mouseMove(win,target,40);
-            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,target);
-            wait();
-            check(world.creation.roadEdges.size()==2 && world.creation.roadNodes.size()==3 &&
-                  world.creation.roadEdges.back().styleId==style,"extend road to ground, preserving style");
-            editor.undo();wait();
-            check(world.creation.roadEdges.size()==1 && world.creation.roadNodes.size()==2,
-                  "one undo removes the extension and its endpoint");
-            win->grabWindow().save(folder+"/road-linked.png");
-            check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"inspect linked roads");
-            wait();
-            const auto continuousCount=world.generated->heights.size();
-            clickItem("roadInterval");
-            wait();
-            check(world.generated->heights.size()<continuousCount && !world.generated->heights.empty(),
-                  "sample edits immediately re-pave existing roads");
-            editor.undo();wait();
-            check(world.generated->heights.size()==continuousCount,"undo restores continuous paving");
-            clickItem("roadInterval");wait();
-            const auto roadPattern=patternSamples();
-            clickItem("roadEdgesTab");wait();
-            win->grabWindow().save(folder+"/road-ready.png");
-            check(QMetaObject::invokeMethod(win,"activate",Q_ARG(QVariant,QVariant(QString()))),"return to road scene");
-            wait();
-            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
-                {"changes",QVariantMap{{"width",3},{"surface","minecraft:gravel"}}}}),"edit linked style");
-            check(world.creation.roadEdges.front().width==3 && world.creation.roadEdges.front().surface=="minecraft:gravel",
-                "style updates placed edge");
-            editor.undo();
-            check(world.creation.roadEdges.front().width==4,"undo style");
-            const auto curved=world.generated->heights;
-            const auto project=QUrl::fromLocalFile(settingsRoot.filePath("roads.wbench"));
-            check(editor.save(project) && editor.open(project),"save and reopen roads");
-            wait();
-            check(editor.world().creation.roadStyles.size()==1 && editor.world().creation.roadEdges.size()==1 &&
-                  editor.world().creation.roadEdges.front().styleId==style &&
-                  editor.world().creation.roadEdges.front().bend==8 && editor.world().generated->heights==curved &&
-                  !roadPattern.isEmpty() && patternSamples()==roadPattern,
-                  "curved roads round trip");
-            check(editor.creationEdit("remove",{{"kind","roadNodes"},{"id",first}}) &&
-                  editor.world().creation.roadEdges.empty(),"deleting node removes road");
-            editor.undo();
-            check(editor.world().creation.roadEdges.size()==1,"undo restores road");
-            wait();
-            // Keep the pointer on a project-specific palette slot until the
-            // next document is installed. This used to crash during switching.
-            const auto [cell,roadY]=*editor.world().generated->heights.begin();
-            const double roadX=editor.world().originX+cell%editor.world().width+.5;
-            const double roadZ=editor.world().originZ+cell/editor.world().width+.5;
-            v->applyCamera({{"position",QJsonArray{roadX,roadY+31.,roadZ+.52}},{"yaw",0.},{"pitch",-89.}});
-            QTest::mouseMove(win,v->mapToScene({v->width()*.5,v->height()*.5}).toPoint());
-            QTest::qWait(150);
-            check(v->hit().valid && v->hit().block>=wb::BlockCount && v->hitText().contains("stone_bricks"),
-                "hover uses the old project's custom road material");
-            std::cout<<"road round trip restored"<<std::endl;
-            check(editor.createProject(QUrl::fromLocalFile(settingsRoot.path()),"RoadCopy",128,128,42,12,0,-60,true),
-                  "create independent road project");
-            check(!v->hitText().contains("stone_bricks"),"old hover discarded before rendering the new project");
-            wait();
-            editor.setLibraryScope("shared");
-            std::cout<<"place shared road"<<std::endl;
-            check(editor.placeAssetInstance(style,0,13,0),"place a shared road source");
-            wait();
-            editor.setLibraryScope("project");
-            check(editor.prepareLibraryAsset(style) && editor.roadStyle(style)["width"]==4,
-                  "road asset installed in project");
-            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
-                    {"changes",QVariantMap{{"width",6}}}}),"independent project road edit");
-            editor.setLibraryScope("shared");
-            check(!editor.copyLibraryAsset(style,"project"),"do not overwrite divergent project road");
-            editor.setLibraryScope("project");
-            check(editor.roadStyle(style)["width"]==6,"local style survives failed copy");
             {
-                // Synthesize many visible instances without baking thousands
-                // of unrelated road surfaces into this workflow fixture.
-                auto &roads=const_cast<wb::World &>(editor.world()).creation.roadNodes;
-                const auto saved=roads;
+                // Stress projected markers without rebuilding thousands of channels.
+                editor.beginPlacement("@water");
+                auto &nodes=const_cast<wb::World &>(editor.world()).creation.waterNodes;
+                const auto saved=nodes;
                 editor.setSelectedNode(saved.front().id);
                 const auto selected=editor.selectedNode();
                 v->applyCamera({{"position",QJsonArray{0,85,58}},{"yaw",0.},{"pitch",-53.}});
-                for (int i=1;i<4096;++i)
-                    roads.push_back({QString("dense-%1").arg(i),"dense",{float(i%40-20),12,float(i/40%40-20)},true,{}});
-                v->setInstanceIconOptions(Viewport::RoadIcons|Viewport::CompactIcons|Viewport::PortIcons);
+                for (int i=int(nodes.size());i<4096;++i)
+                    nodes.push_back({QString("dense-%1").arg(i),"dense",{float(i%40-20),12,float(i/40%40-20)}});
+                v->setInstanceIconOptions(Viewport::WaterIcons|Viewport::CompactIcons|Viewport::PortIcons);
                 const auto compact=v->creationOverlay();
                 check(!compact.isEmpty() && compact.size()<=96 && compact.first().toMap().value("id")==selected,
-                      "dense view is bounded and keeps the selected road");
+                      "dense view is bounded and keeps the selected marker");
                 QTest::qWait(150);
-                win->grabWindow().save(folder+"/road-dense.png");
+                win->grabWindow().save(folder+"/marker-dense.png");
                 check(v->denseTargetCount()>1000 && compact.first().toMap().value("scale").toFloat()==1.f &&
                       compact.back().toMap().value("scale").toFloat()<1.f, "compact points survive and dense badges scale");
                 check(v->networkSnapshot().value("nodes").toList().size()==compact.size(),
                       "badges and plus controls share one reduced set");
-                v->setInstanceIconOptions(Viewport::RoadIcons);
+                v->setInstanceIconOptions(Viewport::WaterIcons);
                 check(v->creationOverlay().size()==512 && v->networkSnapshot().value("nodes").toList().empty(),
                       "manual mode also has a hard cap");
-                roads=saved;
-                roads.push_back({"probe","probe",{0,12,0},true,{}});
-                v->setInstanceIconOptions(Viewport::RoadIcons|Viewport::CompactIcons);
+                nodes=saved;
+                nodes.push_back({"probe","probe",{0,12,0}});
+                v->setInstanceIconOptions(Viewport::WaterIcons|Viewport::CompactIcons);
                 auto probe=[&](int distance,int yaw=0) {
-                    v->applyCamera({{"position",QJsonArray{0,13,distance}},{"yaw",yaw},{"pitch",0}});
+                    v->applyCamera({{"position",QJsonArray{.5,13,distance+.5}},{"yaw",yaw},{"pitch",0}});
                     for(const auto &r:v->creationOverlay())
                         if(r.toMap().value("id")=="probe")return r.toMap().value("scale").toDouble();
                     return 0.;
@@ -1460,15 +1256,15 @@ int main(int argc, char **argv) {
                 const double nearSize=probe(40),midSize=probe(80),farSize=probe(120);
                 check(nearSize>midSize && midSize>farSize && farSize>0 &&
                       std::abs(nearSize+farSize-2*midSize)<1e-5 && probe(80,5)==midSize,
-                      "road badge shrinks linearly and keeps size while turning");
+                      "marker badge shrinks linearly and keeps size while turning");
                 check(probe(248)>.30 && probe(300)<.16 && probe(343)>.01 && probe(343)<.015 &&
-                      probe(345)==0, "compact roads pass the old floor and disappear below one percent");
+                      probe(345)==0, "compact nodes pass the old floor and disappear below one percent");
                 auto &ground=const_cast<wb::World &>(editor.world());
                 const int h=ground.height(0,8);
                 // Direct fixture mutations bypass the editor revision. Invalidate like a project reload.
                 ground.heights.set(ground.column(0,8),50);
                 emit editor.worldReset();
-                check(probe(40)==0,"ridge masks road badge");
+                check(probe(40)==0,"ridge masks marker badge");
                 ground.heights.set(ground.column(0,8),h);
                 emit editor.worldReset();
                 check(probe(41)>0,"badge returns with clear sight");
@@ -1479,7 +1275,7 @@ int main(int argc, char **argv) {
                 ground.setBlock(0,13,31,wall);
                 emit editor.worldReset();
                 check(probe(86)>0,"visible again after removing a wall");
-                roads=saved;
+                nodes=saved;
                 auto &scene=ground.creation;
                 const auto before=scene;
                 for (int i=0;i<2;++i) {
@@ -1517,21 +1313,21 @@ int main(int argc, char **argv) {
                 // Reproduce a large project's warning count in a small, isolated world.
                 auto &generation=const_cast<wb::World &>(editor.world()).generated;
                 auto savedGeneration=generation;
-                check(bool(savedGeneration),"road fixture has a generation");
+                check(bool(savedGeneration),"marker fixture has a generation");
                 auto synthetic=std::make_shared<wb::GeneratedCreation>(*savedGeneration);
                 synthetic->diagnostics.clear();
                 for(int i=0;i<64;++i)
-                    synthetic->diagnostics << QString("道路 %1 → 路口：贴地路相邻采样高差达 3 格").arg(i);
+                    synthetic->diagnostics << QString("水系 %1 超出地形范围").arg(i);
                 generation=synthetic;
                 emit editor.placementChanged();
-                check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant("@road"))),"open network editor");
+                check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"reopen profile");
                 QTest::qWait(250);
                 verifyWarnings(folder);
                 generation=savedGeneration;
                 emit editor.placementChanged();
                 check(!named("sceneWarningsButton")->isVisible(),"footer clears when scene warnings resolve");
             }
-            std::cout<<"PASS road UI "<<checks<<std::endl;
+            std::cout<<"PASS marker UI "<<checks<<std::endl;
             return 0;
         }
         if (app.arguments().contains("--pcg-performance")) {
@@ -2061,9 +1857,11 @@ int main(int argc, char **argv) {
         auto *diagnostics = win->findChild<QQuickItem *>("viewportDiagnostics");
         check(diagnostics && !diagnostics->isVisible(), "technical viewport statistics start collapsed");
         check(win->property("openAssetCount").toInt() == 0, "scene is the only initial tab");
-        QMetaObject::invokeMethod(win, "openAsset", Q_ARG(QVariant, QString("@road")));
+        const auto profileTab = editor.createRiverProfile();
+        check(!profileTab.isEmpty(), "browser fixture has a profile");
+        QMetaObject::invokeMethod(win, "openAsset", Q_ARG(QVariant, QVariant(profileTab)));
         QTest::qWait(80);
-        check(!v->isVisible() && win->property("activeId") == "@road", "road editor opens on demand");
+        check(!v->isVisible() && win->property("activeId") == profileTab, "profile editor opens on demand");
         auto *browser = win->findChild<QQuickItem *>("assetShelf");
         auto *browserToggle = win->findChild<QQuickItem *>("assetShelfToggle");
         auto *refresh = win->findChild<QQuickItem *>("assetShelfRefresh");
@@ -2071,7 +1869,7 @@ int main(int argc, char **argv) {
         check(browser && browserToggle && browserToggle->isVisible() && refresh && search &&
                   browserToggle->property("text").toString().contains("资产浏览器") &&
                   !browserToggle->property("checkable").toBool(),
-              "road tab has a neutral browser toggle");
+              "profile tab has a neutral browser toggle");
         QTest::keyClick(win, Qt::Key_Space, Qt::ControlModifier);
         check(QTest::qWaitFor([&] { return refresh->isVisible() && search->isVisible(); }) &&
                   refresh->property("glyph") == "refresh" &&
@@ -2096,10 +1894,10 @@ int main(int argc, char **argv) {
         check(QTest::qWaitFor([&] { return browserToggle->property("hovered").toBool(); }),
               "rendered browser toggle receives hover");
         QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, togglePoint);
-        check(!browser->property("expanded").toBool(), "toggle closes browser in road tab");
-        auto *closeRoad = visualItem(win->contentItem(), "closeTab-@road");
-        check(closeRoad, "road editor tab has a close button");
-        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, closeRoad->mapToScene({10, 12}).toPoint());
+        check(!browser->property("expanded").toBool(), "toggle closes browser in profile tab");
+        auto *closeProfile = visualItem(win->contentItem(), "closeTab-"+profileTab);
+        check(closeProfile, "profile editor tab has a close button");
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, closeProfile->mapToScene({10, 12}).toPoint());
         QTest::qWait(80);
         check(win->property("openAssetCount").toInt() == 0 && v->isVisible() &&
                   win->findChild<Viewport *>("voxelViewport") == v && v->camera() == tabCamera,

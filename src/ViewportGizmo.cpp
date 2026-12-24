@@ -146,11 +146,6 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
             anchor = {n->position.x()+.5f, float(wb::waterLevel(m_editor->world(),*n)+1), n->position.z()+.5f};
         }
     }
-    if (const auto *n = gizmoTarget(state.roadNodes, id, m_gizmoIndices.road); n && n->enabled) {
-        kind = "road";
-        t.name = n->name;
-        anchor = roadAnchor(*n);
-    }
     if (kind.isEmpty())
         return false;
     t.x = int(std::lround(anchor.x()));
@@ -196,7 +191,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     // Selection handles are independent of the icon filter. Badge picking
     // reads this exact list, so suppressed icons never intercept a click.
     QVariantMap result{{"markers", creationOverlay()}, {"axes", axes}, {"mode", m_gizmoMode}};
-    if ((kind == "road" || kind=="water" || kind=="river") && m_gizmoMode != 0)
+    if ((kind=="water" || kind=="river") && m_gizmoMode != 0)
         return result;
     if (!selected || m_editor->tool() != -1)
         return result;

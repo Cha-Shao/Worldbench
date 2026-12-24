@@ -458,6 +458,72 @@ int main(int argc, char **argv) {
             const auto nearFloor = topLight(wb::buildChunkMesh(hallWorld, 0, 0, 1), 0, 0, 25);
             check(std::abs(four - nearFloor) < .02f,
                   "near chunks and the asset inspector agree across four chunks");
+            {
+                auto far = wb::World::create({64, 7, -30, 24, 0, true, 64});
+                const auto emitter = far.intern({"minecraft:sea_lantern", {}});
+                const auto in = wb::surfaceMaterials(far);
+                auto patches = wb::planSurfaceTiles(far, 32);
+                auto &west = patches[2], &east = patches[3];
+                auto readPixel = [](const auto &tile, int x, int z) {
+                    const auto &image = tile.mesh->surfaceColors;
+                    if (image.width() == 1) return image.pixelColor(0, 0);
+                    return image.pixelColor(x - tile.area.left() + 1, z - tile.area.top() + 1);
+                };
+                east.mesh = wb::buildSurfaceMesh(far, east, in, 1);
+                const auto original = readPixel(east, 2, 8);
+                far.setBlock(-3, 30, 8, emitter);
+                west.mesh = wb::buildSurfaceMesh(far, west, in, 2);
+                east.mesh = wb::recolorSurface(far, east, in, 2);
+                const auto lit = readPixel(east, 2, 8);
+                check(lit.alpha() > 51 && lit.alpha() < 255 && lit.blue() >= original.blue() &&
+                          readPixel(east, 19, 8).alpha() == 255,
+                      "distant terrain receives a raised hand-placed lamp across the patch boundary");
+                for (int x : {-1, 0, 1})
+                    check(readPixel(west, x, 8) == readPixel(east, x, 8),
+                          "independently baked page borders agree");
+                check(wb::refreshPlacementSurface(far, east, in, {far.column(2, 8)}, 3, true) == east.mesh,
+                      "adjacent contact refresh preserves baked light");
+                const auto coarse = wb::buildInteractiveSurfaceMesh(far, east, in, 3);
+                check(std::any_of(coarse->opaque.begin(), coarse->opaque.end(), [](const auto &v) {
+                          return v.x == .5f && v.z == 8.5f && wb::Vertex::incident(v.a).z() > 0;
+                      }), "gesture mesh receives the same lamp");
+                for (int y = 25; y < 35; ++y)
+                    for (int z = -8; z <= 24; ++z)
+                        far.setBlock(-1, y, z, wb::Stone);
+                auto blocked = east;
+                blocked.mesh = wb::recolorSurface(far, east, in, 4);
+                check(readPixel(blocked, 2, 8) == original, "a solid partition blocks far light");
+                auto scene = wb::World::create({64, 7, -30, 24, 0, true, 64});
+                const auto mounted = scene.intern({"minecraft:sea_lantern", {}});
+                auto gen = std::make_shared<wb::GeneratedCreation>(scene.width, scene.depth);
+                gen->objects.push_back({"fixture", "fixture", {}});
+                auto place = [&](int x, int y, int z, wb::Block b) {
+                    const auto key = scene.key(x, y, z);
+                    gen->cells[key] = b;
+                    gen->objectCells[key] = 0;
+                };
+                place(-3, 30, 8, mounted);
+                for (int x = -12; x < -4; ++x)
+                    for (int z = 4; z < 12; ++z)
+                        place(x, 25, z, wb::Stone);
+                scene.generated = gen;
+                const auto objects = wb::buildCreationMeshes(scene, 5);
+                auto litGeometry = [](const auto &mesh) {
+                    return std::any_of(mesh->opaque.begin(), mesh->opaque.end(), [](const auto &v) {
+                        return wb::Vertex::incident(v.a).z() > 0;
+                    });
+                };
+                check(objects.size() == 1 && !objects[0].lods.empty() && litGeometry(objects[0].mesh) &&
+                          std::all_of(objects[0].lods.begin(), objects[0].lods.end(), litGeometry),
+                      "structure LOD chain preserves incident light");
+                const auto sceneColors = wb::surfaceMaterials(scene);
+                east.mesh = wb::buildSurfaceMesh(scene, east, sceneColors, 5);
+                check(readPixel(east, 2, 8).alpha() < 255, "structure lamps illuminate distant terrain");
+                scene.setBlock(-3, 30, 8, wb::Air);
+                east.mesh = wb::recolorSurface(scene, east, sceneColors, 6);
+                check(readPixel(east, 2, 8) == original && !east.mesh->surfaceLighting,
+                      "an explicit override extinguishes the structure lamp on refresh");
+            }
             auto cache = wb::makeSculptCache();
             wb::StructureAsset edit;
             edit.width = 19;

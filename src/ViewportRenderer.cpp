@@ -1,4 +1,8 @@
 #include "ViewportRenderer.h"
+#include <QtGlobal>
+#ifdef Q_OS_WIN
+#include "Dx12Interop.h"
+#endif
 #include "Viewport.h"
 #include "core/RenderSupport.h"
 #include "core/SkyImage.h"
@@ -59,6 +63,9 @@ struct GpuChunk {
     int opaqueCount = 0, transparentCount = 0, waterCount = 0, indexCount = 0;
 };
 class Renderer final : public QQuickRhiItemRenderer {
+#ifdef Q_OS_WIN
+    wb::Dx12Interop m_interop;
+#endif
     int m_textureAnisotropy = 8;
     bool m_blockGrid = false, m_transparentWater = false;
     QRhi *m_rhi = nullptr;
@@ -79,8 +86,9 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::unique_ptr<ScenePass> m_post;
     std::unique_ptr<QRhiBuffer> m_postUniform;
     bool m_screenGI=false, m_blurEnabled=false;
-    QPointF m_shutter;
-    float m_radial=0;
+    QMatrix4x4 m_reproject;
+    float m_shutter=0;
+    int m_blurStrength=100;
     QSize m_failedPostSize;
     int m_failedPostSamples=0;
     QRhiRenderTarget *sceneTarget() {
@@ -131,7 +139,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         using Binding=QRhiShaderResourceBinding;
         next->bindings->setBindings({
             Binding::uniformBuffer(0,Binding::FragmentStage,m_postUniform.get()),
-            Binding::sampledTexture(1,Binding::FragmentStage,next->color.get(),m_nearest.get())
+            Binding::sampledTexture(1,Binding::FragmentStage,next->color.get(),m_nearest.get()),
+            Binding::sampledTexture(2,Binding::FragmentStage,next->color.get(),m_linear.get())
         });
         if (!next->bindings->create()) return;
         next->resolve=pipeline(":/shaders/outline.vert.qsb",":/shaders/navigation.frag.qsb",
@@ -434,7 +443,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_boundsPipe = pipeline(":/shaders/bounds.vert.qsb", ":/shaders/bounds.frag.qsb",
                                     m_boundsBindings.get(), sceneTarget(), true, false, true);
         if (!m_alpha)
-            m_alpha = pipeline(":/shaders/voxel.vert.qsb", ":/shaders/voxel.frag.qsb", m_mainBindings.get(),
+            m_alpha = pipeline(":/shaders/voxel.vert.qsb", ":/shaders/transparent.frag.qsb", m_mainBindings.get(),
                                sceneTarget(), true);
         if (!m_sky)
             m_sky = pipeline(":/shaders/sky.vert.qsb", ":/shaders/sky.frag.qsb", m_skyBindings.get(),
@@ -496,7 +505,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     qFatal("Unable to allocate uniform buffer");
                 return b;
             };
-            m_postUniform = uniform(32);
+            m_postUniform = uniform(96);
             m_maskUniform = uniform(64);
             m_occlusionUniform = uniform(64);
             m_uniform = uniform(UniformFloats * 4);
@@ -633,10 +642,22 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_buildingCommit = v->buildingCommit();
         m_screenGI=v->screenGI();
         m_blurEnabled=v->motionBlur();
-        m_shutter=v->blurStep();
-        m_radial=float(v->blurZoom());
+        m_shutter=v->shutterFraction();
+        m_blurStrength=v->motionBlurStrength();
         m_matrix = v->viewProjection();
         m_skyRays = v->skyRays();
+        if (m_shutter>0) {
+            // Reconstruct a world direction with camera-space Z = -1. Input
+            // clip.w is one, skyRays() uses near=1 and far=2. Translation is
+            // kept separately to avoid cancellation at large world positions.
+            const auto &inv=m_skyRays;
+            auto basis=QMatrix4x4();
+            basis.setColumn(0,QVector4D(inv.column(0).toVector3D(),0));
+            basis.setColumn(1,QVector4D(inv.column(1).toVector3D(),0));
+            basis.setColumn(2,QVector4D(inv.column(3).toVector3D(),0));
+            basis.setColumn(3,QVector4D(v->cameraDelta(),1));
+            m_reproject=v->previousProjection()*basis;
+        }
         m_shadowQuality = v->shadowQuality();
         m_ghost = v->ghostMesh();
         m_ghostCommit = v->ghostCommit();
@@ -1036,9 +1057,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         auto *updates = rhi()->nextResourceUpdateBatch();
         if (m_post) {
             const auto size=m_post->size;
-            const float post[8]={float(m_shutter.x()),float(m_shutter.y()),m_radial,
-                                 m_screenGI && m_environment.enabled ? 1.f : 0.f,
-                                 1.f/size.width(),1.f/size.height(),float(size.width())/size.height(),0};
+            float post[24]={m_shutter,rhi()->isYUpInFramebuffer()?1.f:-1.f,
+                            float(m_blurStrength)*.085f,m_screenGI && m_environment.enabled ? 1.f : 0.f,
+                            1.f/size.width(),1.f/size.height(),float(size.width())/size.height(),0};
+            std::memcpy(post+8,m_reproject.constData(),64);
             updates->updateDynamicBuffer(m_postUniform.get(),0,sizeof(post),post);
         }
         if (!m_whiteReady) {
@@ -1632,6 +1654,17 @@ class Renderer final : public QQuickRhiItemRenderer {
             updates->updateDynamicBuffer(m_boundsBuffer.get(), 0, bytes, m_boundsVertices.data());
             m_boundsDirty = false;
         }
+#ifdef Q_OS_WIN
+        m_interop.probe(rhi(),visible,m_matrix);
+        if (m_metrics && m_interop.available()) {
+            const auto s=m_interop.stats();
+            m_metrics->sharedCopies=s.copies;
+            m_metrics->sharedUploads=s.uploads;
+            m_metrics->sharedReuses=s.reuses;
+            m_metrics->sharedBusy=s.busy;
+            m_metrics->sharedSkipped=s.dropped;
+        }
+#endif
         cb->resourceUpdate(updates);
         if (updateShadow) {
             for (int i = 0; i < 2; ++i) {
@@ -1786,7 +1819,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             ++m_draws;
             if (m_metrics) {
                 if (m_screenGI && m_environment.enabled) ++m_metrics->giFrames;
-                if (!m_shutter.isNull() || m_radial!=0) ++m_metrics->blurFrames;
+                if (m_shutter>0) ++m_metrics->blurFrames;
             }
         }
         if (selected) {

@@ -43,6 +43,7 @@ struct ChunkMesh {
     std::vector<uint32_t> opaqueIndices;
     // Shared only by recolors of the exact same immutable terrain topology.
     std::shared_ptr<const char> surfaceGeometry;
+    bool surfaceLighting = false; // Contact-only recolors must preserve nearby incident light.
     QImage surfaceColors; // One resolved top-face color per column, including a one-column halo.
     uint64_t surfaceColorBytes() const {
         if (surfaceColors.isNull())

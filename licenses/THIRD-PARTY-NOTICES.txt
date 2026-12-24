@@ -1606,5 +1606,5 @@ block sounds are read from the user's existing local game/resource-pack files.
 
 Wicked Engine, copyright (c) 2026 Turánszki János
 https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a
-Adaptations of WickedEngine/shaders/ssgiCS.hlsl and motionblurCS.hlsl in
+Adaptation of WickedEngine/shaders/ssgiCS.hlsl in
 shaders/navigation.frag. Distributed under MIT. See WickedEngine-MIT.txt.

@@ -422,26 +422,15 @@ int main(int argc, char **argv) {
         invalid["volumes"] = volumes;
         CreationState rejected;
         check(!loadCreation(invalid, rejected, error), "dangling graph rejected");
-        auto roadWorld = World::create(options);
-        roadWorld.creation.roadNodes = {{"a", "A", {-12, 25, 0}, true}, {"b", "B", {12, 25, 0}, true}};
-        roadWorld.creation.roadEdges = {{"ab", "a", "b", 5, "minecraft:gravel", false, false, true}};
-        check(roadWorld.rebuildCreation(error), "road generate");
-        check(roadWorld.palette[roadWorld.block(0, roadWorld.height(0, 0), 0)].name == "minecraft:gravel",
-              "road material is authoritative");
-        check(roadWorld.block(0, 24, 8) == Grass, "road cross section bounded");
-        roadWorld.creation.roadEdges[0].bridge = true;
-        roadWorld.creation.roadNodes[0].position.setY(30);
-        roadWorld.creation.roadNodes[1].position.setY(30);
-        check(roadWorld.rebuildCreation(error) && roadWorld.block(0, 29, 0) == Air &&
-                  roadWorld.block(0, 30, 0) != Air,
-              "bridge retains air below deck");
-        roadWorld.creation.roadEdges[0].bridge = false;
-        roadWorld.creation.roadEdges[0].tunnel = true;
-        roadWorld.creation.roadNodes[0].position.setY(12);
-        roadWorld.creation.roadNodes[1].position.setY(12);
-        check(roadWorld.rebuildCreation(error) && roadWorld.block(0, 14, 0) == Air &&
-                  roadWorld.block(0, 24, 0) == Grass,
-              "tunnel carves clearance without flattening roof");
+        auto legacyWorld = World::create(options);
+        auto legacyData = saveCreation(legacyWorld.creation);
+        legacyData["roadStyles"] = QJsonArray{QJsonObject{{"id", "style"}}};
+        legacyData["roadNodes"] = QJsonArray{QJsonObject{{"id", "a"}}, QJsonObject{{"id", "b"}}};
+        legacyData["roadEdges"] = QJsonArray{QJsonObject{{"id", "ab"}, {"from", "a"}, {"to", "b"}}};
+        check(loadCreation(legacyData, legacyWorld.creation, error) && legacyWorld.rebuildCreation(error),
+              "removed network data is inert");
+        check(legacyWorld.block(0, 24, 0) == Grass && saveCreation(legacyWorld.creation) == legacyData,
+              "legacy metadata survives without generating blocks");
         StructureAsset cave;
         cave.id = "cave";
         cave.name = "cave";

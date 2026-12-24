@@ -29,7 +29,7 @@ Rectangle {
         for(let i=0;i<grid.count;i++){let item=grid.itemAtIndex(i);if(item&&item.modelData.isFolder){let p=mapToItem(item,point.x,point.y);if(p.x>=0&&p.x<item.width&&p.y>=0&&p.y<item.height)return item.modelData.path}}
         return undefined
     }
-    readonly property var kinds:["open","closed","terrain","road","riverProfile","graph","material","range","materialRange"]
+    readonly property var kinds:["open","closed","terrain","riverProfile","graph","material","range","materialRange"]
     property var filters:[]
     function toggleFilter(kind){
         filters=filters.includes(kind)?filters.filter(k=>k!==kind):filters.concat([kind])
@@ -86,7 +86,6 @@ Rectangle {
         ContextAction {glyph:"graph";text:qsTr("新建 PCG 图");onTriggered:root.graphRequested(false)}
         ContextAction {glyph:"material";text:qsTr("新建地表材质");onTriggered:root.graphRequested(true)}
         ContextAction {glyph:"river";objectName:"createRiverProfileAction";text:qsTr("新建河道截面");onTriggered:{const id=editor.createRiverProfile(root.folder||"",{});if(id)root.editorRequested(id)}}
-        ContextAction {glyph:"road";objectName:"createRoadAction";text:qsTr("新建路网资产");onTriggered:{const id=editor.createRoadStyle(root.folder||"");if(id)root.editorRequested(id)}}
         MenuSeparator {}
         ContextAction {glyph:qsTr("输入");objectName:"importAssetAction";text:qsTr("导入资产…");onTriggered:root.importRequested()}
     }
@@ -163,7 +162,7 @@ Rectangle {
     signal importRequested()
     signal graphRequested(bool material)
     function kindName(kind) {
-        return ({graph:qsTr("PCG 图"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),road:qsTr("路网资产"),riverProfile:qsTr("河道截面")})[kind] || kind
+        return ({graph:qsTr("PCG 图"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),riverProfile:qsTr("河道截面")})[kind] || kind
     }
     color:Theme.window
     property string saveId:""
@@ -418,7 +417,7 @@ Rectangle {
                         Item {
                             width:parent.width;height:16
                             WorkbenchGlyph {anchors.verticalCenter:parent.verticalCenter;width:14;height:14;kind:card.modelData.isFolder?"folder":card.modelData.kind;ink:Theme.accent}
-                            Text {leftPadding:19;anchors.verticalCenter:parent.verticalCenter;text:card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(["road","riverProfile"].includes(card.modelData.kind)?" · "+card.modelData.width+qsTr(" 格"):card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
+                            Text {leftPadding:19;anchors.verticalCenter:parent.verticalCenter;text:card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(card.modelData.kind==="riverProfile"?" · "+card.modelData.width+qsTr(" 格"):card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
                         }
                     }
                     MouseArea {

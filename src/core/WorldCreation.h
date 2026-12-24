@@ -173,60 +173,6 @@ struct AssetPreset {
 
 QMatrix4x4 placementMatrix(const AssetPreset &placement);
 
-struct RoadSample {
-    int x = 0, z = 0;
-    QString block;
-    int chance = 100;
-    bool operator==(const RoadSample &) const = default;
-};
-struct RoadStyle {
-    QString id, name;
-    QString surface = "minecraft:gravel";
-    int width = 5;
-    int bend = 0, bendSeed = 42;
-    // Sparse overrides. Unspecified cells inherit surface, explicitly empty
-    // cells leave exposed ground. Rows repeat along the path in block units.
-    int length = 1;
-    std::vector<RoadSample> samples;
-    bool validateSamples(QString &error) const;
-    bool operator==(const RoadStyle &) const = default;
-    QJsonObject toJson() const;
-    static bool fromJson(const QJsonObject &, RoadStyle &, QString &error);
-};
-struct RoadNode {
-    QString id, name;
-    QVector3D position;
-    bool enabled = true;
-    QString styleId;
-    int lift = 0, curve = 0;
-    bool autoRoute = false;
-    bool operator==(const RoadNode &) const = default;
-    QJsonObject toJson() const;
-    static bool fromJson(const QJsonObject &, RoadNode &, QString &error);
-};
-struct RoadEdge {
-    QString id, from, to;
-    int width = 5;
-    QString surface = "minecraft:gravel";
-    bool bridge = false, tunnel = false, enabled = true;
-    float maxSlope = 30;
-    int clearance = 5;
-    QString styleId;
-    bool followTerrain = false;
-    int bend = 0, bendSeed = 42;
-    bool autoRoute = false;
-    int maxCut = 8;
-    bool bendOverride = false;
-    // Saved samples preserve an authored curve when an edge is split. The
-    // first/last samples anchor subsequent node drags without rerolling bends.
-    std::vector<QVector3D> guide;
-    // Keep the longitudinal phase when splitting between two pattern rows.
-    double sampleOffset = 0;
-    bool operator==(const RoadEdge &) const = default;
-    QJsonObject toJson() const;
-    static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);
-};
-
 // The section is mirrored around the centreline. Each radial column can
 // have its own depth and up to 16 painted layers, indexed from the bed down.
 struct RiverProfile {
@@ -323,9 +269,8 @@ struct CreationState {
     std::vector<StructureAsset> assets;
     std::vector<AssetPreset> presets;
     std::vector<RiverProfile> riverProfiles;
-    std::vector<RoadStyle> roadStyles;
-    std::vector<RoadNode> roadNodes;
-    std::vector<RoadEdge> roadEdges;
+    // Old projects retain inactive data exactly as loaded, for future migration.
+    QJsonObject archivedNetworks;
     std::vector<WaterNode> waterNodes;
     std::vector<WaterEdge> waterEdges;
     QMap<QPair<int,int>, BedEdit> bedEdits;
@@ -442,7 +387,7 @@ struct GeneratedCreation {
     explicit GeneratedCreation(int width, int depth)
         : objectCells(width, depth), cells(width, depth), geometryCells(width, depth), caveAir(width, depth) {
     }
-    // World immediately after roads and scatter, before individually placed structures.
+    // World immediately after scatter, before individually placed structures.
     std::shared_ptr<const GeneratedCreation> procedural;
     std::vector<QVector3D> reservationWitnesses;
     // Only shared across repaints with identical object geometry and ownership.
@@ -533,8 +478,6 @@ struct GeneratedCreation {
         RiverRoutes routes;
     };
     std::shared_ptr<const Channels> channels;
-    QHash<QString, std::vector<QVector3D>> roadLines;
-    QHash<QString, QRect> roadBounds;
     bool hasMolten=false;
     std::shared_ptr<const SeaExclusion> excludedSea;
     std::vector<QVector3D> scatterPoints;
@@ -574,17 +517,4 @@ struct CaveAnalysis {
 };
 CaveAnalysis analyzeCave(const std::vector<uint8_t> &solid, int width, int height, int depth,
                          const std::vector<QVector3D> &portals, const std::vector<QVector3D> &interiorSeeds);
-bool splitRoad(CreationState &state, const World &world, const QString &edgeId,
-               const QString &newNodeId, const QString &newEdgeId, float fraction, QString &error);
-bool validateRoadGuide(const RoadEdge &, QString &error);
-QRect roadSearchArea(QVector3D a, QVector3D b, int width);
-void generateRoads(const World &world, GeneratedCreation &out, QRect &dirty,
-                   const std::function<uint32_t(const QString &)> &block,
-                   const std::function<void(int, int, int, uint32_t, bool, bool)> &put,
-                   const std::function<void()> &checkpoint);
-std::vector<QVector3D> buildRoadPolyline(const RoadNode &start, const RoadNode &end,
-                                         const RoadEdge &edge, float spacing);
-std::vector<QVector3D> buildRoadPolyline(const std::vector<RoadNode> &nodes, const RoadEdge &edge,
-                                         float spacing = 2.f);
-
 } // namespace wb

@@ -288,7 +288,7 @@ struct ScatterReplay {
             !old.footprintsComplete || !old.entities.empty() || !old.blockEntities.empty() ||
             !old.caveAir.empty() || !old.reservationWitnesses.empty()) return;
         // Only plain scatter placements can be restored as a set of voxel
-        // pages. Caves, entity data, roads and manual placements use place().
+        // pages. Caves, entity data and manual placements use place().
         for (const auto &graph : w.creation.graphs)
             for (const auto &id : scatterReferences(graph)) {
                 auto asset = std::find_if(w.creation.assets.begin(), w.creation.assets.end(),
@@ -462,12 +462,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     if (!reuseScatter && !validateCreation(w.creation, error))
         return {};
     auto out = std::make_shared<GeneratedCreation>(w.width, w.depth);
-    // Road generation includes both path bounds. Changed heights below expand
-    // a local repaint to cover grading propagated through adjacent junctions.
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
-    if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.roadEdges.empty() && w.creation.waterNodes.empty())
+    if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.waterNodes.empty())
         return out;
     try {
         size_t ticks = 0;
@@ -941,8 +939,6 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (levels.size()>12) levels.resize(12);
                 if (!columns.empty()) out->channels=std::move(channels);
             }
-            generateRoads(w, *out, terrainDirty, block, put,
-                          [&] { checkpoint(19, "计算道路、桥梁和隧道"); });
             // A lake can grow, split or disappear far from its seed. Compare
             // the resolved ground used by PCG, including removed columns and
             // equal-height columns that now suppress a material/scatter layer.
@@ -1011,7 +1007,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
                                   w.generated->materialRuns && w.generated->materialRuns->empty() &&
-                                  w.creation.roadEdges.empty() && w.creation.waterNodes.empty() &&
+                                   w.creation.waterNodes.empty() &&
                                   !w.generated->excludedSea && !w.generated->channels &&
                                   w.generated->procedural->heights.empty();
             bool probe = canShare && !repaintOnly && localMaterials && !reuseMaterials &&
@@ -1124,7 +1120,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             for (int phase = 0; phase < 2; ++phase) {
                 if (phase == 1 && canShare && repaintOnly) break;
                 if (phase == 1 && !probe && localMaterials && !reuseMaterials && !repaintOnly &&
-                    w.generated->procedural && w.creation.presets.empty() && w.creation.roadEdges.empty() &&
+                    w.generated->procedural && w.creation.presets.empty() &&
                     w.generated->materialRuns->empty() && out->materialRuns->empty() &&
                     int64_t(scatterDirty.width()) * scatterDirty.height() <= 1048576)
                     replay.prepare(w, scatterDirty);

@@ -48,7 +48,7 @@ Item {
     }
     readonly property var entries:material||!visible?[]:options||controller.referenceAssets.filter(a=>
         a.id!==excludeId && (!filterKind||a.kind===filterKind) &&
-        a.collection===(kind==="graph"?"graphs":kind==="road"?"roadStyles":kind==="riverProfile"?"riverProfiles":"assets"))
+        a.collection===(kind==="graph"?"graphs":kind==="riverProfile"?"riverProfiles":"assets"))
     readonly property var active:(material?swatch:entries?.find(a=>a.id===key))||({})
     readonly property string caption:label||active.title||active.name||selected||
         (material?qsTr("选择材质"):kind==="graph"?qsTr("选择子图"):qsTr("选择结构"))

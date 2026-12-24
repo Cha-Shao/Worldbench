@@ -516,7 +516,6 @@ bool validAssetTransform(const AssetPreset &p) {
 bool validateCreation(const CreationState &s, QString &error) {
     error.clear();
     QSet<QString> ids, graphs, assets;
-    QHash<QString, QVector3D> roads;
     auto fail = [&](QString e) {
         error = e;
         return false;
@@ -542,7 +541,7 @@ bool validateCreation(const CreationState &s, QString &error) {
         if (!s.folders.contains(path))
             return fail("资产引用了不存在的文件夹");
     if (!unique(s.graphs) || !unique(s.volumes) || !unique(s.assets) || !unique(s.presets) ||
-        !unique(s.riverProfiles) || !unique(s.waterNodes) || !unique(s.waterEdges) || !unique(s.roadStyles) || !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
+        !unique(s.riverProfiles) || !unique(s.waterNodes) || !unique(s.waterEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
         return fail("创作对象ID必须唯一，单类最多4096项");
     for (auto &g : s.graphs) {
         if (!g.validate(error))
@@ -645,39 +644,7 @@ bool validateCreation(const CreationState &s, QString &error) {
     for (auto &p : s.presets)
         if (!assets.contains(p.assetId) || !validAssetTransform(p))
             return fail("结构需90°步进的Y旋转，比例范围非零±8；引用或坐标无效");
-    QSet<QString> styles;
     if (!validateWater(s,error)) return false;
-    size_t roadSamples = 0;
-    for (const auto &style : s.roadStyles) {
-        if ((roadSamples += style.samples.size()) > 262144) return fail("道路图案采样点总量超过 262144");
-        if (!style.validateSamples(error)) return false;
-        BlockState block;
-        if (style.name.trimmed().isEmpty() || style.width<1 || style.width>64 ||
-            !parseCreationBlock(style.surface,block,error) || block.name=="minecraft:air")
-            return fail("路网资产名称、宽度或路面方块无效");
-        styles.insert(style.id);
-    }
-    for (auto &n : s.roadNodes) {
-        if (!n.styleId.isEmpty() && !styles.contains(n.styleId)) return fail("道路节点引用的路网资产不存在");
-        roads.insert(n.id, n.position);
-        if (!finite(n.position) || n.lift < 0 || n.lift > 64 || n.curve < 0 || n.curve > 100)
-            return fail("道路坐标、抬升高度或弯曲程度无效");
-    }
-    size_t roadPoints = 0;
-    for (auto &e : s.roadEdges) {
-        if (!validateRoadGuide(e, error)) return false;
-        if ((roadPoints += e.guide.size()) > 262144)
-            return fail("拆分道路控制点总量过大，请减少路段");
-        if (!e.styleId.isEmpty() && !styles.contains(e.styleId)) return fail("路段引用的路网资产不存在");
-        BlockState block;
-        if (!roads.contains(e.from) || !roads.contains(e.to) || e.from == e.to || e.width < 1 ||
-            e.width > 64 || !std::isfinite(e.maxSlope) || e.maxSlope < 1 || e.maxSlope > 80 ||
-            e.clearance < 2 || e.clearance > 32 || (e.bridge && e.tunnel) ||
-            !parseCreationBlock(e.surface, block, error))
-            return fail("道路连接、模式、宽度或材质无效");
-        if ((roads.value(e.from) - roads.value(e.to)).length() > 32768)
-            return fail("单段道路不能超过32768格，请添加中间节点");
-    }
     for (auto &m : s.caveMarkers) {
         if (!assets.contains(m.assetId) || !finite(m.position) || !finite(m.end) || !finite(m.rotation) ||
             !QStringList{"portal", "exit", "seal", "interior"}.contains(m.kind))

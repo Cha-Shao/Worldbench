@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace wb {
 namespace {
@@ -394,6 +395,133 @@ static float surfaceAlpha(const World &w, Block block, int x, int z, int h) {
     return 1.f - .8f * light;
 }
 
+// Resolve placed lamps against the same voxels as a near chunk. A light
+// can be several metres above the sampled terrain and in an adjacent tile.
+// Only receivers overlapping a source halo need rays. Gesture meshes reuse
+// their sparse vertices instead of building a full-resolution color page.
+static bool lightPlacedSurface(const World &w, const QRect &r, QImage *page, ChunkMesh *preview,
+                               const std::atomic_bool *cancelled) {
+    if ((w.overrides.empty() && w.layerCells.empty() && (!w.generated || w.generated->cells.empty())) ||
+        std::none_of(w.models.begin(), w.models.end(),
+                     [](const auto &model) { return model && model->emission > 0; }))
+        return false;
+    constexpr int reach = World::LavaReach;
+    const QRect area = r.adjusted(-1, -1, 2, 2);
+    const QRect halo = area.adjusted(-reach, -reach, reach, reach)
+                           .intersected(QRect(w.originX, w.originZ, w.width, w.depth));
+    VoxelLights lights;
+    std::vector<int> heights;
+    auto height = [&](int x, int z) {
+        if (heights.empty())
+            heights.resize(halo.width() * halo.height(), World::MinY - 2);
+        int &h = heights[(z - halo.top()) * halo.width() + x - halo.left()];
+        if (h == World::MinY - 2) h = w.height(x, z);
+        return h;
+    };
+    // The overwhelmingly common one-layer case needs no duplicate tracking.
+    const bool overlapping = int(!w.overrides.empty()) + int(!w.layerCells.empty()) +
+                             int(w.generated && !w.generated->cells.empty()) > 1;
+    std::unordered_set<uint64_t> seen;
+    auto gather = [&](const auto &store) {
+        if (store.empty()) return;
+        for (int cz = (halo.top() - w.originZ) / 16; cz <= (halo.bottom() - w.originZ) / 16; ++cz) {
+            if (cancelled && cancelled->load()) return;
+            for (int cx = (halo.left() - w.originX) / 16; cx <= (halo.right() - w.originX) / 16; ++cx) {
+                const auto *cells = store.page(cz * w.chunksX() + cx);
+                if (!cells) continue;
+                for (const auto &[key, block] : *cells) {
+                    if (w.models[block]->emission <= 0) continue;
+                    int x, y, z;
+                    w.decode(key, x, y, z);
+                    if (!halo.contains(x, z)) continue;
+                    // Continuous lava already has a dedicated heightfield pass.
+                    if (w.palette[block].name == "minecraft:lava" && w.moltenColumn(x, z)) continue;
+                    if (w.blockAtHeight(x, y, z, height(x, z)) != block ||
+                        (overlapping && !seen.insert(key).second))
+                        continue;
+                    lights.add(w, x, y, z, block);
+                }
+            }
+        }
+    };
+    gather(w.overrides);
+    gather(w.layerCells);
+    if (w.generated) gather(w.generated->cells);
+    if (lights.buckets.empty() || (cancelled && cancelled->load())) return false;
+
+    VoxelLights::Receivers faces;
+    auto receive = [&](int index, int x, int y, int z) {
+        faces[VoxelLights::key(x, y, z)].push_back({index, {x, y, z}, 1, 1});
+    };
+    if (preview) {
+        for (int i = 0; i < int(preview->opaque.size()); ++i) {
+            const auto &v = preview->opaque[i];
+            if (v.a != 1.f) continue;
+            const int x = std::clamp(int(std::floor(v.x)), halo.left(), halo.right());
+            const int z = std::clamp(int(std::floor(v.z)), halo.top(), halo.bottom());
+            const int y = int(v.y);
+            if (y <= w.seaLevel && w.blockAtHeight(x, y, z, height(x, z)) == Water) continue;
+            receive(i, x, y, z);
+        }
+    } else {
+        // A sparse lamp needs at most 37x37 samples. Merge overlapping
+        // rectangles only within each tile so distant lamps stay independent.
+        std::map<std::pair<int, int>, QRect> covered;
+        constexpr int side = VoxelLights::tile;
+        for (const auto &[key, sources] : lights.buckets)
+            for (const auto &s : sources) {
+                const int d = s.lamp.level;
+                const auto box = area.intersected(QRect(s.x - d, s.z - d, 2 * d + 1, 2 * d + 1));
+                if (box.isEmpty()) continue;
+                for (int x = floorDiv(box.left(), side); x <= floorDiv(box.right(), side); ++x)
+                    for (int z = floorDiv(box.top(), side); z <= floorDiv(box.bottom(), side); ++z)
+                        covered[{x, z}] |= box.intersected(QRect(x * side, z * side, side, side));
+            }
+        for (const auto &[key, region] : covered) {
+            if (cancelled && cancelled->load()) return false;
+            for (int iz = region.top(); iz <= region.bottom(); ++iz)
+                for (int ix = region.left(); ix <= region.right(); ++ix) {
+                    const int px = ix - area.left(), pz = iz - area.top();
+                    if (page->constScanLine(pz)[4 * px + 3] != 255) continue;
+                    const int x = std::clamp(ix, halo.left(), halo.right());
+                    const int z = std::clamp(iz, halo.top(), halo.bottom());
+                    const int h = height(x, z), y = visibleHeight(w, x, z, h) + 1;
+                    if (w.blockAtHeight(x, y, z, h) == Water || w.blockAtHeight(x, y - 1, z, h) == Water)
+                        continue;
+                    receive(pz * area.width() + px, x, y, z);
+                }
+        }
+    }
+    lights.illuminate(w, faces, [&](int x, int y, int z) -> Block {
+        if (!halo.contains(x, z) || !w.contains(x, y, z)) return Air;
+        return w.blockAtHeight(x, y, z, height(x, z));
+    }, preview ? VoxelLights::Pass::Preview : VoxelLights::Pass::Full, cancelled);
+    bool changed = false;
+    for (const auto &[key, group] : faces) {
+        for (const auto &face : group) {
+            if (face.material <= Vertex::Incident) continue;
+            changed = true;
+            if (preview) {
+                preview->opaque[face.index].a = face.material;
+                continue;
+            }
+            const int x = face.index % area.width(), z = face.index / area.width();
+            const auto c = page->pixelColor(x, z);
+            const auto energy = Vertex::incident(face.material);
+            const float peak = std::max({energy.x(), energy.y(), energy.z()});
+            // Preserve source hue and pack the additional light into the existing
+            // mipmapped RGBA page. Stay above alpha .2 reserved for dry lava.
+            const auto tint = (QVector3D(1, 1, 1) + energy) / (1.f + peak);
+            auto lit = [&](float color, float hue) {
+                return std::min(1.f, color * hue * (1.f + .13f * peak));
+            };
+            page->setPixelColor(x, z, QColor::fromRgbF(lit(c.redF(), tint.x()), lit(c.greenF(), tint.y()),
+                                                       lit(c.blueF(), tint.z()), 1.f - .45f * peak));
+        }
+    }
+    return changed;
+}
+
 MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMaterials &in,
                                     uint64_t revision, const std::atomic_bool *cancelled, int stride) {
     if (stride < 2 || stride > 32)
@@ -513,6 +641,8 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
             }
         }
     }
+    mesh->surfaceLighting = lightPlacedSurface(w, r, nullptr, mesh.get(), cancelled);
+    if (cancelled && cancelled->load()) return {};
     mesh->lower = {float(r.x()), float(World::MaxY), float(r.y())};
     mesh->upper = {float(r.x() + r.width() + 1), float(World::MinY), float(r.y() + r.height() + 1)};
     for (auto &v : mesh->opaque) {
@@ -557,7 +687,9 @@ void clipHoles(ChunkMesh &mesh, const World &w, const QRect &area, const QRect &
 } // namespace
 MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const SurfaceMaterials &materials,
                                 const std::set<int> &columns, uint64_t revision, bool colorOnly) {
-    if (!colorOnly && !tile.mesh->editCutouts.empty())
+    if (colorOnly && tile.mesh->surfaceLighting)
+        return recolorSurface(w, tile, materials, revision);
+    if (!colorOnly && (tile.mesh->surfaceLighting || !tile.mesh->editCutouts.empty()))
         return buildSurfaceMesh(w, tile, materials, revision, 1.f, nullptr,
                                 tile.mesh->surfaceCutout, tile.mesh->editCutouts);
     auto mesh = std::make_shared<ChunkMesh>(*tile.mesh);
@@ -580,7 +712,7 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
         int z1 = z == w.originZ + w.depth - 1 ? halo.bottom() : z;
         for (int tz = z0; tz <= z1; ++tz)
             for (int tx = x0; tx <= x1; ++tx) {
-                // Full surface tiles sample generated road heights on their one-texel border.
+                // Full surface tiles sample generated heights on their one-texel border.
                 const bool interior = tx >= r.left() && tx <= r.right() + 1 &&
                                       tz >= r.top() && tz <= r.bottom() + 1;
                 const int h = interior && (!w.generated || w.generated->heights.empty()) ? w.heights[column] : w.height(x, z);
@@ -693,7 +825,7 @@ static bool lightSurface(const World &w, const QRect &r, QImage &page) {
 }
 static QImage surfaceColorPage(const World &w, const FarTile &tile, const SurfaceMaterials &in,
                                const SurfaceGrid *grid, const std::atomic_bool *cancelled,
-                               SurfaceGrid *molten = nullptr) {
+                               bool &lit, SurfaceGrid *molten = nullptr) {
     const auto r = tile.area;
     QImage colors;
     // Color is independent of adaptive topology: a one-column painted feature
@@ -742,7 +874,10 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
             colors.setPixelColor(x + 1, z + 1, color);
         }
     }
-    if (lightSurface(w,r,colors)) uniformColor = false;
+    lit = lightPlacedSurface(w, r, &colors, nullptr, cancelled);
+    if (cancelled && cancelled->load()) return {};
+    lit |= lightSurface(w, r, colors);
+    if (lit) uniformColor = false;
     // Flat grass/sand regions must not consume four bytes per column over an
     // entire 8K/16K map. A uniform page is represented exactly by one texel.
     if (uniformColor) {
@@ -753,11 +888,13 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
 }
 MeshPtr recolorSurface(const World &w, const FarTile &tile, const SurfaceMaterials &in, uint64_t revision,
                        const std::atomic_bool *cancelled) {
-    auto page = surfaceColorPage(w, tile, in, nullptr, cancelled);
+    bool lit = false;
+    auto page = surfaceColorPage(w, tile, in, nullptr, cancelled, lit);
     if (page.isNull()) return {};
-    if (page == tile.mesh->surfaceColors) return tile.mesh;
+    if (page == tile.mesh->surfaceColors && lit == tile.mesh->surfaceLighting) return tile.mesh;
     auto mesh = std::make_shared<ChunkMesh>(*tile.mesh);
     mesh->surfaceColors = std::move(page);
+    mesh->surfaceLighting = lit;
     mesh->revision = revision;
     return mesh;
 }
@@ -799,7 +936,7 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
     }
     auto mesh = std::make_shared<ChunkMesh>();
     SurfaceGrid molten;
-    mesh->surfaceColors = surfaceColorPage(w, tile, in, &grid, cancelled, &molten);
+    mesh->surfaceColors = surfaceColorPage(w, tile, in, &grid, cancelled, mesh->surfaceLighting, &molten);
     if (mesh->surfaceColors.isNull()) return {};
     const auto &display = molten.heights.empty() ? grid : molten;
     const auto topology = triangulateSurface(display, tolerance);

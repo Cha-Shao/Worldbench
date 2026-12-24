@@ -65,52 +65,6 @@ int main(int argc, char **argv) {
         const auto valid = asset.toJson();
         QString error;
         {
-            wb::WorldOptions options;
-            options.width=options.depth=64;
-            options.flat=true;
-            auto roads=wb::World::create(options);
-            auto &state=roads.creation;
-            state.roadNodes={{"a","A",{-12,24,-12}},{"b","B",{12,75,12}}};
-            state.roadEdges={{"path","a","b",1,"minecraft:stone"}};
-            auto &path=state.roadEdges.front();
-            path.followTerrain=true;
-            check(roads.rebuildCreation(error),"diagonal road builds");
-            const auto before=roads.generated->heights;
-            check(before.size()==49,"single block path has one face-connected turn per diagonal step");
-            for(int k=-12;k<=12;++k) {
-                check(before.contains(roads.column(k,k)),"path includes centerline");
-                if(k>-12)check(before.contains(roads.column(k,k-1)) || before.contains(roads.column(k-1,k)),
-                               "one-block diagonal remains walkable");
-            }
-            std::swap(path.from,path.to);
-            check(roads.rebuildCreation(error) && roads.generated->heights==before,"path independent of endpoint order");
-            path.bend=7;
-            check(roads.rebuildCreation(error) && roads.generated->heights!=before,"bend changes diagonal route");
-            const auto curved=roads.generated->heights;
-            std::swap(path.from,path.to);
-            check(roads.rebuildCreation(error) && roads.generated->heights==curved,"curved road direction independent");
-            auto remaining=curved;
-            std::vector<int> visit{roads.column(-12,-12)};
-            while(!visit.empty()) {
-                int p=visit.back();visit.pop_back();
-                if(!remaining.erase(p))continue;
-                for(int step:{-1,1,-roads.width,roads.width})visit.push_back(p+step);
-            }
-            check(remaining.empty() && curved.contains(roads.column(12,12)),"one-wide curve connected between both nodes");
-            path.bendSeed=309;
-            check(roads.rebuildCreation(error) && roads.generated->heights!=curved,"different seed changes bend");
-            path.bend=0;
-            state.roadNodes[1].position.setZ(-12);
-            for(int width:{1,2,3,4,7,8}) {
-                path.width=width;
-                check(roads.rebuildCreation(error),"moved road rebuild");
-                int painted=0;
-                for(int z=-32;z<32;++z)painted+=roads.generated->heights.contains(roads.column(0,z));
-                check(painted==width && !roads.generated->heights.contains(roads.column(12,12)),
-                      "exact cross section and previous path removed");
-            }
-        }
-        {
             wb::TerrainInstance example;
             example.id="math";example.name="Math";
             wb::PcgGraph graph;
@@ -566,16 +520,6 @@ int main(int argc, char **argv) {
             s.waterEdges.front().mode="falls";
             w.heights.fill(26);
             check(w.rebuildCreation(error) && w.block(0,26,0)==wb::Water,"flattening a cliff leaves a usable channel");
-            s.roadNodes={{"north","North",{0,34,-24}},{"south","South",{0,34,24}}};
-            wb::RoadEdge road{"cross","north","south"};
-            road.surface="minecraft:stone";road.followTerrain=true;
-            s.roadEdges={road};
-            check(w.rebuildCreation(error) && w.block(0,26,0)==wb::Water && w.block(0,26,19)==wb::Stone,
-                  "surface road cannot fill the river");
-            s.roadEdges.front().bridge=true;
-            check(w.rebuildCreation(error) && w.block(0,26,0)==wb::Water && w.block(0,34,0)==wb::Stone,
-                  "bridge deck preserves underlying channel");
-            s.roadNodes.clear();s.roadEdges.clear();
             s.waterEdges.front().mode="river";
             for (int width : {2,3,4,12}) {
                 for (auto &node : s.waterNodes) node.width=width;

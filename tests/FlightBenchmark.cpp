@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
     v->setScreenGI(!app.arguments().contains("--no-gi"));
     const int beforeBlur=v->renderMetrics()->blurFrames.load();
     const int beforeGI=v->renderMetrics()->giFrames.load();
-    QJsonArray shutterRadius;
+    QJsonArray shutterFraction;
     const auto &w = editor.world();
     const auto quadrant = app.arguments().indexOf("--quadrant");
     bool valid=false;
@@ -109,9 +109,7 @@ int main(int argc, char **argv) {
         call.start();
         if (turn) camera(x0,90+step*4);
         else camera(x0 + step * 2);
-        const auto span=v->blurStep();
-        shutterRadius.append(std::hypot(span.x()*v->width(),span.y()*v->height())+
-                             .5*std::hypot(v->width(),v->height())*std::abs(v->blurZoom()));
+        shutterFraction.append(v->shutterFraction());
         minPixels=std::min(minPixels,v->renderMetrics()->pixelWidth.load());
         calls.append(double(call.nsecsElapsed()) / 1e6);
         gpu.append(v->renderMetrics()->gpuMicros.load() / 1000.);
@@ -145,7 +143,7 @@ int main(int argc, char **argv) {
         arrivals.append(double(tail.elapsed()));
     }
     QTest::qWait(500);
-    if(!v->blurStep().isNull() || v->blurZoom()!=0)return 11;
+    if(v->shutterFraction()!=0)return 11;
     if(turn && v->motionBlur() && !blurredFrames)return 12;
     if (v->renderScale()==100 && v->fixedColorBufferWidth()!=0) return 13;
     auto stats = [](const QJsonArray &array) {
@@ -160,9 +158,9 @@ int main(int argc, char **argv) {
                            {"p95", values[size_t((values.size() - 1) * .95)]},
                            {"max", values.back()}};
     };
-    if(v->motionBlur() && (!blurredFrames || stats(shutterRadius)["p95"].toDouble()<2.)) return 14;
+    if(v->motionBlur() && (!blurredFrames || stats(shutterFraction)["p95"].toDouble()<=0.)) return 14;
     QJsonObject report{
-        {"blur_radius_px",stats(shutterRadius)},
+        {"shutter_fraction",stats(shutterFraction)},
         {"blurred_frames",blurredFrames}, {"gi_frames",giFrames}, {"navigation_min_width",minPixels},
         {"method", "240 camera updates at 16ms timer cadence; native event loop"},
         {"path", turn ? "turn 4 degrees/step" : "fly 2 blocks/step"},
@@ -184,6 +182,18 @@ int main(int argc, char **argv) {
         {"dpr", window->devicePixelRatio()},
         {"environment_enabled", w.environment.enabled},
         {"exact_radius", editor.exactRadiusChunks()}};
+    if (qEnvironmentVariableIntValue("WB_DX12_INTEROP")==1) {
+        const auto stats=v->renderMetrics();
+        QJsonObject bridge{{"copies",double(stats->sharedCopies.load())},
+                           {"uploads",double(stats->sharedUploads.load())},
+                           {"reuses",double(stats->sharedReuses.load())},
+                           {"busy",double(stats->sharedBusy.load())},
+                           {"skipped",double(stats->sharedSkipped.load())}};
+        report["interop"]=bridge;
+        std::cout<<QJsonDocument(bridge).toJson().constData();
+        if (!stats->sharedCopies.load() || !stats->sharedUploads.load() || !stats->sharedReuses.load())
+            return 15;
+    }
     QFile output(app.arguments()[2]);
     if (!output.open(QIODevice::WriteOnly))
         return 9;

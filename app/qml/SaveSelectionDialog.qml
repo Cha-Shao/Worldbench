@@ -118,7 +118,7 @@ Dialog {
         Label {
             visible: !panel.busy
             text: !panel.rows.length ? qsTr("没有需要保存的改动") : panel.rows.length > 1 ?
-                qsTr("先保存勾选的资产，再保存场景。未勾选的改动会保留在编辑器中。") : qsTr("场景包含地形、道路和实例等改动。")
+                qsTr("先保存勾选的资产，再保存场景。未勾选的改动会保留在编辑器中。") : qsTr("场景包含地形和实例等改动。")
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             color: Theme.secondary

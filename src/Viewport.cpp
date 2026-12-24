@@ -33,7 +33,7 @@ class NetworkDots final : public QQuickItem {
         setFlag(ItemHasContents);
         setClip(true);
     }
-    struct Dot { QPointF pos; float radius; bool road; };
+    struct Dot { QPointF pos; float radius; };
     std::vector<Dot> dots;
   protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override {
@@ -56,8 +56,8 @@ class NetworkDots final : public QQuickItem {
                 const float r=d.radius-pass*std::min(1.f,d.radius*.25f);
                 for (auto offset : {QPointF(-r,0),QPointF(0,-r),QPointF(r,0),QPointF(r,0),QPointF(0,r),QPointF(-r,0)}) {
                     const auto p=d.pos+offset;
-                    (v++)->set(float(p.x()),float(p.y()),pass?(d.road?239:95):28,
-                               pass?(d.road?193:218):42,pass?(d.road?125:255):57,255);
+                    (v++)->set(float(p.x()),float(p.y()),pass?95:28,
+                               pass?218:42,pass?255:57,255);
                 }
             }
         }
@@ -155,7 +155,6 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_motionBlurStrength=std::clamp(settings.value("rendering/motionBlurStrength",100).toInt(),25,200);
     m_restorePixels.setSingleShot(true);
     m_endBlur.setSingleShot(true);
-    connect(this,&Viewport::blurStepChanged,this,[this]{ update(); });
     m_recenterDetail.setSingleShot(true);
     connect(&m_recenterDetail,&QTimer::timeout,this,[this]{
         if (m_editor && m_centerRevision==m_editor->revision()) {
@@ -168,9 +167,8 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
         updateRenderSize();
     });
     connect(&m_endBlur,&QTimer::timeout,this,[this]{
-        m_blurStep={};
-        m_blurZoom=0;
-        emit blurStepChanged();
+        m_shutterFraction=0;
+        update();
     });
     m_renderScale = std::clamp(settings.value("rendering/scale", 100).toInt(), 50, 100);
     m_shadowQuality = std::clamp(settings.value("rendering/shadowQuality", 2).toInt(), 0, 2);
@@ -197,9 +195,9 @@ void Viewport::setMotionBlur(bool on) {
     m_motionBlur=on;
     QSettings().setValue("rendering/motionBlur",on);
     m_endBlur.stop();
-    m_blurStep={};
-    m_blurZoom=0;
-    emit blurStepChanged();
+    m_shutterFraction=0;
+    m_lastMotion.invalidate();
+    update();
     emit cameraChanged();
 }
 void Viewport::setMotionBlurStrength(int value) {
@@ -212,12 +210,28 @@ void Viewport::setMotionBlurStrength(int value) {
 void Viewport::noteMotion() {
     if (m_builder || !window() || width()<1 || height()<1) return;
     const double elapsed=m_lastMotion.isValid() ? m_lastMotion.nsecsElapsed()/1e6 : 100.;
-    const QPointF turn(std::remainder(m_yaw-m_previousYaw,360.f),m_previousPitch-m_pitch);
-    const auto travel=m_camera-m_previousCamera;
-    m_previousCamera=m_camera;
-    m_previousYaw=m_yaw;
-    m_previousPitch=m_pitch;
     m_lastMotion.start();
+    if (m_motionBlur) {
+        const auto f=forward();
+        m_previousProjection=m_lastProjection;
+        m_lastProjection=skyRays().inverted();
+        m_cameraDelta=m_camera-m_lastCamera;
+        const float alignment=QVector3D::dotProduct(f,m_lastForward);
+        const bool cut=elapsed>=100. || m_lastViewport!=size() || alignment<.81f ||
+                       m_cameraDelta.lengthSquared()>32*32;
+        const bool moved=m_lastCamera!=m_camera || m_previousProjection!=m_lastProjection;
+        m_lastViewport=size();
+        m_lastForward=f;
+        m_lastCamera=m_camera;
+        if (cut || !moved) {
+            m_shutterFraction=0;
+            m_endBlur.stop();
+        } else {
+            // A short exposure independent of refresh rate. Only current color is sampled.
+            m_shutterFraction=float(.045*m_motionBlurStrength/std::clamp(elapsed,4.,60.));
+            m_endBlur.start(28);
+        }
+    }
     if (elapsed>=100.) return;
     if (m_navigationScale) {
         const double factor=window()->devicePixelRatio()*m_renderScale/100.;
@@ -229,31 +243,6 @@ void Viewport::noteMotion() {
             m_restorePixels.start(300);
         }
     }
-    if (!m_motionBlur) return;
-    if (turn.manhattanLength()>36. || travel.lengthSquared()>32*32) {
-        // A focus jump or a saved camera cut has no shutter interval.
-        m_endBlur.stop();
-        m_blurStep={};
-        m_blurZoom=0;
-        emit blurStepChanged();
-        return;
-    }
-    // Approximate translation at a 64-block focal distance. Forward flight
-    // expands around the optical axis. Rotation follows the 60 degree FOV.
-    const auto f=forward(), r=right(), up=QVector3D::crossProduct(r,f);
-    const double exposure=5./std::clamp(elapsed,4.,60.);
-    const double focal=height()*.8660254;
-    const double dx=focal*exposure*(qDegreesToRadians(turn.x())*std::cos(qDegreesToRadians(m_pitch))
-                                    +QVector3D::dotProduct(r,travel)/64.);
-    const double dy=focal*exposure*(qDegreesToRadians(turn.y())-QVector3D::dotProduct(up,travel)/64.);
-    const double zoom=-exposure*QVector3D::dotProduct(f,travel)/64.;
-    const double radius=std::hypot(dx,dy)+.5*std::hypot(width(),height())*std::abs(zoom);
-    if (radius<.25) return;
-    const double scale=m_motionBlurStrength*.01*std::min(1.,9./radius);
-    m_blurStep={dx*scale/width(),dy*scale/height()};
-    m_blurZoom=zoom*scale;
-    m_endBlur.start(45);
-    emit blurStepChanged();
 }
 void Viewport::updateRenderSize() {
     const double dpr=window()?window()->devicePixelRatio():1.;
@@ -889,11 +878,6 @@ void Viewport::focusTarget() {
         center={n.position.x()+.5f,float(wb::waterLevel(w,n)+1),n.position.z()+.5f};
         span={float(n.width),float(n.depth),float(n.width)};
     }
-    for (const auto &n : w.creation.roadNodes)
-        if (n.id == id) {
-            center = roadAnchor(n);
-            span = {6, 6, 6};
-        }
     for (const auto &t : w.heights.instances)
         if (t.id == id) {
             const auto bounds = t.bounds();
@@ -1677,7 +1661,7 @@ bool Viewport::dropAsset(const QString &id, double x, double y) {
     pick({x, y});
     const auto preview = ghostMesh();
     const auto transform = m_ghostTransform;
-    // Box-only previews have no mesh upload to wait for (e.g. a road point).
+    // Box-only previews have no mesh upload to wait for.
     // Retire their marker before placement publishes the real node.
     if (m_ghostVolume && !preview) clearAssetPreview();
     const bool ok = m_hit.valid && m_editor->placeAssetInstance(id, m_hit.x, m_hit.y + 1, m_hit.z);
@@ -1799,38 +1783,6 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
     update();
     emit cameraChanged();
 }
-QVector3D Viewport::roadAnchor(const wb::RoadNode &n) const {
-    const auto &w = m_editor->world();
-    auto p = n.position;
-    if (w.generated && m_endpointSource.lock() != w.generated) {
-        m_endpointSource = w.generated;
-        m_roadEndpoints.clear();
-        for (const auto &edge : w.creation.roadEdges) {
-            const auto line = w.generated->roadLines.constFind(edge.id);
-            if (!edge.enabled || line == w.generated->roadLines.cend() || line->empty()) continue;
-            m_roadEndpoints.insert(edge.from, line->front());
-            m_roadEndpoints.insert(edge.to, line->back());
-        }
-    }
-    const auto it = m_roadEndpoints.constFind(n.id);
-    if (w.generated && it != m_roadEndpoints.cend() && !(m_gizmoDragging && n.id == m_gizmoInitial.id)
-        && qFuzzyCompare(1.f + it->x(), 1.f + p.x()) && qFuzzyCompare(1.f + it->z(), 1.f + p.z()))
-        p.setY(it->y());
-    else if (!n.styleId.isEmpty() && w.contains(qRound(p.x()), 0, qRound(p.z())))
-        p.setY(w.height(qRound(p.x()), qRound(p.z())) + n.lift);
-    return p + QVector3D(0, 1, 0);
-}
-
-bool Viewport::extendRoadAt(const QString &from, QPointF point) {
-    if (!m_editor || m_builder || m_editor->inspectionOnly() || m_editor->commandBusy() ||
-        !std::isfinite(point.x()) || !std::isfinite(point.y()) || !boundingRect().contains(point) ||
-        width() < 1 || height() < 1 || from.isEmpty()) return false;
-    const auto farPoint = viewProjection().inverted() *
-        QVector4D(float(point.x() / width() * 2 - 1), float(1 - point.y() / height() * 2), 1, 1);
-    const auto bed = m_editor->world().raycast(m_camera, farPoint.toVector3DAffine() - m_camera, 100000, true);
-    return bed.valid && m_editor->extendRoad(from, bed.x, bed.y, bed.z);
-}
-
 void Viewport::rebuildMarkerGroups() const {
     const auto &world = m_editor->world();
     const auto &creation = m_editor->renderCreation();
@@ -1852,8 +1804,7 @@ void Viewport::rebuildMarkerGroups() const {
     auto add = [&](const QString &id, const QString &name, QVector3D center, const char *kind,
                    int category, bool enabled = true, const QString &glyph = {}) {
         if (!(opts & category)) return;
-        const bool active = (water && (category & (WaterIcons | LavaIcons | SeaExclusionIcons))) ||
-                            (m_editor->roadPlacement() && category == RoadIcons);
+        const bool active = water && (category & (WaterIcons | LavaIcons | SeaExclusionIcons));
         const int priority = id == primary || id == "placement-preview" ? 0 :
                              selected.contains(id) ? 1 : active ? 2 : 3;
         if ((opts & SelectedIconsOnly) && priority > 1) return;
@@ -1909,10 +1860,6 @@ void Viewport::rebuildMarkerGroups() const {
                 n.excludeSea ? "excludeSea" : n.basin ? "lake" : "water", category, true,
                 n.excludeSea || n.basin ? QString{} : QStringLiteral("riverProfile"));
     }
-    if (opts & RoadIcons) for (const auto &n : creation.roadNodes)
-        if (n.enabled) add(n.id, n.name, roadAnchor(n), "road", RoadIcons);
-
-
     m_anchorsDirty = false;
 }
 
@@ -2033,7 +1980,7 @@ QVariantList Viewport::creationOverlay() const {
             auto sight=item.position;
             if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
                 sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7)));
-            const bool networkNode=!std::strcmp(item.kind,"road") || !std::strcmp(item.kind,"water");
+            const bool networkNode=!std::strcmp(item.kind,"water");
             const float distance=(item.position-m_camera).length();
             const float scale=compact && networkNode && item.priority!=0
                 ? std::min(1.f,1.f-(distance-28.f)*(.69f/220.f)) : 1.f;
@@ -2051,7 +1998,7 @@ QVariantList Viewport::creationOverlay() const {
     // network controls if the batch actually exceeds the interaction budget.
     const int limit = compact ? 96 : 512;
     auto network = [](const MarkerAnchor &m) {
-        return !std::strcmp(m.kind,"road") || !std::strcmp(m.kind,"water");
+        return !std::strcmp(m.kind,"water");
     };
     if (candidates.size()>size_t(limit)) {
         std::stable_sort(candidates.begin(), candidates.end(), [](const auto &a,const auto &b) {
@@ -2071,8 +2018,7 @@ QVariantList Viewport::creationOverlay() const {
         const float scale=item.scale;
         if (networkNode && detailed>=limit && item.marker->priority!=0) {
             item.marker->detailed=false;
-            layer->dots.push_back({item.pos,12.f*scale,
-                                   !std::strcmp(item.marker->kind,"road")});
+            layer->dots.push_back({item.pos,12.f*scale});
             m_denseTargets.push_back({item.pos,item.marker->id,2.f+12.f*scale});
             continue;
         }
@@ -2095,22 +2041,20 @@ QVariantMap Viewport::networkSnapshot() const {
     const auto &world = m_editor->world();
     const auto &creation = m_editor->renderCreation();
     const bool water = m_editor->placementAsset() == "@water";
-    if (water ? creation.waterNodes.empty() : creation.roadNodes.empty()) return {};
+    if (!water || creation.waterNodes.empty()) return {};
     QHash<QString, QVariantMap> byId;
-    bool editRoads = m_editor->roadPlacement();
     const auto markers = creationOverlay();
     for (const auto &marker : markers) {
         const auto row = marker.toMap();
         const auto kind = row.value("kind").toString();
-        if (water ? kind != "water" && kind != "lake" : kind != "road") continue;
+        if (kind != "water" && kind != "lake") continue;
         if (ports) nodes.append(marker);
         if (wires) byId.insert(row.value("id").toString(), row);
-        editRoads |= row.value("selected").toBool();
     }
     // Send one bounded snapshot to QML. Avoid exposing thousands of live
-    // list elements (and the road's full saved guide) to JS on every frame.
+    // list elements to JS on every frame.
     int segments = 640;
-    if (wires && byId.size() >= 2 && water) {
+    if (wires && byId.size() >= 2) {
         const auto projected = m_gizmoDragging ? QVariantMap{} : riverLines();
         for (const auto &edge : creation.waterEdges) {
             if (!segments) break;
@@ -2128,48 +2072,6 @@ QVariantMap Viewport::networkSnapshot() const {
                                      {"b", byId.value(edge.to)}, {"points", points}});
         }
         if (!m_gizmoDragging) falls = waterfallHandles();
-    } else if (wires && byId.size() >= 2 && editRoads) {
-        const auto transform = viewProjection();
-        const auto distance = [](const QVector3D &a, const QVector3D &b) {
-            return std::hypot(double(a.x()) - b.x(), double(a.z()) - b.z());
-        };
-        int samples = 131072;
-        for (const auto &edge : creation.roadEdges) {
-            if (segments <= 0 || samples <= 0) break;
-            if (!edge.enabled || !byId.contains(edge.from) || !byId.contains(edge.to)) continue;
-            QVariantList points;
-            bool splittable = false;
-            if (!m_gizmoDragging && world.generated) {
-                const auto &lines = world.generated->roadLines;
-                const auto it = lines.constFind(edge.id);
-                if (it == lines.cend() || it->size() < 2 || it->size() > size_t(samples)) continue;
-                const auto &line = *it;
-                samples -= int(line.size());
-                double length = 0;
-                for (size_t i = 1; i < line.size(); ++i) length += distance(line[i-1], line[i]);
-                if (length <= .001) continue;
-                const double spacing = length / std::min(96, segments);
-                double d = 0, next = spacing;
-                bool visible = true;
-                for (size_t i = 1; i + 1 < line.size(); ++i) {
-                    d += distance(line[i-1], line[i]);
-                    if (d < next || d >= length) continue;
-                    next = d + spacing;
-                    const auto q = transform * QVector4D(line[i] + QVector3D(0,1,0), 1);
-                    if (!(q.w() > .15f && q.z() > -q.w() && q.z() < q.w())) { visible = false; break; }
-                    points.append(QVariantMap{{"x", (q.x()/q.w()+1)*width()*.5},
-                        {"y", (1-q.y()/q.w())*height()*.5}, {"w", q.w()}, {"ratio", d/length}});
-                    if (points.size()+1 >= segments) break;
-                }
-                if (!visible) continue;
-                splittable = line.size() > 2;
-            }
-            segments -= int(points.size()) + 1;
-            const QVariantMap row{{"id", edge.id}, {"splittable", splittable}, {"bridge", edge.bridge},
-                {"tunnel", edge.tunnel}, {"followTerrain", edge.followTerrain}, {"autoRoute", edge.autoRoute}};
-            links.append(QVariantMap{{"edge", row}, {"a", byId.value(edge.from)},
-                                     {"b", byId.value(edge.to)}, {"points", points}});
-        }
     }
     return {{"nodes", nodes}, {"links", links}, {"falls", falls}};
 }

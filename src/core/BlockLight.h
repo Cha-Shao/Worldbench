@@ -1,6 +1,7 @@
 #pragma once
 #include "Mesh.h"
 #include <array>
+#include <atomic>
 #include <functional>
 
 namespace wb {
@@ -53,6 +54,16 @@ struct VoxelLights {
         if (power > 0)
             buckets[key(x, y, z)].push_back({x, y, z, {uint8_t(power), BlockLight::tint(w.palette[b].name)}});
     }
+    struct Receiver {
+        int index;
+        Key p; // cell immediately outside the face
+        int axis, sign;
+        float material = 1.f;
+    };
+    using Receivers = std::map<Key, std::vector<Receiver>>;
+    enum class Pass { Full, Preview };
+    void illuminate(const World &w, Receivers &faces, const std::function<Block(int, int, int)> &sample,
+                    Pass pass = Pass::Full, const std::atomic_bool *cancelled = nullptr) const;
     void illuminate(const World &w, ChunkMesh &mesh, const std::function<Block(int, int, int)> &sample) const;
 };
 } // namespace wb

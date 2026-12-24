@@ -32,7 +32,7 @@ Rectangle {
                     Label{text:editor.layerDetails.width+" × "+editor.layerDetails.depth;color:Theme.muted;font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
                     Repeater {
                         model:[{glyph:"move",hint:qsTr("位移 · W")},{glyph:"rotate",hint:qsTr("旋转 · E")},{glyph:"scale",hint:qsTr("局部轴缩放 · R")}]
-                        ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.terrainDetails.valid||(editor.creationDetails.valid && editor.creationDetails.kind!=="waterSystems" && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind)));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
+                        ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.terrainDetails.valid||(editor.creationDetails.valid && editor.creationDetails.kind!=="waterSystems" && (index===0 || editor.creationDetails.kind!=="waterNodes"));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
                     }
                     ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:qsTr("变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）");checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
                     Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
@@ -72,17 +72,16 @@ Rectangle {
                                     Label {text:qsTr("实例图标");font.bold:true;leftPadding:4;bottomPadding:4}
                                     Repeater {
                                         model:[
-                                            [VoxelViewport.CompactIcons,qsTr("随距离缩小密集道路和河道节点")],
+                                            [VoxelViewport.CompactIcons,qsTr("随距离缩小密集河道节点")],
                                             [VoxelViewport.SelectedIconsOnly,qsTr("只显示选中项")],
                                             [VoxelViewport.TerrainIcons,qsTr("地形实例")],
                                             [VoxelViewport.VolumeIcons,qsTr("PCG 范围")],
                                             [VoxelViewport.StructureIcons,qsTr("结构实例")],
-                                            [VoxelViewport.RoadIcons,qsTr("道路节点")],
                                             [VoxelViewport.WaterIcons,qsTr("河流与湖泊")],
                                             [VoxelViewport.LavaIcons,qsTr("岩浆")],
                                             [VoxelViewport.SeaExclusionIcons,qsTr("排除海水")],
                                             [VoxelViewport.PortIcons,qsTr("连接端口（＋）")],
-                                            [VoxelViewport.NetworkLinks,qsTr("道路与水体连线")]
+                                            [VoxelViewport.NetworkLinks,qsTr("水体连线")]
                                         ]
                                         delegate:Column {
                                             required property var modelData
@@ -134,7 +133,7 @@ Rectangle {
             Connections {
                 target:editor
                 function onChanged(){
-                    if(viewport.gizmoMode!==0 && ["waterNodes","roadNodes"].includes(editor.creationDetails.kind))viewport.gizmoMode=0
+                    if(viewport.gizmoMode!==0 && editor.creationDetails.kind==="waterNodes")viewport.gizmoMode=0
                 }
             }
             CreationBoundsOverlay {anchors.fill:parent;viewport:viewport}

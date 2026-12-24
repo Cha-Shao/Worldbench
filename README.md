@@ -11,7 +11,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 - 体素地形的 3D 视口编辑，支持抬升/降低、整平、涂绘、平滑和选区操作
 - 近景高精度方块网格与远景高保真地形预览
 - 高度图地貌实例，支持位置、旋转、缩放、智能混合和实时变换预览
-- PCG 地表材质、植被散点、道路网络和封闭结构资产
+- PCG 地表材质、植被散点和封闭结构资产
 - Minecraft JAR 与资源包导入，方块纹理、模型和中文方块名称读取
 - 建筑、植物、洞穴等结构资产的导入、资产库管理、缩略图和实例放置
 - 天光、平行光、阴影、天空图、水体、反射和水下雾预览
@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 ## 致谢
 
-感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射和运动模糊采样算法移植到 Qt 渲染管线。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
+感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射采样算法移植到 Qt 渲染管线。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
 
 ## 许可
 
@@ -62,7 +62,7 @@ The current stable release is **[1.0.0](https://github.com/DanielFQZ/Worldbench/
 - 3D voxel terrain editing with raise/lower, flatten, paint, smooth, and selection tools
 - High-fidelity near terrain and distant terrain preview
 - Heightmap terrain instances with transform controls, smart blending, and interactive previews
-- PCG surface materials, vegetation scattering, road networks, and enclosed structure assets
+- PCG surface materials, vegetation scattering, and enclosed structure assets
 - Minecraft JAR and resource-pack import with block textures, models, and localized block names
 - Asset library with imported structures, thumbnails, folders, dependencies, and scene instances
 - Preview lighting, shadows, sky images, water, reflections, and underwater fog
@@ -81,7 +81,7 @@ See [TESTING.md](TESTING.md) for verification steps and current limitations. The
 
 ## Acknowledgements
 
-Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting and motion blur sampling for its Qt renderer. See the [MIT license](licenses/WickedEngine-MIT.txt).
+Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting for its Qt renderer. See the [MIT license](licenses/WickedEngine-MIT.txt).
 
 ## License
 
