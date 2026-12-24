@@ -282,12 +282,16 @@ Item {
                         ListElement { action: "toolSelect"; label: "矩形选区" }
                         ListElement { action: "toolNavigate"; label: "选择 / 导航" }
                     }
-                    Repeater { model: shortcutModel; delegate: RowLayout { required property string action; required property string label; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
-                        Label { text: qsTranslate("Shortcuts",label); Layout.fillWidth: true; color: Theme.text }
+                    Repeater { model: shortcutModel; delegate: RowLayout {
+                        id: shortcutRow
+                        required property string action
+                        required property string label
+                        Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
+                        Label { text: qsTranslate("Shortcuts",shortcutRow.label); Layout.fillWidth: true; color: Theme.text }
                         WorkbenchButton {
-                            objectName:"shortcutBind-"+action
-                            text: panel.binding(action)||qsTr("未绑定");Layout.preferredWidth:170
-                            onClicked:panel.recordShortcut(action,qsTranslate("Shortcuts",label))
+                            objectName:"shortcutBind-"+shortcutRow.action
+                            text: panel.binding(shortcutRow.action)||qsTr("未绑定");Layout.preferredWidth:170
+                            onClicked:panel.recordShortcut(shortcutRow.action,qsTranslate("Shortcuts",shortcutRow.label))
                         }
                     }}
                     WorkbenchButton { text: qsTr("恢复默认快捷键"); Layout.leftMargin: 20; onClicked: editor.resetShortcuts() }

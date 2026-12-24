@@ -1980,6 +1980,14 @@ int main(int argc, char **argv) {
                                   button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
                 QTest::qWait(150);
             };
+            auto *saveBinding = visualItem(win->contentItem(), "shortcutBind-save");
+            check(saveBinding && saveBinding->property("text").toString() == "Ctrl+S",
+                  "Save All row displays the default shortcut");
+            click("shortcutBind-save");
+            auto *candidate = visualItem(win->contentItem(), "shortcutCandidate");
+            check(editor.shortcutRecording() && candidate && candidate->property("text").toString() == "Ctrl+S",
+                  "Save All row opens the recorder with its own binding");
+            click("shortcutCancel");
             capture("assetLibrary", "资产库");
             QTest::keyClick(win, Qt::Key_S, Qt::ControlModifier);
             check(editor.projectPath().isEmpty(), "recording Ctrl S does not save");
@@ -1995,6 +2003,10 @@ int main(int argc, char **argv) {
             click("shortcutSave");
             check(editor.shortcut("assetLibrary") == "Ctrl+S" && editor.shortcut("save").isEmpty(),
                   "confirm conflict unbinds old owner");
+            auto *assetBinding = visualItem(win->contentItem(), "shortcutBind-assetLibrary");
+            check(assetBinding && assetBinding->property("text").toString() == "Ctrl+S" &&
+                      saveBinding->property("text").toString() != "Ctrl+S",
+                  "shortcut rows refresh after conflict reassignment");
             {
                 Editor other;
                 check(other.shortcut("save").isEmpty(), "empty binding persists across editor lifetime");
