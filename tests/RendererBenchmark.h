@@ -90,6 +90,8 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
           w.palette.at(w.block(gx-6,gy,gz+5)).name == "minecraft:lava" &&
           w.palette.at(w.block(gx,gy,gz+5)).name == "minecraft:snow_block" &&
           w.isAir(w.block(gx+6,gy+1,gz+5)), "water, lava and snow are exposed in the saved test area");
+    const bool trace = present && qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") == 1;
+    report["dxr"] = trace;
     int fallbackCount = 0;
     auto capture = [&](QString name,int x,int y,int z,int yaw,int pitch,bool night=false,bool water=true) {
         check(e.setEnvironment({{"enabled",true},{"night",night},{"cloudSpeed",0},{"waterWaves",false},
@@ -113,7 +115,8 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
             const bool current = !e.meshBusy() && !metrics->uploadPending.load() &&
                 metrics->renderedMeshRevision.load()==e.scene()->revision && frame>first+1;
             const bool displayed = !present || (metrics->sharedActive.load() &&
-                metrics->sharedToken.load()==metrics->sharedOutputToken.load() && metrics->sharedComplete.load());
+                metrics->sharedToken.load()==metrics->sharedOutputToken.load() && metrics->sharedComplete.load() &&
+                (!trace || !metrics->rayPending.load()));
             consecutive = current && displayed ? consecutive+1 : 0;
             return consecutive>=3 || (current && metrics->sharedFrameDropped.load() && clock.elapsed()>5000);
         }, 45000);
@@ -131,6 +134,11 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
             }
         QJsonObject result{{"camera",camera},{"night",night},{"complete",complete},{"wait_ms",double(clock.elapsed())},
             {"active",metrics->sharedActive.load()},{"wicked",metrics->sharedWicked.load()},
+            {"renderer_status",metrics->rendererStatus.load()},{"ray_draws",double(metrics->rayDraws.load())},
+            {"ray_frames",double(metrics->rayFrames.load())},{"ray_instances",double(metrics->rayInstances.load())},
+            {"ray_triangles",double(metrics->rayTriangles.load())},{"ray_mib",metrics->rayBytes.load()/1048576.},
+            {"ray_builds",double(metrics->rayBuilt.load())},{"ray_reuses",double(metrics->rayReused.load())},
+            {"ray_pending",double(metrics->rayPending.load())},{"ray_skipped",double(metrics->raySkipped.load())},
             {"token",double(metrics->sharedToken.load())},{"copied",double(metrics->sharedOutputToken.load())},
             {"complete_copies",double(metrics->sharedComplete.load())},{"visible",double(metrics->sharedVisible.load())},
             {"drawn",double(metrics->sharedDrawn.load())},{"dropped",double(metrics->sharedFrameDropped.load())},
@@ -174,6 +182,9 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
                   result["over96_fraction"].toDouble()<.005, "large deviation from reference");
         check(hi>lo+8 && dark<.99*count && light<.99*count,"nonempty frame");
         check(peak<=8*1024*1024 && !metrics->uploadFailed.load(), "frame upload budget");
+        if (trace && (name.startsWith("gallery") || name == "glass-ice" || name == "pool"))
+            check(metrics->rendererStatus == 3 && metrics->rayDraws > 0 && metrics->rayInstances > 0 &&
+                  !metrics->rayPending, "near scene did not use hardware ray tracing");
         if (present && complete)
             check(metrics->sharedWicked.load()==(mode==2) && metrics->sharedActive.load() &&
                   metrics->sharedToken.load()==metrics->sharedOutputToken.load(), "correct backend and current frame");
@@ -199,13 +210,17 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
     const int oldFrame=v->frameCounter()->load();
     hover(pointer);
     check(QTest::qWaitFor([&]{v->update(); return v->frameCounter()->load()>oldFrame &&
-          !metrics->sharedActive.load();},3000), "live brush switches to editor surface");
+          metrics->sharedActive.load()==present && (!trace || metrics->rendererStatus == 3);},3000),
+          "active renderer lost while using a brush");
     const auto brush=v->hit();
     check(brush.valid && brush.x==hit.x && brush.y==hit.y && brush.z==hit.z, "brush pick after handoff");
     report["brush_pick"]=QJsonArray{brush.x, brush.y, brush.z};
     e.setTool(-1);
     capture("gallery-night",gx,gy+9,gz+17,0,-20,true);
     capture("glass-ice",gx,gy+4,gz+4,0,0,true);
+    // The side walls and the leaf screen are almost entirely outside this frustum.
+    capture("gallery-ice-angle",gx-1,gy+3,gz, -69,-4);
+    capture("gallery-glass-angle",gx+1,gy+3,gz,69,-4);
     capture("pool",gx+6,gy+3,gz+10,0,-26);
     capture("pool-disabled",gx+6,gy+3,gz+10,0,-26,false,false);
     const auto r = s.roadNodes.front().position;

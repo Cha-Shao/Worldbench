@@ -52,7 +52,7 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
     }
 }
 void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> &outputIndices, float ratio,
-                  float error, float &surfaceError) {
+                  float error, float &surfaceError, bool blended = false) {
     if (v.empty())
         return;
     // Resolve atlas texels to colors before changing topology. Distant LODs
@@ -89,15 +89,22 @@ void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> 
             v[i].g *= color.y();
             v[i].b *= color.z();
             v[i].u = v[i].v = -1;
-            v[i].a = std::abs(v[i].a); // Reduced LOD no longer samples cutout textures.
+            // Alpha-tested sheets lose the cutout at distance. Closed
+            // transparent volumes still need their original material tag.
+            if (!blended)
+                v[i].a = std::abs(v[i].a);
         }
     }
     // Distant colors are averaged at welded positions. Keeping every atlas
     // color boundary as a topology seam would lock most voxel edges.
     std::vector<unsigned> remap(v.size()), indices(v.size());
     // Keep emissive boundaries when welding, so lamps cannot light an entire wall.
-    meshopt_Stream streams[] = {{&v[0].x, 12, sizeof(Vertex)}, {&v[0].a, sizeof(float), sizeof(Vertex)}};
-    size_t unique = meshopt_generateVertexRemapMulti(remap.data(), nullptr, v.size(), v.size(), streams, 2);
+    // Keep corners sharp on transparent surfaces. Smoothing across a
+    // right angle would flip the entering/exiting test inside a visible face.
+    meshopt_Stream streams[] = {{&v[0].x, 12, sizeof(Vertex)}, {&v[0].a, sizeof(float), sizeof(Vertex)},
+                               {&v[0].nx, 12, sizeof(Vertex)}};
+    size_t unique = meshopt_generateVertexRemapMulti(remap.data(), nullptr, v.size(), v.size(), streams,
+                                                    blended ? 3 : 2);
     std::vector<Vertex> welded(unique);
     meshopt_remapVertexBuffer(welded.data(), v.data(), v.size(), sizeof(Vertex), remap.data());
     meshopt_remapIndexBuffer(indices.data(), nullptr, v.size(), remap.data());
@@ -166,7 +173,7 @@ MeshPtr simplify(const World &w, const MeshPtr &source, float ratio, float error
         if (part->empty())
             continue;
         std::vector<uint32_t> indices;
-        simplifyPart(w, *part, indices, ratio, error, mesh->surfaceError);
+        simplifyPart(w, *part, indices, ratio, error, mesh->surfaceError, part == &mesh->transparent);
         std::vector<Vertex> triangles;
         triangles.reserve(indices.size());
         for (uint32_t i : indices)

@@ -25,6 +25,96 @@ static void check(bool value, const char *message) {
     if (!value)
         throw std::runtime_error(message);
 }
+static void checkOpticalVolumes(const std::shared_ptr<wb::AssetLibrary> &pack) {
+    using namespace wb;
+    auto w = World::create({160, 1, -60, 8, 0, true, 64});
+    if (pack)
+        w.setAssets(pack);
+    const Block ice = w.intern({"minecraft:ice", {}});
+    const Block frost = w.intern({"minecraft:frosted_ice", {{"age", "2"}}});
+    const Block stained = w.intern({"minecraft:red_stained_glass", {}});
+    // A 3x3x3 shell crossing both chunk axes has 54 exterior and 6
+    // interior quads. Different palettes must not add internal layers.
+    auto countFaces = [&](bool omit = false) {
+        size_t count = 0;
+        for (int x : {-1, 0})
+            for (int z : {-1, 0})
+                count += buildChunkMesh(w, x, z, 1, false, false, omit)->transparent.size();
+        return count;
+    };
+    for (auto b : {ice, Block(Glass)}) {
+        for (int x = -1; x <= 1; ++x)
+            for (int z = -1; z <= 1; ++z)
+                for (int y = 20; y <= 22; ++y)
+                    w.setBlock(x, y, z, b);
+        check(countFaces() == 54 * 6, "solid optical cube has exterior only across four chunks");
+        w.setBlock(0, 21, 0, Air);
+        check(countFaces() == 60 * 6, "enclosed cavity keeps all six inward-facing walls");
+    }
+    w.setBlock(-1, 21, 0, ice);
+    w.setBlock(-1, 22, 0, frost);
+    w.setBlock(0, 22, 0, stained);
+    check(countFaces() == 60 * 6, "touching clear and tinted blocks have no double interface");
+    w.setBlock(0, 21, 0, Stone);
+    check(countFaces() == 54 * 6, "ice and glass remove only quads against a solid backing");
+    auto solid = buildChunkMesh(w, 0, 0, 2);
+    check(std::count_if(solid->opaque.begin(), solid->opaque.end(), [](const Vertex &v) {
+              return v.y >= 21 && v.y <= 22;
+          }) == 36, "opaque backing remains visible through transparent cells");
+
+    // Three object sections, two owners and a terrain edit share one
+    // continuous slab. Removing the edit must restore the exposed end.
+    auto g = std::make_shared<GeneratedCreation>(w.width, w.depth);
+    g->objects.push_back({"closed", "closed", {}});
+    g->objects.push_back({"other", "other", {}});
+    StructureAsset asset;
+    asset.width = 65;
+    asset.depth = asset.height = 1;
+    for (int x = 0; x < 66; ++x) {
+        const auto k = w.key(x, 25, 0);
+        g->cells[k] = x < 65 ? ice : stained;
+        g->objectCells[k] = x < 65 ? 0 : 1;
+        if (x < 65)
+            asset.blocks.push_back({x, 0, 0, "minecraft:ice"});
+    }
+    w.generated = g;
+    w.setBlock(-1, 25, 0, ice);
+    const auto objects = buildCreationMeshes(w, 3);
+    size_t count = 0;
+    for (const auto &object : objects) {
+        count += object.mesh->transparent.size();
+        const float tag = object.id == "closed" ? Vertex::IceSurface : Vertex::GlassSurface;
+        auto tagged = [tag](const MeshPtr &mesh) {
+            return !mesh->transparent.empty() &&
+                   std::all_of(mesh->transparent.begin(), mesh->transparent.end(),
+                               [tag](const Vertex &v) { return v.a == tag; });
+        };
+        check(tagged(object.mesh) && !object.lods.empty() &&
+              std::all_of(object.lods.begin(), object.lods.end(), tagged),
+              "near and distant optical faces keep the same material");
+    }
+    check(objects.size() == 4 && count == (4 * 66 + 1) * 6,
+          "object sections and separate placements share a single optical shell");
+    check(countFaces(true) == (54 + 5) * 6, "terrain removes contact with a closed placement");
+    w.setBlock(-1, 25, 0, Air);
+    const auto opened = buildCreationMeshes(w, 4);
+    check(opened.front().mesh->transparent.size() == objects.front().mesh->transparent.size() + 6,
+          "removing a touching block exposes the end of the closed placement");
+    check(buildAssetGhost(w, asset)->transparent.size() == (4 * 65 + 2) * 6,
+          "unplaced asset preview removes internal faces");
+    auto sculptWorld = w;
+    auto cache = makeSculptCache();
+    auto sculpt = [&](const auto &changes) {
+        size_t count = 0;
+        for (const auto &mesh : sculptMeshes(*cache, sculptWorld, asset, changes, 4))
+            count += mesh->transparent.size();
+        return count;
+    };
+    std::map<std::tuple<int, int, int>, QString> changes;
+    check(sculpt(changes) == (4 * 65 + 2) * 6, "sculpt tiles share a continuous ice surface");
+    changes[{16, 0, 0}] = "minecraft:air";
+    check(sculpt(changes) == (4 * 64 + 4) * 6, "sculpt cut exposes both ends across a tile seam");
+}
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     QTemporaryDir tmp;
@@ -76,6 +166,23 @@ int main(int argc, char **argv) {
             z.close();
         }
         QString error;
+        checkOpticalVolumes({});
+        {
+            const auto optical = tmp.filePath("optical.jar");
+            QZipWriter z(optical);
+            z.addFile("assets/minecraft/textures/block/ice.png", png);
+            z.addFile("assets/minecraft/models/block/ice.json", R"({
+                "textures":{"a":"minecraft:block/ice"},
+                "elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{
+                  "east":{"texture":"#a"},"west":{"texture":"#a"},"up":{"texture":"#a"},
+                  "down":{"texture":"#a"},"north":{"texture":"#a"},"south":{"texture":"#a"}}}]})");
+            z.addFile("assets/minecraft/blockstates/ice.json",
+                      R"({"variants":{"":{"model":"minecraft:block/ice","y":90}}})");
+            z.close();
+            const auto missingCull = wb::AssetLibrary::load({optical}, error);
+            check(bool(missingCull), "ice without cullface declarations loads");
+            checkOpticalVolumes(missingCull);
+        }
         int lastProgress = -1, progressEvents = 0;
         bool monotonic = true;
         auto lib = wb::AssetLibrary::load({base}, error, [&](int p, const QString &message) {
@@ -331,6 +438,7 @@ int main(int argc, char **argv) {
             check(bool(real), qPrintable(error));
             check(real->version == "1.20.1" && real->catalog.size() > 1000,
                   "official client complete asset catalog");
+            checkOpticalVolumes(real);
             const auto grass = real->model({"minecraft:grass", {}});
             check(grass->faces.size() == 2 && grass->faces[0].unshaded && grass->faces[1].unshaded,
                   "real tinted_cross contains one face per sheet");

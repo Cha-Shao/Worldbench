@@ -58,9 +58,11 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setApplicationVersion(QStringLiteral(WORLDBENCH_APP_VERSION));
 #ifdef Q_OS_WIN
-    if (app.arguments().contains("--wicked-preview")) {
+    const bool wickedDxr = app.arguments().contains("--wicked-dxr");
+    if (wickedDxr || app.arguments().contains("--wicked-preview")) {
         qputenv("WB_DX12_INTEROP", "2");
         qputenv("WB_DX12_PRESENT", "1");
+        qputenv("WB_DX12_RAYTRACING", wickedDxr ? "1" : "0");
     }
     const auto startupContext = wb::startup::context(GetCurrentProcess());
     const int probe = app.arguments().indexOf("--startup-check");
@@ -261,7 +263,8 @@ int main(int argc, char **argv) {
             if (editor.assetBusy() || editor.meshBusy() ||
                 (editor.scene()->chunks.empty() && editor.scene()->farTiles.empty()))
                 return;
-            if (app.arguments().contains("--require-wicked-frame")) {
+            const bool requireDxr = app.arguments().contains("--require-dxr-frame");
+            if (requireDxr || app.arguments().contains("--require-wicked-frame")) {
                 auto *v = engine.rootObjects().first()->findChild<Viewport *>("voxelViewport");
                 if (!v) { app.exit(5); return; }
                 v->update();
@@ -269,7 +272,11 @@ int main(int argc, char **argv) {
                 if (!stats->sharedWicked.load() || !stats->sharedActive.load() ||
                     stats->sharedToken.load() != stats->sharedOutputToken.load() ||
                     !stats->sharedPresented.load()) return;
-                qInfo("Wicked D3D12 main viewport presented");
+                if (requireDxr && (stats->rendererStatus.load() != 3 || !stats->rayDraws.load() ||
+                                   !stats->rayInstances.load() || !stats->rayFrames.load() ||
+                                   stats->rayPending.load())) return;
+                qInfo("%s", requireDxr ? "Wicked DXR main viewport presented"
+                                       : "Wicked D3D12 main viewport presented");
             }
             timer->stop();
             QTimer::singleShot(800, &app, [&app, &engine, capture] {

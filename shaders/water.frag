@@ -5,7 +5,7 @@ layout(location=2) in vec4 baseColor;
 layout(location=3) in vec2 textureUV;
 layout(binding=4) uniform sampler2D reflectionColor;
 layout(location=0) out vec4 fragColor;
-layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;} u;
+layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;float navigationRays;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;} u;
 
 layout(binding=2) uniform sampler2D shadowNear;
 layout(binding=3) uniform sampler2D shadowFar;
@@ -62,6 +62,11 @@ vec2 waterGradient(vec2 p) {
     return vec2(mix(b-a,d-c0,u0.y)*du.x,mix(c0-a,d-b,u0.x)*du.y);
 }
 
+#ifdef WB_DXR
+// The Windows shader bake replaces these typed hooks with inline DXR queries.
+float wbSun(vec3 p, vec3 n, float raster) { return raster; }
+vec3 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return sky; }
+#endif
 void main(){
     vec3 n=normalize(faceNormal);
     if(n.y>.5 && u.water.y>0.0){
@@ -96,6 +101,9 @@ void main(){
     vec3 view=normalize(u.camera.xyz-worldPos);
     float fresnel=.025+.975*pow(1.0-clamp(dot(n,view),0.0,1.0),5.0);
     float lit=shadowVisibility(worldPos,n);
+#ifdef WB_DXR
+    lit=wbSun(worldPos,n,lit);
+#endif
     float depth=clamp(baseColor.a,0.0,1.0);
     // A thin colored interface; the scene below already contains path-length fog.
     vec3 tint=u.waterTint.rgb;
@@ -125,6 +133,9 @@ void main(){
         float edge=min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
         if(abs(worldPos.y-u.waterFog.w)<.05 && projected.w>0.0 && edge>0.0)
             reflected=mix(reflected,textureGrad(reflectionColor,uv,reflectionDx*1.5,reflectionDy*1.5).rgb,smoothstep(0.0,.025,edge));
+#ifdef WB_DXR
+        reflected=wbReflect(worldPos,n,reflectedRay,reflected);
+#endif
         col=mix(col,reflected*u.waterReflectionTint.rgb,.55+.40*fresnel);
     }
     float foamWidth=max(.008,u.skyEffects.z);

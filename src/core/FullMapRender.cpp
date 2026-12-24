@@ -77,6 +77,7 @@ QVector3D position(const Vertex &v) {
 struct Triangle {
     const Vertex *a, *b, *c;
     bool water;
+    bool blended = false;
 };
 struct Node {
     Box box;
@@ -128,6 +129,7 @@ struct Geometry {
 };
 struct Contact {
     bool valid = false, water = false;
+    float reflectance = 0;
     float distance = 1e30f;
     QVector3D point, normal, color;
     float alpha = 1, emission = 0;
@@ -221,7 +223,7 @@ struct Renderer {
                                        &m.opaque[m.opaqueIndices[n + 2]], false});
         for (size_t n = 0; n < m.transparent.size(); n += 3)
             next->triangles.push_back(
-                {&m.transparent[n], &m.transparent[n + 1], &m.transparent[n + 2], false});
+                {&m.transparent[n], &m.transparent[n + 1], &m.transparent[n + 2], false, true});
         if (world.environment.water)
             for (size_t n = 0; n < m.water.size(); n += 3)
                 next->triangles.push_back({&m.water[n], &m.water[n + 1], &m.water[n + 2], true});
@@ -300,8 +302,18 @@ struct Renderer {
                 const auto tex = texture(t.a->u * w + t.b->u * u + t.c->u * v,
                                          t.a->v * w + t.b->v * u + t.c->v * v, distance);
                 const float material = t.a->a * w + t.b->a * u + t.c->a * v;
-                const float alpha = tex.w() * std::min(1.f, std::abs(material));
-                if (!t.water && alpha < (material < 0 ? .35f : .05f))
+                // Negative values in the opaque pass still mean cutout
+                // sheets. Only the blended pass uses closed-volume tags.
+                const bool ice = t.blended && t.a->a == Vertex::IceSurface;
+                const bool glass = t.blended && t.a->a == Vertex::GlassSurface;
+                const bool optical = ice || glass;
+                const bool cutout = !t.blended && material < 0;
+                const float coverage = ice ? .68f : glass ? (t.a->u <= 0 ? .20f : .54f)
+                                                           : std::min(1.f, std::abs(material));
+                const float alpha = tex.w() * coverage;
+                if (optical && dir.x()*t.a->nx + dir.y()*t.a->ny + dir.z()*t.a->nz >= 0.f)
+                    continue;
+                if (!optical && !t.water && alpha < (cutout ? .35f : .05f))
                     continue;
                 hit.valid = true;
                 hit.distance = distance;
@@ -314,9 +326,11 @@ struct Renderer {
                 hit.color = mul(tex.toVector3D(),
                                 {t.a->r * w + t.b->r * u + t.c->r * v, t.a->g * w + t.b->g * u + t.c->g * v,
                                  t.a->b * w + t.b->b * u + t.c->b * v});
-                hit.alpha = material < 0 ? 1.f : alpha;
+                hit.alpha = cutout ? 1.f : alpha;
+                hit.reflectance = ice ? .02f : glass ? .04f : 0.f;
                 hit.incident=Vertex::incident(t.a->a)*w+Vertex::incident(t.b->a)*u+Vertex::incident(t.c->a)*v;
-                hit.emission = material > 4.5f ? 0.f : std::clamp(std::abs(material) - 1.f, 0.f, 1.f);
+                hit.emission = t.blended || material > 4.5f
+                                   ? 0.f : std::clamp(std::abs(material) - 1.f, 0.f, 1.f);
             }
         }
     }
@@ -505,6 +519,13 @@ struct Renderer {
                                                           n, QVector3D(-.45f, .85f, .3f).normalized())));
             if (!e.enabled && !hit.incident.isNull())
                 shaded += mul(hit.color,hit.incident)*.5f;
+            if (hit.reflectance > 0) {
+                const float facing = std::clamp(-QVector3D::dotProduct(direction,n),0.f,1.f);
+                const float fresnel = hit.reflectance + (1-hit.reflectance)*std::pow(1-facing,5.f);
+                const auto reflected = direction + n * (2*facing);
+                accumulated += sky(reflected) * (transmission * fresnel);
+                transmission *= 1-fresnel;
+            }
             accumulated += shaded * (transmission * hit.alpha);
             transmission *= 1 - hit.alpha;
             if (transmission <= .005f)

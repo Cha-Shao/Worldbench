@@ -78,6 +78,136 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        if (app.arguments().contains("--renderer-switch")) {
+            auto world = wb::World::create({128,42,-60,12,0,true});
+            auto ice=world.intern({"minecraft:ice",{}});
+            auto lamp=world.intern({"minecraft:sea_lantern",{}});
+            for (int x=-8;x<=8;++x) for (int y=13;y<19;++y) {
+                world.setBlock(x,y,-4,(x%5==0 && y==16) ? lamp : wb::Stone);
+                if (std::abs(x)>1 && y<18) world.setBlock(x,y,0,x<0 ? ice : wb::Glass);
+            }
+            world.environment.enabled=true;
+            world.environment.clouds=false;
+            world.environment.waterWaves=false;
+            const auto path=temp.filePath("switch.wbench");
+            QString why;
+            check(wb::saveProject(path,world,why) && editor.open(QUrl::fromLocalFile(path)), "switch scene");
+            v->setShowInstanceIcons(false);
+            v->setMotionBlur(false);
+            v->setScreenGI(true);
+            v->setBlockGrid(false);
+            v->setNavigationScale(false);
+            v->setAntialiasing(false);
+            const auto camera = [&](float x) {
+                v->applyCamera({{"position",QJsonArray{x,17,11}},{"yaw",0},{"pitch",-12}});
+            };
+            camera(0);
+            settle();
+            const auto stats=v->renderMetrics();
+            auto frame = [&](int mode) {
+                const auto before=editor.revision();
+                const auto dirty=editor.modified();
+                const int start=v->frameCounter()->load();
+                v->setRendererMode(mode);
+                const int expected=mode==0 ? 0 : mode+1;
+                check(QTest::qWaitFor([&] {
+                    v->update();
+                    return !v->navigatingRays() && !stats->uploadPending && !editor.meshBusy() &&
+                        v->frameCounter()->load()>start+2 && stats->rendererStatus==expected &&
+                        stats->sharedActive==(mode!=0) && !stats->rayPending &&
+                        stats->sharedToken.load()==stats->sharedOutputToken.load() &&
+                        stats->renderedMeshRevision.load()==editor.scene()->revision;
+                },30000),"live renderer switch failed");
+                check(editor.revision()==before && editor.modified()==dirty &&
+                      QSettings().value("rendering/rendererMode",-1).toInt()==mode,
+                      "renderer preference changed the project");
+                check(mode==2 ? stats->rayFrames>0 && stats->rayInstances>0 && stats->rayBytes>0 :
+                      !stats->rayFrames && !stats->rayInstances && !stats->rayBytes,
+                      "stale ray metrics after switch");
+                auto image=window.grabWindow().convertToFormat(QImage::Format_RGB32);
+                check(!image.isNull() && image.width()>=window.width(),"live render capture");
+                std::cout<<"switch "<<mode<<" revision "<<before<<" ray triangles "<<stats->rayTriangles.load()
+                         <<" image "<<image.width()<<"x"<<image.height()<<std::endl;
+                return image;
+            };
+            auto difference = [&](const QImage &a,const QImage &b) {
+                check(a.size()==b.size(),"camera dimensions stable");
+                double sum=0;
+                for (int y=0;y<a.height();y+=2) for(int x=0;x<a.width();x+=2) {
+                    auto p=a.pixel(x,y),q=b.pixel(x,y);
+                    sum+=std::abs(qRed(p)-qRed(q))+std::abs(qGreen(p)-qGreen(q))+std::abs(qBlue(p)-qBlue(q));
+                }
+                return sum*4./(3.*a.width()*a.height());
+            };
+            auto qt=frame(0);
+            auto wi=frame(1);
+            check(difference(qt,wi)<6,"raster mismatch after first switch");
+            auto dxr=frame(2);
+            check(difference(wi,dxr)>.01,"ray mode left previous pixels");
+            camera(1);
+            camera(3);
+            check(v->navigatingRays(),"navigation without motion blur");
+            check(difference(dxr,frame(2))>2,"stale camera after movement");
+            camera(0);
+            check(difference(qt,frame(0))<1,"Qt restore mismatch");
+            check(difference(dxr,frame(2))<1,"DXR restart mismatch");
+            check(editor.setEnvironment({{"night",true}}),"set night in traced viewport");
+            auto night=frame(2);
+            check(difference(night,dxr)>3,"lighting did not update after edit");
+            editor.undo();
+            settle();
+            check(difference(dxr,frame(2))<1,"undo did not restore lighting");
+            window.resize(811,503);
+            v->setSize({811,503});
+            v->setAntialiasing(true);
+            const auto resized = frame(2);
+            {
+                // A second window gets a separate QRhi, renderer and lifetime.
+                // Both must react to a live preference change, and destroying one
+                // must leave the other's command queue and shared texture usable.
+                Editor other;
+                other.setTool(-1);
+                const auto secondPath = temp.filePath("other.wbench");
+                check(wb::saveProject(secondPath, world, why) && other.open(QUrl::fromLocalFile(secondPath)),
+                      "second scene");
+                QQuickWindow second;
+                second.resize(480, 360);
+                auto *view = new Viewport(second.contentItem());
+                view->setSize({480,360});
+                view->setEditor(&other);
+                view->setRawInput(false);
+                view->applyCamera({{"position",QJsonArray{-2,17,11}},{"yaw",0},{"pitch",-12}});
+                second.show();
+                check(QTest::qWaitForWindowExposed(&second), "second window exposed");
+                const auto otherStats = view->renderMetrics();
+                const auto waitForBoth = [&](int mode, int expected) {
+                    const auto firstFrame = v->frameCounter()->load();
+                    const auto secondFrame = view->frameCounter()->load();
+                    check(QTest::qWaitFor([&] {
+                        v->update();
+                        view->update();
+                        return v->rendererMode() == mode && view->rendererMode() == mode &&
+                            v->frameCounter()->load() > firstFrame && view->frameCounter()->load() > secondFrame &&
+                            stats->rendererStatus == expected && otherStats->rendererStatus == expected &&
+                            !stats->rayPending && !otherStats->rayPending &&
+                            (mode == 2 ? stats->rayBytes && otherStats->rayBytes :
+                                         !stats->rayBytes && !otherStats->rayBytes);
+                    }, 30000), "renderers did not converge in two windows");
+                };
+                waitForBoth(2, 3);
+                check(!second.grabWindow().isNull(), "second DXR viewport capture");
+                view->setRendererMode(0);
+                waitForBoth(0, 0);
+                v->setRendererMode(2);
+                waitForBoth(2, 3);
+                std::cout << "dual viewport DXR, Qt, DXR verified" << std::endl;
+            }
+            check(difference(resized,frame(2))<1,"first window changed after second closed");
+            frame(1);
+            frame(0);
+            std::cout<<"renderer switch verified"<<std::endl;
+            return 0;
+        }
         if (app.arguments().contains("--renderer-benchmark")) {
             const auto at = app.arguments().indexOf("--renderer-benchmark");
             rendererBenchmark(editor, v, window, app.arguments().value(at + 1), app.arguments().value(at + 2), check);
@@ -324,7 +454,20 @@ int main(int argc, char **argv) {
                 check(editor.beginCreationParameterEdit(), "begin isolated numeric preview");
                 previewPatch({{"visible",false}});
                 QTest::qWait(250); settle();
+                // The first frames use the Qt fallback while D3D12 pipelines
+                // compile. Compare the same renderer and antialiasing on both
+                // sides of the edit, with no tolerance for moving geometry.
+                const auto metrics = v->renderMetrics();
+                const bool shared = v->rendererMode() != 0 || qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1;
+                if (shared) {
+                    check(QTest::qWaitFor([&] {
+                        v->update();
+                        return metrics->sharedActive && !metrics->sharedPending && !metrics->rayPending &&
+                               metrics->sharedToken.load() == metrics->sharedOutputToken.load();
+                    },30000), "PCG shared baseline unavailable");
+                }
                 const auto base=window.grabWindow();
+                check(base.pixelColor(4,4) == QColor(32,44,59), "PCG editor background changed");
                 auto volume=baseline.volumes.front();
                 const auto center=(volume.min+volume.max)*.5f;
                 for(int axis=0;axis<3;++axis) {
@@ -337,6 +480,7 @@ int main(int argc, char **argv) {
                 auto fields=volume.toJson().toVariantMap(); fields["visible"]=false;
                 previewPatch(fields);
                 const auto preview=window.grabWindow();
+                check(metrics->sharedActive == shared, "PCG renderer changed during drag");
                 base.save("test-output/pcg-pixel-base.png");
                 preview.save("test-output/pcg-pixel-preview.png");
                 const int previewDifference=pixelsChanged(base,preview);

@@ -79,8 +79,9 @@ void main() {
     normal*=inversesqrt(max(1e-16,dot(normal,normal)));
     if(dot(normal,p)>0.) normal=-normal;
     vec3 color=center.rgb;
-    if(u.shutter.w>.5 && p.z>.1 && p.z<80.)
-        color+=diffuse(p,normal,uv)*(.3+min(center.rgb,vec3(.7)))*(1.-smoothstep(48.,80.,p.z));
+    if(u.shutter.w>.5 && p.z>.1 && p.z<80. && (u.pixel.w<.5 || p.z>24.))
+        color+=diffuse(p,normal,uv)*(.3+min(center.rgb,vec3(.7)))*(1.-smoothstep(48.,80.,p.z))*
+               (u.pixel.w>.5 ? smoothstep(24.,40.,p.z) : 1.);
     if(u.shutter.x>0.) color+=integrateMotion(uv,center)-center.rgb;
     fragColor=vec4(color,1.);
 }

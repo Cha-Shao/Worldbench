@@ -89,6 +89,9 @@ int main(int argc, char **argv) {
         if (!metrics->sharedActive.load()) return 16;
     }
     const auto initialCopies = v->renderMetrics()->sharedCopies.load();
+    const auto initialPresented = v->renderMetrics()->sharedPresented.load();
+    const auto initialRays = v->renderMetrics()->rayFrames.load();
+    const auto initialRendered = v->frameCounter()->load();
     QJsonArray frames, calls, builds, arrivals, gpu, submit;
     QElapsedTimer clock;
     clock.start();
@@ -103,6 +106,9 @@ int main(int argc, char **argv) {
             frames.append(ms);
             if(ms>25)slowFrames.append(QJsonObject{{"ms",ms},{"at_ms",double(now)/1e6},{"step",step},
                 {"gpu_ms",v->renderMetrics()->gpuMicros.load()/1000.},
+                {"wait_ms",v->renderMetrics()->rayWaitMicros.load()/1000.},
+                {"renderer",v->renderMetrics()->rendererStatus.load()},
+                {"upload_kib",double(v->renderMetrics()->sharedUploadBytes.load())/1024.},
                 {"submit_ms",v->renderMetrics()->submitMicros.load()/1000.}});
         }
         lastFrame = now;
@@ -135,7 +141,10 @@ int main(int argc, char **argv) {
     });
     cameraTimer.start(16);
     navigation.exec();
+    const auto motionRendered = v->frameCounter()->load() - initialRendered;
     const auto motionCopies = v->renderMetrics()->sharedCopies.load() - initialCopies;
+    const auto motionPresented = v->renderMetrics()->sharedPresented.load() - initialPresented;
+    const auto motionRays = v->renderMetrics()->rayFrames.load() - initialRays;
     const int blurredFrames=v->renderMetrics()->blurFrames.load()-beforeBlur;
     const int giFrames=v->renderMetrics()->giFrames.load()-beforeGI;
     if(v->screenGI() && !giFrames)return 15;
@@ -160,7 +169,11 @@ int main(int argc, char **argv) {
     QTest::qWait(500);
     if(v->shutterFraction()!=0)return 11;
     if(turn && v->motionBlur() && !blurredFrames)return 12;
-    if (v->renderScale()==100 && v->fixedColorBufferWidth()!=0) return 13;
+    if (v->renderScale()==100 && v->fixedColorBufferWidth()!=0) {
+        const auto sz=QSizeF(v->width(),v->height())*window->devicePixelRatio();
+        if (!v->rendererMode() || (std::ceil(sz.width())<=4096 && std::ceil(sz.height())<=4096 &&
+            std::ceil(sz.width())*std::ceil(sz.height())<=9*1024*1024)) return 13;
+    }
     auto stats = [](const QJsonArray &array) {
         std::vector<double> values;
         for (auto a : array)
@@ -202,13 +215,21 @@ int main(int argc, char **argv) {
         const auto stats=v->renderMetrics();
         QJsonObject bridge{{"copies",double(stats->sharedCopies.load())},
                            {"presented",double(stats->sharedPresented.load())},
+                           {"navigation_rendered",motionRendered},
                            {"navigation_copies",double(motionCopies)},
+                           {"navigation_presented",double(motionPresented)},
+                           {"navigation_ray_frames",double(motionRays)},
+                           {"ray_reuses",double(stats->rayReused.load())},
+                           {"ray_builds",double(stats->rayBuilt.load())},
+                           {"ray_mib",stats->rayBytes.load()/1048576.},
                            {"complete",double(stats->sharedComplete.load())},
                            {"wicked",stats->sharedWicked.load()},
                            {"geometry_mib",stats->sharedResidentBytes.load()/1048576.},
                            {"texture_mib",stats->sharedTextureBytes.load()/1048576.},
                            {"uploads",double(stats->sharedUploads.load())},
                            {"reuses",double(stats->sharedReuses.load())},
+                           {"recycled",double(stats->sharedRecycled.load())},
+                           {"spare_mib",stats->sharedSpareBytes.load()/1048576.},
                            {"busy",double(stats->sharedBusy.load())},
                            {"skipped",double(stats->sharedSkipped.load())}};
         report["interop"]=bridge;

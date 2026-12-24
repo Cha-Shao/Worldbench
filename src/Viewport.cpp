@@ -26,6 +26,26 @@
 #include <rhi/qrhi.h>
 
 namespace {
+// Read launch overrides once. A subsequent choice in Preferences applies to
+// all viewports, including asset editors that are opened later in this process.
+int initialRendererMode() {
+#ifdef Q_OS_WIN
+    const int interop = qEnvironmentVariableIntValue("WB_DX12_INTEROP");
+    if (interop == 2 && qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1)
+        return qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") == 1 ? 2 : 1;
+    if (interop == 1 || interop == 2)
+        return 0; // Keep native and offscreen validation independent of preferences.
+    const int saved = QSettings().value("rendering/rendererMode", 0).toInt();
+    if (saved == 1 || saved == 2)
+        return saved;
+#endif
+    return 0;
+}
+QProperty<int> &sharedRendererMode() {
+    static QProperty<int> mode(initialRendererMode());
+    return mode;
+}
+
 // One scene graph batch for very dense networks. Every projected point
 // remains selectable without allocating a QML control per distant node.
 class NetworkDots final : public QQuickItem {
@@ -85,6 +105,18 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
         dots->update();
     });
     initializeBuildingPreview();
+    m_rendererMode = sharedRendererMode().value();
+    m_rendererStatus = m_rendererMode ? 1 : 0;
+    m_metrics->rendererStatus = m_rendererStatus;
+    m_rendererModeNotifier = sharedRendererMode().addNotifier([this] {
+        m_rendererMode = sharedRendererMode().value();
+        m_rendererStatus = m_rendererMode ? 1 : 0;
+        m_metrics->rendererStatus = m_rendererStatus;
+        m_restoreRays.stop();
+        updateRenderSize();
+        emit rendererModeChanged();
+        emit rendererStatusChanged();
+    });
     m_textureAnisotropy = QSettings().value("rendering/textureAnisotropy", 8).toInt();
     if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8)
         m_textureAnisotropy = 8;
@@ -167,6 +199,8 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_motionBlurStrength=std::clamp(settings.value("rendering/motionBlurStrength",100).toInt(),25,200);
     m_restorePixels.setSingleShot(true);
     m_endBlur.setSingleShot(true);
+    m_restoreRays.setSingleShot(true);
+    connect(&m_restoreRays,&QTimer::timeout,this,[this] { update(); });
     m_recenterDetail.setSingleShot(true);
     connect(&m_recenterDetail,&QTimer::timeout,this,[this]{
         if (m_editor && m_centerRevision==m_editor->revision()) {
@@ -185,6 +219,16 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_renderScale = std::clamp(settings.value("rendering/scale", 100).toInt(), 50, 100);
     m_shadowQuality = std::clamp(settings.value("rendering/shadowQuality", 2).toInt(), 0, 2);
     QCoreApplication::instance()->installNativeEventFilter(this);
+}
+void Viewport::setRendererMode(int mode) {
+#ifdef Q_OS_WIN
+    if (mode < 0 || mode > 2)
+        return;
+    QSettings().setValue("rendering/rendererMode", mode);
+    sharedRendererMode() = mode;
+#else
+    Q_UNUSED(mode);
+#endif
 }
 void Viewport::setNavigationScale(bool on) {
     if (m_navigationScale==on) return;
@@ -245,6 +289,8 @@ void Viewport::noteMotion() {
         }
     }
     if (elapsed>=100.) return;
+    // Navigation is independent of the shutter and of resolution scaling.
+    if (m_rendererMode==2) m_restoreRays.start(120);
     if (m_navigationScale) {
         const double factor=window()->devicePixelRatio()*m_renderScale/100.;
         if(width()*height()*factor*factor>3700000.) {
@@ -261,6 +307,14 @@ void Viewport::updateRenderSize() {
     double scale=dpr*m_renderScale/100.;
     if(m_reducePixels && width()>0 && height()>0)
         scale=std::min(scale,std::max(dpr*.65,std::sqrt(3100000./(width()*height()))));
+    // Keep very large / high-DPI windows within the producer target budget.
+    // Use the same effective viewport for Qt fallback and selection outlines.
+    if (m_rendererMode && width()>0 && height()>0 &&
+        (std::ceil(width()*scale)>4096 || std::ceil(height()*scale)>4096 ||
+         std::ceil(width()*scale)*std::ceil(height()*scale)>9*1024*1024)) {
+        scale=std::min({scale,4096./width(),4096./height(),
+                        std::sqrt((9.*1024*1024-8192)/(width()*height()))});
+    }
     const bool native=scale>=dpr;
     setFixedColorBufferWidth(native ? 0 : std::max(1,int(std::ceil(width()*scale))));
     setFixedColorBufferHeight(native ? 0 : std::max(1,int(std::ceil(height()*scale))));
@@ -1577,6 +1631,11 @@ void Viewport::advanceNavigation() {
 }
 
 void Viewport::tick() {
+    const int status = m_metrics->rendererStatus.load();
+    if (m_rendererStatus != status) {
+        m_rendererStatus = status;
+        emit rendererStatusChanged();
+    }
     if (m_ghostUntilRevision && m_metrics->renderedSourceRevision.load() >= m_ghostUntilRevision)
         clearAssetPreview();
     // Animate shader normals without dirtying the world or rebuilding geometry.

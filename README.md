@@ -41,9 +41,11 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 ## 致谢
 
-感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射采样算法移植到 Qt 渲染管线。可选的 [Windows 预览模块](scripts/build-wicked.ps1) 直接使用 Wicked Engine 的 D3D12 设备、队列和共享纹理。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
+感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 使用其屏幕空间间接光采样算法，并在 [Windows 模块](src/WickedSurface.cpp) 中使用 Wicked Engine 的 D3D12 设备、渲染路径、后处理和共享纹理。体素绘制和 DXR 光追由 Worldbench 实现。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
 
-带有 `WorldbenchWicked.dll` 的 Windows 版本可用 `Worldbench.exe --wicked-preview` 试用。视角稳定、资源齐全时，主视口显示 D3D12 画面。导航、笔刷和资源更新期间由 Qt 绘制。实验模式会占用额外显存，尚未启用硬件光追。正常启动使用 Qt。构建模块时，为 `scripts/build.ps1` 指定 `-WickedEngineRoot`，指向 [固定源码版本](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a)。
+Windows 版默认使用 Qt。点击底栏渲染状态，或到「偏好设置 → 性能与精度 → 视口渲染模式」选择「Wicked Engine」或「Wicked Engine + 硬件光追」。打开「环境预览 → 启用光照预览」及「太阳投影阴影」，在偏好设置中开启「间接光」。靠近冰面或玻璃斜看画外物体的倒影。底栏显示「Wicked · DXR」时当前画面使用了光追。选择会保存在个人设置里。`Worldbench.exe --wicked-preview` 和 `Worldbench.exe --wicked-dxr` 可分别临时试用两种模式。
+
+光追需要 DXR 1.1、Shader Model 6.5 和资源绑定层级 2 或以上，使用额外显存。近景支持光追阴影、一次间接光反弹和反射。远景使用光栅渲染，设备不可用或资源加载时可回退。构建 Windows 模块时给 `scripts/build.ps1` 传入 `-WickedEngineRoot` 和 [固定源码版本](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a) 的本地路径。使用 Windows SDK 的 `dxc` 编译光追着色器，在支持的设备上可加 `-ValidateDxr` 验证。
 
 ## 许可
 
@@ -83,9 +85,11 @@ See [TESTING.md](TESTING.md) for verification steps and current limitations. The
 
 ## Acknowledgements
 
-Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting for its Qt renderer. The optional [Windows preview module](scripts/build-wicked.ps1) uses Wicked Engine’s D3D12 device, queue and shared textures. See the [MIT license](licenses/WickedEngine-MIT.txt).
+Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse sampling. The [Windows module](src/WickedSurface.cpp) uses a custom Wicked Engine render path, D3D12 device, post-processing and shared textures. Worldbench implements voxel rendering and DXR ray queries. See the [MIT license](licenses/WickedEngine-MIT.txt).
 
-On Windows builds that include `WorldbenchWicked.dll`, launch `Worldbench.exe --wicked-preview` to try D3D12 in the main viewport. Qt handles navigation, brush previews and streaming until a complete frame matches the current view. This experiment uses extra video memory and does not enable hardware ray tracing. Normal launches use Qt. To build the module, pass `-WickedEngineRoot` to `scripts/build.ps1` with the local path to the [pinned source](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a).
+Windows defaults to Qt. Click the renderer in the status bar or open **Preferences → Performance → Viewport renderer** to select **Wicked Engine** or **Wicked Engine + hardware ray tracing**. Enable lighting preview and sun shadows in Environment and indirect light in Preferences. Look across ice or glass at an angle to see reflections of nearby objects outside the view. **Wicked · DXR** indicates a ray-traced frame. The app saves your choice in your preferences. To try either mode for one session, run `Worldbench.exe --wicked-preview` or `Worldbench.exe --wicked-dxr`.
+
+Ray tracing requires DXR 1.1, Shader Model 6.5 and Resource Binding Tier 2 or higher. It uses additional video memory for nearby shadows, single-bounce indirect light and reflections. Distant views use rasterization. The renderer can fall back during loading or on unsupported devices. To build the Windows module, pass `-WickedEngineRoot` and the local path to the [pinned source](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a) to `scripts/build.ps1`. The ray shaders use `dxc` from the Windows SDK. Add `-ValidateDxr` on supported hardware to run the GPU checks.
 
 ## License
 

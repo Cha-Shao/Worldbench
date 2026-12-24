@@ -3,13 +3,17 @@ param(
     [string]$DockSource = '',
     [string]$WickedEngineRoot = '',
     [switch]$ReuseWickedLibrary,
-    [string]$Version = '1.1.0-pre.68',
+    [switch]$ValidateDxr,
+    [string]$Version = '1.1.0-pre.69',
     [switch]$Clean,
     [switch]$SkipTests,
     [switch]$Package
 )
 $ErrorActionPreference = 'Stop'
 $env:VSLANG = '1033'
+if ($ValidateDxr -and (-not $WickedEngineRoot -or $SkipTests)) {
+    throw 'DXR validation requires -WickedEngineRoot and enabled tests.'
+}
 $root = Split-Path $PSScriptRoot -Parent
 $sourceCommit = (& git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE) { throw 'Cannot identify source commit.' }
@@ -47,11 +51,17 @@ $env:PATH = "$QtRoot\bin;$env:PATH"
 if ($WickedEngineRoot) {
     & $cmake --build $build --target worldbench_dx12_tests --parallel 8
     if ($LASTEXITCODE) { throw 'DX12 tests build failed.' }
-    & (Join-Path $PSScriptRoot 'build-wicked.ps1') -EngineRoot $WickedEngineRoot -BuildDirectory $build -ReuseEngineLibrary:$ReuseWickedLibrary
+    & (Join-Path $PSScriptRoot 'build-wicked.ps1') -EngineRoot $WickedEngineRoot -BuildDirectory $build -Qsb "$QtRoot/bin/qsb.exe" -ReuseEngineLibrary:$ReuseWickedLibrary
     if ($LASTEXITCODE) { throw 'Wicked module build failed.' }
     if (-not $SkipTests) {
         & "$build/worldbench_dx12_tests.exe" --wicked
         if ($LASTEXITCODE) { throw 'Wicked module test failed.' }
+        if ($ValidateDxr) {
+            & "$build/worldbench_dx12_tests.exe" --wicked --dxr
+            if ($LASTEXITCODE) { throw 'DXR material and lighting validation failed.' }
+            & "$build/worldbench_render_tests.exe" --renderer-switch
+            if ($LASTEXITCODE) { throw 'Live renderer switch validation failed.' }
+        }
     }
 }
 $testReport = Join-Path $build 'release-tests.xml'

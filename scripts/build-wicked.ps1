@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$EngineRoot,
     [string]$BuildDirectory = (Join-Path $PSScriptRoot '../build'),
+    [string]$Qsb = 'qsb.exe',
     [switch]$ReuseEngineLibrary
 )
 $ErrorActionPreference = 'Stop'
@@ -39,7 +40,22 @@ try {
         if ($LASTEXITCODE) { throw 'Wicked Engine build failed.' }
     }
     if (-not (Test-Path -LiteralPath $library)) { throw "Wicked Engine library missing at $library" }
-    & cl.exe /nologo /std:c++17 /bigobj /Z7 /DUNICODE /D_UNICODE /MT /O2 /DNDEBUG /D_HAS_EXCEPTIONS=0 /arch:AVX /GR- /permissive- /utf-8 /LD /I"$engine/WickedEngine" "$root/src/WickedSurface.cpp" /Fo:WickedSurface.obj /link /DEBUG /PDB:WorldbenchWicked.pdb /OUT:WorldbenchWicked.dll /IMPLIB:WickedSurface.lib /OPT:REF /OPT:ICF $library dxgi.lib d3d12.lib user32.lib advapi32.lib shell32.lib ole32.lib gdi32.lib ws2_32.lib winmm.lib comdlg32.lib version.lib
+    # Keep the root signatures in the bytecode. The DLL needs no shader files
+    # or compiler at runtime, including on an install without the Windows SDK.
+    $dxc = Join-Path $env:WindowsSdkVerBinPath 'x64/dxc.exe'
+    if (-not (Test-Path -LiteralPath $dxc)) { throw "Windows SDK shader compiler missing at $dxc" }
+    & $Qsb --hlsl 50 -o Navigation.qsb "$root/shaders/navigation.frag"
+    if ($LASTEXITCODE) { throw 'Wicked post-process generation failed.' }
+    & $Qsb -x 'hlsl,50' -o Navigation.generated.hlsl Navigation.qsb
+    if ($LASTEXITCODE) { throw 'Wicked post-process extraction failed.' }
+    foreach ($entry in @('ComposeVS', 'ComposePS', 'NavigationVS', 'NavigationPS')) {
+        $stage = $entry.Substring($entry.Length - 2)
+        $shader = if ($entry.StartsWith('Navigation')) { 'wicked_navigation.hlsl' } else { 'wicked_compose.hlsl' }
+        $profile = $stage.ToLowerInvariant() + '_6_0'
+        & $dxc -nologo -WX -O3 -Qstrip_debug -Qstrip_reflect -I "$outDir" -T $profile -E $entry -Fh "$entry.h" -Vn "wb$entry" "$root/shaders/$shader"
+        if ($LASTEXITCODE) { throw "Wicked $entry shader compilation failed." }
+    }
+    & cl.exe /nologo /std:c++17 /bigobj /Z7 /DUNICODE /D_UNICODE /MT /O2 /DNDEBUG /D_HAS_EXCEPTIONS=0 /arch:AVX /GR- /permissive- /utf-8 /LD /I"$outDir" /I"$engine/WickedEngine" "$root/src/WickedSurface.cpp" /Fo:WickedSurface.obj /link /DEBUG /PDB:WorldbenchWicked.pdb /OUT:WorldbenchWicked.dll /IMPLIB:WickedSurface.lib /OPT:REF /OPT:ICF $library dxgi.lib d3d12.lib user32.lib advapi32.lib shell32.lib ole32.lib gdi32.lib ws2_32.lib winmm.lib comdlg32.lib version.lib
     if ($LASTEXITCODE) { throw 'Wicked Engine surface build failed.' }
 } finally {
     Pop-Location

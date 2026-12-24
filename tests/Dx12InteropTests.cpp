@@ -93,6 +93,7 @@ int main(int argc, char **argv) {
         const int timeout = gpuValidation ? 30000 : 5000;
         const bool wicked = app.arguments().contains("--wicked");
         qputenv("WB_DX12_INTEROP", wicked ? "2" : "1");
+        if (app.arguments().contains("--dxr")) qputenv("WB_DX12_RAYTRACING", "1");
         Dx12Interop bridge;
         std::vector<double> cpu;
         std::vector<Dx12Interop::Draw> draws;
@@ -362,8 +363,8 @@ int main(int argc, char **argv) {
         const auto beforeMasked = bridge.stats();
         frame();
         image = readback(qt.get(), bridge.output());
-        expect(image.pixelColor(410, 144), 0, 0, 0, "reflection mesh leaked into main pass");
-        expect(image.pixelColor(102, 144), 0, 0, 0, "shadow mesh leaked into main pass");
+        expect(image.pixelColor(410, 144), 32, 44, 59, "reflection mesh leaked into main pass");
+        expect(image.pixelColor(102, 144), 32, 44, 59, "shadow mesh leaked into main pass");
         check(bridge.stats().shadowDraws == beforeMasked.shadowDraws + 2 &&
                   bridge.stats().reflectionDraws == beforeMasked.reflectionDraws + 1 &&
                   bridge.stats().drawnMeshes == 2 && bridge.stats().drawnEffectMeshes == 3 &&
@@ -535,6 +536,124 @@ int main(int argc, char **argv) {
             startup.probe(qt.get(), visible, view);
             check(startup.available(), "early shutdown setup failed");
             // Destroy while the background pipeline creation may be running.
+        }
+        if (app.arguments().contains("--dxr")) {
+            // The colored wall is only in the ray list. No screen-space or planar
+            // reflection can reproduce its color, relocation or removal.
+            auto quad = [](float x, float z, float width, float a, float r, float g, float b, bool glass) {
+                auto m = std::make_shared<ChunkMesh>();
+                const std::array<std::array<float,2>,4> uv{{{-1,-1},{1,-1},{1,1},{-1,1}}};
+                auto point = [&](int i) {
+                    return Vertex{x+width*uv[i][0], width*uv[i][1], z, 0,0,1, r,g,b,a, -1,-1};
+                };
+                m->center = {x,0,z};
+                m->lower = {x-width,-width,z};
+                m->upper = {x+width,width,z};
+                if (glass) {
+                    for (int i : {0,1,2,0,2,3}) m->transparent.push_back(point(i));
+                } else {
+                    for (int i=0;i<4;++i) m->opaque.push_back(point(i));
+                    m->opaqueIndices = {0,1,2,0,2,3};
+                }
+                return m;
+            };
+            check(bridge.stats().dxrReady, "DXR pipeline unavailable");
+            bridge.setAntialias(true);
+            draws.resize(2);
+            draws[0].passes = Dx12Interop::MainPass;
+            draws[1].passes = Dx12Interop::RayPass;
+            scene = {};
+            post = {};
+            atlas = sky = QImage();
+            sea.reset();
+            lines.clear();
+            auto camera = [&](float x, float z) {
+                scene[16] = x;
+                scene[18] = z;
+                view.setToIdentity();
+                view.perspective(42, 512.f/288, .1f, 400);
+                view.lookAt({x,0,z}, {0,0,0}, {0,1,0});
+            };
+            auto pixel = [&](const char *label) {
+                frame();
+                const auto stats = bridge.stats();
+                check(bridge.outputComplete() && stats.dxrPresented && stats.rayInstances &&
+                      stats.rayTriangles && stats.rayBytes, "missing traced output");
+                auto result = readback(qt.get(),bridge.output());
+                const auto center = result.pixelColor(256,144);
+                std::fprintf(stderr,"DXR %s: %d %d %d, instances %llu, triangles %llu, builds %llu, reuses %llu\n",
+                             label,center.red(),center.green(),center.blue(),stats.rayInstances,
+                             stats.rayTriangles,stats.rayBuilt,stats.rayReused);
+                const auto folder = qEnvironmentVariable("WB_DXR_EVIDENCE");
+                if (!folder.isEmpty()) check(result.save(folder+"/"+label+".png"),"save DXR evidence");
+                return center;
+            };
+            camera(4,1);
+            for (float tag : {Vertex::GlassSurface,Vertex::IceSurface}) {
+                bool ice = tag == Vertex::IceSurface;
+                visible = {quad(0,0,5,tag,.24f,.35f,.45f,true),quad(-4,1,1.75f,1,1,0,0,false)};
+                const auto red = pixel(ice ? "ice-red" : "glass-red");
+                check(red.red()>red.blue(),"offscreen red wall not reflected");
+                const auto builds = bridge.stats().rayBuilt;
+                draws[1].transform.translate(0,5,0);
+                const auto away = pixel(ice ? "ice-away" : "glass-away");
+                check(away.green()>red.green()+12 && bridge.stats().rayBuilt==builds,
+                      "stale pose or unnecessary geometry build");
+                draws[1].transform.setToIdentity();
+                visible[1] = quad(-4,1,1.75f,1,0,1,0,false);
+                const auto green = pixel(ice ? "ice-green" : "glass-green");
+                check(green.green()>red.green()+30 && green.red()+30<red.red() &&
+                      std::abs(red.blue()-green.blue())<=2,"reflected color did not follow the offscreen wall");
+            }
+            // Same allocation class, different vertices and bounds. A stale
+            // acceleration structure would still intersect the old green wall.
+            auto beforeRecycle = bridge.stats();
+            visible[1] = quad(-4,6,1.75f,1,0,1,0,false);
+            auto recycled = pixel("ice-recycled");
+            check(recycled.red()>50 && bridge.stats().rayBuilt>beforeRecycle.rayBuilt &&
+                  bridge.stats().recycled>beforeRecycle.recycled,"stale geometry after buffer recycling");
+            auto leaf = quad(-4,1,1.75f,-1,1,1,1,false);
+            for (auto &v : leaf->opaque) v.u=v.v=.5f;
+            visible[1] = leaf;
+            atlas = QImage(32,32,QImage::Format_RGBA8888);
+            atlas.fill(Qt::transparent);
+            auto hole = pixel("cutout");
+            atlas.fill(Qt::red);
+            check(pixel("solid-atlas").green()+10 < hole.green(),"ray cutout alpha not respected");
+            atlas = {};
+            camera(0,3);
+            visible = {quad(0,0,2,1,.82f,.82f,.82f,false),quad(1,1,.6f,1,1,0,0,false)};
+            scene[36]=scene[38]=.70710678f;
+            scene[39]=scene[44+3]=scene[48]=scene[49]=scene[50]=scene[51]=scene[128]=1;
+            scene[129]=scene[164]=1.f/64;
+            scene[40]=scene[41]=scene[42]=scene[44]=scene[45]=scene[46]=.3f;
+            scene[43]=.55f;
+            QMatrix4x4 identity;
+            std::copy_n(identity.constData(),16,scene.data()+76);
+            std::copy_n(identity.constData(),16,scene.data()+92);
+            auto shadow = pixel("shadow");
+            visible.resize(1);
+            auto light = pixel("sun");
+            check(light.red()>shadow.red()+70 && bridge.stats().rayInstances==1,"shadow survives deletion");
+            scene[128]=scene[39]=0;
+            const auto rayCount=bridge.stats().rayFrames;
+            frame();
+            check(!bridge.stats().dxrPresented && rayCount==bridge.stats().rayFrames,
+                  "lighting disabled but reported traced opaque draws");
+            post[3]=1;
+            auto neutral = pixel("bounce-neutral");
+            visible.push_back(quad(0,1,4,2,1,0,0,false));
+            auto indirect = pixel("bounce-emitter");
+            check(indirect.red()>neutral.red()+20 && indirect.red()>indirect.green()+20,
+                  "offscreen emission missing from indirect light");
+            // A nearer dark surface occludes the emissive quad in every direction.
+            visible.push_back(quad(0,.5f,5,1,0,0,0,false));
+            draws.push_back(draws[1]);
+            auto blocked = pixel("bounce-shielded");
+            check(blocked.red()+30<indirect.red() && std::abs(blocked.red()-blocked.blue())<=3,
+                  "secondary rays leaked through an opaque surface");
+            check(bridge.stats().raySkipped==0 && !bridge.stats().rayPending, "unexpected trace fallback");
+            std::fprintf(stderr, "DXR color, alpha, shadow, bounce, instancing and removal passed\n");
         }
         return 0;
     } catch (const std::exception &e) {

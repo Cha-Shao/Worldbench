@@ -6,7 +6,7 @@ layout(location=3) in vec2 textureUV;
 layout(location=4) flat in vec2 atlasTile;
 layout(binding=1) uniform sampler2D atlas;
 layout(location=0) out vec4 fragColor;
-layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;} u;
+layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;float navigationRays;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;} u;
 
 layout(binding=2) uniform sampler2D shadowNear;
 layout(binding=3) uniform sampler2D shadowFar;
@@ -86,11 +86,39 @@ vec4 filteredTexture(){
     }
     return result;
 }
+#ifdef WB_DXR
+// The Windows shader bake replaces these typed hooks with inline DXR queries.
+float wbSun(vec3 p, vec3 n, float raster) { return raster; }
+vec3 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return sky; }
+vec3 wbBounce(vec3 p, vec3 n, vec3 ambient, vec2 pixel) { return ambient; }
+#endif
 void main(){
     if(u.effects.z>.5 && worldPos.y<u.water.w-.02)discard;
     // Vertex::material uses the spare alpha range for light level. The
     // opaque terrain page carries per-column emission through its mip chain.
     vec4 sampled=filteredTexture();
+#ifdef WB_BLENDED
+    // Vertex::IceSurface and GlassSurface describe complete volumes. Keep
+    // only the entering surface. Otherwise adjacent blocks exchange front
+    // and back draw order across the screen and form a dark checkerboard.
+    bool ice = abs(baseColor.a+2.) < .1;
+    bool optical = ice || abs(baseColor.a+3.) < .1;
+    if (optical && dot(u.camera.xyz-worldPos,faceNormal) <= 0.) discard;
+    float visibility = 1.;
+    if (optical) {
+        // Clear glass pixels still reflect. The texture controls body tint
+        // and the painted rim, not coverage of the reflecting interface.
+        bool plain = atlasTile.x < 0. || all(equal(atlasTile,vec2(0.)));
+        sampled.a *= ice ? .68 : (plain ? .20 : .54);
+    }
+    float emission=0.;
+    float dryLava=0.;
+    sampled.rgb*=baseColor.rgb;
+    if (!optical) {
+        sampled.a*=clamp(baseColor.a,0.,1.);
+        if (sampled.a<.05) discard;
+    }
+#else
     bool page=atlasTile.x>=0.0 && abs(baseColor.a-3.0)<.5;
     bool cutout=baseColor.a<0.0;
     float emission=baseColor.a>4.5 ? 0.0 : clamp(page ? (1.0-sampled.a)*1.25 : abs(baseColor.a)-1.0,0.0,1.0);
@@ -99,6 +127,7 @@ void main(){
     sampled.a=page ? 1.0 : sampled.a*min(1.0,abs(baseColor.a));
     if(sampled.a<(cutout ? .35 : .05))discard;
     if(cutout)sampled.a=1.0;
+#endif
     float light=0.52+0.48*max(0.0,dot(faceNormal,normalize(vec3(-0.45,0.85,0.3))));
     vec3 col=sampled.rgb*(light+.48*emission+.5*blockLight);
     vec2 uv=abs(faceNormal.y)>0.5?worldPos.xz:(abs(faceNormal.x)>0.5?worldPos.zy:worldPos.xy);
@@ -109,7 +138,17 @@ void main(){
 
     if(u.sunColor.w>0.5){
         vec3 ambient=mix(u.groundColor.rgb,u.skyColor.rgb,faceNormal.y*.5+.5)*u.skyColor.w;
-        vec3 direct=u.sunColor.rgb*max(0.0,dot(faceNormal,u.sunDirection.xyz))*u.sunDirection.w*shadowVisibility(worldPos,faceNormal);
+        float sunlight=shadowVisibility(worldPos,faceNormal);
+#ifdef WB_DXR
+        sunlight=wbSun(worldPos,faceNormal,sunlight);
+#ifndef WB_BLENDED
+        ambient=wbBounce(worldPos,faceNormal,ambient,gl_FragCoord.xy);
+#endif
+#endif
+#ifdef WB_BLENDED
+        visibility=sunlight;
+#endif
+        vec3 direct=u.sunColor.rgb*max(0.0,dot(faceNormal,u.sunDirection.xyz))*u.sunDirection.w*sunlight;
         col=sampled.rgb*(ambient+direct+blockLight+vec3(1.45*emission))*u.groundColor.w;
         if(u.envFlags.z>0.5){
             // Keep low settings useful over large maps; high settings also work
@@ -123,6 +162,34 @@ void main(){
         }
         col=col/(vec3(1.0)+col*.35);
     }
+#ifdef WB_BLENDED
+    if (optical) {
+        vec3 ray = normalize(worldPos-u.camera.xyz);
+        vec3 normal = normalize(faceNormal);
+        float cosine = clamp(-dot(ray,normal),0.,1.);
+        float f0 = ice ? .02 : .04;
+        float fresnel = f0+(1.-f0)*pow(1.-cosine,5.);
+        // A clear voxel volume has a rear interface too. Account for
+        // internal reflections analytically without drawing back faces.
+        float transmission = ice ? .68 : 1.;
+        fresnel += transmission*fresnel*(1.-fresnel)/(1.+fresnel);
+        vec3 reflection = wbEnvironmentReflection(reflect(ray,normal),ice,visibility);
+#ifdef WB_DXR
+        reflection = wbReflect(worldPos,normal,reflect(ray,normal),reflection);
+#endif
+        // Work in premultiplied contributions, then recover straight RGB
+        // for both renderers' SRC_ALPHA blend. Reflection must not be
+        // attenuated by texture alpha a second time.
+        // A UNORM target clamps the source before blending. Move any
+        // highlight above white into the reflected coverage so a clear
+        // pane has the same glint with and without the FP16 post pass.
+        float peak = max(1.,max(reflection.r,max(reflection.g,reflection.b)));
+        float reflected = min(1.,peak*fresnel);
+        float body = (1.-reflected)*sampled.a;
+        sampled.a = body+reflected;
+        col = (col*body+reflection*(reflected/peak))/sampled.a;
+    }
+#endif
     if(u.renderData.w>.5)
         col*=1.0-edge*.32*(1.0-smoothstep(100.0,300.0,distance(worldPos,u.camera.xyz)));
     // Beer-Lambert extinction along the actual visible ray inside the water.

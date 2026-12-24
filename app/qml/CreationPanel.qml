@@ -12,6 +12,7 @@ Pane {
  readonly property string kind:asset.kind || ""
  readonly property bool rangePreset:kind==="range" || kind==="materialRange"
  readonly property bool graph:rangePreset || ["graph","material"].includes(kind)
+ property Item assetViewport
  signal placeRequested()
  signal assetRequested(string id)
  background:Rectangle{color:Theme.panel}
@@ -35,11 +36,19 @@ Pane {
    PcgGraphEditor {Layout.fillWidth:true;Layout.fillHeight:true;graphId:panel.asset.id||"";rangePreset:panel.rangePreset;onGraphImported:id=>panel.assetRequested(id)}
   }
  }
- Component {id:structurePage;AssetEditor {assetId:panel.asset.id||"";kind:panel.kind;onPlaceRequested:panel.placeRequested()}}
+ Component {
+  id:structurePage
+  AssetEditor {
+   id:structurePageEditor
+   assetId:panel.asset.id||"";kind:panel.kind;onPlaceRequested:panel.placeRequested()
+   Binding {target:panel;property:"assetViewport";value:structurePageEditor.buildingViewport}
+  }
+ }
  Component {
   id:terrainPage
   ColumnLayout {
    id:workspace
+   Binding {target:panel;property:"assetViewport";value:terrainView}
    spacing:0
    Settings {id:prefs;category:"TerrainWorkspace";property int splitMode:0;property bool showInstance:true}
    readonly property real workWidth: width-(terrainControls.visible?terrainControls.width:0)

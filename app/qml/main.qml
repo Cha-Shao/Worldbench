@@ -32,6 +32,12 @@ ApplicationWindow {
     readonly property bool alongside: !!activeId && !!editorSplit && editorSplit.mode!=="home"
     readonly property bool sceneVisible: inScene || (alongside && !projectHubOpen)
     readonly property bool sceneInput: inScene || (sceneVisible && !editorSplit.panelFocused)
+    readonly property var renderViewport: sceneInput ? editor.cameraController :
+                                         (editorSplit?.assetViewport ?? (sceneVisible ? editor.cameraController : null))
+    function openRendererSettings() {
+        settingsContent.page = "performance"
+        settingsDialog.open()
+    }
     function arrange(id,edge) {
         if(id) activate(id)
         if(editorSplit && activeId) editorSplit.place(edge)
@@ -380,6 +386,7 @@ ApplicationWindow {
         }
         WorkbenchMenu {
             title: qsTr("视图")
+            Action { icon.name: "settings"; text: qsTr("视口渲染模式…"); enabled: Qt.platform.os === "windows"; onTriggered: win.openRendererSettings() }
             Action {icon.name:"expand"; text: qsTr("全图高精度渲染…"); enabled: win.inScene && !editor.commandBusy && !editor.fullRender.busy; onTriggered: fullRenderDialog.open() }
             Action {text:qsTr("资产浏览器独立窗口");onTriggered:win.browserSplit.place("float")}
             Action {text:qsTr("与场景左右分屏");enabled:!!win.activeId;onTriggered:win.arrange(win.activeId,"right")}
@@ -708,6 +715,7 @@ ApplicationWindow {
                 Component.onCompleted:win.browserSplit=shelfHost
                 primary: PanelSplit {
                     id:assetHost;objectName:"assetHost";anchors.fill:parent
+                    readonly property var assetViewport: creationPanel.assetViewport
                     canEditParts:win.inBuilder && win.canEditObjects
                     shortcutRevision:win.shortcutRevision
                     onClipboardRequested:action=>win.objectClipboard(action)
@@ -716,6 +724,7 @@ ApplicationWindow {
                     Component.onCompleted:win.editorSplit=assetHost
                     primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible}
                     content: CreationPanel {
+                        id:creationPanel
                         anchors.fill:parent;asset:win.activeAsset
                         onPlaceRequested:win.activate("")
                         onAssetRequested:id=>win.openAsset(id)
@@ -860,7 +869,7 @@ ApplicationWindow {
         title: qsTr("偏好设置")
         modal: false; width: Math.min(900, win.width - 60); height: Math.min(680, win.height - 100)
         anchors.centerIn: parent; standardButtons: Dialog.Close
-        contentItem: SettingsPanel { id: settingsContent; objectName: "settingsContent" }
+        contentItem: SettingsPanel { id: settingsContent; objectName: "settingsContent"; statusViewport: win.renderViewport }
     }
     Dialog {
         id: mcpDialog; title: qsTr("MCP / LLM 接入"); modal: true; width: 670; anchors.centerIn: parent
@@ -971,6 +980,18 @@ ApplicationWindow {
                     verticalAlignment: Text.AlignVCenter
                 }
                 onClicked: warningPopup.open()
+            }
+            WorkbenchButton {
+                objectName: "rendererStatusButton"
+                visible: Qt.platform.os === "windows" && !!win.renderViewport
+                flat: true; implicitHeight: 23; font.pixelSize: 11
+                text: ["Qt", qsTr("Wicked 加载中"), "Wicked", "Wicked · DXR", qsTr("Qt · 回退"),
+                       qsTr("Wicked · 无光追"), qsTr("Qt · 临时"), qsTr("Wicked · 远景"), qsTr("Wicked · 待用")][settingsContent.rendererStatus] || "Qt"
+                ToolTip.visible: hovered
+                ToolTip.delay: 300
+                ToolTip.text: settingsContent.rendererStatusText
+                Accessible.name: settingsContent.rendererStatusText
+                onClicked: win.openRendererSettings()
             }
             Label { objectName:"backgroundBuildStatus";text: editor.exportBusy ? qsTr("烘焙 ") + editor.exportProgress + "%" : editor.meshBusy ? qsTr("网格更新中") : qsTr("就绪"); color: Theme.accent; font.pixelSize: 11 }
             WorkbenchButton { text: qsTr("导出日志"); visible: editor.exportBusy; implicitHeight: 28; onClicked: exportProgress.present() }

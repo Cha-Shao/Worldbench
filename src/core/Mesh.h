@@ -13,6 +13,9 @@ struct Vertex {
     // Terrain page alpha encodes 1 - 0.8 * emission. Zero is reserved for
     // open lava, whose top can be below sea level with no water above it.
     static constexpr float SurfacePage = 3.f, ExposedLava = 4.f;
+    // Transparent pass only. These identify closed volumes independently
+    // of the texture alpha, including fully clear glass texels.
+    static constexpr float IceSurface = -2.f, GlassSurface = -3.f;
     // Keep the vertex stride unchanged. Decode before interpolation, including
     // on simplified triangles whose vertices can have different light colors.
     static constexpr float Incident = 5.f;
@@ -22,6 +25,8 @@ struct Vertex {
         return QVector3D(rgb&255,(rgb>>8)&255,(rgb>>16)&255)*(1.65f/255.f);
     }
     static float material(const BlockModel &model, const ModelFace &face) {
+        if (model.opticalCube == BlockModel::OpticalCube::Ice) return IceSurface;
+        if (model.opticalCube == BlockModel::OpticalCube::Glass) return GlassSurface;
         if (model.translucent) return face.color.w();
         const float value = face.color.w() + model.emission;
         return face.doubleSided ? -value : value;

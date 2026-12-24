@@ -4,21 +4,27 @@
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
 #include <QMatrix4x4>
+#include <QProperty>
 #include <QQuickRhiItem>
 #include <QSet>
 #include <QTimer>
 #include <deque>
 
 struct RenderMetrics {
+    // 0 Qt, 1 loading, 2 Wicked, 3 Wicked DXR, 4 Qt fallback,
+    // 5 Wicked without requested DXR, 6 temporary Qt, 7 distant view, 8 no active ray effect.
+    std::atomic<int> rendererStatus{0};
     std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0};
     std::atomic_int previewCopies{0}, blurFrames{0}, giFrames{0};
     std::atomic<uint64_t> sharedCopies{0}, sharedUploads{0}, sharedReuses{0}, sharedBusy{0}, sharedSkipped{0};
     std::atomic<uint64_t> sharedComplete{0}, sharedPresented{0}, sharedPending{0}, sharedFrameDropped{0},
         sharedVisible{0}, sharedDrawn{0}, sharedTextureBytes{0}, sharedResidentBytes{0}, sharedUploadBytes{0},
         sharedDrawCalls{0}, sharedAlpha{0}, sharedWater{0}, sharedSky{0}, sharedShadow{0}, sharedReflections{0},
-        sharedInstances{0}, sharedToken{0}, sharedOutputToken{0};
+        sharedInstances{0}, sharedToken{0}, sharedOutputToken{0}, sharedRecycled{0}, sharedSpareBytes{0};
+    std::atomic<uint64_t> rayFrames{0}, rayDraws{0}, rayInstances{0}, rayTriangles{0}, rayBytes{0},
+        rayPending{0}, raySkipped{0}, rayBuilt{0}, rayReused{0};
     std::atomic_bool sharedActive{false}, sharedWicked{false}, sharedRayCapable{false};
-    std::atomic_int submitMicros{0}, uploadKiB{0}, residentKiB{0}, draws{0};
+    std::atomic_int rayWaitMicros{0}, submitMicros{0}, uploadKiB{0}, residentKiB{0}, draws{0};
     std::atomic_int effectKiB{0}, shadowUpdates{0}, reflectionUpdates{0};
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
         objectBatches{0};
@@ -35,6 +41,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(QVariantList builderOverlay READ builderOverlay NOTIFY cameraChanged)
     Q_PROPERTY(Editor *editor READ editor WRITE setEditor NOTIFY editorChanged)
     Q_PROPERTY(QString renderText READ renderText NOTIFY metricsChanged)
+    Q_PROPERTY(int rendererMode READ rendererMode WRITE setRendererMode NOTIFY rendererModeChanged)
+    Q_PROPERTY(int rendererStatus READ rendererStatus NOTIFY rendererStatusChanged)
     Q_PROPERTY(bool uploadFailed READ uploadFailed NOTIFY metricsChanged)
     Q_PROPERTY(QString cameraText READ cameraText NOTIFY cameraChanged)
     Q_PROPERTY(QString hitText READ hitText NOTIFY cameraChanged)
@@ -129,6 +137,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setScreenGI(bool);
     QMatrix4x4 previousProjection() const { return m_previousProjection; }
     QVector3D cameraDelta() const { return m_cameraDelta; }
+    bool navigatingRays() const { return m_restoreRays.isActive(); }
     float shutterFraction() const { return m_shutterFraction; }
     int motionBlurStrength() const { return m_motionBlurStrength; }
     void setMotionBlurStrength(int value);
@@ -194,6 +203,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE void frameWorld();
     Q_INVOKABLE bool handlesNavigation(int buttons, int modifiers) const;
     QString renderText() const;
+    int rendererMode() const { return m_rendererMode; }
+    void setRendererMode(int mode);
+    int rendererStatus() const { return m_rendererStatus; }
     bool uploadFailed() const { return m_metrics->uploadFailed.load(); }
     std::shared_ptr<RenderMetrics> renderMetrics() const { return m_metrics; }
     Q_INVOKABLE void focusTarget();
@@ -205,6 +217,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     wb::Hit hit() const { return m_hit; }
     std::shared_ptr<std::atomic_int> frameCounter() const { return m_frames; }
   signals:
+    void rendererModeChanged();
+    void rendererStatusChanged();
     void metricsChanged();
     void editorChanged();
     void transparentWaterChanged();
@@ -373,8 +387,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     static QVector3D gizmoAnchor(const wb::TerrainInstance &i);
     void refreshIcons(bool force = false);
     int m_renderScale = 100, m_shadowQuality = 2;
+    int m_rendererMode = 0, m_rendererStatus = 0;
+    QPropertyNotifier m_rendererModeNotifier;
     bool m_screenGI=true,m_navigationScale=true,m_motionBlur=false,m_reducePixels=false;
-    QTimer m_restorePixels,m_endBlur,m_recenterDetail;
+    QTimer m_restorePixels,m_endBlur,m_recenterDetail,m_restoreRays;
     QPoint m_detailCenter;
     uint64_t m_centerRevision=~uint64_t(0);
     QElapsedTimer m_lastMotion;

@@ -26,7 +26,7 @@ ColumnLayout {
      WorkbenchCheckBox {text:modelData.title;checked:panel.env[modelData.key];Layout.fillWidth:true;onToggled:panel.change(modelData.key,checked)}
      HelpIcon {
       hint:modelData.key==="sky"?qsTr("天空云层随时间移动并参与水面反射。支持本地 2:1 HDR、EXR、PNG、JPG、TGA 等经纬度天空图替换背景。"):
-           modelData.key==="sun"?qsTr("阴影使用局部和全图两级贴图。在偏好设置可选近景 1024、2048 或 4096 分辨率和 PCF 过滤。尚不支持体积云雾与间接光照。"):
+           modelData.key==="sun"?qsTr("硬件光追为近处物体计算太阳或月光阴影，远处使用阴影贴图。可在偏好设置中调整阴影和间接光。"):
            qsTr("开启光照预览与大气后生效。0% 无雾，50% 时约 3606 格衰减至 37%，100% 时约 250 格。")
      }
     }

@@ -36,6 +36,13 @@ const float corners[6][4][3] = {
 QString qualified(QString s) {
     return s.contains(':') ? s : "minecraft:" + s;
 }
+BlockModel::OpticalCube opticalMaterial(const QString &name) {
+    if (name.endsWith(":ice") || name.endsWith(":frosted_ice"))
+        return BlockModel::OpticalCube::Ice;
+    if (name.endsWith(":glass") || name.endsWith("_glass"))
+        return BlockModel::OpticalCube::Glass;
+    return BlockModel::OpticalCube::None;
+}
 QVector3D vec(const QJsonValue &v, QVector3D def = {}) {
     const auto a = v.toArray();
     if (a.size() != 3)
@@ -173,14 +180,19 @@ std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) 
     const bool snow = validSnow(state);
     const float height = snow ? state.properties.value("layers", "8").toInt() / 8.f : b == Slab ? .5f : 1.f;
     m->full = height == 1.f;
-    m->translucent = b == Glass || b == Water;
+    m->opticalCube = b == Glass ? BlockModel::OpticalCube::Glass : opticalMaterial(state.name);
+    m->translucent = m->opticalCube != BlockModel::OpticalCube::None || b == Water;
     m->fallback = b >= BlockCount && !snow;
     for (int f = 0; f < 6; ++f) {
         ModelFace face;
         face.normal = normals[f];
         face.cull = (!m->full && f == 2) ? -1 : f;
         face.color = b < BlockCount ? QVector4D(c.r, c.g, c.b, c.a) : QVector4D(1, 0.1f, 0.8f, 1);
-        if (snow)
+        if (m->opticalCube == BlockModel::OpticalCube::Ice)
+            face.color = {.61f, .81f, .98f, .65f};
+        else if (m->opticalCube == BlockModel::OpticalCube::Glass)
+            face.color = {.66f, .85f, .9f, .30f};
+        else if (snow)
             face.color = {.93f, .97f, 1.f, 1.f};
         else if (state.name == "minecraft:lava")
             face.color = {.85f, .41f, .1f, 1};
@@ -561,8 +573,9 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
             }
         return f;
     }
-    m->translucent = state.name.contains("glass") && !state.name.contains("pane") ||
-                     state.name.endsWith(":ice") || state.name.endsWith(":frosted_ice") ||
+    const auto optical = opticalMaterial(state.name);
+    m->translucent = optical != BlockModel::OpticalCube::None ||
+                     (state.name.contains("glass") && !state.name.contains("pane")) ||
                      state.name.contains("slime") ||
                      state.name.contains("honey_block");
     for (const auto &application : applied) {
@@ -736,6 +749,23 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
         return fallback;
     }
     m->leafCube = m->full && state.name.endsWith("_leaves");
+    if (m->full && m->faces.size() == 6 && optical != BlockModel::OpticalCube::None) {
+        // Some packs omit cullface even on a unit cube. Only infer it
+        // when all six normals map to distinct axis-aligned directions.
+        int mask = 0;
+        int axes[6]{};
+        for (int i = 0; i < 6; ++i)
+            for (int d = 0; d < 6; ++d)
+                if ((m->faces[i].normal - normals[d]).lengthSquared() < 1e-8f) {
+                    axes[i] = d;
+                    mask |= 1 << d;
+                }
+        if (mask == 63) {
+            m->opticalCube = optical;
+            for (int i = 0; i < 6; ++i)
+                m->faces[i].cull = axes[i];
+        }
+    }
     // Alpha-cutout textures (leaves, plants, glass panes) cannot occlude adjacent blocks.
     if (state.name.contains("leaves") || state.name.contains("glass") || m->translucent)
         m->full = false;

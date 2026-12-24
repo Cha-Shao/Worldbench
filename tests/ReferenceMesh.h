@@ -1,4 +1,5 @@
 #pragma once
+#include "core/BlockLight.h"
 #include "core/Mesh.h"
 #include <algorithm>
 namespace wb {
@@ -18,9 +19,11 @@ inline MeshPtr referenceChunkMesh(const World &w, int cx, int cz, uint64_t rev) 
         return w.blockAtHeight(x, y, z, h);
     };
     int maxY = std::max(40, w.seaLevel + 1);
+    VoxelLights lights;
     for (auto [k, v] : w.overrides) {
         int x, y, z;
         w.decode(k, x, y, z);
+        lights.add(w, x, y, z, v);
         if (floorDiv(x, 16) == cx && floorDiv(z, 16) == cz)
             maxY = std::max(maxY, y + 1);
     }
@@ -41,6 +44,8 @@ inline MeshPtr referenceChunkMesh(const World &w, int cx, int cz, uint64_t rev) 
                         Block nb = blockAt(x + n[0], y + n[1], z + n[2]);
                         const auto &neighbor = *w.models[nb];
                         if ((nb == b && m.translucent) ||
+                            (m.opticalCube != BlockModel::OpticalCube::None &&
+                             neighbor.opticalCube != BlockModel::OpticalCube::None) ||
                             (neighbor.full && !neighbor.translucent && nb != Air))
                             continue;
                     }
@@ -48,13 +53,20 @@ inline MeshPtr referenceChunkMesh(const World &w, int cx, int cz, uint64_t rev) 
                         const auto &p = face.points[t];
                         const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
                         auto c = face.color;
-                        if (!m.translucent)
+                        if (m.opticalCube == BlockModel::OpticalCube::Ice)
+                            c.setW(Vertex::IceSurface);
+                        else if (m.opticalCube == BlockModel::OpticalCube::Glass)
+                            c.setW(Vertex::GlassSurface);
+                        else if (!m.translucent)
                             c.setW((face.doubleSided ? -1.f : 1.f) * (c.w() + m.emission));
                         vertices.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(),
                                             c.y(), c.z(), c.w(), face.uv[t].x(), face.uv[t].y()});
                     }
                 }
             }
+    // Keep the exhaustive geometry comparison exact when a fixture has
+    // emitters. The production mesh stores incident light in vertex alpha.
+    lights.illuminate(w, *mesh, [&](int x, int y, int z) { return w.block(x, y, z); });
     return mesh;
 }
 } // namespace wb

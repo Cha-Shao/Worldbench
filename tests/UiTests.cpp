@@ -1764,6 +1764,20 @@ int main(int argc, char **argv) {
             editor.setLanguage("en");
             check(heading->property("text")=="Preferences" && QSettings().value("interface/language")=="en" &&
                   QCoreApplication::translate("Node","晶格化")=="Crystallize","switch live and persist");
+#ifdef Q_OS_WIN
+            auto *renderer = win->findChild<QObject *>("rendererMode");
+            auto *rendererBadge = win->findChild<QQuickItem *>("rendererStatusButton");
+            const bool wickedLaunch = qEnvironmentVariableIntValue("WB_DX12_INTEROP") == 2 &&
+                                      qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1;
+            const int initialMode = wickedLaunch ? (qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") == 1 ? 2 : 1) : 0;
+            check(renderer && rendererBadge && rendererBadge->isVisible() &&
+                      renderer->property("count").toInt() == 3 &&
+                      renderer->property("currentIndex").toInt() == initialMode && v->rendererMode() == initialMode &&
+                      !QSettings().contains("rendering/rendererMode"),
+                  "startup mode is available without writing a renderer preference");
+            check(initialMode || renderer->property("currentText") == "Qt (default)",
+                  "the default renderer label follows the language");
+#endif
             editor.setLanguage("invalid");
             check(editor.language()=="en"&&QCoreApplication::translate("Node","自定义内容")=="自定义内容",
                   "missing key and unknown pack fall back safely");
@@ -1874,8 +1888,39 @@ int main(int argc, char **argv) {
                 editor.resetShortcuts();
             }
             v->resetCamera();
+#ifdef Q_OS_WIN
+            check(QMetaObject::invokeMethod(rendererBadge, "clicked") && settings->property("page") == "performance" &&
+                      dialog->property("visible").toBool(), "renderer badge opens performance preferences");
+            {
+                const auto camera = v->cameraState();
+                const auto modifiedBefore = editor.modified();
+                Viewport other;
+                auto chooseRenderer = [&](int mode) {
+                    check(QMetaObject::invokeMethod(renderer, "activated", Q_ARG(int, mode)) &&
+                              v->rendererMode() == mode && other.rendererMode() == mode &&
+                              renderer->property("currentIndex").toInt() == mode &&
+                              QSettings().value("rendering/rendererMode", -1).toInt() == mode,
+                          "explicit renderer choice persists and reaches existing viewports");
+                };
+                chooseRenderer(1);
+                chooseRenderer(2);
+                check(rendererBadge->property("text") == "Wicked 加载中" &&
+                          renderer->property("currentText") == "Wicked Engine + 硬件光追",
+                      "requesting DXR does not claim a ray-traced frame");
+                Viewport openedLater;
+                check(openedLater.rendererMode() == 2, "new viewports inherit an explicit renderer choice");
+                openedLater.setRendererMode(17);
+                check(v->rendererMode() == 2 && QSettings().value("rendering/rendererMode").toInt() == 2,
+                      "invalid renderer does not change the preference");
+                chooseRenderer(0);
+                check(openedLater.rendererMode() == 0 && rendererBadge->property("text") == "Qt" &&
+                          editor.modified() == modifiedBefore && camera == v->cameraState(),
+                      "returning to Qt preserves project and camera state");
+            }
+#else
             settings->setProperty("page", "performance");
             QMetaObject::invokeMethod(dialog, "open");
+#endif
             QTest::qWait(100);
             auto *budgetInput = win->findChild<QObject *>("terrainMemoryPercent");
             check(budgetInput && budgetInput->setProperty("value", 35) &&

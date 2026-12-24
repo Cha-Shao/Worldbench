@@ -25,13 +25,19 @@ struct ModelFace {
     bool doubleSided = false, unshaded = false;
 };
 struct BlockModel {
+    // A complete optical volume has a boundary, but does not hide the
+    // opaque backing visible through it. Partial models stay on their own
+    // cullface rules, including panes and two-sided sheets.
+    enum class OpticalCube { None, Ice, Glass };
     std::vector<ModelFace> faces;
     bool full = false, translucent = false, fallback = false;
     bool leafCube = false;
+    OpticalCube opticalCube = OpticalCube::None;
     float emission = 0; // Relative self-illumination, independent of face orientation.
     bool hidesFace(const BlockModel &neighbor, bool sameState) const {
         return (neighbor.full && !neighbor.translucent) || (leafCube && neighbor.leafCube) ||
-               (sameState && translucent);
+               (sameState && translucent) ||
+               (opticalCube != OpticalCube::None && neighbor.opticalCube != OpticalCube::None);
     }
     QString thumbnail, diagnostic;
 };

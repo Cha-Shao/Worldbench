@@ -1,4 +1,8 @@
 #include "Dx12Interop.h"
+#include "DxrScene.h"
+#ifdef WB_DXR
+#include "WorldbenchDxr.h"
+#endif
 #include <QCoreApplication>
 #include <QDebug>
 #include <QFile>
@@ -29,17 +33,20 @@ using Microsoft::WRL::ComPtr;
 constexpr UINT MiB = 1024 * 1024;
 constexpr DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr UINT MaxNewResources = 64, MaxMipLevels = 15;
-constexpr UINT FirstSurface = 8, FirstMipView = FirstSurface + Dx12Interop::MaxMeshes;
-constexpr UINT MaxViews = FirstMipView + (MaxNewResources + 5) * MaxMipLevels * 2;
+constexpr UINT LightPage = 8, SurfacePage = 9, FirstSurface = 10, FirstMipView = FirstSurface + Dx12Interop::MaxMeshes;
+constexpr UINT FirstRaw = FirstMipView + (MaxNewResources + 5) * MaxMipLevels * 2;
+constexpr UINT MaxViews = FirstRaw + DxrScene::MaxMeshes;
+static_assert(sizeof(Vertex) == 48 && offsetof(Vertex, r) == 24 && offsetof(Vertex, u) == 40);
 constexpr UINT MaxDynamicBytes = 44 * MiB;
 constexpr UINT White = 0, Atlas = 1, Sea = 2, Sky = 3, Near = 4, Far = 5, Reflection = 6, SceneColor = 7;
 constexpr UINT Frame = 0, CloseCascade = 1, DistantCascade = 2, Mirror = 3, Linear = 4;
+constexpr UINT Irradiance = 5, Receiver = 6, TargetCount = 7;
 constexpr UINT alignUp(UINT n, UINT alignment) {
     return (n + alignment - 1) & ~(alignment - 1);
 }
 using Scene = std::array<float, 200>; // shaders/voxel.vert Scene block (std140)
 using Offset = std::array<float, 3>;
-enum Pass { Opaque, Transparent, WaterPass, SkyDome, Shadow, Post, BoundsLines, PassCount };
+enum Pass { Opaque, Transparent, WaterPass, SkyDome, Shadow, Post, BoundsLines, BoundsFill, PassCount };
 
 // Pixel shaders are the same QSB programs as QRhi. Downsample on the GPU
 // after each complete upload, including odd dimensions and alpha/emission.
@@ -166,6 +173,10 @@ struct Dx12Interop::Impl {
         using Open = void *(*)(unsigned, unsigned, ID3D12CommandQueue **, ID3D12Resource **, HANDLE *, int *);
         using Resize = int (*)(void *, unsigned, unsigned, ID3D12Resource **, HANDLE *);
         Resize resize = nullptr;
+        using Render = int (*)(void *, ID3D12CommandList *, const float *, int, int);
+        using SceneTarget = ID3D12Resource *(*)(void *);
+        Render render = nullptr;
+        SceneTarget sceneTarget = nullptr;
         using Close = void (*)(void *);
         Close close = nullptr;
         void *surface = nullptr;
@@ -191,6 +202,7 @@ struct Dx12Interop::Impl {
     ComPtr<ID3D12RootSignature> root, computeRoot, postRoot;
     ComPtr<ID3D12PipelineState> pipelines[PassCount], linearPipelines[PassCount], mipPipeline;
     UINT viewStride = 0, rtvStride = 0, dsvStride = 0;
+    UINT streamLimit = UINT(FrameBytes);
     UINT cursor = 0, dynamicCursor = 0, mipCursor = FirstMipView, creations = 0;
     uint8_t *mapped = nullptr;
     UINT width, height;
@@ -198,6 +210,14 @@ struct Dx12Interop::Impl {
     uint64_t submitted = 0, renderingToken = 0, copiedToken = 0;
     bool renderedAll = false, copiedAll = false, hasOutput = false;
     Stats stats;
+    const bool useWicked, wantRays, sameFrame;
+    bool antialias = false, renderedRays = false, canTrace = false;
+    std::array<uint64_t, 3> versions{}, cached{};
+    std::unique_ptr<DxrScene> rayScene;
+    DxrScene::Result rayFrame;
+    std::vector<DxrScene::Input> rayInputs;
+    ComPtr<ID3D12RootSignature> rayRoot;
+    ComPtr<ID3D12PipelineState> rayPipelines[2][3];
     uint64_t geometryBudget = 1536ull * MiB, textureBudget = 512ull * MiB;
     struct Texture {
         ComPtr<ID3D12Resource> gpu;
@@ -210,8 +230,9 @@ struct Dx12Interop::Impl {
         std::weak_ptr<const void> identity;
         ComPtr<ID3D12Resource> gpu;
         UINT allocated = 0, uploaded = 0;
-        uint64_t usedFrame = 0;
+        uint64_t usedFrame = 0, generation = 0;
         UINT total = 0;
+        bool optical = false;
     };
     struct Target {
         ComPtr<ID3D12Resource> color, depth;
@@ -226,18 +247,33 @@ struct Dx12Interop::Impl {
         float distance = 0;
         bool hasWater() const { return draw.water && !mesh->water.empty(); }
     };
-    Target targets[5];
+    Target targets[TargetCount];
+    bool useIrradiance = false;
+    ComPtr<ID3D12PipelineState> irradiancePipeline;
     Texture white, atlas, mask, sky;
     QImage fallback{1, 1, QImage::Format_RGBA8888};
     std::weak_ptr<const SeaExclusion> maskKey;
     std::map<const void *, Range> resident;
+    // Buffers decay to COMMON after the previous submission. Recycle only
+    // after ready(), always re-upload the streams and invalidate the old BLAS.
+    std::multimap<UINT,ComPtr<ID3D12Resource>> spare;
+    uint64_t generation = 0, spareBytes = 0;
+    void trimSpare(uint64_t maximum) {
+        while (spareBytes > maximum && !spare.empty()) {
+            auto it=std::prev(spare.end());
+            spareBytes-=it->first;
+            spare.erase(it);
+        }
+    }
     std::map<qint64, Texture> pages;
     std::vector<UINT> freeViews;
     std::vector<Item> items;
     std::vector<const Item *> blended;
     ComPtr<ID3D12InfoQueue> debug;
     std::future<void> compiling;
-    explicit Impl(QRhi *rhi, QSize size) : rhi(rhi), width(size.width()), height(size.height()) {
+    explicit Impl(QRhi *rhi, QSize size, bool wicked, bool dxr, bool immediate)
+        : rhi(rhi), width(size.width()), height(size.height()), useWicked(wicked),
+          wantRays(dxr), sameFrame(immediate) {
         fallback.fill(Qt::white);
         for (UINT i = FirstMipView; i > FirstSurface; --i)
             freeViews.push_back(i - 1);
@@ -276,7 +312,7 @@ struct Dx12Interop::Impl {
             geometryBudget = (std::min)(geometryBudget, uint64_t(info.DedicatedVideoMemory) / 8);
             textureBudget = (std::min)(textureBudget, uint64_t(info.DedicatedVideoMemory) / 16);
         }
-        if (qEnvironmentVariableIntValue("WB_DX12_INTEROP") == 2) {
+        if (useWicked) {
             // Avoid entering Wicked's unsupported-device fatal error path.
             if (!IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE))
                 throw Failure{E_NOINTERFACE, "Wicked AVX support"};
@@ -296,7 +332,9 @@ struct Dx12Interop::Impl {
             auto open = reinterpret_cast<Engine::Open>(engine->library.resolve("wbWickedOpen"));
             engine->close = reinterpret_cast<Engine::Close>(engine->library.resolve("wbWickedClose"));
             engine->resize = reinterpret_cast<Engine::Resize>(engine->library.resolve("wbWickedResize"));
-            if (!open || !engine->close || !engine->resize)
+            engine->render = reinterpret_cast<Engine::Render>(engine->library.resolve("wbWickedRender"));
+            engine->sceneTarget = reinterpret_cast<Engine::SceneTarget>(engine->library.resolve("wbWickedScene"));
+            if (!open || !engine->close || !engine->resize || !engine->render || !engine->sceneTarget)
                 throw Failure{E_NOINTERFACE, "Wicked surface library"};
             int rt = 0;
             ID3D12CommandQueue *q = nullptr;
@@ -337,10 +375,22 @@ struct Dx12Interop::Impl {
         // File loading and D3D12 pipeline creation can take hundreds of
         // milliseconds on a cold cache. Keep QRhi and scene data exclusively
         // on the render thread. The worker touches the D3D12 device only.
-        compiling = std::async(std::launch::async, [this] { createPipeline(); });
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
         device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options));
-        stats.raytracing = options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+        stats.raytracing = options.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+#ifdef WB_DXR
+        D3D12_FEATURE_DATA_SHADER_MODEL model{D3D_SHADER_MODEL_6_5};
+        D3D12_FEATURE_DATA_D3D12_OPTIONS caps{};
+        if (wantRays && stats.raytracing &&
+            SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof model)) &&
+            model.HighestShaderModel >= D3D_SHADER_MODEL_6_5 &&
+            SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &caps, sizeof caps)) &&
+            caps.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2) {
+            const uint64_t budget = (std::min)(768ull * MiB, geometryBudget / 2);
+            rayScene = std::make_unique<DxrScene>(device.Get(), budget);
+        }
+#endif
+        compiling = std::async(std::launch::async, [this] { createPipeline(); });
         qInfo() << "DX12 shared target" << QString::fromWCharArray(info.Description) << "DXR tier"
                 << int(options.RaytracingTier);
     }
@@ -374,17 +424,24 @@ struct Dx12Interop::Impl {
         const auto props = heap();
         if (id == Frame)
             t.color = target;
-        else {
+        else if (engine && id == Linear) {
+            t.color = engine->sceneTarget(engine->surface);
+            if (!t.color) throw Failure{E_FAIL, "Wicked scene target"};
+        } else {
             const bool mirror = id == Mirror;
             t.levels = mirror ? std::bit_width((std::max)(w, h)) : 1;
             D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
             if (mirror)
                 flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            const auto fmt = id == Linear ? DXGI_FORMAT_R16G16B16A16_FLOAT
+            const auto fmt = id >= Linear ? DXGI_FORMAT_R16G16B16A16_FLOAT
                              : mirror     ? Format
                                           : DXGI_FORMAT_R32_FLOAT;
             const auto desc = imageDesc(w, h, fmt, flags, t.levels);
-            D3D12_CLEAR_VALUE clear{desc.Format, {mirror ? 0.f : 1.f, 0.f, 0.f, 1.f}};
+            D3D12_CLEAR_VALUE clear{desc.Format, {1.f, 0.f, 0.f, 1.f}};
+            if (mirror)
+                clear = {fmt, {32.f / 255, 44.f / 255, 59.f / 255, 1.f}};
+            if (id >= Irradiance)
+                clear = {fmt, {0.f, 0.f, 0.f, 0.f}};
             if (id == Linear)
                 clear = {fmt, {32.f / 255, 44.f / 255, 59.f / 255, 0.f}};
             verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
@@ -392,12 +449,15 @@ struct Dx12Interop::Impl {
                                                    IID_PPV_ARGS(&t.color)),
                    "effect target");
             device->CreateShaderResourceView(t.color.Get(), nullptr,
-                                             cpu(id == Linear         ? SceneColor
+                                             cpu(id == Receiver       ? SurfacePage
+                                                 : id == Irradiance    ? LightPage
+                                                 : id == Linear        ? SceneColor
                                                  : id == Mirror       ? Reflection
                                                  : id == CloseCascade ? Near
                                                                       : Far));
         }
         device->CreateRenderTargetView(t.color.Get(), nullptr, colorView(id));
+        if (id == Receiver) return;
         auto image = imageDesc(w, h, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         D3D12_CLEAR_VALUE clear{};
         clear.Format = image.Format;
@@ -413,7 +473,7 @@ struct Dx12Interop::Impl {
         if (!engine) {
             const auto props = heap();
             const auto image = imageDesc(width, height, Format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-            const D3D12_CLEAR_VALUE clear{Format, {0.f, 0.f, 0.f, 1.f}};
+            const D3D12_CLEAR_VALUE clear{Format, {32.f / 255, 44.f / 255, 59.f / 255, 1.f}};
             verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_SHARED, &image,
                                                    D3D12_RESOURCE_STATE_COMMON, &clear,
                                                    IID_PPV_ARGS(&target)),
@@ -440,8 +500,8 @@ struct Dx12Interop::Impl {
             verify(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&out)), "descriptor heap");
             return device->GetDescriptorHandleIncrementSize(type);
         };
-        rtvStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 5, rtv);
-        dsvStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 5, dsv);
+        rtvStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, TargetCount, rtv);
+        dsvStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, TargetCount, dsv);
         viewStride = descriptors(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MaxViews, views);
         createTarget(Frame, width, height);
         const auto props = heap(D3D12_HEAP_TYPE_UPLOAD);
@@ -453,10 +513,10 @@ struct Dx12Interop::Impl {
         D3D12_RANGE none{};
         verify(upload->Map(0, &none, reinterpret_cast<void **>(&mapped)), "map staging");
     }
-    void signature(bool compute, ComPtr<ID3D12RootSignature> &result, bool post = false) {
-        D3D12_ROOT_PARAMETER params[5]{};
-        D3D12_DESCRIPTOR_RANGE ranges[4]{};
-        D3D12_STATIC_SAMPLER_DESC samplers[4]{};
+    void signature(bool compute, ComPtr<ID3D12RootSignature> &result, bool post = false, bool ray = false) {
+        D3D12_ROOT_PARAMETER params[13]{};
+        D3D12_DESCRIPTOR_RANGE ranges[10]{};
+        D3D12_STATIC_SAMPLER_DESC samplers[5]{};
         const UINT count = compute ? 2 : 4;
         const auto visibility = compute ? D3D12_SHADER_VISIBILITY_ALL : D3D12_SHADER_VISIBILITY_PIXEL;
         for (UINT i = 0; i < count; ++i) {
@@ -483,9 +543,31 @@ struct Dx12Interop::Impl {
         }
         params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         D3D12_ROOT_SIGNATURE_DESC desc{};
-        desc.NumParameters = compute ? 2 : 5;
+        if (ray) {
+            for (UINT i = 0; i < 2; ++i) {
+                auto &p = params[5 + i];
+                p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+                p.Descriptor = {4 + i, 0};
+                p.ShaderVisibility = visibility;
+            }
+            // t6 = block atlas, space1 = packed mesh streams, space2 = color pages.
+            ranges[4] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 6, 0, 0};
+            ranges[5] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, DxrScene::MaxMeshes, 0, 1, 0};
+            ranges[6] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(MaxMeshes), 0, 2, 0};
+            for (UINT i = 7; i < 10; ++i)
+                ranges[i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, i, 0, 0};
+            for (UINT i = 0; i < 6; ++i) {
+                auto &p = params[7 + i];
+                p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                p.DescriptorTable = {1, &ranges[4 + i]};
+                p.ShaderVisibility = visibility;
+            }
+            samplers[4] = samplers[3];
+            samplers[4].ShaderRegister = 4;
+        }
+        desc.NumParameters = compute ? 2 : ray ? 13 : 5;
         desc.pParameters = params;
-        desc.NumStaticSamplers = compute ? 1 : 4;
+        desc.NumStaticSamplers = compute ? 1 : ray ? 5 : 4;
         desc.pStaticSamplers = samplers;
         if (!compute)
             desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
@@ -498,6 +580,16 @@ struct Dx12Interop::Impl {
     }
     void createPipeline() {
         signature(false, root);
+#ifdef WB_DXR
+        if (rayScene) {
+            try {
+                signature(false, rayRoot, false, true);
+                canTrace = true;
+            } catch (const Failure &e) {
+                qWarning() << "DXR signature unavailable" << Qt::hex << unsigned(e.hr);
+            }
+        }
+#endif
         signature(true, computeRoot);
         signature(false, postRoot, true);
         const auto cs = compile(MipHlsl, sizeof(MipHlsl) - 1, "mipmap", "main", "cs_5_0");
@@ -535,7 +627,7 @@ struct Dx12Interop::Impl {
             auto &blend = state.BlendState.RenderTarget[0];
             blend.RenderTargetWriteMask =
                 D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
-            blend.BlendEnable = pass == Transparent || pass == WaterPass || pass == BoundsLines;
+            blend.BlendEnable = pass == Transparent || pass == WaterPass || pass == BoundsLines || pass == BoundsFill;
             blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
             blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
             blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
@@ -556,6 +648,36 @@ struct Dx12Interop::Impl {
                 verify(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&linearPipelines[pass])),
                        "linear depth PSO");
             }
+#ifdef WB_DXR
+            if (canTrace && pass <= WaterPass) {
+                const D3D12_SHADER_BYTECODE code[] = {{dxil::voxel, sizeof(dxil::voxel)},
+                    {dxil::transparent, sizeof(dxil::transparent)}, {dxil::water, sizeof(dxil::water)}};
+                state.pRootSignature = rayRoot.Get();
+                state.VS = {dxil::vertex, sizeof(dxil::vertex)};
+                state.PS = code[pass];
+                if (pass == Opaque) {
+                    auto indirect = state;
+                    indirect.NumRenderTargets = 2;
+                    indirect.RTVFormats[1] = indirect.RTVFormats[0];
+                    indirect.PS = {dxil::irradiance, sizeof(dxil::irradiance)};
+                    const HRESULT hr = device->CreateGraphicsPipelineState(&indirect, IID_PPV_ARGS(&irradiancePipeline));
+                    if (FAILED(hr)) qWarning() << "DXR indirect lighting unavailable" << Qt::hex << unsigned(hr);
+                }
+                for (int linear : {1, 0}) {
+                    if (!linear) {
+                        state.RTVFormats[0] = Format;
+                        blend.RenderTargetWriteMask = 7;
+                    }
+                    HRESULT result = device->CreateGraphicsPipelineState(&state,
+                        IID_PPV_ARGS(&rayPipelines[linear][pass]));
+                    if (FAILED(result)) {
+                        qWarning() << "DXR pipeline disabled" << int(pass) << Qt::hex << unsigned(result);
+                        canTrace = false;
+                        break;
+                    }
+                }
+            }
+#endif
         };
         const auto vs = shader("voxel.vert");
         make(Opaque, vs, shader("voxel.frag", {6, 3, 2, 1}));
@@ -565,6 +687,7 @@ struct Dx12Interop::Impl {
         make(Shadow, shader("shadow.vert"), shader("shadow.frag", {1}));
         make(Post, shader("outline.vert"), shader("navigation.frag", {1, 2}));
         make(BoundsLines, shader("bounds.vert"), shader("bounds.frag"));
+        make(BoundsFill, shader("bounds.vert"), shader("bounds.frag"));
     }
     void barrier(ID3D12Resource *resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after,
                  UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
@@ -577,7 +700,7 @@ struct Dx12Interop::Impl {
     void mips(ID3D12Resource *resource, D3D12_RESOURCE_STATES before) {
         const auto desc = resource->GetDesc();
         if (desc.MipLevels > 1) {
-            if (mipCursor + 2 * (desc.MipLevels - 1) > MaxViews)
+            if (mipCursor + 2 * (desc.MipLevels - 1) > FirstRaw)
                 throw Failure{E_BOUNDS, "mipmap descriptors"};
             commands->SetComputeRootSignature(computeRoot.Get());
             commands->SetPipelineState(mipPipeline.Get());
@@ -633,8 +756,13 @@ struct Dx12Interop::Impl {
             return drop();
         const UINT stride = alignUp(w * step, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
         const UINT offset = alignUp(cursor, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
-        const UINT rows = (std::min)(h - t.rows, UINT(FrameBytes - offset) / stride);
+        const UINT rows = (std::min)(h - t.rows, offset < streamLimit ? (streamLimit - offset) / stride : 0u);
         if (!rows)
+            return pending();
+        // A texture begun in an earlier frame can finish without consuming a
+        // creation slot. Keep descriptor space for the reflection pass, too.
+        if (generateMips && rows == h - t.rows &&
+            mipCursor + 2 * (MaxMipLevels + std::bit_width((std::max)(w, h)) - 1) > FirstRaw)
             return pending();
         if (!t.gpu) {
             if (creations >= MaxNewResources)
@@ -703,28 +831,45 @@ struct Dx12Interop::Impl {
             ++stats.reuses;
             return true;
         }
-        if (cursor == FrameBytes)
+        if (cursor == streamLimit)
             return pending();
         if (!r.gpu) {
             if (creations >= MaxNewResources)
                 return pending();
-            const auto desc = bufferDesc(UINT(size));
-            const auto bytes = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-            if (bytes > geometryBudget - stats.residentBytes)
-                return drop();
-            const auto props = heap();
-            verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
-                                                   D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                   IID_PPV_ARGS(&r.gpu)),
-                   "mesh buffer");
-            ++creations;
+            // D3D12 charges committed buffers in 64 KiB units regardless
+            // of stream length. Use the entire allocation for the next cutout.
+            const UINT capacity = alignUp(UINT(size), D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+            auto reuse = spare.find(capacity);
+            uint64_t bytes = capacity;
+            if (reuse != spare.end()) {
+                r.gpu = std::move(reuse->second);
+                spareBytes -= reuse->first;
+                spare.erase(reuse);
+                ++stats.recycled;
+            } else {
+                const auto desc = bufferDesc(capacity);
+                bytes = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+                if (bytes > geometryBudget - stats.residentBytes)
+                    return drop();
+                trimSpare(geometryBudget - stats.residentBytes - bytes);
+                const auto props = heap();
+                verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
+                                                       D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                       IID_PPV_ARGS(&r.gpu)),
+                       "mesh buffer");
+                ++creations;
+            }
+            r.generation = ++generation;
+            r.optical = std::ranges::any_of(mesh.transparent, [](const auto &v) {
+                return v.a == Vertex::IceSurface || v.a == Vertex::GlassSurface;
+            });
             r.total = UINT(size);
             r.allocated = UINT(bytes);
             stats.residentBytes += bytes;
         }
         // The buffer is not made drawable until all four streams are complete.
         // A canceled snapshot can be evicted safely after the consumer fence.
-        const UINT bytes = (std::min)(UINT(size) - r.uploaded, UINT(FrameBytes) - cursor);
+        const UINT bytes = (std::min)(UINT(size) - r.uploaded, streamLimit - cursor);
         UINT start = 0;
         auto chunk = [&](const auto &v) {
             const UINT end = start + UINT(v.size() * sizeof(v[0]));
@@ -756,7 +901,8 @@ struct Dx12Interop::Impl {
         if (r.uploaded < size)
             return pending();
         barrier(r.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER);
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER |
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         ++stats.uploads;
         return true;
     }
@@ -798,9 +944,17 @@ struct Dx12Interop::Impl {
         std::erase_if(resident, [&](const auto &pair) {
             if (pair.second.usedFrame == stats.frames + 1)
                 return false;
-            stats.residentBytes -= pair.second.allocated;
+            const auto bytes = pair.second.allocated;
+            stats.residentBytes -= bytes;
+            if (bytes && bytes <= 8 * MiB && bytes == pair.second.gpu->GetDesc().Width &&
+                spareBytes + bytes <= (std::min)(uint64_t(64 * MiB), geometryBudget / 16)) {
+                spare.emplace(bytes, pair.second.gpu);
+                spareBytes += bytes;
+            }
             return true;
         });
+        if (resident.empty() && std::ranges::none_of(visible, [](const auto &m) { return bool(m); }))
+            trimSpare(0);
         for (auto it = pages.begin(); it != pages.end();) {
             if (kept.contains(it->first))
                 ++it;
@@ -847,7 +1001,7 @@ struct Dx12Interop::Impl {
             const auto &mesh = *visible[i];
             const Draw draw = i < draws.size() ? draws[i] : Draw{};
             const bool main = draw.passes & MainPass;
-            const bool effect = (scene[126] > .5f && (draw.passes & ReflectionPass)) ||
+            const bool effect = (canTrace && (draw.passes & RayPass)) || (scene[126] > .5f && (draw.passes & ReflectionPass)) ||
                                 (scene[128] > .5f && (draw.passes & (NearShadowPass | FarShadowPass)));
             if ((!main && !effect) ||
                 (mesh.opaque.empty() &&
@@ -910,24 +1064,83 @@ struct Dx12Interop::Impl {
             else
                 ++stats.drawnEffectMeshes;
         }
+        // Current draws own the entire budget. Opportunistic copies for the
+        // next camera patch cannot suppress the current image or its shadows.
+        if (sameFrame && !stats.pending && !stats.frameDropped && stats.completeCopies &&
+            !draws.empty() && draws.back().passes == Preload) {
+            streamLimit = (std::min)(UINT(FrameBytes), cursor + 4 * MiB);
+            for (size_t i = (std::min)(draws.size(), visible.size()); i && draws[i-1].passes == Preload; --i) {
+                if (cursor == streamLimit || creations >= MaxNewResources ||
+                    stats.residentBytes + 16 * MiB > geometryBudget || stats.textureBytes + 8 * MiB > textureBudget)
+                    break;
+                const auto &mesh = visible[i-1];
+                if (!mesh) continue;
+                const auto id = identity(mesh);
+                auto &range = resident[id.get()];
+                range.identity = id;
+                range.usedFrame = stats.frames + 1;
+                if (geometry(range, *mesh) && !mesh->surfaceColors.isNull())
+                    image(pages[mesh->surfaceColors.cacheKey()], FirstSurface, mesh->surfaceColors);
+            }
+            stats.pending = stats.frameDropped = 0;
+        }
         std::stable_sort(blended.begin(), blended.end(),
                          [](const auto *a, const auto *b) { return a->distance > b->distance; });
+    }
+    void traceScene(const Scene &scene, const QImage *atlasImage) {
+        stats.dxrReady = canTrace;
+        renderedRays = false;
+        rayFrame = {};
+        if (!canTrace) return;
+        rayInputs.clear();
+        rayInputs.reserve(items.size());
+        for (const auto &item : items) {
+            if (item.mesh->opaque.empty() ||
+                !(item.draw.passes & (MainPass | RayPass | NearShadowPass))) continue;
+            const UINT page = item.colorSlot < FirstSurface ? 0 : item.colorSlot - FirstSurface + 1;
+            rayInputs.push_back({item.range->gpu.Get(), item.mesh, item.draw.transform, item.draw.offsets, page,
+                                 item.range->generation});
+        }
+        rayFrame = rayScene->build(commands.Get(), rayInputs, QVector3D(scene[16], scene[17], scene[18]),
+                                   cpu(FirstRaw), viewStride, atlas.ready ? atlasImage : nullptr);
+        stats.rayBytes = rayFrame.bytes;
+        stats.rayInstances = rayFrame.instances;
+        stats.rayTriangles = rayFrame.triangles;
+        stats.rayBuilt += rayFrame.built;
+        stats.rayReused += rayFrame.reused;
+        stats.rayPending = rayFrame.pending;
+        stats.raySkipped = rayFrame.skipped;
+    }
+    void bindSurface(bool ray, const Scene &scene) {
+        commands->SetGraphicsRootSignature(ray ? rayRoot.Get() : root.Get());
+        commands->SetGraphicsRootDescriptorTable(0, gpu(mask.ready ? Sea : White));
+        commands->SetGraphicsRootDescriptorTable(1, gpu(scene[128] > .5f ? Far : White));
+        commands->SetGraphicsRootDescriptorTable(2, gpu(scene[128] > .5f ? Near : White));
+        if (ray) {
+            commands->SetGraphicsRootShaderResourceView(5, rayFrame.tlas);
+            commands->SetGraphicsRootShaderResourceView(6, rayFrame.metadata);
+            commands->SetGraphicsRootDescriptorTable(7, gpu(atlas.ready ? Atlas : White));
+            commands->SetGraphicsRootDescriptorTable(8, gpu(FirstRaw));
+            commands->SetGraphicsRootDescriptorTable(9, gpu(FirstSurface));
+            commands->SetGraphicsRootDescriptorTable(10, gpu(useIrradiance ? LightPage : White));
+            commands->SetGraphicsRootDescriptorTable(11, gpu(useIrradiance ? SurfacePage : White));
+            commands->SetGraphicsRootDescriptorTable(12, gpu(sky.ready ? Sky : White));
+        }
     }
     void begin(UINT index) {
         auto &t = targets[index];
         barrier(t.color.Get(),
-                index == Frame ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                index == Frame || (engine && index == Linear) ? D3D12_RESOURCE_STATE_COMMON
+                                                               : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                 D3D12_RESOURCE_STATE_RENDER_TARGET);
         const auto color = colorView(index), z = depthView(index);
         commands->OMSetRenderTargets(1, &color, FALSE, &z);
-        const float black[] = {0, 0, 0, 1}, one[] = {1, 0, 0, 1};
-        const float background[] = {32.f / 255, 44.f / 255, 59.f / 255, 0.f};
+        // Match the editor background even without a sky or a post pass.
+        // Only the linear target carries depth (zero for the background).
+        const float one[] = {1, 0, 0, 1};
+        const float background[] = {32.f / 255, 44.f / 255, 59.f / 255, index == Linear ? 0.f : 1.f};
         const bool shadow = index == CloseCascade || index == DistantCascade;
-        commands->ClearRenderTargetView(color,
-                                        index == Linear ? background
-                                        : shadow        ? one
-                                                        : black,
-                                        0, nullptr);
+        commands->ClearRenderTargetView(color, shadow ? one : background, 0, nullptr);
         commands->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
         const D3D12_VIEWPORT vp{0, 0, float(t.w), float(t.h), 0, 1};
         const D3D12_RECT rect{0, 0, LONG(t.w), LONG(t.h)};
@@ -940,8 +1153,8 @@ struct Dx12Interop::Impl {
     }
     void end(UINT index) {
         const auto &t = targets[index];
-        if (index == Frame)
-            barrier(target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
+        if (index == Frame || (engine && index == Linear))
+            barrier(t.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
         else
             mips(t.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
     }
@@ -969,11 +1182,18 @@ struct Dx12Interop::Impl {
             commands->DrawInstanced(bytes / sizeof(Vertex), item.count, 0, 0);
         ++stats.drawCalls;
     }
+    bool refreshEffect(UINT i) {
+        const bool draw = !versions[i] || cached[i] != versions[i];
+        cached[i] = versions[i];
+        return draw;
+    }
     void shadows(Scene &scene, UINT id) {
         const bool close = id == CloseCascade;
         const UINT index = close ? 129 : 164;
-        const UINT size = UINT(1.f / std::clamp(scene[index], 1.f / 2048.f, 1.f / 64.f) + .5f);
+        const unsigned limit = close && !canTrace && geometryBudget >= 1024ull * MiB ? 4096u : 2048u;
+        const UINT size = UINT(1.f / std::clamp(scene[index], 1.f / limit, 1.f / 64.f) + .5f);
         scene[index] = 1.f / size;
+        if (!refreshEffect(close ? 0 : 1) && targets[id].w == size) return;
         createTarget(id, size, size);
         begin(id);
         commands->SetPipelineState(pipelines[Shadow].Get());
@@ -991,12 +1211,62 @@ struct Dx12Interop::Impl {
         }
         end(id);
     }
-    void postProcess(std::span<const float> data) {
-        std::array<float, 24> post;
-        std::copy_n(data.begin(), post.size(), post.begin());
-        post[4] = 1.f / width;
-        post[5] = 1.f / height;
-        post[6] = float(width) / height;
+    void indirectLight(Scene &scene) {
+        useIrradiance = false;
+        if (!scene[33] || scene[51] < .5f || !irradiancePipeline || !rayFrame.tlas || !rayFrame.metadata) {
+            scene[33] = 0;
+            return;
+        }
+        // Trace one receiver for every 4x4 pixels. Limit the pass to the
+        // actual near set, including geometry crossing the radius boundary.
+        const UINT w = (width + 3) / 4, h = (height + 3) / 4;
+        createTarget(Irradiance, w, h);
+        createTarget(Receiver, w, h);
+        scene[34] = float(w) / width;
+        scene[35] = float(h) / height;
+        const auto common = dynamic(scene.data(), sizeof scene);
+        const float zero[4]{};
+        for (const UINT i : {Irradiance, Receiver}) {
+            barrier(targets[i].color.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET);
+            commands->ClearRenderTargetView(colorView(i), zero, 0, nullptr);
+        }
+        const auto color = colorView(Irradiance), z = depthView(Irradiance);
+        commands->OMSetRenderTargets(2, &color, TRUE, &z);
+        commands->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+        const D3D12_VIEWPORT vp{0, 0, float(w), float(h), 0, 1};
+        const D3D12_RECT rect{0, 0, LONG(w), LONG(h)};
+        commands->RSSetViewports(1, &vp);
+        commands->RSSetScissorRects(1, &rect);
+        commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        bindSurface(true, scene);
+        commands->SetPipelineState(irradiancePipeline.Get());
+        const QVector3D eye(scene[16],scene[17],scene[18]);
+        for (auto &it : items) {
+            if (!(it.draw.passes & MainPass) || it.mesh->opaque.empty()) continue;
+            if (it.draw.transform.isIdentity() && it.draw.offsets.empty()) {
+                const auto lo = it.mesh->lower, hi = it.mesh->upper;
+                const auto half = (hi-lo)*.5f;
+                const auto center = half.isNull() ? it.mesh->center : lo + half;
+                if ((center-eye).lengthSquared() > (44.f+half.length())*(44.f+half.length())) continue;
+            }
+            if (it.draw.transform.isIdentity()) constants(common);
+            else {
+                auto object = scene;
+                object[165] = 1;
+                std::memcpy(object.data()+168, it.draw.transform.constData(), 64);
+                constants(dynamic(object.data(),sizeof object));
+            }
+            commands->SetGraphicsRootDescriptorTable(3, gpu(it.colorSlot));
+            submit(it, Opaque);
+            ++stats.rayDraws;
+        }
+        for (const UINT i : {Irradiance,Receiver})
+            barrier(targets[i].color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        useIrradiance = true;
+    }
+    void postProcess(const std::array<float, 24> &post) {
         begin(Frame);
         commands->SetGraphicsRootSignature(postRoot.Get());
         commands->SetPipelineState(pipelines[Post].Get());
@@ -1008,7 +1278,8 @@ struct Dx12Interop::Impl {
         ++stats.postDraws;
         end(Frame);
     }
-    void render(Scene scene, bool reflect, bool post = false, std::span<const Vertex> lines = {}) {
+    void render(Scene scene, bool reflect, bool post = false, std::span<const Vertex> lines = {},
+                std::span<const Vertex> fills = {}) {
         const UINT id = reflect ? Mirror : post ? Linear : Frame;
         const auto *scenePipelines = post ? linearPipelines : pipelines;
         if (post)
@@ -1035,10 +1306,12 @@ struct Dx12Interop::Impl {
             ++stats.skyDraws;
             ++stats.drawCalls;
         }
-        commands->SetGraphicsRootDescriptorTable(0, gpu(mask.ready ? Sea : White));
-        commands->SetGraphicsRootDescriptorTable(1, gpu(scene[128] > .5f ? Far : White));
-        commands->SetGraphicsRootDescriptorTable(2, gpu(scene[128] > .5f ? Near : White));
-        commands->SetPipelineState(scenePipelines[Opaque].Get());
+        const bool ray = !reflect && rayFrame.tlas && rayFrame.metadata;
+        bindSurface(ray, scene);
+        auto material = [&](Pass pass) {
+            commands->SetPipelineState(ray ? rayPipelines[post][pass].Get() : scenePipelines[pass].Get());
+        };
+        material(Opaque);
         for (auto &it : items) {
             if (!(it.draw.passes & (reflect ? ReflectionPass : MainPass)))
                 continue;
@@ -1055,6 +1328,10 @@ struct Dx12Interop::Impl {
             constants(it.uniform);
             commands->SetGraphicsRootDescriptorTable(3, gpu(it.colorSlot));
             submit(it, Opaque);
+            if (ray && (useIrradiance || (scene[51] > .5f && scene[128] > .5f && scene[39] > 0))) {
+                ++stats.rayDraws;
+                renderedRays = true;
+            }
             if (reflect)
                 ++stats.reflectionDraws;
             else
@@ -1062,47 +1339,64 @@ struct Dx12Interop::Impl {
         }
         // Match Qt: depth-tested bounds go over opaque geometry and under
         // glass/water. Never write the depth buffer or the linear depth in A.
-        if (!reflect && !lines.empty()) {
+        if (!reflect && (!lines.empty() || !fills.empty())) {
             // Reserve capacity for the final post constants. A partial list
             // would both lose edges and make the consumer claim false success.
             constexpr UINT reserve = 1024;
-            if ((lines.size() & 1) || dynamicCursor > MaxDynamicBytes - reserve ||
-                lines.size() > (MaxDynamicBytes - reserve - dynamicCursor) / sizeof(Vertex)) {
+            if ((lines.size() & 1) || fills.size() % 3 || dynamicCursor > MaxDynamicBytes - reserve ||
+                lines.size() + fills.size() > (MaxDynamicBytes - reserve - dynamicCursor) / sizeof(Vertex)) {
                 drop();
             } else {
                 const auto base = upload->GetGPUVirtualAddress();
-                const UINT bytes = UINT(lines.size_bytes());
-                const UINT offset = dynamic(lines.data(), bytes, 4);
+                const UINT bytes = UINT(lines.size_bytes() + fills.size_bytes());
+                const UINT offset = lines.empty() ? dynamic(fills.data(), bytes, 4)
+                                                  : dynamic(lines.data(), UINT(lines.size_bytes()), 4);
+                if (!lines.empty() && !fills.empty()) dynamic(fills.data(), UINT(fills.size_bytes()), 4);
                 const Offset zero{};
                 const UINT instance = dynamic(&zero, sizeof zero, 4);
                 const D3D12_VERTEX_BUFFER_VIEW inputs[] = {{base + offset, bytes, sizeof(Vertex)},
                                                            {base + instance, sizeof(Offset), sizeof(Offset)}};
+                if (ray) commands->SetGraphicsRootSignature(root.Get());
                 commands->SetPipelineState(scenePipelines[BoundsLines].Get());
                 commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
                 commands->IASetVertexBuffers(0, 2, inputs);
                 constants(common);
-                commands->DrawInstanced(UINT(lines.size()), 1, 0, 0);
+                if (!lines.empty()) commands->DrawInstanced(UINT(lines.size()), 1, 0, 0);
                 commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                if (!fills.empty()) {
+                    commands->SetPipelineState(scenePipelines[BoundsFill].Get());
+                    commands->DrawInstanced(UINT(fills.size()), 1, UINT(lines.size()), 0);
+                    ++stats.drawCalls;
+                }
                 ++stats.lineDraws;
                 ++stats.drawCalls;
             }
         }
         if (!reflect && !blended.empty()) {
-            commands->SetPipelineState(scenePipelines[WaterPass].Get());
+            if (ray && (!lines.empty() || !fills.empty())) bindSurface(true, scene);
+            material(WaterPass);
             commands->SetGraphicsRootDescriptorTable(3, gpu(scene[126] > .5f ? Reflection : White));
             for (auto it : blended)
                 if (it->hasWater()) {
                     constants(it->uniform);
                     submit(*it, WaterPass);
+                    if (ray && (scene[126] > .5f || (scene[128] > .5f && scene[39] > 0))) {
+                        ++stats.rayDraws;
+                        renderedRays = true;
+                    }
                     ++stats.waterDraws;
                     stats.instanceDraws += it->count;
                 }
-            commands->SetPipelineState(scenePipelines[Transparent].Get());
+            material(Transparent);
             commands->SetGraphicsRootDescriptorTable(3, gpu(atlas.ready ? Atlas : White));
             for (auto it : blended)
                 if (!it->mesh->transparent.empty()) {
                     constants(it->uniform);
                     submit(*it, Transparent);
+                    if (ray && (it->range->optical || (scene[51] > .5f && scene[128] > .5f && scene[39] > 0))) {
+                        ++stats.rayDraws;
+                        renderedRays = true;
+                    }
                     ++stats.transparentDraws;
                     stats.instanceDraws += it->count;
                 }
@@ -1111,17 +1405,28 @@ struct Dx12Interop::Impl {
     }
     // Only touch reusable GPU resources after the previous consumer copy.
     // Returning false skips this update without stalling Qt's frame.
-    bool ready() {
+    bool ready(bool queueCopy = false) {
+        if (!queueCopy) stats.waitMicros = 0;
         if (!submitted)
             return true;
         const uint64_t done = fence->GetCompletedValue();
         if (done == UINT64_MAX)
             throw Failure{DXGI_ERROR_DEVICE_REMOVED, "graphics fence"};
-        if (done < submitted)
-            return false;
-        if (!(submitted & 1))
-            return true;
-        if (debug) {
+        if (done < submitted && !queueCopy) {
+            if (!sameFrame || (submitted & 1)) return false;
+            // Wait only if the preceding frame is still using the single
+            // command allocator. Never let a device hang stall input forever.
+            SharedHandle event;
+            event.value = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (!event.value) return false;
+            verify(fence->SetEventOnCompletion(submitted, event.value), "reuse event");
+            const auto start = std::chrono::steady_clock::now();
+            const auto result = WaitForSingleObject(event.value, 32);
+            stats.waitMicros = int(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now()-start).count());
+            if (result != WAIT_OBJECT_0) return false;
+        }
+        if (debug && !queueCopy) {
             bool error = false;
             for (UINT64 i = 0; i < debug->GetNumStoredMessagesAllowedByRetrievalFilter(); ++i) {
                 SIZE_T size = 0;
@@ -1139,6 +1444,8 @@ struct Dx12Interop::Impl {
             if (error)
                 throw Failure{E_FAIL, "validation error"};
         }
+        if (!(submitted & 1))
+            return true;
         auto *out = reinterpret_cast<ID3D11Texture2D *>(texture->nativeTexture().object);
         if (!out)
             throw Failure{E_FAIL, "lost QRhi texture"};
@@ -1150,6 +1457,7 @@ struct Dx12Interop::Impl {
         copiedToken = renderingToken;
         hasOutput = true;
         copiedAll = renderedAll;
+        stats.dxrPresented = renderedRays && copiedAll;
         if (copiedAll)
             ++stats.completeCopies;
         ++stats.copies;
@@ -1163,6 +1471,7 @@ struct Dx12Interop::Impl {
         imported.Reset();
         target.Reset();
         targets[Frame] = {};
+        targets[Linear] = {};
         if (engine) {
             ID3D12Resource *color = nullptr;
             if (!engine->resize(engine->surface, width, height, &color, &engine->shared))
@@ -1171,6 +1480,7 @@ struct Dx12Interop::Impl {
         }
         createOutput();
         createTarget(Frame, width, height);
+        cached[2] = 0;
         hasOutput = false;
         copiedToken = 0;
         copiedAll = false;
@@ -1178,7 +1488,7 @@ struct Dx12Interop::Impl {
     void draw(QSize size, std::span<const MeshPtr> visible, const QMatrix4x4 &camera, std::span<const Draw> draws,
               const QImage *atlasImage, std::span<const float> data,
               const std::shared_ptr<const SeaExclusion> &sea, const QImage *skyImage, uint64_t token,
-              std::span<const float> post, std::span<const Vertex> lines) {
+              std::span<const float> post, std::span<const Vertex> lines, std::span<const Vertex> fills) {
         if (compiling.valid()) {
             if (compiling.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
                 ++stats.busy;
@@ -1195,6 +1505,7 @@ struct Dx12Interop::Impl {
         verify(commands->Reset(allocator.Get(), nullptr), "reset list");
         ID3D12DescriptorHeap *heaps[] = {views.Get()};
         commands->SetDescriptorHeaps(1, heaps);
+        streamLimit = UINT(FrameBytes);
         cursor = dynamicCursor = creations = 0;
         mipCursor = FirstMipView;
         Scene scene{};
@@ -1205,26 +1516,57 @@ struct Dx12Interop::Impl {
         const auto mvp = rhi->clipSpaceCorrMatrix() * camera;
         std::memcpy(scene.data(), mvp.constData(), 64);
         prepare(visible, draws, atlasImage, sea, skyImage, scene);
-        if (scene[128] > .5f) {
-            shadows(scene, CloseCascade);
-            shadows(scene, DistantCascade);
-        }
-        if (scene[126] > .5f && std::ranges::any_of(blended, [](const auto *it) { return it->hasWater(); }))
-            render(scene, true);
-        else
-            scene[126] = 0;
         if (!post.empty() && post.size() != 24)
             throw Failure{E_INVALIDARG, "post constants"};
-        const bool resolve = !post.empty() && (post[0] > 0 || post[3] > .5f);
-        render(scene, false, resolve, lines);
-        if (resolve)
-            postProcess(post);
+        const bool staging = sameFrame && (stats.pending || stats.frameDropped);
+        std::array<float,24> effects{};
+        const bool resolve = !staging && !post.empty() && (post[0] > 0 || post[3] > .5f);
+        renderedRays = false;
+        if (!staging) {
+            scene[33] = post.size() == 24 && post[3] > .5f ? 1.f : 0.f;
+            traceScene(scene, atlasImage);
+            if (scene[128] > .5f) {
+                shadows(scene, CloseCascade);
+                shadows(scene, DistantCascade);
+            }
+            if (scene[126] > .5f && std::ranges::any_of(blended, [](const auto *it) { return it->hasWater(); })) {
+                if (refreshEffect(2)) render(scene, true);
+            } else
+                scene[126] = 0;
+            indirectLight(scene);
+            render(scene, false, resolve, lines, fills);
+            if (resolve) {
+                std::copy_n(post.begin(), effects.size(), effects.begin());
+                effects[4] = 1.f / width;
+                effects[5] = 1.f / height;
+                effects[6] = float(width) / height;
+                effects[7] = useIrradiance ? 1.f : 0.f;
+                if (!engine) postProcess(effects);
+                else {
+                    ++stats.drawCalls;
+                    ++stats.postDraws;
+                }
+            }
+        }
         verify(commands->Close(), "close draw");
         ID3D12CommandList *lists[] = {commands.Get()};
-        queue->ExecuteCommandLists(1, lists);
-        verify(queue->Signal(fence.Get(), submitted + 1), "producer signal");
-        ++submitted;
+        if (!engine) queue->ExecuteCommandLists(1, lists);
+        const bool composed = !engine || engine->render(engine->surface, commands.Get(),
+                                                        resolve ? effects.data() : nullptr, antialias, staging);
+        // Signal also on failed composition so destruction can safely wait
+        // for already-submitted scene resources before returning to Qt.
+        // Upload-only frames have no consumer. Signal the even reuse value
+        // directly and invalidate the previous camera's presentation token.
+        submitted += staging ? 2 : 1;
+        const auto result = queue->Signal(fence.Get(), submitted);
+        if (FAILED(result)) {
+            submitted -= staging ? 2 : 1;
+            throw Failure{result, "producer signal"};
+        }
+        if (!composed) throw Failure{E_FAIL, "Wicked render path"};
         ++stats.frames;
+        if (renderedRays) ++stats.rayFrames;
+        stats.spareBytes = spareBytes;
         stats.frameUploadBytes = cursor;
         stats.frameDynamicBytes = dynamicCursor;
         stats.uploadBytes += cursor;
@@ -1232,12 +1574,25 @@ struct Dx12Interop::Impl {
         renderingToken = token;
         renderedAll = !stats.frameDropped && !stats.pending && stats.visibleMeshes == stats.drawnMeshes &&
                       stats.effectMeshes == stats.drawnEffectMeshes;
+        // Queue a GPU-side wait and a copy on the Qt immediate context before
+        // it draws the viewport. Never present the preceding camera pose.
+        if (staging) {
+            copiedAll = stats.dxrPresented = false;
+            copiedToken = 0;
+        } else if (sameFrame) ready(true);
     }
 };
 
 Dx12Interop::Dx12Interop(QSize size) : size(size) {
     const auto mode = qEnvironmentVariableIntValue("WB_DX12_INTEROP");
-    enabled = mode == 1 || mode == 2;
+    configure(mode == 1 || mode == 2, mode == 2, qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") == 1, false);
+}
+void Dx12Interop::configure(bool enable, bool wicked, bool dxr, bool immediate) {
+    d.reset();
+    enabled = enable;
+    useWicked = wicked;
+    wantRays = dxr;
+    sameFrame = immediate;
 }
 Dx12Interop::~Dx12Interop() = default;
 bool Dx12Interop::setOutputSize(QSize pixels) {
@@ -1278,17 +1633,19 @@ void Dx12Interop::poll() {
 void Dx12Interop::probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatrix4x4 &viewProjection,
                         std::span<const Draw> draws, const QImage *atlas, std::span<const float> scene,
                         std::shared_ptr<const SeaExclusion> seaMask, const QImage *sky, uint64_t token,
-                        std::span<const float> post, std::span<const Vertex> lines) {
+                        std::span<const float> post, std::span<const Vertex> lines, std::span<const Vertex> fills) {
     if (!enabled || !rhi || rhi->backend() != QRhi::D3D11)
         return;
     try {
         if (!d) {
-            d = std::make_unique<Impl>(rhi, size);
+            d = std::make_unique<Impl>(rhi, size, useWicked, wantRays, sameFrame);
             d->initialize();
         }
         if (rhi != d->rhi)
             throw Failure{E_FAIL, "device changed"};
-        d->draw(size, visible, viewProjection, draws, atlas, scene, seaMask, sky, token, post, lines);
+        d->antialias = antialias;
+        d->versions = versions;
+        d->draw(size, visible, viewProjection, draws, atlas, scene, seaMask, sky, token, post, lines, fills);
     } catch (const Failure &e) {
         enabled = false;
         qWarning() << "DX12 interop disabled" << e.op << Qt::hex << unsigned(e.hr);

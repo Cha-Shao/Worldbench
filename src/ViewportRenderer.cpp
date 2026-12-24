@@ -64,27 +64,33 @@ struct GpuChunk {
 };
 class Renderer final : public QQuickRhiItemRenderer {
 #ifdef Q_OS_WIN
-    const bool m_enablePresentation = qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1;
+    int m_rendererMode = -1;
+    bool m_enablePresentation = false, m_navigatingRays = false;
     wb::Dx12Interop m_interop;
     QSize m_sharedPixels, m_requestedPixels;
-    QElapsedTimer m_lastResize, m_poseSince;
-    QMatrix4x4 m_lastPose;
-    bool canProduceSharedFrame() {
-        // The producer returns a later frame. During navigation or painting
-        // its result would be discarded. Give those resources to Qt instead.
-        if (!m_enablePresentation) return true;
-        if (!m_poseSince.isValid() || m_matrix != m_lastPose) {
-            m_lastPose = m_matrix;
-            m_poseSince.start();
-        }
-        if (!m_scene || m_scene != m_requestedScene || m_scene->provisional || m_ghost ||
-            m_buildingMesh || m_seaPreview || m_selection.isValid() ||
-            (m_tool >= 0 && m_tool <= 5 && m_hit.valid)) return false;
-        if (m_poseSince.elapsed() < 80 || m_shutter > 0) {
-            update();
-            return false;
-        }
-        return matchSharedSize();
+    QElapsedTimer m_lastResize;
+    void configureRenderer(int mode) {
+        if (mode == m_rendererMode) return;
+        const bool initial = m_rendererMode < 0;
+        m_rendererMode = mode;
+        // Developer-only native/offscreen overrides must not prevent a
+        // subsequent switch to the Qt renderer in a running application.
+        const int diagnostic = initial && !mode ? qEnvironmentVariableIntValue("WB_DX12_INTEROP") : 0;
+        m_enablePresentation = mode || (diagnostic && qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1);
+        m_presentPipeline.reset();
+        m_presentBindings.reset();
+        m_presentSource = nullptr;
+        m_sharedPixels = m_requestedPixels = {};
+        m_sharedScene.reset();
+        m_wasEligible = false;
+        m_pendingFrames = 0;
+        ++m_sharedToken;
+        m_interop.configure(mode || diagnostic == 1 || diagnostic == 2, mode || diagnostic == 2,
+                            mode == 2 || (diagnostic && qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") == 1),
+                            m_enablePresentation);
+        if (m_interop.requested() && m_skyTextureValid && m_interopSky.isNull()) m_skyTextureReady = false;
+        if (!m_interop.requested()) m_interopSky = {};
+        m_shadowReady = m_reflectionReady = false;
     }
     bool matchSharedSize() {
         if (!m_enablePresentation) return true;
@@ -95,9 +101,15 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_lastResize.start();
         }
         if (pixels == m_sharedPixels) return true;
-        // During live resize or navigation scaling Qt already has the correct
-        // target. Reuse the bridge device and assets once the size settles.
-        if (m_sharedPixels.isValid() && m_lastResize.elapsed() < 140) {
+        // A navigation scale step keeps the aspect ratio and has just two
+        // sizes. Switch those immediately to avoid a visible raster-only flash.
+        // Debounce a live window resize, which produces many transient sizes.
+        const bool scaleStep = m_sharedPixels.isValid() &&
+            std::abs(qint64(pixels.width()) * m_sharedPixels.height() -
+                     qint64(m_sharedPixels.width()) * pixels.height()) <=
+                std::max(pixels.width(),m_sharedPixels.width()) + std::max(pixels.height(),m_sharedPixels.height()) &&
+            std::abs(pixels.width() - m_sharedPixels.width()) > m_sharedPixels.width()/16;
+        if (m_sharedPixels.isValid() && !scaleStep && m_lastResize.elapsed() < 140) {
             update();
             return false;
         }
@@ -115,6 +127,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool m_sharedGI = false;
     std::weak_ptr<const wb::MeshScene> m_sharedScene;
     uint64_t m_sharedToken = 0;
+    std::array<uint64_t, 3> m_effectVersions{1,1,1};
     int m_pendingFrames = 0;
     bool m_wasEligible = false;
     uint64_t m_boundsRevision = 0, m_sharedBoundsRevision = 0;
@@ -312,6 +325,9 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::shared_ptr<const char> m_residentObjects;
     std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_sceneMeshes;
     std::vector<wb::MeshPtr> m_stageMeshes;
+#ifdef Q_OS_WIN
+    std::vector<wb::MeshPtr> m_upcoming;
+#endif
     size_t m_stageCursor = 0;
     std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_uploadedThisFrame;
     unsigned m_uploadRetry = 0;
@@ -327,6 +343,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     double m_decay = 0;
     QElapsedTimer m_clock;
     bool m_shadowReady = false, m_reflectionReady = false;
+    bool m_qtShadowStale = false, m_qtMirrorStale = false;
     // Slot zero is a zero offset for ordinary geometry. Scatter draws select
     // contiguous runs of offsets in the same frame buffer, one run per LOD/pass.
     struct InstanceRange { quint32 offset = 0, count = 1; };
@@ -696,6 +713,10 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool m_inspection = false;
     void synchronize(QQuickRhiItem *item) override {
         auto *v = static_cast<Viewport *>(item);
+#ifdef Q_OS_WIN
+        configureRenderer(v->rendererMode());
+        m_navigatingRays = v->navigatingRays();
+#endif
         if (m_builderActive != bool(v->builder()))
             m_outlinePipe.reset();
         m_builderActive = bool(v->builder());
@@ -1020,6 +1041,12 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_stagingScene = m_requestedScene;
             m_stageCursor = 0;
             m_stageMeshes.clear();
+#ifdef Q_OS_WIN
+            m_upcoming.clear();
+            const bool preload = m_enablePresentation && m_interop.available() && m_scene &&
+                m_scene->epoch == m_stagingScene->epoch &&
+                m_scene->sourceRevision == m_stagingScene->sourceRevision && m_interop.stats().completeCopies;
+#endif
             std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> unique;
             auto add = [&](const wb::MeshPtr &mesh) {
                 if (mesh && unique.insert(mesh).second)
@@ -1029,6 +1056,18 @@ class Renderer final : public QQuickRhiItemRenderer {
                 add(mesh);
             for (const auto &tile : m_stagingScene->farTiles)
                 add(tile.mesh);
+#ifdef Q_OS_WIN
+            if (preload) {
+                for (const auto &mesh : m_stageMeshes) {
+                    if (m_chunks.contains(mesh)) continue;
+                    if (m_upcoming.size() == 96) {
+                        m_upcoming.clear();
+                        break;
+                    }
+                    m_upcoming.push_back(mesh);
+                }
+            }
+#endif
             // A moving exact cutout does not evict unchanged object buffers.
             // Reuse the deduplicated set, including when reuploading after an
             // atlas or shadow quality change.
@@ -1070,10 +1109,14 @@ class Renderer final : public QQuickRhiItemRenderer {
             QElapsedTimer elapsed;
             elapsed.start();
             const size_t startBytes = m_uploadBytes;
+            size_t batchLimit = 8ull * 1024 * 1024;
+#ifdef Q_OS_WIN
+            if (m_enablePresentation && !m_upcoming.empty()) batchLimit /= 2;
+#endif
             while (m_stageCursor < m_stageMeshes.size()) {
                 const auto &mesh = m_stageMeshes[m_stageCursor];
                 if (!m_chunks.contains(mesh) && m_uploadBytes > startBytes &&
-                    (m_uploadBytes - startBytes + uploadCost(mesh) > 8ull * 1024 * 1024 ||
+                    (m_uploadBytes - startBytes + uploadCost(mesh) > batchLimit ||
                      elapsed.elapsed() >= 4))
                     break;
                 if (!upload(mesh, updates)) {
@@ -1093,6 +1136,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_failedScene.reset();
             }
         }
+#ifdef Q_OS_WIN
+        if (!m_stagingScene) m_upcoming.clear();
+#endif
         if (m_metrics) {
             m_metrics->uploadFailed = m_failedScene == m_requestedScene;
             m_metrics->uploadPending = m_scene != m_requestedScene && m_failedScene != m_requestedScene;
@@ -1490,10 +1536,12 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
         }
         std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> retained;
-        std::vector<wb::MeshPtr> visible, reflected;
+        std::vector<wb::MeshPtr> visible, reflected, rayObjects;
         std::array<std::vector<wb::MeshPtr>, 2> casters;
 #ifdef Q_OS_WIN
-        const bool sharedEffects = m_interop.requested() && !m_builderActive && !m_inspection && canProduceSharedFrame();
+        const bool sharedEffects = m_interop.requested() && rhi()->backend() == QRhi::D3D11 &&
+            (m_scene || m_buildingMesh || !m_objectTransforms.empty()) && matchSharedSize();
+        const bool traceExtras = sharedEffects && m_interop.wantsRays();
         if (!sharedEffects && m_wasEligible) {
             // Force a new token even if the camera returns to its previous pose.
             m_wasEligible = false;
@@ -1501,14 +1549,21 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         if (!sharedEffects && m_interop.available()) m_interop.poll();
 #else
-        constexpr bool sharedEffects = false;
+        constexpr bool sharedEffects = false, traceExtras = false;
 #endif
-        const bool collectMirror = updateReflection || (sharedEffects && reflection);
-        const bool collectShadow = updateShadow || (sharedEffects && shadows);
+        const bool collectMirror = updateReflection || ((sharedEffects || m_qtMirrorStale) && reflection);
+        const bool collectShadow = updateShadow || ((sharedEffects || m_qtShadowStale) && shadows);
         auto isVisible = [&](const wb::MeshPtr &mesh, const QMatrix4x4 &view) {
             auto found = m_objectTransforms.find(mesh);
             return wb::visibleMesh(*mesh, found == m_objectTransforms.end() ? view : view * found->second);
         };
+        // Include geometry behind the eye for specular rays even when the
+        // user disabled both sunlight and the planar reflection pass.
+        QMatrix4x4 rayVolume;
+        if (traceExtras) {
+            rayVolume.scale(1.f / 128.f);
+            rayVolume.translate(-m_camera);
+        }
         auto collect = [&](const wb::MeshPtr &mesh) {
             if (!mesh)
                 return;
@@ -1519,7 +1574,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             std::array<bool,2> casts{};
             if (collectShadow && !mesh->opaque.empty())
                 for (int i = 0; i < 2; ++i) {
-                    casts[i]=(sharedEffects || updateCascades[i]) && isVisible(mesh,m_shadowView[i]);
+                    casts[i]=(sharedEffects || m_qtShadowStale || updateCascades[i]) && isVisible(mesh,m_shadowView[i]);
                     needed |= casts[i];
                 }
             if (needed && !upload(mesh, updates)) {
@@ -1529,6 +1584,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
             if (mainVisible)
                 visible.push_back(mesh);
+            else if (traceExtras && !casts[0] && !mesh->opaque.empty() && isVisible(mesh,rayVolume))
+                rayObjects.push_back(mesh);
             if (reflectedVisible) reflected.push_back(mesh);
             if (collectShadow)
                 for (int i = 0; i < 2; ++i)
@@ -1546,7 +1603,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             collect(mesh);
         // Separate visibility lists keep off-camera casters and reflections.
         using Ranges = std::map<wb::MeshPtr, InstanceRange>;
-        Ranges mainRuns, mirrorRuns;
+        Ranges mainRuns, mirrorRuns, rayRuns;
         std::array<Ranges, 2> shadowRuns;
         std::vector<std::array<float, 3>> offsets(1, {0, 0, 0});
         auto gather = [&](const wb::MeshPtr &mesh, const auto &positions, const QMatrix4x4 &view,
@@ -1585,9 +1642,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                 continue;
             }
             gather(mesh, positions, m_matrix, mainRuns, visible);
+            if (traceExtras && !mesh->opaque.empty()) gather(mesh, positions, rayVolume, rayRuns, rayObjects);
             if (collectMirror) gather(mesh, positions, reflectedView, mirrorRuns, reflected);
             for (int i = 0; i < 2; ++i)
-                if (collectShadow && (sharedEffects || updateCascades[i])) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
+                if (collectShadow && (sharedEffects || m_qtShadowStale || updateCascades[i])) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
         }
         batches += int(mainRuns.size());
         const int instanceBytes = int(offsets.size() * 12);
@@ -1665,7 +1723,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!reflection)
             main[126] = 0;
         updates->updateDynamicBuffer(m_uniform.get(), 0, UniformFloats * 4, main.data());
-        if (updateReflection) {
+        if (updateReflection || (reflection && m_qtMirrorStale)) {
             const auto reflectedUniform =
                 sceneUniform(reflectedView, reflectedCamera, true, shadows, shadowViews);
             updates->updateDynamicBuffer(m_reflectionUniform.get(), 0, UniformFloats * 4,
@@ -1702,7 +1760,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             objectUniform[165] = 1;
             std::memcpy(objectUniform.data() + 168, transform.constData(), 64);
             updates->updateDynamicBuffer(c.objectUniform.get(), 0, UniformFloats * 4, objectUniform.data());
-            if (updateReflection) {
+            if (updateReflection || (reflection && m_qtMirrorStale)) {
                 auto reflectedUniform =
                     sceneUniform(reflectedView, reflectedCamera, true, shadows, shadowViews);
                 reflectedUniform[165] = 1;
@@ -1711,7 +1769,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                                              reflectedUniform.data());
             }
             for (int i = 0; i < 2; ++i) {
-                if (!updateShadow || !updateCascades[i])
+                if (!m_qtShadowStale && (!updateShadow || !updateCascades[i]))
                     continue;
                 auto matrix = rhi()->clipSpaceCorrMatrix() * m_shadowView[i] * transform;
                 updates->updateDynamicBuffer(c.objectShadowUniform[i].get(), 0, 64, matrix.constData());
@@ -1745,13 +1803,16 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         bool presentShared = false;
 #ifdef Q_OS_WIN
+        for (int i=0;i<2;++i)
+            if (updateCascades[i]) ++m_effectVersions[i];
+        if (updateReflection) ++m_effectVersions[2];
         if (sharedEffects) {
             using Bridge = wb::Dx12Interop;
-            const auto total = visible.size() + copies.size() + reflected.size() + casters[0].size() + casters[1].size();
+            const auto total = visible.size() + copies.size() + reflected.size() + casters[0].size() + casters[1].size() + rayObjects.size();
             std::vector<Bridge::Draw> draws;
             std::vector<wb::MeshPtr> submitted;
-            draws.reserve(std::min(total, Bridge::MaxMeshes));
-            submitted.reserve(std::min(total, Bridge::MaxMeshes + 1));
+            draws.reserve(std::min(total + m_upcoming.size(), Bridge::MaxMeshes));
+            submitted.reserve(std::min(total + m_upcoming.size(), Bridge::MaxMeshes + 1));
             auto append = [&](const auto &list, const auto &runs, uint8_t mask) {
                 for (const auto &mesh : list) {
                     if (draws.size() == Bridge::MaxMeshes) break;
@@ -1775,12 +1836,21 @@ class Renderer final : public QQuickRhiItemRenderer {
             append(reflected, mirrorRuns, Bridge::ReflectionPass);
             append(casters[0], shadowRuns[0], Bridge::NearShadowPass);
             append(casters[1], shadowRuns[1], Bridge::FarShadowPass);
+            append(rayObjects, rayRuns, Bridge::RayPass);
+            // Keep displaying the last complete geometry at the *current*
+            // camera while Qt stages a moving high-detail cutout. Queue the
+            // same incoming buffers on the producer before the atomic switch.
+            if (m_stagingScene && m_enablePresentation && total <= Bridge::MaxMeshes)
+                for (const auto &mesh : m_upcoming) {
+                    if (submitted.size() >= Bridge::MaxMeshes) break;
+                    submitted.push_back(mesh);
+                    draws.push_back({{}, {}, false, Bridge::Preload});
+                }
             // The bridge must never report an over-budget partial frame as complete.
             if (total > Bridge::MaxMeshes) submitted.emplace_back();
-            const bool eligible = m_enablePresentation && m_scene && m_requestedScene == m_scene &&
-                total <= wb::Dx12Interop::MaxMeshes && !m_scene->provisional && !m_ghost &&
-                !m_buildingMesh && !m_seaPreview && !selected && copies.empty() && m_lineCount == int(m_boundsVertices.size()) &&
-                m_shutter <= 0 && !main[24] && !main[32] && (!m_metrics || !m_metrics->uploadFailed.load());
+            const bool eligible = m_enablePresentation && total <= Bridge::MaxMeshes &&
+                (!m_metrics || !m_metrics->uploadFailed.load());
+            main[143] = m_navigatingRays ? 1.f : 0.f;
             auto view = main;
             view[124] = view[135] = 0; // Clouds and waves animate without changing scene content.
             if (!main[24]) std::fill(view.begin()+20, view.begin()+24, 0.f);
@@ -1794,10 +1864,13 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_wasEligible = eligible;
                 m_pendingFrames = 0;
             }
+            m_interop.setAntialias(m_mainSamples > 1);
+            m_interop.setEffects(m_effectVersions[0],m_effectVersions[1],m_effectVersions[2]);
             m_interop.probe(rhi(), submitted, m_matrix, draws, assets ? &assets->atlas : nullptr,
                             main, m_uploadedSeaMask, main[140] ? &m_interopSky : nullptr, m_sharedToken,
                             m_post ? std::span<const float>(post) : std::span<const float>{},
-                            std::span<const wb::Vertex>(m_boundsVertices).first(m_lineCount));
+                            std::span<const wb::Vertex>(m_boundsVertices).first(m_lineCount),
+                            std::span<const wb::Vertex>(m_boundsVertices).subspan(m_lineCount));
             auto *image = m_interop.output();
             if (eligible && image && m_interop.outputComplete() && m_interop.outputToken() == m_sharedToken) {
                 if (!m_presentSize) {
@@ -1822,13 +1895,15 @@ class Renderer final : public QQuickRhiItemRenderer {
                     float scale[4] = {1.f/size.width(), 1.f/size.height(), 0, 0};
                     updates->updateDynamicBuffer(m_presentSize.get(), 0, sizeof(scale), scale);
                     presentShared = true;
+                    if (m_interop.stats().rayPending && m_pendingFrames++ < 1024) update();
                 }
             } else if (eligible && m_interop.available() && !m_interop.stats().frameDropped && m_pendingFrames++ < 1024) {
                 update(); // Bounded drain for static scenes without animated water.
             }
         }
-        if (m_metrics && m_interop.available()) {
-            const auto s = m_interop.stats();
+        if (m_metrics) {
+            const auto s = m_interop.available() ? m_interop.stats() : wb::Dx12Interop::Stats{};
+            m_metrics->rayWaitMicros = s.waitMicros;
             m_metrics->sharedCopies = s.copies;
             m_metrics->sharedUploads = s.uploads;
             m_metrics->sharedReuses = s.reuses;
@@ -1841,7 +1916,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_metrics->sharedDrawn = s.drawnMeshes;
             m_metrics->sharedDrawCalls = s.drawCalls;
             m_metrics->sharedTextureBytes = s.textureBytes;
-            m_metrics->sharedResidentBytes = s.residentBytes;
+            m_metrics->sharedResidentBytes = s.residentBytes + s.spareBytes;
+            m_metrics->sharedSpareBytes = s.spareBytes;
+            m_metrics->sharedRecycled = s.recycled;
             m_metrics->sharedUploadBytes = s.frameUploadBytes;
             m_metrics->sharedAlpha = s.transparentDraws;
             m_metrics->sharedWater = s.waterDraws;
@@ -1853,13 +1930,34 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_metrics->sharedRayCapable = s.raytracing;
             m_metrics->sharedToken = m_sharedToken;
             m_metrics->sharedOutputToken = m_interop.outputToken();
+            m_metrics->rayFrames = s.rayFrames;
+            m_metrics->rayDraws = s.rayDraws;
+            m_metrics->rayInstances = s.rayInstances;
+            m_metrics->rayTriangles = s.rayTriangles;
+            m_metrics->rayBytes = s.rayBytes;
+            m_metrics->rayPending = s.rayPending;
+            m_metrics->raySkipped = s.raySkipped;
+            m_metrics->rayBuilt = s.rayBuilt;
+            m_metrics->rayReused = s.rayReused;
+            m_metrics->rendererStatus = !m_rendererMode ? 0 :
+                !m_interop.requested() || rhi()->backend() != QRhi::D3D11 ? 4 :
+                !s.frames ? 1 : !presentShared ? 6 : m_rendererMode == 1 ? 2 :
+                s.dxrPresented ? 3 : s.rayPending ? 1 : !s.dxrReady || s.raySkipped ? 5 :
+                s.rayInstances ? 8 : 7;
+            if (!m_interop.available()) m_metrics->sharedToken = m_metrics->sharedOutputToken = 0;
         }
 #endif
         if (m_metrics) m_metrics->sharedActive = presentShared;
         cb->resourceUpdate(updates);
-        if (updateShadow) {
+        // Produce each expensive pass once. On the first fallback frame refresh
+        // Qt's independent targets even when the light/camera is stationary.
+        if (presentShared) {
+            m_qtShadowStale |= updateShadow;
+            m_qtMirrorStale |= updateReflection;
+        }
+        if (updateShadow || (!presentShared && shadows && m_qtShadowStale)) {
             for (int i = 0; i < 2; ++i) {
-                if (!updateCascades[i])
+                if (presentShared || (!updateCascades[i] && !m_qtShadowStale))
                     continue;
                 cb->beginPass(m_shadows[i].target.get(), Qt::white, {1, 0});
                 viewport(cb, m_shadows[i].target.get());
@@ -1874,6 +1972,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 }
                 cb->endPass();
             }
+            if (!presentShared) m_qtShadowStale = false;
             m_shadowReady = true;
             m_shadowScene = m_scene;
             m_shadowSun = m_environment.sunDirection();
@@ -1891,7 +1990,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                      runFor(reflectedPass ? mirrorRuns : mainRuns, src));
             }
         };
-        if (updateReflection) {
+        if (!presentShared && reflection && (updateReflection || m_qtMirrorStale)) {
+            m_qtMirrorStale = false;
             cb->beginPass(m_reflection.target.get(), QColor("#202c3b"), {1, 0});
             viewport(cb, m_reflection.target.get());
             if (m_environment.enabled) {
@@ -1905,6 +2005,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             auto *mips = rhi()->nextResourceUpdateBatch();
             mips->generateMips(m_reflection.color.get());
             cb->resourceUpdate(mips);
+        }
+        if (updateReflection) {
             m_reflectedScene = m_scene;
             m_reflectedEnvironment = m_environment;
         }
@@ -1941,7 +2043,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             cb->setShaderResources(m_presentBindings.get());
             cb->draw(3);
             ++m_draws;
-            if (m_metrics) ++m_metrics->sharedPresented;
+            if (m_metrics) {
+                ++m_metrics->sharedPresented;
+                if (m_post && post[3] > .5f) ++m_metrics->giFrames;
+                if (m_post && m_shutter > 0) ++m_metrics->blurFrames;
+            }
         } else
 #endif
         {

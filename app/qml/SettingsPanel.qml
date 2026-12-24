@@ -9,6 +9,19 @@ Item {
     id: panel
     objectName: "settingsPanel"
     property string page: "camera"
+    property var statusViewport: editor.cameraController
+    readonly property int rendererStatus: statusViewport?.rendererStatus ?? 0
+    readonly property string rendererStatusText: !statusViewport ? qsTr("当前页面没有 3D 视口") : [
+        qsTr("当前使用 Qt，硬件光追未开启"),
+        qsTr("Wicked Engine 正在加载，硬件光追尚未生效"),
+        qsTr("当前使用 Wicked Engine，硬件光追未开启"),
+        qsTr("当前使用 Wicked Engine，硬件光追已生效"),
+        qsTr("无法启用 Wicked Engine，已回退至 Qt，硬件光追未生效"),
+        qsTr("设备或场景暂不支持硬件光追，当前使用 Wicked Engine"),
+        qsTr("正在交互或准备资源，暂用 Qt，硬件光追未生效"),
+        qsTr("当前使用 Wicked Engine，靠近地形或物体后自动启用光追"),
+        qsTr("当前画面没有启用光追效果。请检查环境中的光照预览、阴影和偏好设置中的间接光。")
+    ][rendererStatus] || ""
     property int pageIndex: page === "camera" ? 0 : page === "performance" ? 1 : page === "shortcuts" ? 2 : 3
     component SettingRow: RowLayout {
         Layout.leftMargin: 20
@@ -209,6 +222,27 @@ Item {
                     Layout.fillWidth: true; spacing: 12
                     Label { text: qsTr("性能与精度"); font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }
                     SettingRow {
+                        visible: Qt.platform.os === "windows"
+                        Label { text: qsTr("视口渲染模式"); color: Theme.text }
+                        HelpIcon { hint: qsTr("切换后立即应用于场景和资产视口。硬件光追需要支持 DXR 的设备和场景。交互或加载时可能暂用 Qt。") }
+                    }
+                    WorkbenchComboBox {
+                        objectName: "rendererMode"
+                        visible: Qt.platform.os === "windows"
+                        enabled: !!editor.cameraController
+                        Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
+                        model: [qsTr("Qt（默认）"), "Wicked Engine", qsTr("Wicked Engine + 硬件光追")]
+                        currentIndex: editor.cameraController?.rendererMode ?? 0
+                        onActivated: index => editor.cameraController.rendererMode = index
+                    }
+                    Label {
+                        objectName: "rendererStatus"
+                        visible: Qt.platform.os === "windows"
+                        Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
+                        text: panel.rendererStatusText; wrapMode: Text.Wrap
+                        color: panel.rendererStatus === 4 || panel.rendererStatus === 5 ? Theme.warning : Theme.secondary
+                    }
+                    SettingRow {
                         WorkbenchCheckBox { text: qsTr("4× 多重采样抗锯齿"); checked: editor.cameraController ? editor.cameraController.antialiasing : true; onToggled: if (editor.cameraController) editor.cameraController.antialiasing = checked }
                         HelpIcon { hint: qsTr("使用视口原生多重采样平滑体素轮廓和水面边缘。关闭后使用单采样，可在低端设备上节省显存与带宽。") }
                     }
@@ -227,8 +261,8 @@ Item {
                         HelpIcon {hint:qsTr("连续移动时降低大视口的 3D 渲染分辨率，停止约 0.3 秒后恢复。界面和鼠标定位不变。")}
                     }
                     SettingRow {
-                        WorkbenchCheckBox {text:qsTr("屏幕空间间接光");checked:editor.cameraController?editor.cameraController.screenGI:true;onToggled:if(editor.cameraController)editor.cameraController.screenGI=checked}
-                        HelpIcon {hint:qsTr("让附近的亮面为墙角和地面补光。大窗口下会增加显存和渲染开销。")}
+                        WorkbenchCheckBox {text:qsTr("间接光");checked:editor.cameraController?editor.cameraController.screenGI:true;onToggled:if(editor.cameraController)editor.cameraController.screenGI=checked}
+                        HelpIcon {hint:qsTr("开启光照预览后，附近的亮面会为墙角和地面补光。硬件光追可采样画面外的光源，其他模式从屏幕取样。")}
                     }
                     SettingRow {
                         WorkbenchCheckBox {text:qsTr("导航运动模糊");checked:editor.cameraController?editor.cameraController.motionBlur:false;onToggled:if(editor.cameraController)editor.cameraController.motionBlur=checked}
