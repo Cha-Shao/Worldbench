@@ -19,17 +19,31 @@ static void runPlacementFeedbackChecks(Editor &editor, QQuickWindow *window) {
         if(p->objectName()==name)return p;for(auto *c:p->childItems())if(auto *r=find(c,name))return r;return nullptr;};
     auto *toggle=find(window->contentItem(),"assetShelfToggle");check(toggle,"library toggle");
     QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,toggle->mapToScene({toggle->width()/2,toggle->height()/2}).toPoint());settle();
+    // The home shelf slides over the viewport. A visible card can still
+    // be clipped or moving while its top-level animation is in progress.
+    auto *shelf=find(window->contentItem(),"shelfHost");
+    auto waitForShelf=[&] {
+        window->requestActivate();
+        check(QTest::qWaitForWindowActive(window),"active window for terrain drag");
+        check(shelf && QTest::qWaitFor([&]{
+            const auto target=shelf->property("expandedHeight").toDouble();
+            return target>30 && qFuzzyCompare(shelf->property("homeHeight").toDouble(),target);
+        },5000),"expanded asset shelf before reading card coordinates");
+    };
+    waitForShelf();
     auto *folderCard=find(window->contentItem(),"libraryCard-folder:Terrain");
     check(folderCard&&folderCard->isVisible(),"terrain folder visible at library root");
     QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,folderCard->mapToScene({folderCard->width()/2,folderCard->height()/2}).toPoint());settle();
     editor.setMcpEnabled(true); StabilityBridge bridge(editor);
     bool stableLibrary=true;
     for(int repeat=0;repeat<2;++repeat){
+        waitForShelf();
         auto *card=find(window->contentItem(),"libraryCard-"+sourceId);check(card&&card->isVisible(),"terrain card visible");
         const auto from=card->mapToScene({card->width()/2,card->height()/2}).toPoint();
         const auto to=viewport->mapToScene({viewport->width()*.55,viewport->height()*.55}).toPoint();
         const auto count=editor.world().heights.instances.size(), revision=editor.revision();
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+        check(editor.selectedLibraryAsset()==sourceId,"pressed the expected terrain asset");
         QTest::mouseMove(window,from+QPoint(15,-15),30);QTest::mouseMove(window,to,80);QTest::qWait(80);
         check(editor.world().heights.instances.size()==count,"held terrain drag does not commit");
         QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);settle();
