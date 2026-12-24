@@ -25,6 +25,7 @@ class McpServer;
 class Editor : public QObject {
     Q_OBJECT
     friend class StructureEditor;
+    Q_PROPERTY(bool invertMiddleShift READ invertMiddleShift WRITE setInvertMiddleShift NOTIFY invertMiddleShiftChanged)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
     Q_PROPERTY(QVariantList languages READ languages CONSTANT)
     Q_PROPERTY(StructureEditor *structureEditor READ structureEditor CONSTANT)
@@ -346,10 +347,15 @@ class Editor : public QObject {
     Q_INVOKABLE QVariantMap riverProfile(const QString &id) const;
     Q_INVOKABLE bool addCaveMarker(const QString &assetId, const QString &kind, int x, int y, int z);
     Q_INVOKABLE QVariantMap evaluatePcg(const QString &graphId, double x, double z) const;
+    bool invertMiddleShift() const { return m_invertMiddleShift; }
+    void setInvertMiddleShift(bool value);
+    Q_INVOKABLE bool canShareShortcut(const QString &a, const QString &b) const;
     Q_INVOKABLE QString shortcut(const QString &action) const;
     Q_INVOKABLE void setShortcut(const QString &action, const QString &sequence);
     Q_INVOKABLE void resetShortcuts();
     Q_INVOKABLE QVariantList shortcutPresets() const;
+    Q_INVOKABLE bool hasCustomShortcuts() const;
+    Q_INVOKABLE bool selectCustomShortcuts();
     Q_INVOKABLE bool importShortcuts(const QUrl &url);
     Q_INVOKABLE bool exportShortcuts(const QUrl &url);
     QString language() const {return m_language.current();}
@@ -437,6 +443,7 @@ class Editor : public QObject {
     void placementChanged();
     void meshStatusChanged();
     void shortcutsChanged();
+    void invertMiddleShiftChanged();
     void languageChanged();
     void shortcutRecordingChanged();
     void shortcutCaptured(const QString &sequence);
@@ -472,8 +479,11 @@ class Editor : public QObject {
     QFutureWatcher<wb::FullMapRenderResult> m_fullRenderWatcher;
     QTimer m_fullRenderTimer;
     QVariantMap m_fullRenderInfo{{"state", "idle"}, {"busy", false}, {"progress", 0}};
+    bool m_invertMiddleShift = false;
     Language m_language;
     bool m_shortcutRecording = false;
+    QVariantMap currentBindings() const;
+    bool applyBindings(const QVariantMap &bindings);
     bool m_finishingStroke = false;
     bool startHeightRegion(const QRect &area, int offset, QString &error);
     QJsonObject regionJobInfo() const;

@@ -49,7 +49,7 @@ Item {
             const found=[]
             if(candidate.length) for(let i=0;i<shortcutModel.count;++i){
                 const row=shortcutModel.get(i)
-                if(row.action!==action && editor.shortcut(row.action)===candidate)found.push({action:row.action,label:qsTranslate("Shortcuts",row.label)})
+                if(row.action!==action && !editor.canShareShortcut(action,row.action) && editor.shortcut(row.action)===candidate)found.push({action:row.action,label:qsTranslate("Shortcuts",row.label)})
             }
             conflicts=found
             if(!found.length) commitBinding()
@@ -156,6 +156,15 @@ Item {
                         WorkbenchCheckBox { text: qsTr("飞行惯性（平滑加速 / 减速）"); checked: editor.cameraController ? editor.cameraController.flightInertia : true; onToggled: if (editor.cameraController) editor.cameraController.flightInertia = checked }
                         HelpIcon { hint: qsTr("松开方向键时短暂减速；松开右键、Esc 或切换窗口立即停止。") }
                     }
+                    SettingRow {
+                        WorkbenchCheckBox {
+                            objectName: "invertMiddleShift"
+                            text: qsTr("反转中键平移与旋转的 Shift 键")
+                            checked: editor.invertMiddleShift
+                            onToggled: editor.invertMiddleShift = checked
+                        }
+                        HelpIcon { hint: editor.invertMiddleShift ? qsTr("中键平移，Shift + 中键围绕鼠标指向的位置旋转") : qsTr("中键围绕鼠标指向的位置旋转，Shift + 中键平移") }
+                    }
                     Label { text: qsTr("旋转灵敏度  ") + (editor.cameraController ? editor.cameraController.sensitivity.toFixed(2) : "") + qsTr(" °/计数"); color: Theme.secondary; Layout.leftMargin: 20 }
                     WorkbenchSlider { Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; from: .01; to: .5; stepSize: .01; value: editor.cameraController ? editor.cameraController.sensitivity : .12; onMoved: if (editor.cameraController) editor.cameraController.sensitivity = value }
                     Label { text: editor.cameraController && editor.cameraController.rawActive ? qsTr("原始输入：捕获中") : qsTr("原始输入：导航时启用"); color: Theme.muted; Layout.leftMargin: 20 }
@@ -242,18 +251,40 @@ Item {
                         WorkbenchComboBox {
                             id:presets;objectName:"shortcutPresets"
                             Layout.fillWidth:true;Layout.minimumWidth:80
-                            model:editor.shortcutPresets();textRole:"name";valueRole:"url"
+                            textRole:"name"
+                            property int baseIndex: 0
+                            function refresh() {
+                                const rows = editor.shortcutPresets()
+                                let active = rows.findIndex(row => row.active)
+                                baseIndex = Math.max(0, rows.findIndex(row => row.base))
+                                if (active < 0 || editor.hasCustomShortcuts())
+                                    rows.push({name: qsTr("自定义")})
+                                model = rows
+                                currentIndex = active < 0 ? rows.length - 1 : active
+                            }
+                            Component.onCompleted: refresh()
+                            onActivated: index => {
+                                const row = model[index]
+                                if (!(row.url ? editor.importShortcuts(row.url) : editor.selectCustomShortcuts()))
+                                    refresh()
+                            }
                         }
                         WorkbenchButton {
-                            text:qsTr("应用");enabled:presets.currentIndex>=0
-                            onClicked:if(editor.importShortcuts(presets.currentValue))presetStatus.text=qsTr("已应用 ")+presets.currentText
+                            objectName:"restoreShortcutPreset"
+                            text:qsTr("恢复")
+                            enabled: presets.currentIndex >= 0 && !presets.model[presets.currentIndex].url
+                            onClicked: {
+                                const base = presets.model[presets.baseIndex]
+                                if (base.url) editor.importShortcuts(base.url)
+                                else editor.resetShortcuts()
+                            }
                         }
                     }
                     SettingRow {
                         WorkbenchButton {text:qsTr("导入预设…");onClicked:readPreset.open()}
                         WorkbenchButton {text:qsTr("导出预设…");onClicked:writePreset.open()}
                         Label {id:presetStatus;Layout.fillWidth:true;color:Theme.accent;elide:Text.ElideRight}
-                        Connections {target:editor;function onShortcutsChanged(){presetStatus.text=""}}
+                        Connections {target:editor;function onShortcutsChanged(){presetStatus.text="";presets.refresh()}}
                     }
                     ListModel { id: shortcutModel
                         ListElement { action: "save"; label: "保存全部…" }
@@ -282,15 +313,18 @@ Item {
                         ListElement { action: "toolSelect"; label: "矩形选区" }
                         ListElement { action: "toolNavigate"; label: "选择 / 导航" }
                     }
-                    Repeater { model: shortcutModel; delegate: RowLayout { required property string action; required property string label; Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
-                        Label { text: qsTranslate("Shortcuts",label); Layout.fillWidth: true; color: Theme.text }
+                    Repeater { model: shortcutModel; delegate: RowLayout {
+                        id: shortcutRow
+                        required property string action
+                        required property string label
+                        Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
+                        Label { text: qsTranslate("Shortcuts",shortcutRow.label); Layout.fillWidth: true; color: Theme.text }
                         WorkbenchButton {
-                            objectName:"shortcutBind-"+action
-                            text: panel.binding(action)||qsTr("未绑定");Layout.preferredWidth:170
-                            onClicked:panel.recordShortcut(action,qsTranslate("Shortcuts",label))
+                            objectName:"shortcutBind-"+shortcutRow.action
+                            text: panel.binding(shortcutRow.action)||qsTr("未绑定");Layout.preferredWidth:170
+                            onClicked:panel.recordShortcut(shortcutRow.action,qsTranslate("Shortcuts",shortcutRow.label))
                         }
                     }}
-                    WorkbenchButton { text: qsTr("恢复默认快捷键"); Layout.leftMargin: 20; onClicked: editor.resetShortcuts() }
                     Item { Layout.preferredHeight: 20 }
                 }
                 ColumnLayout {
