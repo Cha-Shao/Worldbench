@@ -535,9 +535,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         size_t cachedStampCells = 0;
         // Palette states depend on the quarter turn and mirrors, not tree position.
         std::array<QHash<QString, Block>, 16> rotatedBlocks;
+        // Build the shoulder after all stamps, so clipping and neighbouring
+        // elevations never depend on the order the network is traversed.
+        struct Shoulder { int elevation, radius; };
+        std::unordered_map<int, Shoulder> raised;
         ScatterReplay replay;
         auto place = [&](const AssetPreset &p, bool scatter, int embed = 0, QString owner = {},
-                         const QString &roadBlend = {}) -> bool {
+                         const QString &roadBlend = {}, int overflow = 0) -> bool {
             const bool road = !roadBlend.isEmpty();
             const bool clip = road && roadBlend != "normal";
             const bool cut = roadBlend == "difference";
@@ -681,6 +685,12 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         const int x=int(v.x()), z=int(v.z()), index=w.column(x,z);
                         const int pad=std::min(surface,int(v.y())-int(!clip));
                         const int old=height(x,z);
+                        if (overflow && pad>baseHeight(x,z)) {
+                            auto [it,added]=raised.try_emplace(index,Shoulder{pad,overflow});
+                            if (!added && (it->second.elevation<pad ||
+                                (it->second.elevation==pad && it->second.radius<overflow)))
+                                it->second={pad,overflow};
+                        }
                         if (pad > World::MinY && (old<pad || (lowered && old>pad)))
                             out->heights[index]=pad;
                     }
@@ -990,9 +1000,46 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (!columns.empty()) out->channels=std::move(channels);
             }
             if (!w.creation.roadEdges.empty()) {
-                generateStructureRoads(w, *out, [&](const auto &p, const auto &node, const auto &blend) {
-                    place(p, false, 0, node, blend);
+                generateStructureRoads(w, *out, [&](const auto &p, const auto &node, const auto &blend, int overflow) {
+                    place(p, false, 0, node, blend, overflow);
                 }, [&]{checkpoint(18, "沿地形铺设道路结构");});
+                size_t probes=0;
+                for (const auto &[key,shoulder]:raised) {
+                    const int x0=w.originX+key%w.width, z0=w.originZ+key/w.width;
+                    const auto [pad,r]=shoulder;
+                    // Skip the interior of wide, level strips.
+                    bool interior=true;
+                    for (int d:{-1,1,-w.width,w.width}) {
+                        auto it=raised.find(key+d);
+                        if (it==raised.end() || it->second.elevation<pad || it->second.radius<r) {
+                            interior=false;
+                            break;
+                        }
+                    }
+                    if (interior) continue;
+                    for (int dz=-r;dz<=r;++dz) for (int dx=-r;dx<=r;++dx) {
+                        if ((++probes&4095)==0) {
+                            checkpoint(18,"平滑道路边缘");
+                            if (probes>64000000) throw std::runtime_error("道路宽度溢出计算量过大，请减小宽度或采样密度");
+                        }
+                        const int x=x0+dx,z=z0+dz,d2=dx*dx+dz*dz;
+                        if (!d2 || d2>r*r || !w.contains(x,0,z)) continue;
+                        const int index=w.column(x,z);
+                        if (raised.contains(index) || (out->channels && out->channels->top.contains(index))) continue;
+                        const int h=baseHeight(x,z);
+                        if (h>=pad) continue;
+                        const double t=1.-std::sqrt(double(d2))/(r+1.);
+                        const int y=h+qRound((pad-h)*t*t*(3.-2.*t));
+                        if (y<=h) continue;
+                        auto existing=out->heights.find(index);
+                        if (existing!=out->heights.end()) {
+                            if (existing->second<y) existing->second=y;
+                        } else {
+                            if (out->heights.size()>=4000000) throw std::runtime_error("道路地形超出预算，请减小宽度溢出");
+                            out->heights.emplace(index,y);
+                        }
+                    }
+                }
             }
             // A lake can grow, split or disappear far from its seed. Compare
             // the resolved ground used by PCG, including removed columns and

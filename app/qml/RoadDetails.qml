@@ -182,6 +182,22 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth:true
+        Label {text:qsTr("宽度溢出");Layout.fillWidth:true}
+        WorkbenchSpinBox {
+            objectName:"roadWidthOverflow"
+            from:0;to:32
+            value:{root.epoch;return root.style.widthOverflow??4}
+            Layout.preferredWidth:115
+            onValueModified:if(!scrubbing)root.settings({widthOverflow:value})
+            onScrubFinished:cancelled=>{if(!cancelled)root.settings({widthOverflow:value});else root.epoch++}
+        }
+    }
+    Label {
+        text:qsTr("向外平滑抬升 %1 格地形，结构宽度不变。").arg(root.style.widthOverflow??4)
+        Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.muted
+    }
+    RowLayout {
+        Layout.fillWidth:true
         Label {text:qsTr("地形混合");Layout.fillWidth:true}
         WorkbenchComboBox {
             objectName:"roadBlend"

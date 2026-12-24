@@ -308,13 +308,13 @@ Editor::Editor(QObject *parent)
         // latest snapshot converges; MCP screenshots cannot mistake it for final.
         const bool sameRevision = result && result->sourceRevision == m_revision;
         const bool activePreview =
-            result && result->provisional && m_interactiveMesh && m_jobGesture == m_gesture;
-        const bool correctQuality = result && (m_interactiveMesh ? activePreview : !result->provisional);
+            result && result->provisional && terrainPreviewPending() && m_jobGesture == m_gesture;
+        const bool correctQuality = result && (terrainPreviewPending() ? activePreview : !result->provisional);
         const bool valid = result && result->error.isEmpty() && m_jobEpoch == m_epoch && m_jobMemoryBudget == terrainMemoryBytes() && correctQuality &&
                            (sameRevision || activePreview || !m_rejectStaleMeshes);
         if (valid) {
             m_scene = result;
-            if (sameRevision && !m_interactiveMesh)
+            if (sameRevision && !terrainPreviewPending())
                 m_rejectStaleMeshes = false;
             emit sceneChanged();
         }
@@ -1015,7 +1015,7 @@ bool sameGeneratedPage(const wb::GeneratedCreation &before, const wb::GeneratedC
 // Keep at most one outstanding snapshot. New samples cancel it cooperatively;
 // the next job covers every uncommitted stroke, including cancelled work.
 void Editor::startStrokeGeneration() {
-    if (m_pendingStrokes.empty() || m_stroke || m_strokeCancel) return;
+    if (m_pendingStrokes.empty() || m_stroke || m_terrainStart || m_strokeCancel) return;
     QRect area;
     for (const auto &command : m_pendingStrokes) {
         const auto next = wb::terrainChangeArea(m_world, command);
@@ -1055,12 +1055,12 @@ void Editor::startStrokeGeneration() {
 void Editor::finishStrokeGeneration() {
     auto result = m_strokeWatcher.future().takeResult();
     // Tool changes may intern a new material without incrementing the revision.
-    const bool stale = m_strokeCancel->load() || result.revision != m_revision || m_stroke ||
+    const bool stale = m_strokeCancel->load() || result.revision != m_revision || m_stroke || m_terrainStart ||
                        m_world.palette.size() != result.basePaletteSize;
     m_strokeCancel.reset();
     if (stale) {
         QThreadPool::globalInstance()->start([discard = std::move(result)] {});
-        if (!m_stroke && !m_strokeTimer.isActive()) m_strokeTimer.start();
+        if (!m_stroke && !m_terrainStart && !m_strokeTimer.isActive()) m_strokeTimer.start();
         return;
     }
     auto commands = std::exchange(m_pendingStrokes, {});
@@ -1160,6 +1160,7 @@ void Editor::undo() {
     endEnvironmentEdit();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return;
     if (!canUndo())
         return;
     const auto &e = m_history[m_cursor - 1];
@@ -1196,6 +1197,7 @@ void Editor::redo() {
     endEnvironmentEdit();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return;
     if (!canRedo())
         return;
     const auto &e = m_history[m_cursor];
@@ -1311,6 +1313,7 @@ bool Editor::save(const QUrl &url) {
     endEnvironmentEdit();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return false;
     QString path = url.isEmpty() ? m_path : url.toLocalFile();
     if (path.isEmpty())
         return false;
@@ -1518,6 +1521,7 @@ bool Editor::beginOpen(const QUrl &url, bool interactive) {
     endEnvironmentEdit();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return false;
     auto read = std::make_shared<ProjectRead>();
     read->path = wb::ProjectSession::canonicalPath(url.toLocalFile());
     read->reuseSession = m_projectSession && wb::ProjectSession::samePath(read->path, m_path);
@@ -1611,7 +1615,11 @@ bool Editor::finishOpen(ProjectRead &read) {
 }
 void Editor::invalidateTerrainBounds(QRectF bounds) {
     bounds.adjust(-1, -1, 1, 1);
-    m_farRegions.push_back(bounds.toAlignedRect());
+    const auto region=bounds.toAlignedRect();
+    if (!m_farRegions.empty() && m_farRegions.back().intersects(region) &&
+        (m_interactiveMesh || m_farRegions.back().contains(region)))
+        m_farRegions.back()|=region;
+    else m_farRegions.push_back(region);
     for (int id : desiredChunks()) {
         QRectF chunk(m_world.originX + id % m_world.chunksX() * 16,
                      m_world.originZ + id / m_world.chunksX() * 16, 16, 16);
@@ -2284,7 +2292,7 @@ void Editor::startMesh() {
         return;
     // During transforms the continuous surface covers the whole viewport.
     // Avoid rebuilding expensive block/model meshes on every pointer update.
-    const auto wanted = m_interactiveMesh ? std::set<int>{} : desiredChunks();
+    const auto wanted = terrainPreviewPending() ? std::set<int>{} : desiredChunks();
     auto dirty = std::move(m_dirty);
     m_dirty.clear();
     const bool allFar = m_farAllDirty;
@@ -2296,7 +2304,7 @@ void Editor::startMesh() {
         snapshot.creation = *m_creationStart;
     auto old = m_scene;
     const auto serial = ++m_meshSerial;
-    const bool interactive = m_interactiveMesh;
+    const bool interactive = terrainPreviewPending();
     const bool inspection = m_inspectionOnly;
     m_jobEpoch = m_epoch;
     m_jobGesture = m_gesture;
@@ -2646,6 +2654,7 @@ void Editor::exportWorld(const QUrl &parent, const QString &name, bool selectedA
     endEnvironmentEdit();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return;
     if (selectedArea && !m_selection.isValid()) {
         emit failure("请先创建选区");
         return;

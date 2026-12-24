@@ -263,7 +263,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(len(roads["structureRoadEdges"])==1 and nodes["west"]["network"] and
                   nodes["west"]["network"]==nodes["east"]["network"] and
                   nodes["east"]["common"]["seed"]==73 and nodes["east"]["settings"]["blend"]=="difference"
-                  and nodes["west"]["common"]["blend"]=="normal", "MCP road network and individual override")
+                  and nodes["west"]["common"]["blend"]=="intersect" and nodes["west"]["common"]["widthOverflow"]==4, "MCP road network and individual override")
             for _ in range(6): mutate("undo")
             ready()
             check(not bridge.call("creation",{"action":"inspect"})["creation"]["structureRoadNodes"], "road edits undo")

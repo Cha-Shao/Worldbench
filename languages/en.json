@@ -2,6 +2,8 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "宽度溢出": "Shoulder width",
+    "向外平滑抬升 %1 格地形，结构宽度不变。": "Raise the surrounding ground over %1 blocks without widening the structure.",
     "屏幕空间间接光": "Screen-space indirect light",
     "让附近的亮面为墙角和地面补光。大窗口下会增加显存和渲染开销。": "Bounce light from nearby visible surfaces onto floors and corners. Large viewports use more GPU memory and time.",
     "导航运动模糊": "Navigation motion blur",

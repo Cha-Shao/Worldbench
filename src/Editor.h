@@ -240,6 +240,11 @@ class Editor : public QObject {
     Q_INVOKABLE void removeSculptLayer();
     Q_INVOKABLE void renameSculptLayer(const QString &name);
     Q_INVOKABLE void setActiveSculptLayer(const QString &id);
+    bool canDragTerrain() const {
+        if (paintBlocked() || m_stroke || m_terrainStart) return false;
+        const int i=selectedTerrainIndex();
+        return i>=0 && (!assetBusy() || !m_world.heights.instances[i].libraryOnly);
+    }
     bool terrainEditing() const { return bool(m_terrainStart); }
     QString structureMaterial() const { return m_world.palette[m_material].label(); }
     QString materialLabel() const;
@@ -716,6 +721,12 @@ class Editor : public QObject {
     bool m_streamingJob = false;
     bool m_assetsLoading = false, m_meshActive = false, m_exportActive = false;
     bool m_interactiveMesh = false;
+    // A released transform still needs its last preview until the derived
+    // snapshot arrives. Do not start an obsolete exact reconstruction.
+    bool terrainPreviewPending() const {
+        return m_interactiveMesh || std::any_of(m_pendingStrokes.begin(),m_pendingStrokes.end(),
+            [](const auto &edit){return bool(edit.terrainAfter);});
+    }
     const uint64_t m_physicalMemoryBytes = wb::physicalMemoryBytes();
     int m_terrainMemoryPercent = 50;
     uint64_t m_jobMemoryBudget = 0;

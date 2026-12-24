@@ -11,7 +11,7 @@ bool validSettings(const RoadSettings &s) {
     if (!std::isfinite(s.density) || s.density < .001 || s.density > 1. ||
         !std::isfinite(s.bend) || s.bend < 0. || s.bend > 100. ||
         (s.blend != "normal" && s.blend != "intersect" && s.blend != "difference") ||
-        s.assets.size() > 64)
+        s.widthOverflow < 0 || s.widthOverflow > 32 || s.assets.size() > 64)
         return false;
     return std::all_of(s.assets.begin(), s.assets.end(), [](const auto &a) {
         return a.assetId.size() <= 256 && std::isfinite(a.weight) && a.weight >= 0. && a.weight <= 1000000.;
@@ -29,7 +29,7 @@ bool validNode(const RoadNode &n) {
 QJsonObject RoadSettings::toJson() const {
     QJsonArray rows;
     for (const auto &a : assets) rows.append(QJsonObject{{"assetId", a.assetId}, {"weight", a.weight}});
-    return {{"density", density}, {"bend", bend}, {"seed", seed}, {"blend", blend}, {"assets", rows}};
+    return {{"density", density}, {"bend", bend}, {"seed", seed}, {"blend", blend}, {"widthOverflow", widthOverflow}, {"assets", rows}};
 }
 bool RoadSettings::fromJson(const QJsonObject &o, RoadSettings &out, QString &error) {
     auto fail = [&] { error = "请检查道路密度、弯曲度、种子、混合方式和结构权重"; return false; };
@@ -40,6 +40,9 @@ bool RoadSettings::fromJson(const QJsonObject &o, RoadSettings &out, QString &er
         s.seed = o["seed"].toInt();
         if (!o["seed"].isDouble() || o["seed"].toDouble() != s.seed) return fail();
     }
+    // Pre.66 saved an explicit blend, with no shoulder outside the footprint.
+    if (o.contains("widthOverflow")) s.widthOverflow = o["widthOverflow"].toInt(-1);
+    else if (o.contains("blend")) s.widthOverflow = 0;
     if (o.contains("blend")) s.blend = o["blend"].toString();
     if (o.contains("assets") && (!o["assets"].isArray() || o["assets"].toArray().size() > 64))
         return fail();
@@ -307,6 +310,10 @@ bool roadAffected(const World &w, const QRect &area) {
     int padding = 0;
     for (const auto &asset : w.creation.assets)
         padding = std::max(padding, 8 * std::max(asset.width, asset.depth));
+    int margin=0;
+    for (const auto &n : w.creation.roadNodes)
+        if (n.enabled) margin=std::max(margin,n.style().widthOverflow);
+    padding+=margin;
     for (const auto &edge : w.creation.roadEdges)
         if (edge.enabled && points.contains(edge.from) && points.contains(edge.to) &&
             searchArea(points.value(edge.from), points.value(edge.to))
@@ -412,7 +419,7 @@ void generateStructureRoads(const World &w, GeneratedCreation &out, const RoadPl
             budget.expanded += cost * scale;
             if (budget.expanded > 4000000)
                 throw std::runtime_error("道路结构采样超过 400 万格计算预算，请降低密度或缩小结构");
-            place(p, n.id, style.blend);
+            place(p, n.id, style.blend, qRound(std::lerp(double(u.widthOverflow),double(v.widthOverflow),t)));
         }
     }
 }

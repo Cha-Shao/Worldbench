@@ -62,6 +62,21 @@ static void checkAssetReferences(Editor &editor, QQuickWindow *window, QQuickIte
           "create another valid structure reference");
     settle();
     editor.setSelectedNode(placed);
+    const auto prior=editor.revision();
+    click("instanceAssetButton");
+    const auto locateName="instanceAssetChoice_"+alternate.id+"Locate";
+    check(QTest::qWaitFor([&]{return item("instanceAssetSearch")!=nullptr;}),"open reference search");
+    item("instanceAssetSearch")->setProperty("text",alternate.id);
+    check(QTest::qWaitFor([&]{return item(locateName)!=nullptr;}),"filtered candidate locate action");
+    QTest::qWait(160);
+    click(locateName);
+    check(QTest::qWaitFor([&]{return !item("instanceAssetSearch");}),"candidate closes the search popup");
+    check(QTest::qWaitFor([&]{return shelf->property("expanded").toBool();}),"candidate reveals the browser");
+    check(QTest::qWaitFor([&]{return editor.selectedLibraryAsset()==alternate.id;}),
+          "candidate selects its own asset");
+    check(current()==source && editor.revision()==prior,"locating a candidate cannot apply it");
+    shelf->setProperty("expanded",false);
+    QTest::qWait(280);
     pick(alternate.id);
     click("instanceAssetUseSelected");
     settle();

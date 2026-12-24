@@ -87,6 +87,7 @@ void Editor::selectSceneNode(const QString &clicked, bool toggle) {
 void Editor::setTerrainSolo(bool enabled) {
     if (enabled == m_terrainSolo || assetBusy()) return;
     endStroke(); endTerrainEdit();
+    if (assetBusy()) return;
     m_terrainSolo = enabled;
     refreshTerrainSolo();
     ++m_epoch;
@@ -150,6 +151,7 @@ void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString 
     if (assetBusy())
         return;
     endTerrainEdit();
+    if (assetBusy()) return;
     QString error;
     auto creationNames = m_world.creation;
     if (!prepareLibraryNames(creationNames, next, false, error) || !wb::validateTerrain(next, error)) {
@@ -263,6 +265,7 @@ void Editor::importHeightmap(const QUrl &url, bool mask) {
         return;
     }
     endTerrainEdit();
+    if (assetBusy()) return;
     endStroke();
     m_heightmapLoading = true;
     m_status = mask ? "正在后台读取地貌蒙版…" : "正在后台读取高度图…";
@@ -290,7 +293,7 @@ void Editor::setTerrainOption(const QString &key, const QVariant &value) {
 }
 void Editor::setTerrainOptions(const QVariantMap &values) {
     const int index = selectedTerrainIndex();
-    if (index < 0 || assetBusy())
+    if (index < 0 || (m_terrainStart ? paintBlocked() : assetBusy()))
         return;
     auto next = m_world.heights.instances;
     auto &i = next[index];
@@ -382,7 +385,7 @@ void Editor::setTerrainOptions(const QVariantMap &values) {
     emit placementChanged();
 }
 void Editor::beginTerrainEdit() {
-    if (m_terrainStart || assetBusy() || selectedTerrainIndex() < 0)
+    if (!canDragTerrain())
         return;
     endStroke();
     m_terrainStart = std::make_shared<const std::vector<wb::TerrainInstance>>(m_world.heights.instances);
@@ -391,6 +394,9 @@ void Editor::beginTerrainEdit() {
         emit changed();
         return;
     }
+    // A new drag can supersede a pending derived snapshot, just like a brush.
+    m_strokeTimer.stop();
+    if (m_strokeCancel) m_strokeCancel->store(true);
     // Begin a generation so late preview results cannot cross cancel/release.
     ++m_gesture;
     if (m_meshCancel)
@@ -420,24 +426,9 @@ void Editor::endTerrainEdit(bool cancel) {
         emit changed();
         return;
     }
-    if (moved && !cancel && (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-                              !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty())) {
-        // During the gesture workers kept the last committed PCG and structures.
-        // Validate their new ground contact once, with the final elevation field.
-        auto candidate = m_world;
-        QString error;
-        // A heightmap drag keeps the last procedural/asset snapshot while the
-        // interactive surface is being displayed. Revalidate ground contact once.
-        if (prepareCreation(candidate, error, false, false, false, wb::terrainChangeArea(candidate, c))) {
-            const auto previous = m_world.generated;
-            rememberGeneration(m_state, previous, false);
-            m_world = std::move(candidate);
-            dirtyCreation(previous);
-        } else {
-            cancel = true;
-            emit failure(error + "；本次地貌变换已回滚");
-        }
-    }
+    const bool defer=!m_pendingStrokes.empty() || !m_world.creation.volumes.empty() ||
+        !m_world.creation.presets.empty() || !m_world.creation.waterNodes.empty() ||
+        !m_world.creation.roadEdges.empty();
     m_interactiveMesh = false;
     ++m_gesture;
     if (m_meshCancel)
@@ -451,8 +442,10 @@ void Editor::endTerrainEdit(bool cancel) {
                 invalidateTerrainBounds((*c.terrainAfter)[n].bounds());
             }
     } else if (moved) {
-        pushCommand(std::move(c), false);
+        if (defer) m_pendingStrokes.push_back(std::move(c));
+        else pushCommand(std::move(c), false);
     }
+    if (!m_pendingStrokes.empty()) m_strokeTimer.start();
     if (moved || m_scene->provisional || m_scene->sourceRevision != m_revision) {
         m_farDirty = true;
         m_meshTimer.start();
@@ -463,6 +456,7 @@ void Editor::commitLayers(std::vector<wb::SculptLayer> next, const QString &labe
     if (assetBusy())
         return;
     endTerrainEdit();
+    if (assetBusy()) return;
     endStroke();
     wb::Command c;
     c.label = label;
@@ -485,6 +479,7 @@ void Editor::setNodeVisible(const QString &id, bool visible) {
     if (assetBusy())
         return;
     endTerrainEdit();
+    if (assetBusy()) return;
     auto next = m_world.heights.instances;
     for (auto &i : next)
         if (i.id == id) {

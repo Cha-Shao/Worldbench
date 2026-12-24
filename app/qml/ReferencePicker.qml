@@ -219,6 +219,15 @@ Item {
                     selected:root.key===code
                     highlighted:ListView.isCurrentItem
                     showSettings:root.allowStates
+                    showLocate:root.assetReference
+                    canLocate:showLocate && !!code && !root.controller.commandBusy && !root.controller.exportBusy
+                    onLocate:{
+                        const terrain=root.kind==="terrain"
+                        const targetId=terrain?(modelData.librarySourceId||code):code
+                        const project=terrain||!!modelData.loaded
+                        Qt.callLater(root.controller.locateReferenceAsset,targetId,project)
+                        popup.close()
+                    }
                     onClicked:root.pick(code)
                     onConfigure:root.configure(selected?root.selected:code)
                 }

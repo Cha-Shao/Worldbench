@@ -11,12 +11,15 @@ ItemDelegate {
     property string imageName:"referenceImage-"+code
     property bool selected:false
     property bool showSettings:false
+    property bool showLocate:false
+    property bool canLocate:false
+    signal locate()
     signal configure()
     height:50
     padding:5
     hoverEnabled:true
     Accessible.name:modelData.title||modelData.name||code
-    ToolTip.visible:hovered&&!configureButton.hovered
+    ToolTip.visible:hovered&&!configureButton.hovered&&!locateButton.hovered
     ToolTip.delay:700
     ToolTip.text:code+(modelData.diagnostic?"\n"+modelData.diagnostic:"")
     background:MenuHighlight {active:choice.hovered||choice.highlighted;selected:choice.selected}
@@ -32,6 +35,22 @@ ItemDelegate {
             Label {text:choice.modelData.subtitle||choice.modelData.folder||choice.code;elide:Text.ElideMiddle;Layout.fillWidth:true;font.pixelSize:11;color:Theme.secondary}
         }
         Label {visible:choice.selected;text:"✓";color:Theme.accent}
+        WorkbenchButton {
+            id:locateButton
+            objectName:choice.objectName+"Locate"
+            visible:choice.showLocate
+            enabled:choice.canLocate
+            implicitWidth:30;implicitHeight:30;flat:true;padding:0
+            Accessible.name:qsTr("在资产浏览器中定位")
+            ToolTip.visible:hovered;ToolTip.text:Accessible.name;ToolTip.delay:350
+            contentItem:Item {
+                WorkbenchGlyph {
+                    anchors.centerIn:parent;kind:"browseReference"
+                    ink:locateButton.hovered?Theme.accent:Theme.secondary
+                }
+            }
+            onClicked:choice.locate()
+        }
         WorkbenchButton {
             id:configureButton
             objectName:"state_"+choice.code

@@ -50,6 +50,7 @@ static void check(bool b, const char *what) {
 #include "TerrainLibraryTests.h"
 #include "TerrainEditingUiTests.h"
 #include "TerrainPerformance.h"
+#include "EditLatency.h"
 // clang-format on
 class UpdateServiceTests {
   public:
@@ -287,6 +288,11 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--asset-shelf-performance")) {
             const int at = app.arguments().indexOf("--asset-shelf-performance");
             assetShelfPerformance(editor, win, app.arguments().value(at + 1), settingsRoot);
+            return 0;
+        }
+        if (app.arguments().contains("--edit-latency")) {
+            const int at=app.arguments().indexOf("--edit-latency");
+            editLatency(editor,win,app.arguments().value(at+1),app.arguments().value(at+2));
             return 0;
         }
         if (app.arguments().contains("--terrain-performance")) {

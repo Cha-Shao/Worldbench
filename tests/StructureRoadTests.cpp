@@ -30,6 +30,8 @@ RoadNode node(const QString &id, int x, int z) {
     n.id = n.name = id;
     n.network = "network";
     n.position = {float(x), 12.f, float(z)};
+    n.common.blend="normal";
+    n.common.widthOverflow=0;
     n.common.assets = {{"stone",1.}};
     return n;
 }
@@ -134,6 +136,27 @@ int main(int argc,char **argv) {
         build(w);
         check(w.height(0,-1)==20 && w.height(0,0)==20 && w.height(0,1)==20 &&
               w.block(0,21,0)==Stone,"raising both endpoints lifts the whole route");
+        const auto originalCells=w.generated->cells;
+        style.widthOverflow=4;
+        all(style);build(w);
+        check(w.height(0,2)>w.height(0,4) && w.height(0,4)>12 && w.height(0,6)==12 &&
+              w.height(0,2)<=20 && w.generated->cells==originalCells,"smooth shoulders do not widen the structure");
+        check(w.height(0,2)==w.height(0,-2) && w.height(0,3)==17,"symmetric shoulder profile");
+        const auto single=w.generated->heights;
+        auto left=s.roadNodes[0],right=s.roadNodes[1];
+        left.id="left-copy";right.id="right-copy";
+        s.roadNodes.push_back(left);s.roadNodes.push_back(right);
+        s.roadEdges.push_back({"duplicate","left-copy","right-copy"});
+        build(w);
+        check(w.generated->heights==single,"overlapping road fills do not accumulate");
+        s.roadEdges.pop_back();s.roadNodes.pop_back();s.roadNodes.pop_back();
+        auto legacy=style.toJson();
+        legacy.remove("widthOverflow");
+        RoadSettings loaded;
+        check(RoadSettings::fromJson(legacy,loaded,error) && loaded.blend=="normal" && !loaded.widthOverflow,
+              "legacy footprint preserved");
+        legacy["widthOverflow"]=2.5;
+        check(!RoadSettings::fromJson(legacy,loaded,error),"reject fractional overflow");
         s.roadNodes[0].followTerrain=s.roadNodes[1].followTerrain=true;
         style.blend="intersect";
         all(style); build(w);
@@ -148,6 +171,7 @@ int main(int argc,char **argv) {
               "embedded difference cuts only the authored solid shape");
         for(auto &n:s.roadNodes) n.followTerrain=true;
         s.roadNodes[1].individual=true;
+        s.roadNodes[1].settings.blend="normal";
         s.roadNodes[1].settings.assets={{"sand",1.}};
         build(w);
         check(w.block(-24,12,0)==Air && w.palette[w.block(24,13,0)].name=="minecraft:sand",

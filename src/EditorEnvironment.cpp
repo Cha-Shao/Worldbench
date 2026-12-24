@@ -10,6 +10,7 @@ void Editor::beginEnvironmentEdit() {
     endSeaLevelEdit();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return;
     m_environmentStart = std::make_shared<const wb::Environment>(m_world.environment);
     emit changed();
 }
@@ -60,6 +61,7 @@ bool Editor::setEnvironment(const QVariantMap &changes) {
     endSeaLevelEdit();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return false;
     wb::Command c;
     c.label = "环境预览";
     c.environmentBefore = std::make_shared<const wb::Environment>(m_world.environment);
@@ -79,6 +81,7 @@ void Editor::beginSeaLevelEdit() {
     endCreationTransform();
     endTerrainEdit();
     endStroke();
+    if (assetBusy()) return;
     endEnvironmentEdit();
     m_seaStart = m_world.seaLevel;
     m_seaPending = m_world.seaLevel;

@@ -240,7 +240,8 @@ struct RoadChoice {
 struct RoadSettings {
     double density = 1., bend = 0.;
     int seed = 1;
-    QString blend = "normal";
+    QString blend = "intersect";
+    int widthOverflow = 4;
     std::vector<RoadChoice> assets;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadSettings &, QString &error);
@@ -529,7 +530,7 @@ struct GeneratedCreation {
     std::unordered_map<uint64_t, QByteArray> blockEntities;
     std::vector<StructureEntity> entities;
 };
-using RoadPlacement = std::function<void(const AssetPreset &, const QString &, const QString &)>;
+using RoadPlacement = std::function<void(const AssetPreset &, const QString &, const QString &, int)>;
 void generateStructureRoads(const World &, GeneratedCreation &, const RoadPlacement &,
                             const std::function<void()> &checkpoint);
 using CreationProgress = std::function<bool(int, const QString &)>;

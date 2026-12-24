@@ -80,7 +80,9 @@ auto settings=[&](QString id,QVariantMap changes){
     check(editor.creationEdit("roadSettings",{{"id",id},{"changes",changes}}),"apply road settings");
     waitRoad();
 };
-settings(parent,{{"density",.25},{"bend",14},{"seed",37},{"blend","difference"}});
+check(state.roadNodes[0].common.blend=="intersect" && state.roadNodes[0].common.widthOverflow==4,
+      "new roads use intersection and shoulders");
+settings(parent,{{"widthOverflow",7},{"density",.25},{"bend",14},{"seed",37},{"blend","difference"}});
 check(state.roadNodes[0].common==state.roadNodes[1].common &&
       state.roadNodes[1].style().density==.25 && state.roadNodes[0].style().blend=="difference",
       "road controls apply to both endpoints");
@@ -88,9 +90,9 @@ editor.setSelectedNode(first);
 waitRoad();
 click("roadIndividual");
 check(state.roadNodes[0].individual && state.roadNodes[0].style().seed==37,"individual inherits settings");
-settings(first,{{"density",.5},{"blend","normal"}});
+settings(first,{{"widthOverflow",1},{"density",.5},{"blend","normal"}});
 settings(parent,{{"density",.125}});
-check(state.roadNodes[0].style().density==.5 && state.roadNodes[1].style().density==.125,
+check(state.roadNodes[0].style().density==.5 && state.roadNodes[1].style().density==.125 && state.roadNodes[0].style().widthOverflow==1 && state.roadNodes[1].style().widthOverflow==7,
       "individual and shared settings coexist");
 editor.beginCreationTransform();
 editor.previewCreationTransform({{"y",3}});
