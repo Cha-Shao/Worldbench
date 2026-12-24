@@ -1908,6 +1908,11 @@ int main(int argc, char **argv) {
         check(library && !library->property("expanded").toBool(), "asset library starts collapsed");
         check(library == browser && search->property("text") == "跨标签", "scene shares the same search");
         search->setProperty("text", "");
+        // Creating the profile added a real undo entry. Restore the clean
+        // initial project before testing the first sculpt stroke.
+        editor.undo();
+        check(!editor.modified() && editor.riverProfile(profileTab).isEmpty(),
+              "discard the temporary browser profile");
         const auto sceneSize = v->size();
         library->setProperty("expanded", true);
         QTest::qWait(260);

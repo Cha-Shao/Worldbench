@@ -1229,19 +1229,31 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(!cylinderTop.isEmpty(), "cylinder top in part mode");
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                       av->mapToScene({cylinderTop["x"].toDouble(), cylinderTop["y"].toDouble()}).toPoint());
+    // Allow the details panel and its viewport to settle before projecting
+    // the handle. Use an interior point of the axis, away from edge overlays.
+    QSignalSpy controlFrame(window, &QQuickWindow::frameSwapped);
+    window->update();
+    check(QTest::qWaitFor([&]{return !controlFrame.empty();}), "cylinder controls rendered");
     QPoint topAxis;
     for (auto item : av->builderControlGizmo()["axes"].toList()) {
         auto axis = item.toMap();
         if (axis["axis"].toInt() == 1) {
-            auto end = axis["points"].toList().last().toMap();
-            topAxis = av->mapToScene({end["x"].toDouble(), end["y"].toDouble()}).toPoint();
+            const auto points=axis["points"].toList();
+            const auto a=points.first().toMap(), z=points.last().toMap();
+            const QPointF start(a["x"].toDouble(), a["y"].toDouble());
+            const QPointF end(z["x"].toDouble(), z["y"].toDouble());
+            topAxis = av->mapToScene(start + (end-start)*.75).toPoint();
         }
     }
     check(!topAxis.isNull(), "cylinder Y axis available");
+    QTest::mouseMove(window, topAxis);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, topAxis);
+    check(av->builderControlGizmo()["dragging"].toBool() && av->builderControlGizmo()["axis"].toInt()==1,
+          "cylinder Y handle captures drag");
     QTest::mouseMove(window, topAxis - QPoint(0, 45), 50);
-    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000) &&
-              b->asset()->parts.back() == originalCylinder, "part mode previews before release");
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 5000),
+          "part mode previews before release");
+    check(b->asset()->parts.back() == originalCylinder, "part preview preserves original until release");
     const auto cylinderPreview = av->buildingMesh();
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, topAxis - QPoint(0, 45));
     checkHandoff(av, cylinderPreview, "cylinder control stays visible through release");
