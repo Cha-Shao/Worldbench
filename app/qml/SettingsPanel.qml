@@ -49,7 +49,7 @@ Item {
             const found=[]
             if(candidate.length) for(let i=0;i<shortcutModel.count;++i){
                 const row=shortcutModel.get(i)
-                if(row.action!==action && editor.shortcut(row.action)===candidate)found.push({action:row.action,label:qsTranslate("Shortcuts",row.label)})
+                if(row.action!==action && !editor.canShareShortcut(action,row.action) && editor.shortcut(row.action)===candidate)found.push({action:row.action,label:qsTranslate("Shortcuts",row.label)})
             }
             conflicts=found
             if(!found.length) commitBinding()
@@ -156,6 +156,15 @@ Item {
                         WorkbenchCheckBox { text: qsTr("飞行惯性（平滑加速 / 减速）"); checked: editor.cameraController ? editor.cameraController.flightInertia : true; onToggled: if (editor.cameraController) editor.cameraController.flightInertia = checked }
                         HelpIcon { hint: qsTr("松开方向键时短暂减速；松开右键、Esc 或切换窗口立即停止。") }
                     }
+                    SettingRow {
+                        WorkbenchCheckBox {
+                            objectName: "invertMiddleShift"
+                            text: qsTr("反转中键平移与旋转的 Shift 键")
+                            checked: editor.invertMiddleShift
+                            onToggled: editor.invertMiddleShift = checked
+                        }
+                        HelpIcon { hint: editor.invertMiddleShift ? qsTr("中键平移，Shift + 中键围绕鼠标指向的位置旋转") : qsTr("中键围绕鼠标指向的位置旋转，Shift + 中键平移") }
+                    }
                     Label { text: qsTr("旋转灵敏度  ") + (editor.cameraController ? editor.cameraController.sensitivity.toFixed(2) : "") + qsTr(" °/计数"); color: Theme.secondary; Layout.leftMargin: 20 }
                     WorkbenchSlider { Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; from: .01; to: .5; stepSize: .01; value: editor.cameraController ? editor.cameraController.sensitivity : .12; onMoved: if (editor.cameraController) editor.cameraController.sensitivity = value }
                     Label { text: editor.cameraController && editor.cameraController.rawActive ? qsTr("原始输入：捕获中") : qsTr("原始输入：导航时启用"); color: Theme.muted; Layout.leftMargin: 20 }
@@ -254,6 +263,15 @@ Item {
                         WorkbenchButton {text:qsTr("导出预设…");onClicked:writePreset.open()}
                         Label {id:presetStatus;Layout.fillWidth:true;color:Theme.accent;elide:Text.ElideRight}
                         Connections {target:editor;function onShortcutsChanged(){presetStatus.text=""}}
+                    }
+                    Label {
+                        readonly property string smoothKey: panel.binding("toolSmooth")
+                        visible: smoothKey.length > 0 && smoothKey === panel.binding("scaleGizmo")
+                        text: qsTr("选择模式下选中可变换对象时，%1 缩放；其他时候 %1 平滑。").arg(smoothKey)
+                        color: Theme.secondary
+                        Layout.leftMargin: 20
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                     }
                     ListModel { id: shortcutModel
                         ListElement { action: "save"; label: "保存全部…" }

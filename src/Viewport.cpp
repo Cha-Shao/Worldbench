@@ -2,6 +2,7 @@
 #include "ViewportRenderer.h"
 #include <QCoreApplication>
 #include <QCursor>
+#include <QQuaternion>
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
 #include <QJsonArray>
@@ -943,7 +944,11 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
             (m_editor->selectedNode() != m_focusedPlacement ||
              QVector3D::dotProduct(m_pivot - m_camera, forward()) <= .01f))
             m_focusedPlacement.clear();
-        if (!wasNavigating && m_editor && m_focusedPlacement.isEmpty()) {
+        if (e->button() == Qt::MiddleButton)
+            m_focusedPlacement.clear();
+        if (e->button() == Qt::MiddleButton && m_hit.valid) {
+            m_pivot = m_hit.position;
+        } else if (!wasNavigating && m_editor && m_focusedPlacement.isEmpty()) {
             // Freeze a pivot on the view axis for this gesture. Picking at the cursor
             // forces the camera to realign on the first orbit delta and causes a snap.
             const auto direction = forward();
@@ -1198,6 +1203,11 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         (e->key() == Qt::Key_W || e->key() == Qt::Key_A || e->key() == Qt::Key_S || e->key() == Qt::Key_D ||
          e->key() == Qt::Key_Q || e->key() == Qt::Key_E))
         beginBuilderNavigation();
+    if (e->key() == Qt::Key_Shift && m_buttons.testFlag(Qt::MiddleButton)) {
+        m_reverse = true;
+        e->accept();
+        return;
+    }
     if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
         if (m_builder->tool() == "sculpt" && (matchesShortcut(e, m_editor->shortcut("brushSmaller")) ||
                                               matchesShortcut(e, m_editor->shortcut("brushLarger")))) {
@@ -1305,6 +1315,13 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
                                              "toolPaint",    "toolSmooth",  "toolSelect"};
         for (int i = 0; i < int(actions.size()); ++i) {
             if (i != 2 && i != 3 && matchesShortcut(e, m_editor->shortcut(actions[i]))) {
+                // Shared smooth/scale key belongs to the gizmo only in object selection mode.
+                if (i == 5 && m_editor->tool() == -1 && matchesShortcut(e, m_editor->shortcut("scaleGizmo")) &&
+                    (m_editor->terrainDetails()["valid"].toBool() || m_editor->creationDetails()["valid"].toBool())) {
+                    setGizmoMode(2);
+                    e->accept();
+                    return;
+                }
                 if (i==0 && m_editor->placementAsset()=="@water")
                     m_editor->beginPlacement("");
                 else
@@ -1590,12 +1607,23 @@ void Viewport::navigate(float dx, float dy) {
         return;
     const float radius = std::max(.01f, (m_camera - m_pivot).length());
     const float distance = std::max(5.f, radius), scale = float(m_sensitivity / .2);
-    if (m_buttons.testFlag(Qt::MiddleButton) ||
+    const bool middle = m_buttons.testFlag(Qt::MiddleButton);
+    const bool pan = m_reverse != (m_editor && m_editor->invertMiddleShift());
+    if ((middle && pan) ||
         (m_buttons.testFlag(Qt::LeftButton) && m_buttons.testFlag(Qt::RightButton))) {
         QVector3D move = (-right() * dx + QVector3D(0, 1, 0) * dy) * (distance * .0015f * scale);
         m_focusedPlacement.clear();
         m_camera += move;
         m_pivot += move;
+    } else if (middle) {
+        // Rotate the camera offset with the view so an off-center hit stays under the cursor.
+        const float yawDelta = dx * float(m_sensitivity);
+        const float pitch = std::clamp(m_pitch - dy * float(m_sensitivity), -89.f, 89.f);
+        const auto rotation = QQuaternion::fromAxisAndAngle(0, 1, 0, -yawDelta) *
+                              QQuaternion::fromAxisAndAngle(right(), pitch - m_pitch);
+        m_camera = m_pivot + rotation.rotatedVector(m_camera - m_pivot);
+        m_yaw += yawDelta;
+        m_pitch = pitch;
     } else if (m_altNav && m_buttons.testFlag(Qt::RightButton))
         m_camera += forward() * (dx - dy) * distance * .005f * scale;
     else {

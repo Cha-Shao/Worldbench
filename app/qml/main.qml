@@ -405,7 +405,7 @@ ApplicationWindow {
         }
         WorkbenchMenu {
             title: qsTr("帮助")
-            Action { text: qsTr("视口操作说明"); onTriggered: { errorBox.text = qsTr("右键 + WASDQE 漫游\nAlt + 左键围绕视口中心环绕\n中键平移 / Alt + 右键推拉\n右键 + 滚轮调速 / F 聚焦选中实例或指向位置\n雕刻时 Shift 反向 / [ ] 调整半径\n左侧选择工具并展开设置\n地图图标显示全图，导航工具双击地表进入近景\n抬升/平整/平滑可从远处直接落笔\n太阳图标开关光照，参数在环境组件详情"); errorBox.open() } }
+            Action { text: qsTr("视口操作说明"); onTriggered: { errorBox.text = qsTr("右键 + WASDQE 漫游\nAlt + 左键围绕视口中心环绕\n%1\nAlt + 右键推拉 / 右键 + 滚轮调速\n%2 聚焦选中实例或指向位置\n雕刻时 Shift 反向 / [ ] 调整半径\n左侧选择工具并展开设置\n地图图标显示全图，导航工具双击地表进入近景\n抬升/平整/平滑可从远处直接落笔\n太阳图标开关光照，参数在环境组件详情").arg(editor.invertMiddleShift ? qsTr("中键平移，Shift + 中键围绕鼠标指向的位置旋转") : qsTr("中键围绕鼠标指向的位置旋转，Shift + 中键平移")).arg(editor.shortcut("focus") || qsTr("未绑定")); errorBox.open() } }
             Action { text: qsTr("关于 Worldbench"); onTriggered: { errorBox.text = win.productLabel + qsTr(" · 开发测试版\nC++20 / Qt 6.8.3 / QRhi D3D11\n本轮测试见仓库 TESTING.md。"); errorBox.open() } }
             Action { text: qsTr("检查更新…"); enabled: !updater.downloading; onTriggered: win.checkUpdates() }
         }

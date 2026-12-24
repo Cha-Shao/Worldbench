@@ -234,6 +234,9 @@ const QHash<QString,QString> &defaultBindings() {
 QString defaultShortcut(const QString &action) {
     return defaultBindings().value(action);
 }
+bool sharedShortcut(const QString &a, const QString &b) {
+    return (a == "toolSmooth" && b == "scaleGizmo") || (a == "scaleGizmo" && b == "toolSmooth");
+}
 bool loadBindings(const QString &path, QString &name, QJsonObject &bindings, QString &error) {
     QFile file(path);
     error = "无法读取快捷键预设或格式无效";
@@ -261,7 +264,7 @@ bool loadBindings(const QString &path, QString &name, QJsonObject &bindings, QSt
                 error = "无效的快捷键：" + i.key();
                 return false;
             }
-            if (used.contains(value)) {
+            if (used.contains(value) && !sharedShortcut(used.value(value), i.key())) {
                 error = "快捷键冲突：" + value + " (" + used[value] + ", " + i.key() + ")";
                 return false;
             }
@@ -290,6 +293,7 @@ Editor::Editor(QObject *parent)
     });
     m_surfaceWorkers.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 2, 1, 10));
     QSettings settings;
+    m_invertMiddleShift = settings.value("input/invertMiddleShift", false).toBool();
     m_exactRadiusChunks = std::clamp(settings.value("performance/exactRadiusChunks", 4).toInt(), 1, 12);
     m_terrainMemoryPercent = std::clamp(settings.value("performance/terrainMemoryPercent", 50).toInt(), 5, 80);
     m_layoutTimer.setSingleShot(true);
@@ -705,6 +709,18 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     else
         emit changed();
     return true;
+}
+
+void Editor::setInvertMiddleShift(bool value) {
+    if (m_invertMiddleShift == value)
+        return;
+    m_invertMiddleShift = value;
+    QSettings().setValue("input/invertMiddleShift", value);
+    emit invertMiddleShiftChanged();
+}
+
+bool Editor::canShareShortcut(const QString &a, const QString &b) const {
+    return sharedShortcut(a, b);
 }
 
 QString Editor::shortcut(const QString &action) const {

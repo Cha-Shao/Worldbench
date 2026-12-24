@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "name": "Blender",
+  "bindings": {
+    "save": "Ctrl+S",
+    "open": "Ctrl+O",
+    "new": "Ctrl+N",
+    "copyObjects": "Ctrl+C",
+    "cutObjects": "Ctrl+X",
+    "pasteObjects": "Ctrl+V",
+    "undo": "Ctrl+Z",
+    "redo": "Ctrl+Y",
+    "clearSelection": "Ctrl+D",
+    "deleteTerrain": "Del",
+    "focus": "Shift+F",
+    "translateGizmo": "G",
+    "rotateGizmo": "R",
+    "scaleGizmo": "S",
+    "toolCycle": "E",
+    "toolFlatten": "F",
+    "toolPaint": "B",
+    "toolSmooth": "S",
+    "toolSelect": "M",
+    "toolNavigate": "W",
+    "assetLibrary": "Ctrl+Space",
+    "redoAlternate": "Ctrl+Shift+Z",
+    "cancelSelection": "Esc",
+    "brushSmaller": "[",
+    "brushLarger": "]"
+  }
+}

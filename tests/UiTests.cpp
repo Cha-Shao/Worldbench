@@ -1877,7 +1877,22 @@ int main(int argc, char **argv) {
                 }
                 editor.resetShortcuts();
                 const auto presets=editor.shortcutPresets();
-                check(presets.size()>=2,"discover shipped keymaps");
+                const auto blender = QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/keymaps/blender.json");
+                check(presets.size()>=3 && editor.importShortcuts(blender),"discover and load Blender");
+                v->forceActiveFocus();
+                auto toolKey = [&](Qt::Key key, int tool) {
+                    QTest::keyClick(win, key);
+                    check(editor.tool() == tool, "Blender tool shortcut");
+                };
+                toolKey(Qt::Key_E, 0);
+                toolKey(Qt::Key_F, 1);
+                toolKey(Qt::Key_B, 4);
+                toolKey(Qt::Key_S, 5);
+                toolKey(Qt::Key_M, 6);
+                toolKey(Qt::Key_W, -1);
+                check(editor.exportShortcuts(file) && editor.importShortcuts(file) &&
+                      editor.shortcut("scaleGizmo")=="S" && editor.shortcut("toolSmooth")=="S",
+                      "shared Blender key survives export and import");
                 for(const auto &row:presets) check(editor.importShortcuts(row.toMap()["url"].toUrl()),"load shipped keymap");
                 editor.resetShortcuts();
             }
@@ -1940,6 +1955,42 @@ int main(int argc, char **argv) {
             check(editor.physicalMemoryGiB() > 0 && editor.terrainMemoryPercent() == 50 &&
                       std::abs(editor.terrainMemoryGiB() * 2 - editor.physicalMemoryGiB()) < .00001,
                   "default budget uses half the detected physical memory");
+            auto *invert = win->findChild<QObject *>("invertMiddleShift");
+            check(invert && !editor.invertMiddleShift(), "middle mouse defaults to orbit");
+            for (bool inverted : {false, true}) {
+                for (bool shift : {false, true}) {
+                    v->resetCamera();
+                    const auto start = v->mapToScene({v->width()*.56, v->height()*.58}).toPoint();
+                    const auto end = start + QPoint(23, 12);
+                    const auto mods = shift ? Qt::ShiftModifier : Qt::NoModifier;
+                    const auto before = v->viewProjection();
+                    const auto camera = v->camera();
+                    QTest::mousePress(win, Qt::MiddleButton, mods, start);
+                    const auto pivot = v->orbitPivot();
+                    check(v->hit().valid && pivot == v->hit().position && camera == v->camera(),
+                          "middle press anchors the off-center hit without a snap");
+                    QMouseEvent move(QEvent::MouseMove, end,
+                                     win->mapToGlobal(end), Qt::NoButton, Qt::MiddleButton, mods);
+                    QCoreApplication::sendEvent(win, &move);
+                    QTest::mouseRelease(win, Qt::MiddleButton, mods, end);
+                    const auto delta = v->camera() - camera;
+                    check(delta.length() > .01, "middle drag moves camera");
+                    if (shift != inverted) {
+                        check((v->orbitPivot() - pivot - delta).length() < .001, "pan translates pivot with camera");
+                    } else {
+                        const auto clip = QVector4D(pivot, 1);
+                        check(v->orbitPivot() == pivot &&
+                              ((before * clip).toVector3DAffine() -
+                               (v->viewProjection() * clip).toVector3DAffine()).length() < .001,
+                              "orbit keeps the picked point at the same screen position");
+                    }
+                }
+                check(QMetaObject::invokeMethod(invert, "toggle") &&
+                      QMetaObject::invokeMethod(invert, "toggled") && editor.invertMiddleShift() != inverted &&
+                      QSettings().value("input/invertMiddleShift").toBool() != inverted,
+                      "middle Shift checkbox updates and persists");
+            }
+            v->resetCamera();
             settings->setProperty("page", "performance");
             QMetaObject::invokeMethod(dialog, "open");
             QTest::qWait(100);
@@ -2277,7 +2328,7 @@ int main(int argc, char **argv) {
         QTest::mouseMove(win, point + QPoint(15, 10), 20);
         QTest::qWait(40);
         QTest::mouseRelease(win, Qt::MiddleButton, Qt::NoModifier, point + QPoint(15, 10));
-        check((v->camera() - panBefore).length() > .1, "MMB pan");
+        check((v->camera() - panBefore).length() > .1, "MMB orbit");
         auto stopped = v->camera();
         QTest::qWait(100);
         check((v->camera() - stopped).length() < .001, "flight stops after release");
@@ -2965,6 +3016,15 @@ int main(int argc, char **argv) {
         check(v->gizmoMode() == 2, "R selects scale");
         QTest::keyClick(win, Qt::Key_W);
         check(v->gizmoMode() == 0, "W selects translate without RMB");
+        check(editor.importShortcuts(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/keymaps/blender.json")),
+              "use Blender for selected terrain");
+        QTest::keyClick(win, Qt::Key_R);
+        check(v->gizmoMode() == 1, "Blender R rotates");
+        QTest::keyClick(win, Qt::Key_S);
+        check(v->gizmoMode() == 2 && editor.tool() == -1, "Blender S scales selected terrain");
+        QTest::keyClick(win, Qt::Key_G);
+        check(v->gizmoMode() == 0, "Blender G translates");
+        editor.resetShortcuts();
         dragAxis(0, 0, false);
         check(editor.world().heights.instances.back().x != originalInstance.x,
               "axis drag translates terrain");
