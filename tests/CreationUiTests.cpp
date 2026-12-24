@@ -1189,6 +1189,14 @@ int main(int argc, char **argv) {
             QTest::mouseMove(window, point(close));
             check(QTest::qWaitFor([&] { return close->property("hovered").toBool(); }) && tab->property("color") == hover,
                   "close button shares the whole-tab hover background");
+            check(QMetaObject::invokeMethod(window,"activate",Q_ARG(QVariant,QVariant(""))) &&
+                  window->property("inScene").toBool(), "leave graph open in background");
+            QTest::qWait(150);
+            QTest::mouseClick(window,Qt::MiddleButton,Qt::NoModifier,point(label));
+            check(window->property("inScene").toBool() && window->property("openAssetCount").toInt()==0,
+                  "middle click closes a background tab without activating it");
+            QMetaObject::invokeMethod(window,"openAsset",Q_ARG(QVariant,graph.id));
+            QTest::qWait(150);
         }
         auto *graphUi = window->findChild<QObject *>("pcgGraphEditor");
         check(graphUi, "node editor exists");
