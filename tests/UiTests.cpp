@@ -1694,13 +1694,16 @@ int main(int argc, char **argv) {
             }
             auto *shelf = win->findChild<QQuickItem *>("assetShelf");
             check(shelf, "asset shelf exists");
+            win->requestActivate();
+            check(QTest::qWaitForWindowActive(win) && editor.shortcut("assetLibrary")=="Ctrl+Space" &&
+                  !shelf->property("expanded").toBool(),"default shortcut and collapsed shelf after presets");
             v->forceActiveFocus();
             QTest::keyClick(win, Qt::Key_Space, Qt::ControlModifier);
-            QTest::qWait(80);
-            check(shelf->property("expanded").toBool(), "Ctrl Space opens shelf");
+            check(QTest::qWaitFor([&]{return shelf->property("expanded").toBool() && shelf->height()>150;}),
+                  "Ctrl Space opens shelf");
             QTest::keyClick(win, Qt::Key_Space, Qt::ControlModifier);
-            QTest::qWait(80);
-            check(!shelf->property("expanded").toBool(), "Ctrl Space closes shelf");
+            check(QTest::qWaitFor([&]{return !shelf->property("expanded").toBool() && shelf->height()<=31;}),
+                  "Ctrl Space closes shelf");
             auto *settings = win->findChild<QObject *>("settingsContent");
             auto *dialog = win->findChild<QObject *>("editorSettingsDialog");
             check(settings && dialog, "preferences window exists");
@@ -2039,7 +2042,13 @@ int main(int argc, char **argv) {
         check(layerHelp && layerHelp->isVisible() && layerHelp->property("hint").toString().contains("基础实例") &&
                   brushHelp && brushHelp->isVisible() && brushHelp->property("hint").toString().contains("抬升"),
               "foundation and brush descriptions live in compact help icons");
-        QTest::mouseMove(win, layerHelp->mapToScene({14, 14}).toPoint());
+        win->requestActivate();
+        check(QTest::qWaitForWindowActive(win), "scene active before testing hover");
+        QTest::mouseMove(win, v->mapToScene(v->boundingRect().center()).toPoint());
+        QSignalSpy helpFrame(win, &QQuickWindow::frameSwapped);
+        win->update();
+        check(QTest::qWaitFor([&]{return !helpFrame.empty();}), "brush help laid out");
+        QTest::mouseMove(win, layerHelp->mapToScene(layerHelp->boundingRect().center()).toPoint(), 20);
         check(QTest::qWaitFor([&] { return layerHelp->property("showing").toBool(); }, 2500),
               "scene help opens on hover");
         if (qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
