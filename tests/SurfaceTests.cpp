@@ -322,9 +322,12 @@ int main(int argc, char **argv) {
                       "preview and exact mesh retain the elevated emitting lava surface");
             auto topLight = [](const auto &mesh, int x, int z, int y) {
                 float best = 0;
-                for (const auto &v : mesh->opaque)
-                    if (v.ny > .9f && v.y == y && v.x >= x && v.x < x+1 && v.z >= z && v.z < z+1)
+                // The same corner can belong to four different top faces.
+                for (size_t i = 0; i + 5 < mesh->opaque.size(); i += 6) {
+                    const auto &v = mesh->opaque[i], &q = mesh->opaque[i + 2];
+                    if (v.ny > .9f && v.y == y && v.x + q.x == 2 * x + 1 && v.z + q.z == 2 * z + 1)
                         best = std::max(best, wb::Vertex::incident(v.a).length());
+                }
                 return best;
             };
             check(topLight(exact,5,0,25) > topLight(exact,9,0,25) && topLight(exact,9,0,25) > 0 &&
@@ -378,6 +381,102 @@ int main(int argc, char **argv) {
                 for (int y = 25; y < 38; ++y) blocks.setBlock(-1,y,z,wb::Stone);
             check(topLight(wb::buildChunkMesh(blocks,0,0,6),1,0,25) == 0,
                   "a solid wall occludes lava across chunks");
+            // Block the straight segment with one voxel. Its top cannot see
+            // the light. Adding a ceiling creates a real two-segment path.
+            wb::StructureAsset corner;
+            corner.width = 9;
+            corner.depth = 5;
+            corner.height = 6;
+            corner.blocks.push_back({7, 0, 2, "minecraft:stone"});
+            corner.blocks.push_back({1, 1, 2, "minecraft:sea_lantern"});
+            const float direct = topLight(wb::buildAssetGhost(blocks, corner), 7, 2, 1);
+            corner.blocks.push_back({4, 1, 2, "minecraft:stone"});
+            const float occluded = topLight(wb::buildAssetGhost(blocks, corner), 7, 2, 1);
+            for (int x = 0; x < 9; ++x)
+                for (int z = 0; z < 5; ++z)
+                    corner.blocks.push_back({x, 4, z, "minecraft:stone"});
+            const float bounce = topLight(wb::buildAssetGhost(blocks, corner), 7, 2, 1);
+            check(direct > bounce && bounce > .02f && occluded == 0,
+                  "only a visible lit surface can bounce light over a blocker");
+            for (int y = 0; y < 4; ++y)
+                for (int z = 0; z < 5; ++z)
+                    if (y != 1 || z != 2)
+                        corner.blocks.push_back({4, y, z, "minecraft:stone"});
+            check(topLight(wb::buildAssetGhost(blocks, corner), 7, 2, 1) == 0,
+                  "a continuous partition blocks both paths");
+
+            wb::StructureAsset seam;
+            seam.width = seam.depth = 5;
+            seam.height = 2;
+            seam.blocks.push_back({0, 0, 0, "minecraft:stone"});
+            seam.blocks.push_back({4, 1, 4, "minecraft:end_rod"});
+            seam.blocks.push_back({2, 1, 1, "minecraft:stone"});
+            seam.blocks.push_back({1, 1, 2, "minecraft:stone"});
+            check(topLight(wb::buildAssetGhost(blocks, seam), 0, 0, 1) == 0,
+                  "touching diagonal solids block a grazing ray");
+
+            wb::StructureAsset hall;
+            hall.width = hall.depth = 23;
+            hall.height = 9;
+            for (int x = 0; x < 23; ++x)
+                for (int z = 0; z < 23; ++z)
+                    hall.blocks.push_back({x, 0, z, "minecraft:stone"});
+            hall.blocks.push_back({5, 8, 5, "minecraft:sea_lantern"});
+            const float single = topLight(wb::buildAssetGhost(blocks, hall), 11, 11, 1);
+            for (auto pos : {QPoint(17, 5), QPoint(5, 17), QPoint(17, 17)})
+                hall.blocks.push_back({pos.x(), 8, pos.y(), "minecraft:sea_lantern"});
+            const float four = topLight(wb::buildAssetGhost(blocks, hall), 11, 11, 1);
+            check(single > 0 && four > single * 2 && four > .6f,
+                  "separated hall lamps add at a distant floor");
+            const auto order = hall.blocks;
+            hall.blocks.clear();
+            for (auto i = order.size(); i > 0; --i)
+                hall.blocks.push_back(order[i - 1]);
+            check(topLight(wb::buildAssetGhost(blocks, hall), 11, 11, 1) == four,
+                  "light is independent of object source order");
+
+            wb::StructureAsset stress;
+            stress.width = stress.depth = 32;
+            stress.height = 17;
+            for (int x = 0; x < 32; ++x)
+                for (int z = 0; z < 32; ++z)
+                    for (int y = 0; y <= 16; y += 4)
+                        stress.blocks.push_back(
+                            {x, y, z, (x % 3 || z % 3) ? "minecraft:stone" : "minecraft:sea_lantern"});
+            auto denseMesh = wb::buildAssetGhost(blocks, stress);
+            check(topLight(denseMesh, 16, 16, 1) > .2f &&
+                      std::all_of(
+                          denseMesh->opaque.begin(), denseMesh->opaque.end(),
+                          [](const auto &v) { return std::isfinite(v.a) && v.a >= 1 && v.a < 16777216; }),
+                  "dense multi-storey lamps remain lit within the 24-bit face encoding");
+
+            auto hallWorld = wb::World::create({64, 7, -30, 24, 0, true, 64});
+            const auto lamp = hallWorld.intern({"minecraft:sea_lantern", {}});
+            for (int x : {-6, 6})
+                for (int z : {-6, 6})
+                    hallWorld.setBlock(x, 32, z, lamp);
+            const auto nearFloor = topLight(wb::buildChunkMesh(hallWorld, 0, 0, 1), 0, 0, 25);
+            check(std::abs(four - nearFloor) < .02f,
+                  "near chunks and the asset inspector agree across four chunks");
+            auto cache = wb::makeSculptCache();
+            wb::StructureAsset edit;
+            edit.width = 19;
+            edit.depth = 3;
+            edit.height = 4;
+            edit.blocks.push_back({17, 0, 1, "minecraft:stone"});
+            auto sculpt = [&](const auto &changes) {
+                float result = 0;
+                for (const auto &m : wb::sculptMeshes(*cache, hallWorld, edit, changes, 384))
+                    result = std::max(result, topLight(m, 17, 1, 1));
+                return result;
+            };
+            std::map<std::tuple<int, int, int>, QString> changes;
+            const auto dark = sculpt(changes);
+            changes[{12, 1, 1}] = "minecraft:sea_lantern";
+            const auto placed = sculpt(changes);
+            changes.clear();
+            check(dark == 0 && placed > .2f && sculpt(changes) == 0,
+                  "placing and removing a sculpt light invalidates receivers across tiles");
             // A submerged light is still emissive, but must not disable the water fog.
             map->runs.push_back({30, wb::Water});
             map->columns[imported.column(0, 0)] = {0, 3, 30, 0};

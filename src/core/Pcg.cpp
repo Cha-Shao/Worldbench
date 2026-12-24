@@ -647,7 +647,10 @@ bool validateCreation(const CreationState &s, QString &error) {
             return fail("结构需90°步进的Y旋转，比例范围非零±8；引用或坐标无效");
     QSet<QString> styles;
     if (!validateWater(s,error)) return false;
+    size_t roadSamples = 0;
     for (const auto &style : s.roadStyles) {
+        if ((roadSamples += style.samples.size()) > 262144) return fail("道路图案采样点总量超过 262144");
+        if (!style.validateSamples(error)) return false;
         BlockState block;
         if (style.name.trimmed().isEmpty() || style.width<1 || style.width>64 ||
             !parseCreationBlock(style.surface,block,error) || block.name=="minecraft:air")
@@ -657,8 +660,8 @@ bool validateCreation(const CreationState &s, QString &error) {
     for (auto &n : s.roadNodes) {
         if (!n.styleId.isEmpty() && !styles.contains(n.styleId)) return fail("道路节点引用的路网资产不存在");
         roads.insert(n.id, n.position);
-        if (!finite(n.position))
-            return fail("道路坐标无效");
+        if (!finite(n.position) || n.lift < 0 || n.lift > 64 || n.curve < 0 || n.curve > 100)
+            return fail("道路坐标、抬升高度或弯曲程度无效");
     }
     size_t roadPoints = 0;
     for (auto &e : s.roadEdges) {

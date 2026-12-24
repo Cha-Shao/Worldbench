@@ -72,6 +72,30 @@ ColumnLayout {
    selected:root.detailsData.styleId||"";label:selected?"":qsTr("使用默认路面")
    allowClear:true;onChosen:id=>root.patch("styleId",id)
   }
+  RowLayout {
+   Layout.fillWidth:true
+   Label {text:qsTr("地面抬升（格）");color:Theme.secondary;Layout.fillWidth:true}
+   WorkbenchSpinBox {
+    objectName:"roadNodeLift";from:0;to:64;value:root.detailsData.lift??0;Layout.preferredWidth:108
+    onValueModified:if(!scrubbing)root.patch("lift",value)
+    onScrubFinished:cancelled=>{if(!cancelled)root.patch("lift",value)}
+   }
+  }
+  RowLayout {
+   Layout.fillWidth:true
+   Label {text:qsTr("弯曲程度（%）");color:Theme.secondary;Layout.fillWidth:true}
+   WorkbenchSpinBox {
+    objectName:"roadNodeCurve";from:0;to:100;value:root.detailsData.curve??0;Layout.preferredWidth:108
+    onValueModified:if(!scrubbing)root.patch("curve",value)
+    onScrubFinished:cancelled=>{if(!cancelled)root.patch("curve",value)}
+   }
+  }
+  WorkbenchCheckBox {
+   objectName:"roadNodeRoute";text:qsTr("按地形自动寻路")
+   checked:root.detailsData.autoRoute??false
+   onToggled:root.patch("autoRoute",checked)
+   ToolTip.visible:hovered;ToolTip.text:qsTr("跟随节点的路段只要一端开启寻路就会尝试绕过陡坡。两端都关闭可沿原地表铺设。")
+  }
   Label {text:qsTr("连接道路");font.bold:true}
   RowLayout {
    Layout.fillWidth:true;visible:roadTarget.count>0

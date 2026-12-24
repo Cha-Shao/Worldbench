@@ -165,39 +165,46 @@ Pane {
    spacing:1
    readonly property string styleId:panel.asset.id==="@road"?"":panel.asset.id||""
    property var style:styleId?editor.roadStyle(styleId):({})
+   property bool editPattern:true
+   readonly property bool painting:!!styleId && editPattern
    property var nodes:[]
    property var edges:[]
-   property var names:new Map()
+   property var nodeById:new Map()
    function refreshNetwork(){
     if(!visible)return
     style=styleId?editor.roadStyle(styleId):({})
+    if(painting)return
     const current=editor.roadNodesSnapshot()
     const lookup=new Map()
-    for(const n of current)lookup.set(n.id,n.name)
-    names=lookup
+    for(const n of current)lookup.set(n.id,n)
+    nodeById=lookup
     nodes=current
     edges=editor.roadEdgesSnapshot()
    }
    Connections {target:editor;function onChanged(){Qt.callLater(network.refreshNetwork)}}
    Component.onCompleted:refreshNetwork()
    onVisibleChanged:if(visible)refreshNetwork()
-   onStyleIdChanged:style=styleId?editor.roadStyle(styleId):({})
+   onStyleIdChanged:{editPattern=true;refreshNetwork()}
+   onPaintingChanged:if(!painting)Qt.callLater(refreshNetwork)
    function patch(key,value) {
     if(!styleId||style[key]===value)return
     let values={};values[key]=value
-    editor.creationEdit("patch",{kind:"roadStyles",id:styleId,changes:values})
+    if(!editor.creationEdit("patch",{kind:"roadStyles",id:styleId,changes:values}))
+     refreshNetwork()
+    else style=editor.roadStyle(styleId)
    }
    function nodeName(id) {
-    return names.get(id)||qsTr("缺失节点")
+    return nodeById.get(id)?.name||qsTr("缺失节点")
    }
-   Frame {
-    Layout.preferredWidth:302;Layout.fillHeight:true;visible:!!network.styleId
-    background:Rectangle{color:Theme.panel}
+   WorkbenchScrollView {
+    id:roadSide
+    Layout.preferredWidth:286;Layout.fillHeight:true;visible:!!network.styleId
+    clip:true;contentWidth:availableWidth
     ColumnLayout {
-     anchors.fill:parent;spacing:12
+     x:12;width:roadSide.availableWidth-26;spacing:9
      PanelHeading {
       title:qsTr("路网资产");glyph:"road"
-      hint:qsTr("修改会同步到使用此资产的全部路段。")+(network.style.bend>0?qsTr("路口位置固定，短路段自动减小弯幅。"):"")
+      hint:qsTr("修改会同步到使用此资产的全部路段。缩短或收窄图案会裁去底部或右侧的格子。")
      }
      WorkbenchTextField {Layout.fillWidth:true;text:network.style.name||"";onEditingFinished:if(text!==network.style.name)editor.renameLibraryAsset(network.styleId,text)}
      RowLayout {
@@ -209,13 +216,43 @@ Pane {
        onScrubFinished:function(cancelled){if(!cancelled)network.patch("width",value)}
       }
      }
-     Label {text:qsTr("路面材质");font.bold:true}
+     RowLayout {
+      Layout.fillWidth:true
+      Label{text:qsTr("重复长度（格）");Layout.fillWidth:true;color:Theme.secondary}
+      WorkbenchSpinBox {
+       objectName:"roadAssetLength";from:1;to:64;value:network.style.length||1
+       onValueModified:if(!scrubbing)network.patch("length",value)
+       onScrubFinished:cancelled=>{if(!cancelled)network.patch("length",value)}
+      }
+     }
+     Label {text:qsTr("默认路面");font.bold:true}
      ReferencePicker {
       objectName:"roadMaterial";Layout.fillWidth:true;selected:network.style.surface||""
       onChosen:value=>network.patch("surface",value)
      }
+     ColumnLayout {
+      visible:network.painting;Layout.fillWidth:true
+      Label {text:qsTr("画笔材质");font.bold:true;color:Theme.accent}
+      ReferencePicker {
+       objectName:"roadBrush";Layout.fillWidth:true;selected:pattern.brush
+       onChosen:v=>{pattern.brush=v;pattern.tool=0}
+      }
+      RowLayout {
+       Layout.fillWidth:true
+       Label {text:qsTr("铺设概率（%）");Layout.fillWidth:true;color:Theme.secondary}
+       WorkbenchSpinBox {
+        id:chanceBox;objectName:"roadChance";from:0;to:100;value:100
+        onValueModified:pattern.tool=0
+       }
+      }
+      Label {
+       Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary
+       text:qsTr("留空格保留原地表。概率越低，铺出的路面越稀疏。蓝线标记指定材质，黄线标记概率。")
+      }
+     }
+     Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.border}
      WorkbenchCheckBox {
-      objectName:"roadNaturalBends";text:qsTr("自动弯曲");checked:network.style.bend>0
+      objectName:"roadNaturalBends";text:qsTr("为路段添加额外弯曲");checked:network.style.bend>0
       onToggled:network.patch("bend",checked?8:0)
      }
      RowLayout {
@@ -228,7 +265,7 @@ Pane {
       }
      }
      RowLayout {
-      visible:network.style.bend>0;Layout.fillWidth:true
+      Layout.fillWidth:true
       Label {text:qsTr("种子");Layout.fillWidth:true;color:Theme.secondary}
       WorkbenchSpinBox {
        objectName:"roadBendSeed";from:0;to:999999;value:network.style.bendSeed??42
@@ -237,23 +274,37 @@ Pane {
       }
       WorkbenchButton {text:qsTr("换一组");onClicked:network.patch("bendSeed",(network.style.bendSeed+1+Math.floor(Math.random()*999999))%1000000)}
      }
-     Item {Layout.fillHeight:true}
+     Item {implicitHeight:12}
     }
    }
    ColumnLayout {
     Layout.fillWidth:true;Layout.fillHeight:true
     RowLayout {Layout.fillWidth:true;Layout.margins:12
      WorkbenchButton {
+      visible:!!network.styleId;objectName:"roadPatternTab";text:qsTr("平面采样");checked:network.painting
+      onClicked:network.editPattern=true
+     }
+     WorkbenchButton {
+      visible:!!network.styleId;objectName:"roadEdgesTab";text:qsTr("已铺路段");checked:!network.painting
+      onClicked:network.editPattern=false
+     }
+     Item {Layout.fillWidth:true}
+     WorkbenchButton {
       objectName:"placeRoadNode";text:qsTr("在场景放置节点")
       onClicked:{editor.beginPlacement(network.styleId||"@road");panel.placeRequested()}
      }
-     Item {Layout.fillWidth:true}
      HelpIcon {
-      hint:qsTr("把路网资产拖到地表，拖动起点旁的 ＋ 到终点，沿用起点的路面和宽度。继续添加节点可接长道路或创建岔路。\n随地表按每格地面高度铺路。陡坡可切换到切填整平，跨越河谷可使用桥梁，穿山可使用隧道。修改资产会更新引用它的所有路段。")
+      hint:qsTr("把路网资产拖到地表，再从节点旁的 ＋ 拖到终点或地面。选中节点可设置抬升、弯曲和寻路。路段可单独改用桥梁、隧道或切填整平。")
      }
     }
+    RoadPattern {
+     id:pattern;visible:network.painting
+     Layout.fillWidth:true;Layout.fillHeight:true;Layout.leftMargin:12;Layout.rightMargin:12
+     style:network.style;controller:panel.controller;probability:chanceBox.value
+     onCommitted:samples=>network.patch("samples",samples)
+    }
     RowLayout {Layout.fillWidth:true;Layout.margins:12
-     visible:from.count>0 && network.nodes.length>1
+     visible:!network.painting && from.count>0 && network.nodes.length>1
      SceneNodePicker {id:from;objectName:"roadFrom";nodes:network.nodes.filter(n=>n.enabled&&(!network.styleId||n.styleId===network.styleId));Layout.fillWidth:true;Layout.minimumWidth:0}
      Label{text:"→"}
      SceneNodePicker {id:to;objectName:"roadTo";nodes:{
@@ -269,7 +320,7 @@ Pane {
      WorkbenchButton {text:qsTr("生成道路");enabled:from.currentValue!==to.currentValue&&!!to.currentValue;onClicked:editor.connectRoadNodes(from.currentValue,to.currentValue,roadWidth.value)}
     }
     ListView {
-     id:roadList
+     id:roadList;visible:!network.painting
      Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:network.edges.filter(e=>!network.styleId||e.styleId===network.styleId)
      ColumnLayout {
       anchors.centerIn:parent;visible:roadList.count===0;spacing:12
@@ -293,12 +344,16 @@ Pane {
      }
      delegate:Frame {
       required property var modelData;width:Math.max(0,ListView.view.width-14);height:edgeContent.implicitHeight+topPadding+bottomPadding+10
+      readonly property var startNode:network.nodeById.get(modelData.from)
+      readonly property var endNode:network.nodeById.get(modelData.to)
+      readonly property bool routed:modelData.autoRoute || (modelData.followTerrain && !!(startNode?.autoRoute || endNode?.autoRoute))
+      readonly property bool graded:routed || !modelData.followTerrain || !!(startNode?.lift || endNode?.lift)
       background:Rectangle{color:Theme.panel;border.color:Theme.border;radius:3}
       function patch(k,v){let c={};c[k]=v;editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:c})}
       ColumnLayout {id:edgeContent;anchors.fill:parent;spacing:8
        RowLayout {Layout.fillWidth:true
         Label{text:network.nodeName(modelData.from)+" → "+network.nodeName(modelData.to);Layout.fillWidth:true;elide:Text.ElideMiddle;color:Theme.secondary}
-        WorkbenchComboBox {model:[qsTr("随地表"),qsTr("切填整平"),qsTr("桥梁"),qsTr("隧道"),qsTr("自动选线")];currentIndex:modelData.autoRoute?4:modelData.bridge?2:modelData.tunnel?3:modelData.followTerrain?0:1;onActivated:editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:{autoRoute:currentIndex===4,bridge:currentIndex===2,tunnel:currentIndex===3,followTerrain:currentIndex===0}})}
+        WorkbenchComboBox {model:[qsTr("跟随节点"),qsTr("切填整平"),qsTr("桥梁"),qsTr("隧道"),qsTr("自动选线")];currentIndex:modelData.autoRoute?4:modelData.bridge?2:modelData.tunnel?3:modelData.followTerrain?0:1;onActivated:editor.creationEdit("patch",{kind:"roadEdges",id:modelData.id,changes:{autoRoute:currentIndex===4,bridge:currentIndex===2,tunnel:currentIndex===3,followTerrain:currentIndex===0}})}
         Label{text:qsTr("宽度")}WorkbenchSpinBox{enabled:!modelData.styleId;from:1;to:64;value:modelData.width;onValueModified:patch("width",value)}
         Item{Layout.fillWidth:true}
         WorkbenchButton {
@@ -310,8 +365,12 @@ Pane {
        RowLayout {
         Layout.fillWidth:true
         WorkbenchButton {text:qsTr("＋ 插入节点");onClicked:editor.creationEdit("splitRoad",{id:modelData.id})}
-        Label {visible:modelData.autoRoute;text:qsTr("最大切填（格）")}
-        WorkbenchSpinBox {visible:modelData.autoRoute;from:0;to:64;value:modelData.maxCut;onValueModified:patch("maxCut",value)}
+        Label {visible:routed;text:qsTr("最大切填（格）")}
+        WorkbenchSpinBox {
+         visible:routed;from:0;to:64;value:modelData.maxCut
+         onValueModified:if(!scrubbing)patch("maxCut",value)
+         onScrubFinished:cancelled=>{if(!cancelled)patch("maxCut",value)}
+        }
        }
        RowLayout {
         visible:!modelData.autoRoute;Layout.fillWidth:true
@@ -328,7 +387,17 @@ Pane {
          onScrubFinished:cancelled=>{if(!cancelled)patch("bendSeed",value)}
         }
        }
-       RowLayout {Layout.fillWidth:true;visible:!modelData.followTerrain;Label{text:qsTr("最大坡度°")}WorkbenchSpinBox{visible:!modelData.followTerrain;from:1;to:80;value:modelData.maxSlope;onValueModified:patch("maxSlope",value)}Label{visible:modelData.tunnel;text:qsTr("隧道净高")}WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}}
+       RowLayout {
+        Layout.fillWidth:true;visible:graded
+        Label{text:qsTr("最大坡度°")}
+        WorkbenchSpinBox {
+         from:1;to:80;value:modelData.maxSlope
+         onValueModified:if(!scrubbing)patch("maxSlope",value)
+         onScrubFinished:cancelled=>{if(!cancelled)patch("maxSlope",value)}
+        }
+        Label{visible:modelData.tunnel;text:qsTr("隧道净高")}
+        WorkbenchSpinBox{visible:modelData.tunnel;from:2;to:32;value:modelData.clearance;onValueModified:patch("clearance",value)}
+       }
        RowLayout {Layout.fillWidth:true;Label{text:qsTr("路面方块")}ReferencePicker {enabled:!modelData.styleId;Layout.fillWidth:true;selected:modelData.surface;onChosen:v=>patch("surface",v)}WorkbenchCheckBox {text:qsTr("启用");checked:modelData.enabled;onToggled:patch("enabled",checked)}}
       }
      }

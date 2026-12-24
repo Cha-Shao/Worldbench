@@ -53,7 +53,7 @@ class NetworkDots final : public QQuickItem {
         auto *v = geometry->vertexDataAsColoredPoint2D();
         for (const auto &d : dots) {
             for (int pass=0;pass<2;++pass) {
-                const float r=d.radius-pass;
+                const float r=d.radius-pass*std::min(1.f,d.radius*.25f);
                 for (auto offset : {QPointF(-r,0),QPointF(0,-r),QPointF(r,0),QPointF(r,0),QPointF(0,r),QPointF(-r,0)}) {
                     const auto p=d.pos+offset;
                     (v++)->set(float(p.x()),float(p.y()),pass?(d.road?239:95):28,
@@ -150,9 +150,12 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_sensitivity = std::clamp(settings.value("input/sensitivity", .12).toDouble(), .01, 1.0);
     setSampleCount(settings.value("rendering/antialiasing", true).toBool() ? 4 : 1);
     m_navigationScale=settings.value("rendering/navigationScale",true).toBool();
+    m_screenGI=settings.value("rendering/screenGI",true).toBool();
     m_motionBlur=settings.value("rendering/motionBlur",false).toBool();
+    m_motionBlurStrength=std::clamp(settings.value("rendering/motionBlurStrength",100).toInt(),25,200);
     m_restorePixels.setSingleShot(true);
     m_endBlur.setSingleShot(true);
+    connect(this,&Viewport::blurStepChanged,this,[this]{ update(); });
     m_recenterDetail.setSingleShot(true);
     connect(&m_recenterDetail,&QTimer::timeout,this,[this]{
         if (m_editor && m_centerRevision==m_editor->revision()) {
@@ -166,6 +169,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     });
     connect(&m_endBlur,&QTimer::timeout,this,[this]{
         m_blurStep={};
+        m_blurZoom=0;
         emit blurStepChanged();
     });
     m_renderScale = std::clamp(settings.value("rendering/scale", 100).toInt(), 50, 100);
@@ -181,22 +185,40 @@ void Viewport::setNavigationScale(bool on) {
     updateRenderSize();
     emit cameraChanged();
 }
+void Viewport::setScreenGI(bool on) {
+    if(m_screenGI==on) return;
+    m_screenGI=on;
+    QSettings().setValue("rendering/screenGI",on);
+    update();
+    emit cameraChanged();
+}
 void Viewport::setMotionBlur(bool on) {
     if(m_motionBlur==on) return;
     m_motionBlur=on;
     QSettings().setValue("rendering/motionBlur",on);
+    m_endBlur.stop();
     m_blurStep={};
+    m_blurZoom=0;
     emit blurStepChanged();
+    emit cameraChanged();
+}
+void Viewport::setMotionBlurStrength(int value) {
+    value=std::clamp(value,25,200);
+    if(value==m_motionBlurStrength) return;
+    m_motionBlurStrength=value;
+    QSettings().setValue("rendering/motionBlurStrength",value);
     emit cameraChanged();
 }
 void Viewport::noteMotion() {
     if (m_builder || !window() || width()<1 || height()<1) return;
-    const bool continuous=m_lastMotion.isValid() && m_lastMotion.elapsed()<100;
-    const QPointF turn(m_yaw-m_previousYaw,m_previousPitch-m_pitch);
+    const double elapsed=m_lastMotion.isValid() ? m_lastMotion.nsecsElapsed()/1e6 : 100.;
+    const QPointF turn(std::remainder(m_yaw-m_previousYaw,360.f),m_previousPitch-m_pitch);
+    const auto travel=m_camera-m_previousCamera;
+    m_previousCamera=m_camera;
     m_previousYaw=m_yaw;
     m_previousPitch=m_pitch;
     m_lastMotion.start();
-    if (!continuous) return;
+    if (elapsed>=100.) return;
     if (m_navigationScale) {
         const double factor=window()->devicePixelRatio()*m_renderScale/100.;
         if(width()*height()*factor*factor>3700000.) {
@@ -207,13 +229,31 @@ void Viewport::noteMotion() {
             m_restorePixels.start(300);
         }
     }
-    if(m_motionBlur && turn.manhattanLength()>.04) {
-        const double magnitude=std::hypot(turn.x(),turn.y());
-        const double scale=std::min(1.3/magnitude,1.6);
-        m_blurStep={turn.x()*scale/width(),turn.y()*scale/height()};
-        m_endBlur.start(45);
+    if (!m_motionBlur) return;
+    if (turn.manhattanLength()>36. || travel.lengthSquared()>32*32) {
+        // A focus jump or a saved camera cut has no shutter interval.
+        m_endBlur.stop();
+        m_blurStep={};
+        m_blurZoom=0;
         emit blurStepChanged();
+        return;
     }
+    // Approximate translation at a 64-block focal distance. Forward flight
+    // expands around the optical axis. Rotation follows the 60 degree FOV.
+    const auto f=forward(), r=right(), up=QVector3D::crossProduct(r,f);
+    const double exposure=5./std::clamp(elapsed,4.,60.);
+    const double focal=height()*.8660254;
+    const double dx=focal*exposure*(qDegreesToRadians(turn.x())*std::cos(qDegreesToRadians(m_pitch))
+                                    +QVector3D::dotProduct(r,travel)/64.);
+    const double dy=focal*exposure*(qDegreesToRadians(turn.y())-QVector3D::dotProduct(up,travel)/64.);
+    const double zoom=-exposure*QVector3D::dotProduct(f,travel)/64.;
+    const double radius=std::hypot(dx,dy)+.5*std::hypot(width(),height())*std::abs(zoom);
+    if (radius<.25) return;
+    const double scale=m_motionBlurStrength*.01*std::min(1.,9./radius);
+    m_blurStep={dx*scale/width(),dy*scale/height()};
+    m_blurZoom=zoom*scale;
+    m_endBlur.start(45);
+    emit blurStepChanged();
 }
 void Viewport::updateRenderSize() {
     const double dpr=window()?window()->devicePixelRatio():1.;
@@ -1676,11 +1716,12 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
     }
     auto &state = m_editor->world().creation;
     const QVector3D at(m_hit.x, m_hit.y + 1, m_hit.z);
-    auto showBox = [&](const QVector3D &low, const QVector3D &high, const QString &name,
+    auto showBox = [&](const QString &glyph, const QVector3D &low, const QVector3D &high, const QString &name,
                        QVector3D angles = {}) {
         m_ghostVisible = false;
         m_ghostVolume = true;
         m_ghostName = name;
+        m_ghostGlyph = glyph;
         m_ghostMin = low + at;
         m_ghostMax = high + at;
         wb::PcgVolume volume;
@@ -1692,14 +1733,17 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
         emit cameraChanged();
     };
     for (const auto &a : state.pcgAssets)
-        if (a.id == id)
-            return showBox(a.volume.min, a.volume.max, "PCG 范围预览", a.volume.rotation);
+        if (a.id == id) {
+            const auto *g = wb::libraryGraph(state, id);
+            return showBox(g && g->surfaceMaterial ? "materialRange" : "range",
+                           a.volume.min, a.volume.max, "PCG 范围预览", a.volume.rotation);
+        }
     for (const auto &g : state.graphs)
         if (g.id == id)
-            return showBox({-32, -32, -32}, {32, 32, 32}, "PCG 范围预览");
+            return showBox(g.surfaceMaterial ? "material" : "graph", {-32, -32, -32}, {32, 32, 32}, "PCG 范围预览");
     for (const auto &t : m_editor->world().heights.instances)
         if (t.id == id)
-            return showBox({-t.width * .5f, 0, -t.depth * .5f},
+            return showBox("terrain", {-t.width * .5f, 0, -t.depth * .5f},
                            {t.width * .5f, float(t.high - t.low), t.depth * .5f}, "地貌覆盖范围");
     for (const auto &value : m_editor->libraryAssets()) {
         const auto row = value.toMap();
@@ -1707,8 +1751,8 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
                                             [&](const auto &a) { return a.id == id; })) {
             const float w = row["width"].toFloat(), h = row["height"].toFloat(), d = row["depth"].toFloat();
             if (row["kind"]=="riverProfile")
-                return showBox({-w*.5f,-h,-w*.5f},{w*.5f,0,w*.5f},row["name"].toString());
-            return showBox({-w * .5f, 0, -d * .5f}, {w * .5f, h, d * .5f}, row["name"].toString());
+                return showBox(row["kind"].toString(), {-w*.5f,-h,-w*.5f},{w*.5f,0,w*.5f},row["name"].toString());
+            return showBox(row["kind"].toString(), {-w * .5f, 0, -d * .5f}, {w * .5f, h, d * .5f}, row["name"].toString());
         }
     }
     m_ghostVolume = false;
@@ -1739,6 +1783,7 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
     m_ghostTransform.scale(std::abs(a->defaultScale.x()), a->defaultScale.y(), std::abs(a->defaultScale.z()));
     m_ghostTransform.translate(-a->pivot);
     m_ghostVolume = true;
+    m_ghostGlyph = a->isOpen() ? "open" : "closed";
     m_ghostName = m_ghostMesh ? "资产放置预览" : "正在准备资产预览";
     m_ghostMin = {1e9f, 1e9f, 1e9f};
     m_ghostMax = {-1e9f, -1e9f, -1e9f};
@@ -1772,7 +1817,7 @@ QVector3D Viewport::roadAnchor(const wb::RoadNode &n) const {
         && qFuzzyCompare(1.f + it->x(), 1.f + p.x()) && qFuzzyCompare(1.f + it->z(), 1.f + p.z()))
         p.setY(it->y());
     else if (!n.styleId.isEmpty() && w.contains(qRound(p.x()), 0, qRound(p.z())))
-        p.setY(w.height(qRound(p.x()), qRound(p.z())));
+        p.setY(w.height(qRound(p.x()), qRound(p.z())) + n.lift);
     return p + QVector3D(0, 1, 0);
 }
 
@@ -1805,7 +1850,7 @@ void Viewport::rebuildMarkerGroups() const {
     QHash<QPair<int,int>, size_t> buckets;
     size_t count = 0;
     auto add = [&](const QString &id, const QString &name, QVector3D center, const char *kind,
-                   int category, bool enabled = true) {
+                   int category, bool enabled = true, const QString &glyph = {}) {
         if (!(opts & category)) return;
         const bool active = (water && (category & (WaterIcons | LavaIcons | SeaExclusionIcons))) ||
                             (m_editor->roadPlacement() && category == RoadIcons);
@@ -1824,7 +1869,8 @@ void Viewport::rebuildMarkerGroups() const {
             auto &bucket = m_markerGroups[group];
             bucket.radius = std::max(bucket.radius, (center-bucket.center).length());
         }
-        m_markerGroups[group].items.push_back({id, name, kind, center, priority, enabled, category == TerrainIcons});
+        m_markerGroups[group].items.push_back({id, name, kind, glyph.isEmpty() ? QString::fromLatin1(kind) : glyph,
+                                               center, priority, enabled, category == TerrainIcons});
     };
     if (opts & TerrainIcons) for (const auto &i : world.heights.instances) {
         const auto pivot = i.pivot();
@@ -1833,16 +1879,35 @@ void Viewport::rebuildMarkerGroups() const {
             add(i.id, i.name, gizmoAnchor(i), "terrain", TerrainIcons, i.enabled);
     }
     if (m_ghostVolume && (!m_ghostVisible || !m_ghostMesh))
-        add("placement-preview", m_ghostName, (m_ghostMin + m_ghostMax) * .5f, "volume", VolumeIcons);
-    if (opts & VolumeIcons) for (const auto &v : creation.volumes)
-        if (v.visible) add(v.id, v.name, (v.min + v.max) * .5f, "volume", VolumeIcons);
-    if (opts & StructureIcons) for (const auto &p : creation.presets)
-        if (p.enabled) add(p.id, p.name, p.position, "asset", StructureIcons);
+        add("placement-preview", m_ghostName, (m_ghostMin + m_ghostMax) * .5f, "volume", VolumeIcons, true, m_ghostGlyph);
+    // Interaction kinds stay stable. Resolve shelf glyphs once per edit, outside the projection loop.
+    if ((opts & VolumeIcons) && !creation.volumes.empty()) {
+        QSet<QString> materials, ranges;
+        for (const auto &g : creation.graphs) if (g.surfaceMaterial) materials.insert(g.id);
+        for (const auto &a : creation.pcgAssets) {
+            ranges.insert(a.id);
+            if (materials.contains(a.volume.graphId)) materials.insert(a.id);
+        }
+        for (const auto &v : creation.volumes) if (v.visible) {
+            const bool range = ranges.contains(v.sourceId) || ranges.contains(v.graphId);
+            const bool material = materials.contains(v.graphId) || materials.contains(v.sourceId);
+            add(v.id, v.name, (v.min + v.max) * .5f, "volume", VolumeIcons, true,
+                material ? (range ? "materialRange" : "material") : (range ? "range" : "graph"));
+        }
+    }
+    if ((opts & StructureIcons) && !creation.presets.empty()) {
+        QSet<QString> open;
+        for (const auto &a : creation.assets) if (a.isOpen()) open.insert(a.id);
+        for (const auto &p : creation.presets)
+            if (p.enabled) add(p.id, p.name, p.position, "asset", StructureIcons, true,
+                               open.contains(p.assetId) ? "open" : "closed");
+    }
     if (water) for (const auto &n : creation.waterNodes) {
         const int category = n.excludeSea ? SeaExclusionIcons : n.lava ? LavaIcons : WaterIcons;
         if (n.enabled && (opts & category))
             add(n.id, n.name, {n.position.x()+.5f, float(wb::waterLevel(world,n)+1), n.position.z()+.5f},
-                n.excludeSea ? "excludeSea" : n.basin ? "lake" : "water", category);
+                n.excludeSea ? "excludeSea" : n.basin ? "lake" : "water", category, true,
+                n.excludeSea || n.basin ? QString{} : QStringLiteral("riverProfile"));
     }
     if (opts & RoadIcons) for (const auto &n : creation.roadNodes)
         if (n.enabled) add(n.id, n.name, roadAnchor(n), "road", RoadIcons);
@@ -1946,7 +2011,7 @@ QVariantList Viewport::creationOverlay() const {
     struct Candidate {
         const MarkerAnchor *marker;
         QPointF pos;
-        float distance;
+        float distance, scale;
     };
     std::vector<Candidate> candidates;
     for (const auto &group : m_markerGroups) {
@@ -1969,13 +2034,17 @@ QVariantList Viewport::creationOverlay() const {
             if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
                 sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7)));
             const bool networkNode=!std::strcmp(item.kind,"road") || !std::strcmp(item.kind,"water");
+            const float distance=(item.position-m_camera).length();
+            const float scale=compact && networkNode && item.priority!=0
+                ? std::min(1.f,1.f-(distance-28.f)*(.69f/220.f)) : 1.f;
+            if (scale<.01f) continue;
             if (item.testedRevision!=m_iconWorldRevision || item.testedFrom!=m_camera) {
                 item.occluded=(item.priority!=0 || networkNode) && hidden(sight,item);
                 item.testedFrom=m_camera;
                 item.testedRevision=m_iconWorldRevision;
             }
             if (item.occluded) continue;
-            candidates.push_back({&item,c,(item.position-m_camera).length()});
+            candidates.push_back({&item,c,distance,scale});
         }
     }
     // Keep the delegate order stable while turning. Only rank the nearest
@@ -1999,8 +2068,7 @@ QVariantList Viewport::creationOverlay() const {
     int detailed = 0;
     for (const auto &item : candidates) {
         const bool networkNode = network(*item.marker);
-        const float scale=compact && networkNode && item.marker->priority!=0
-                         ? std::clamp(1.f-(item.distance-28.f)*(.69f/220.f),.31f,1.f) : 1.f;
+        const float scale=item.scale;
         if (networkNode && detailed>=limit && item.marker->priority!=0) {
             item.marker->detailed=false;
             layer->dots.push_back({item.pos,12.f*scale,
@@ -2011,7 +2079,8 @@ QVariantList Viewport::creationOverlay() const {
         if (networkNode) { ++detailed; item.marker->detailed=true; }
         m_visibleMarkers << QVariantMap{{"id", item.marker->id}, {"name", item.marker->name},
             {"x", item.pos.x()}, {"y", item.pos.y()}, {"w", item.distance},{"scale",scale},
-            {"selected", item.marker->priority <= 1}, {"enabled", item.marker->enabled}, {"kind", QString::fromLatin1(item.marker->kind)}};
+            {"selected", item.marker->priority <= 1}, {"enabled", item.marker->enabled}, {"kind", QString::fromLatin1(item.marker->kind)},
+            {"glyph",item.marker->glyph}};
     }
     m_iconsDirty = false;
     return m_visibleMarkers;

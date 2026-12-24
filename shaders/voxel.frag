@@ -162,5 +162,7 @@ void main(){
         float outline=1.0-smoothstep(1.0,2.5,edge);
         col=mix(col,vec3(1.0,0.68,0.2),coverage*(.12+.78*outline));
     }
-    fragColor=vec4(col,sampled.a);
+    // The scene pass stores linear eye depth for opaque pixels. Alpha
+    // blending uses material opacity and leaves the existing depth intact.
+    fragColor=vec4(col,sampled.a>=.999 ? min(65504.,1./gl_FragCoord.w) : sampled.a);
 }

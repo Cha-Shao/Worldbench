@@ -146,6 +146,123 @@ void split() {
     rebuild(w);
     check(w.generated->heights==graded,"split changed grade at shared cap");
 }
+void patternedRoad() {
+    auto w = flat();
+    road(w);
+    auto &s = w.creation;
+    RoadStyle style{"trail","Trail","minecraft:stone",5};
+    style.length = 4;
+    for (int row=0; row<style.length; ++row) {
+        style.samples.push_back({0,row,"minecraft:stone",45});
+        style.samples.push_back({4,row,"",100});
+        if (row == 0) style.samples.push_back({2,row,"minecraft:sand",100});
+        if (row == 2) style.samples.push_back({2,row,"minecraft:stone",0});
+        if (row == 3) style.samples.push_back({2,row,"minecraft:air",100});
+    }
+    s.roadStyles = {style};
+    s.roadEdges.front().styleId = style.id;
+    s.roadEdges.front().followTerrain = true;
+    rebuild(w);
+    int stones = 0;
+    for (int x=-40; x<=40; ++x) {
+        const int row = (x+40)%4;
+        const auto *middle = w.generated->cells.get(w.key(x,24,0));
+        if (row < 2) check(middle && *middle == (row ? Stone : Sand),"pattern did not repeat along road");
+        else check(!middle,"blank or zero-chance cell was painted over");
+        check(!w.generated->cells.contains(w.key(x,24,2)),"blank edge filled");
+        if (w.block(x,24,-2) == Stone) ++stones;
+    }
+    check(stones>12 && stones<65,"probabilistic road edge is uniform");
+    const auto original = w.generated;
+    QString error;
+    check(splitRoad(s,w,"ab","split","tail",.44f,error),"pattern split");
+    CreationState copy;
+    check(loadCreation(saveCreation(s),copy,error) && copy==s,"road sample round trip");
+    rebuild(w,QRect(-10,-3,4,6));
+    check(w.generated->cells.size()==original->cells.size(),"pattern split changed road size");
+    for (const auto &[key,value]:original->cells) {
+        const auto *other = w.generated->cells.get(key);
+        check(other && *other==value,"pattern phase or random samples changed after split");
+    }
+    auto malformed = style.toJson();
+    malformed["length"] = 65;
+    RoadStyle other;
+    check(!RoadStyle::fromJson(malformed,other,error),"oversize road pattern");
+    malformed = style.toJson();
+    auto samples = malformed["samples"].toArray();
+    samples.append(samples.first());
+    malformed["samples"] = samples;
+    check(!RoadStyle::fromJson(malformed,other,error),"duplicate sample accepted");
+    s.roadStyles.front().samples.front().chance = 101;
+    check(!validateCreation(s,error),"invalid road probability accepted");
+}
+void roadControls() {
+    auto w = flat();
+    road(w);
+    auto &s = w.creation;
+    auto &e = s.roadEdges.front();
+    auto &a = s.roadNodes.front(), &b = s.roadNodes.back();
+    a.autoRoute = true;
+    a.lift = 10;
+    e.followTerrain = true;
+    e.maxSlope = 15;
+    rebuild(w);
+    check(w.height(-40,0)==34 && w.height(40,0)==24 && w.block(-40,34,0)==Stone,"lifted endpoints");
+    check(w.block(-40,33,0)!=Air && w.height(-40,3)==33 && w.height(-40,12)==24,
+          "missing ground support or abrupt embankment");
+    for (int x=-39; x<=40; ++x)
+        check(std::abs(w.height(x,0)-w.height(x-1,0))<=1,"lifted ramp has a cliff");
+    a.lift = 0;
+    a.curve = 100;
+    rebuild(w);
+    const auto bend = w.generated->roadLines.value("ab");
+    check(!bend.empty() && std::any_of(bend.begin(),bend.end(),[](auto p){return std::abs(p.z())>1;}),
+          "node bend ignored on automatic road");
+    std::swap(a.curve,b.curve);
+    rebuild(w);
+    check(bend!=w.generated->roadLines.value("ab"),"node bends have no independent influence");
+    QString error;
+    CreationState copy;
+    check(loadCreation(saveCreation(s),copy,error) && copy==s,"node settings round trip");
+    auto bad = a.toJson();
+    bad["curve"] = 1.5;
+    RoadNode invalid;
+    check(!RoadNode::fromJson(bad,invalid,error),"fractional curvature accepted");
+    b.curve = 0;
+    e.maxCut = 2;
+    e.width = 3;
+    for (int x=-6; x<=6; ++x)
+        for (int z=-12; z<=12; ++z)
+            w.heights.set(w.column(x,z),70);
+    rebuild(w);
+    check(w.generated->roadLines.contains(e.id) && !w.generated->heights.contains(w.column(0,0)),
+          "automatic node failed to route past cliff");
+    a.autoRoute = false;
+    rebuild(w);
+    check(w.block(0,70,0)==Stone,"disabling auto route did not restore manual path");
+    for (int z=w.originZ; z<w.originZ+w.depth; ++z)
+        for (int x=w.originX; x<w.originX+w.width; ++x)
+            w.heights.set(w.column(x,z),24+std::clamp((x+40)/2,0,40));
+    e.maxSlope = 20;
+    e.maxCut = 6;
+    a.autoRoute = true;
+    rebuild(w);
+    const auto traverse = w.generated->roadLines.value(e.id);
+    check(!traverse.empty() && traverse.front().y()==24 && traverse.back().y()==64,
+          "failure to climb a long slope");
+    double length = 0;
+    for (size_t i=1; i<traverse.size(); ++i) {
+        const auto d = traverse[i]-traverse[i-1];
+        const double span = std::hypot(d.x(),d.z());
+        length += span;
+        check(std::abs(d.y()) <= .364*span+.0001,"climb violated maximum grade");
+    }
+    check(length>110,"insufficient distance for switchback climb");
+    const auto graded = w.generated->heights;
+    check(splitRoad(s,w,"ab","junction","remainder",.41f,error),"split a climbing road");
+    rebuild(w);
+    check(w.generated->heights==graded,"inserting a node changed the climbing road");
+}
 void denseNetwork() {
     auto w=flat(8192);
     auto &state=w.creation;
@@ -277,6 +394,8 @@ int main(int argc, char **argv) {
         split();
         routeAndFluid();
         partial();
+        patternedRoad();
+        roadControls();
         sections();
         denseNetwork();
         std::cout<<"Road route, width, junction, mesh, persistence and local repaint tests passed\n";

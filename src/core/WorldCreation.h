@@ -173,11 +173,22 @@ struct AssetPreset {
 
 QMatrix4x4 placementMatrix(const AssetPreset &placement);
 
+struct RoadSample {
+    int x = 0, z = 0;
+    QString block;
+    int chance = 100;
+    bool operator==(const RoadSample &) const = default;
+};
 struct RoadStyle {
     QString id, name;
     QString surface = "minecraft:gravel";
     int width = 5;
     int bend = 0, bendSeed = 42;
+    // Sparse overrides. Unspecified cells inherit surface, explicitly empty
+    // cells leave exposed ground. Rows repeat along the path in block units.
+    int length = 1;
+    std::vector<RoadSample> samples;
+    bool validateSamples(QString &error) const;
     bool operator==(const RoadStyle &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadStyle &, QString &error);
@@ -187,6 +198,8 @@ struct RoadNode {
     QVector3D position;
     bool enabled = true;
     QString styleId;
+    int lift = 0, curve = 0;
+    bool autoRoute = false;
     bool operator==(const RoadNode &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadNode &, QString &error);
@@ -207,6 +220,8 @@ struct RoadEdge {
     // Saved samples preserve an authored curve when an edge is split. The
     // first/last samples anchor subsequent node drags without rerolling bends.
     std::vector<QVector3D> guide;
+    // Keep the longitudinal phase when splitting between two pattern rows.
+    double sampleOffset = 0;
     bool operator==(const RoadEdge &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, RoadEdge &, QString &error);

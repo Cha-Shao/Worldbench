@@ -1,8 +1,10 @@
-#include "BlockLight.h"
 #include "Mesh.h"
+#include "BlockLight.h"
 #include "RenderSupport.h"
 #include <algorithm>
 #include <bitset>
+#include <cmath>
+#include <limits>
 namespace wb {
 std::set<int> editedTerrainChunks(const World &w, std::set<int> *overlays) {
     if (overlays) overlays->clear();
@@ -48,19 +50,223 @@ std::set<int> editedTerrainChunks(const World &w, std::set<int> *overlays) {
     return ids;
 }
 namespace {
+// The face receiver is the centre of the cell directly outside the surface.
+// March between voxel centres, testing every crossed boundary. Tied crossings
+// include both side neighbours so touching solids don't leak at diagonal seams.
+struct VoxelVolume {
+    using Key = VoxelLights::Key;
+    static constexpr int reach = World::LavaReach, side = VoxelLights::tile + 2 * reach;
+    const World &world;
+    const std::function<Block(int, int, int)> &sample;
+    Key origin;
+    std::vector<Block> cells;
+    std::map<Block, QVector3D> reflectance;
+
+    Block solid(Key p) {
+        const int x = p[0] - origin[0], y = p[1] - origin[1], z = p[2] - origin[2];
+        if (unsigned(x) >= side || unsigned(y) >= side || unsigned(z) >= side)
+            return Air;
+        auto &b = cells[x + side * (z + side * y)];
+        if (b == std::numeric_limits<Block>::max()) {
+            b = sample(p[0], p[1], p[2]);
+            if (b != Air && (!world.models[b]->full || world.models[b]->translucent || world.isAir(b)))
+                b = Air;
+        }
+        return b;
+    }
+    struct Hit {
+        Key outside, normal;
+        Block block = Air;
+    };
+    Hit trace(Key p, Key delta, bool toLamp) {
+        Key steps{}, sign{}, span{};
+        int left = 0;
+        for (int i = 0; i < 3; ++i) {
+            sign[i] = delta[i] > 0 ? 1 : -1;
+            span[i] = std::abs(delta[i]);
+            left += span[i];
+        }
+        // The target emitter itself may be opaque.
+        while (left > int(toLamp)) {
+            int axis = -1;
+            for (int i = 0; i < 3; ++i)
+                if (steps[i] < span[i] &&
+                    (axis < 0 || (2 * steps[i] + 1) * span[axis] < (2 * steps[axis] + 1) * span[i]))
+                    axis = i;
+            // At a corner reject the ray if any touched side voxel is
+            // opaque, including the fourth side when three boundaries tie.
+            int tied = 0;
+            for (int i = axis + 1; i < 3; ++i)
+                if (steps[i] < span[i] &&
+                    (2 * steps[i] + 1) * span[axis] == (2 * steps[axis] + 1) * span[i]) {
+                    Key q = p;
+                    q[i] += sign[i];
+                    if (const auto b = solid(q); b != Air)
+                        return {p, {}, b};
+                    tied |= 1 << i;
+                }
+            if (tied == 6) {
+                const auto b = solid({p[0], p[1] + sign[1], p[2] + sign[2]});
+                if (b != Air)
+                    return {p, {}, b};
+            }
+            Key q = p;
+            q[axis] += sign[axis];
+            if (const auto b = solid(q); b != Air) {
+                Key n{};
+                n[axis] = -sign[axis];
+                return {p, n, b};
+            }
+            p = q;
+            ++steps[axis];
+            --left;
+        }
+        return {};
+    }
+    QVector3D albedo(Block b) {
+        auto [it, added] = reflectance.try_emplace(b);
+        if (added) {
+            const auto c = surfaceColor(world, b).toVector3D();
+            it->second = c * .72f + QVector3D(.12f, .12f, .12f);
+        }
+        return it->second;
+    }
+};
+
+// Bound direct lighting even when a lava lake contains thousands of emitters.
+// Share a shortlist between adjacent receivers. Fixed world cells and explicit
+// tie breaks keep the result stable across chunk boundaries and edit order.
+struct ReceiverLights {
+    using Key = VoxelLights::Key;
+    using Source = VoxelLights::Source;
+    static constexpr size_t limit = 16;
+    struct Candidate {
+        const Source *source;
+        int score;
+        bool operator<(const Candidate &b) const {
+            if (score != b.score)
+                return score < b.score;
+            return std::tie(source->x, source->y, source->z) <
+                   std::tie(b.source->x, b.source->y, b.source->z);
+        }
+    };
+    std::array<Candidate, limit> nearest;
+    size_t count = 0;
+
+    void add(const Source &s, Key center) {
+        const int dx = s.x - center[0], dy = s.y - center[1], dz = s.z - center[2];
+        const int d2 = dx * dx + dy * dy + dz * dz;
+        const int r = s.lamp.level + 1;
+        // A 3^3 receiver group has a maximum displacement of sqrt(3).
+        // The mandatory one-cell offset leaves less than one extra cell.
+        if (d2 > r * r ||
+            (count == limit && d2 * 1024 > nearest[0].score * World::LavaReach * World::LavaReach))
+            return;
+        const Candidate item{&s, (d2 + 1) * 1024 / (s.lamp.level * s.lamp.level)};
+        if (count == limit) {
+            if (!(item < nearest[0]))
+                return;
+            std::pop_heap(nearest.begin(), nearest.end());
+            --count;
+        }
+        nearest[count++] = item;
+        std::push_heap(nearest.begin(), nearest.begin() + count);
+    }
+    QVector3D direct(VoxelVolume &volume, Key p, Key n, float travelled) const {
+        QVector3D total;
+        float molten = 0;
+        constexpr float reach = float(World::LavaReach);
+        const bool touchingLamp = volume.solid(p) != Air;
+        for (size_t i = 0; i < count; ++i) {
+            const auto &s = *nearest[i].source;
+            Key d{s.x - p[0], s.y - p[1], s.z - p[2]};
+            int front = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+            if (front < -1)
+                continue;
+            // A flush-mounted lamp radiates from its exposed face. Trace the
+            // grazing leg through free space, never through the wall behind it.
+            const bool flush = front == -1;
+            if (flush) {
+                if (volume.solid({s.x+n[0],s.y+n[1],s.z+n[2]}) != Air)
+                    continue;
+                for (int k=0; k<3; ++k) d[k]+=n[k];
+                front=0;
+            }
+            const int d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if (touchingLamp && d2)
+                continue;
+            const float distance = std::sqrt(float(d2));
+            const float range = .75f * distance + .25f * (std::abs(d[0]) + std::abs(d[1]) + std::abs(d[2]));
+            const float relative = (range + travelled + 1.f) / s.lamp.level;
+            if (relative >= 1)
+                continue;
+            const float fade = (1.f - relative * relative) * (s.lamp.level / reach);
+            const float angle = .58f + .42f * ((front + .5f) / (distance + .5f));
+            const float strength = (flush ? .65f : 1.7f) * angle * fade * fade / (1.f + .013f * d2);
+            // A continuous lava sheet is one emitter. Counting every solid
+            // voxel makes the bank brighter as more of the lake comes into view.
+            if (s.lamp.hue == 0 && strength <= molten)
+                continue;
+            if (volume.trace(p, d, true).block != Air)
+                continue;
+            if (s.lamp.hue == 0)
+                molten = strength;
+            else
+                total += s.lamp.color() * strength;
+        }
+        if (molten > 0)
+            total += BlockLight{}.color() * (1.6f * molten);
+        // Compress the combined energy once, preserving the mixed hue.
+        const float peak = std::max({total.x(), total.y(), total.z()});
+        return total / (1.f + .9f * peak);
+    }
+    float material(VoxelVolume &volume, Key p, int axis, int sign) const {
+        if (!count)
+            return 1.f;
+        const auto occupant = volume.solid(p);
+        if (occupant != Air && volume.world.models[occupant]->emission <= 0)
+            return 1.f;
+        Key n{};
+        n[axis] = sign;
+        auto energy = direct(volume, p, n, 0);
+        // Nine fixed hemisphere directions. Only the first diffuse surface
+        // contributes, and its own shadow ray must also reach a lamp. Charge
+        // both legs to one reach budget so edit invalidation stays local.
+        constexpr int rays[][3] = {{8, 0, 0}, {5, 7, 0},  {5, -7, 0}, {5, 0, 7},  {5, 0, -7},
+                                   {6, 5, 4}, {6, -5, 4}, {6, 5, -4}, {6, -5, -4}};
+        if (occupant == Air) {
+            for (const auto &ray : rays) {
+                Key d;
+                d[axis] = ray[0] * sign;
+                d[(axis + 1) % 3] = ray[1];
+                d[(axis + 2) % 3] = ray[2];
+                const auto hit = volume.trace(p, d, false);
+                if (hit.block == Air || hit.normal == Key{} || volume.world.models[hit.block]->emission > 0)
+                    continue;
+                const int x = p[0] - hit.outside[0], y = p[1] - hit.outside[1], z = p[2] - hit.outside[2];
+                const float dist = std::sqrt(float(x * x + y * y + z * z)) + .5f;
+                auto incident = direct(volume, hit.outside, hit.normal, dist);
+                if (!incident.isNull())
+                    energy += incident * volume.albedo(hit.block) * (.85f / std::size(rays));
+            }
+        }
+        const float peak = std::max({energy.x(), energy.y(), energy.z()});
+        const float shoulder = std::max(0.f, peak - .72f);
+        const float scale = shoulder > 0 ? (.72f + shoulder / (1.f + shoulder / .28f)) / peak : 1.f;
+        const auto c = energy * (255.f * scale);
+        const int rgb = qRound(c.x()) | (qRound(c.y()) << 8) | (qRound(c.z()) << 16);
+        return rgb ? Vertex::Incident + float(std::min(rgb, 0xfffffa)) : 1.f;
+    }
+};
+
 // Each chunk solves its own halo. No cross-thread writes and no dependence on
 // which neighbouring chunks happen to be resident in the viewport.
 struct BlockLightField {
     static constexpr int power = World::LavaReach, side = 16 + 2 * power, plane = side * side;
     const int x0, z0;
-    std::vector<BlockLight> levels;
+    VoxelLights lights;
 
-    BlockLight sample(int x, int y, int z) const {
-        if (levels.empty() || y < World::MinY || y >= World::MaxY) return {};
-        const auto v = levels[(y - World::MinY) * plane + (z - z0) * side + x - x0];
-        return v;
-    }
-    void build(const World &w, bool isolated) {
+    void bake(const World &w, bool isolated, ChunkMesh &mesh) {
         auto at = [&](int x,int y,int z,int h) -> Block {
             if (!isolated) return w.blockAtHeight(x,y,z,h);
             if (!w.generated) return Air;
@@ -76,22 +282,22 @@ struct BlockLightField {
         }
         if (!any) return;
 
-        std::vector<int> queue;
-        int heights[plane];
+        std::vector<bool> seen;
         const int left = std::max(x0, w.originX), right = std::min(x0 + side, w.originX + w.width);
         const int front = std::max(z0, w.originZ), back = std::min(z0 + side, w.originZ + w.depth);
         auto seed = [&](int x, int y, int z, int h) {
             if (!w.contains(x,y,z)) return;
             const Block block=at(x,y,z,h);
             if (!intensity[block]) return;
-            if (levels.empty()) levels.resize(plane * (World::MaxY - World::MinY));
+            if (seen.empty())
+                seen.resize(plane * (World::MaxY - World::MinY));
             const int i = (y - World::MinY) * plane + (z - z0) * side + x - x0;
-            if (levels[i].level) return;
+            if (seen[i])
+                return;
+            seen[i] = true;
             const auto *source=w.palette[block].name=="minecraft:lava" ? w.moltenColumn(x,z) : nullptr;
-            levels[i].level=source?uint8_t(std::clamp((power*source->glow+50)/100,0,power)):intensity[block];
-            if(!levels[i].level)return;
-            levels[i].hue=BlockLight::tint(w.palette[block].name);
-            queue.push_back(i);
+            lights.add(w, x, y, z, block,
+                       source ? std::clamp((power * source->glow + 50) / 100, 0, power) : intensity[block]);
         };
         if (!isolated && w.imported && w.heights.dense)
             for (int z = front; z < back; ++z)
@@ -126,34 +332,91 @@ struct BlockLightField {
             gather(w.layerCells);
         }
         if (w.generated) gather(w.generated->cells);
-        if (queue.empty()) return;
-        for (int z = front; z < back; ++z)
-            for (int x = left; x < right; ++x)
-                heights[(z-z0)*side+x-x0] = w.height(x,z);
-        for (size_t head = 0; head < queue.size(); ++head) {
-            const int i = queue[head], next = levels[i].level-1;
-            if (!next) continue;
-            const int x = i%side+x0, z = i%plane/side+z0, y = i/plane+World::MinY;
-            auto propagate = [&](int j, int nx, int ny, int nz) {
-                if (levels[j].level>=next) return; // A stronger source can overtake a weaker wave.
-                const Block b = at(nx,ny,nz,heights[j%plane]);
-                if (!w.isAir(b) && !w.models[b]->translucent && w.models[b]->full) {
-                    if (!levels[j].level) levels[j].level = 255;
-                    return;
-                }
-                levels[j] = levels[i].step(nx-x,ny-y,nz-z);
-                queue.push_back(j);
-            };
-            if (x > left) propagate(i-1,x-1,y,z);
-            if (x+1 < right) propagate(i+1,x+1,y,z);
-            if (z > front) propagate(i-side,x,y,z-1);
-            if (z+1 < back) propagate(i+side,x,y,z+1);
-            if (y > World::MinY) propagate(i-plane,x,y-1,z);
-            if (y+1 < World::MaxY) propagate(i+plane,x,y+1,z);
-        }
+        if (lights.buckets.empty())
+            return;
+        int heights[plane];
+        std::fill_n(heights, plane, World::MinY - 2);
+        lights.illuminate(w, mesh, [&](int x, int y, int z) -> Block {
+            if (x < left || x >= right || z < front || z >= back || !w.contains(x, y, z))
+                return Air;
+            int &h = heights[(z - z0) * side + x - x0];
+            if (h == World::MinY - 2)
+                h = w.height(x, z);
+            return at(x, y, z, h);
+        });
     }
 };
 } // namespace
+
+void VoxelLights::illuminate(const World &w, ChunkMesh &mesh,
+                             const std::function<Block(int, int, int)> &sample) const {
+    auto &v = mesh.opaque;
+    if (v.empty() || buckets.empty())
+        return;
+    constexpr int side = VoxelVolume::side;
+    constexpr int reach = World::LavaReach;
+    constexpr int cell = 3;
+    struct Face {
+        int index;
+        Key p;
+        int axis, sign;
+    };
+    std::map<Key, std::vector<Face>> faces;
+    for (int i = 0; i + 5 < int(v.size()); i += 6) {
+        const auto &p = v[i], &q = v[i + 2];
+        if (p.a != 1.f)
+            continue;
+        const int axis = std::abs(p.nx) > .9f ? 0 : std::abs(p.ny) > .9f ? 1 : 2;
+        const float n = axis == 0 ? p.nx : axis == 1 ? p.ny : p.nz;
+        if (std::abs(n) < .9f)
+            continue;
+        Key outside{int(std::floor((p.x + q.x) * .5f + .01f * p.nx)),
+                    int(std::floor((p.y + q.y) * .5f + .01f * p.ny)),
+                    int(std::floor((p.z + q.z) * .5f + .01f * p.nz))};
+        const auto [x, y, z] = outside;
+        faces[key(x, y, z)].push_back({i, outside, axis, n > 0 ? 1 : -1});
+    }
+    VoxelVolume volume{w, sample, {}, {}, {}};
+    for (const auto &[k, group] : faces) {
+        const auto [tx, ty, tz] = k;
+        volume.origin = {tx * tile - reach, ty * tile - reach, tz * tile - reach};
+        std::vector<const Source *> local;
+        for (int x = tx - 1; x <= tx + 1; ++x)
+            for (int y = ty - 1; y <= ty + 1; ++y)
+                for (int z = tz - 1; z <= tz + 1; ++z) {
+                    const auto it = buckets.find({x, y, z});
+                    if (it == buckets.end())
+                        continue;
+                    for (const auto &s : it->second)
+                        if (unsigned(s.x - volume.origin[0]) < side &&
+                            unsigned(s.y - volume.origin[1]) < side &&
+                            unsigned(s.z - volume.origin[2]) < side)
+                            local.push_back(&s);
+                }
+        if (local.empty())
+            continue;
+        volume.cells.assign(side * side * side, std::numeric_limits<Block>::max());
+        std::map<Key, ReceiverLights> lists;
+        for (const auto &face : group) {
+            const auto [x, y, z] = face.p;
+            const Key center{floorDiv(x, cell) * cell + cell / 2, floorDiv(y, cell) * cell + cell / 2,
+                             floorDiv(z, cell) * cell + cell / 2};
+            auto [it, added] = lists.try_emplace(center);
+            if (added) {
+                for (const auto *s : local)
+                    it->second.add(*s, center);
+                // Keep floating-point accumulation deterministic across hash
+                // iteration order and test the nearest lava samples first.
+                auto &set = it->second;
+                std::sort_heap(set.nearest.begin(), set.nearest.begin() + set.count);
+            }
+            const auto a = it->second.material(volume, face.p, face.axis, face.sign);
+            for (int i = 0; i < 6; ++i)
+                v[face.index + i].a = a;
+        }
+    }
+}
+
 MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creationOnly, bool isolatedAsset,
                        bool omitObjects, bool overlayOnly) {
     auto mesh = std::make_shared<ChunkMesh>();
@@ -166,8 +429,6 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
     const auto waterColor = surfaceColor(w, Water);
     const bool distantPatch = creationOnly && omitObjects && !isolatedAsset && w.generated;
     std::unordered_map<Block, QVector4D> distantColors;
-    BlockLightField light{cx*16 - BlockLightField::power, cz*16 - BlockLightField::power, {}};
-    light.build(w,isolatedAsset);
     // Evaluate procedural heights once for this chunk and its face-neighbour border.
     int heights[18][18];
     for (int z = 0; z < 18; ++z)
@@ -332,12 +593,6 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                         color = w.grassColor(color,x,z);
                     if (b != Water)
                         color.setW(molten ? Vertex::ExposedLava : Vertex::material(m, face));
-                    if (!light.levels.empty() && face.cull >= 0 && b != Water &&
-                        !m.translucent && !m.emission && !face.doubleSided) {
-                        const auto &dir = normals[face.cull];
-                        const auto incoming=light.sample(x+dir[0],y+dir[1],z+dir[2]);
-                        color.setW(incoming.material(dir[0],dir[1],dir[2]));
-                    }
                     const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
                     for (int t : tri) {
                         const auto &p = face.points[t];
@@ -356,6 +611,10 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                 }
             }
         }
+    if (!mesh->opaque.empty()) {
+        BlockLightField light{cx * 16 - BlockLightField::power, cz * 16 - BlockLightField::power, {}};
+        light.bake(w, isolatedAsset, *mesh);
+    }
     // JSON elements can overhang their owning cell/chunk (for example leaves).
     // Culling uses the rendered geometry, never just the nominal chunk footprint.
     for (const auto *vertices : {&mesh->opaque, &mesh->transparent, &mesh->water})

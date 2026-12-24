@@ -131,23 +131,26 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
     }
     for (const auto &n:world.creation.waterNodes) if (n.enabled && (n.basin || n.excludeSea)) return true;
     if (!waterFootprint(world.creation, area).isEmpty()) return true;
-    QHash<QString, QVector3D> enabled;
+    QHash<QString, const RoadNode *> enabled;
     for (const auto &node : world.creation.roadNodes)
-        if (node.enabled) enabled.insert(node.id, node.position);
+        if (node.enabled) enabled.insert(node.id, &node);
     for (const auto &edge : world.creation.roadEdges) {
         if (!edge.enabled || !enabled.contains(edge.from) || !enabled.contains(edge.to)) continue;
-        auto a = enabled.value(edge.from), b = enabled.value(edge.to);
+        const auto &from = *enabled.value(edge.from), &to = *enabled.value(edge.to);
+        auto a = from.position, b = to.position;
+        const int shoulder = std::max(from.lift, to.lift);
         // An edit beside the previous route can open a better pass.
-        if (edge.autoRoute && edge.guide.empty() && roadSearchArea(a,b,edge.width).intersects(area))
+        if ((edge.autoRoute || from.autoRoute || to.autoRoute) && edge.guide.empty() &&
+            roadSearchArea(a,b,edge.width).intersects(area))
             return true;
         if (world.generated) {
             auto found = world.generated->roadBounds.constFind(edge.id);
             if (found != world.generated->roadBounds.cend()) {
-                if (found->intersects(area)) return true;
+                if (found->adjusted(-shoulder,-shoulder,shoulder,shoulder).intersects(area)) return true;
                 continue;
             }
         }
-        const int pad = edge.width + edge.bend + 2;
+        const int pad = edge.width + (from.curve || to.curve ? 128 : edge.bend) + 2 + shoulder;
         auto bounds = QRect(QPoint(qRound(a.x()), qRound(a.z())),
                             QPoint(qRound(b.x()), qRound(b.z()))).normalized();
         for (const auto &v : edge.guide)

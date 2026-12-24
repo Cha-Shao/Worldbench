@@ -15,9 +15,6 @@ double distanceXZ(QVector3D a, QVector3D b) {
 QPoint cell(QVector3D p) {
     return {qRound(p.x()), qRound(p.z())};
 }
-bool alongX(QVector3D a, QVector3D b) {
-    return std::abs(b.x() - a.x()) >= std::abs(b.z() - a.z());
-}
 bool paint(const RoadEdge &e) {
     return e.followTerrain && !e.bridge && !e.tunnel && !e.autoRoute;
 }
@@ -27,6 +24,10 @@ double slopeLimit(const RoadEdge &e) {
 } // namespace
 
 bool validateRoadGuide(const RoadEdge &e, QString &error) {
+    if (!std::isfinite(e.sampleOffset) || e.sampleOffset < 0 || e.sampleOffset > 1.e9) {
+        error = "道路图案起始距离无效";
+        return false;
+    }
     if ((e.autoRoute && (e.bridge || e.tunnel || e.followTerrain)) || e.maxCut < 0 || e.maxCut > 64) {
         error = "自动选线与其他道路模式不能同时启用，最大切填高度为 0 到 64 格";
         return false;
@@ -90,9 +91,29 @@ bool splitRoad(CreationState &state, const World &world, const QString &edgeId,
     tail.from = head.to = newNodeId;
     head.guide.assign(line.begin(), line.begin() + best + 1);
     tail.guide.assign(line.begin() + best, line.end());
+    for (size_t i = 1; i <= best; ++i)
+        tail.sampleOffset += distanceXZ(line[i-1],line[i]);
     if (!validateRoadGuide(head, error) || !validateRoadGuide(tail, error)) return false;
     const auto label = QStringLiteral("道路节点 · %1").arg(state.roadNodes.size() + 1);
-    state.roadNodes.push_back({newNodeId, label, line[best], true, edge->styleId});
+    RoadNode node{newNodeId, label, line[best], true, edge->styleId};
+    bool raised = false;
+    for (const auto &n : state.roadNodes) {
+        if (n.id != edge->from && n.id != edge->to) continue;
+        raised |= n.lift > 0;
+        node.autoRoute |= n.autoRoute;
+        const double weight = n.id == edge->from ? 1.-fraction : fraction;
+        node.curve += int(std::round(weight*n.curve));
+    }
+    node.curve = std::min(node.curve,100);
+    if (edge->followTerrain && raised) {
+        const auto at = cell(node.position);
+        if (world.contains(at.x(),0,at.y())) {
+            const int h = world.heights[world.column(at.x(),at.y())];
+            node.lift = std::clamp(qRound(node.position.y()) - h,0,64);
+            node.position.setY(node.position.y()-node.lift);
+        }
+    }
+    state.roadNodes.push_back(std::move(node));
     *edge = std::move(head);
     state.roadEdges.push_back(std::move(tail));
     return true;
@@ -118,6 +139,7 @@ struct Work {
 struct Surface {
     const World &w;
     const GeneratedCreation &out;
+    int lift = 0;
     int ground(int x, int z) const {
         int key = w.column(x, z);
         auto it = out.heights.find(key);
@@ -163,7 +185,7 @@ Range corridor(const Surface &surface, int x, int z, const RoadEdge &e, Work &wo
             if (!surface.w.contains(u, 0, v)) return {1, 0};
             const int h = surface.ground(u, v);
             if (surface.fluid(u, v, h) > World::MinY) return {1, 0};
-            range.limit(h - e.maxCut, h + e.maxCut);
+            range.limit(h - e.maxCut, h + e.maxCut + surface.lift);
             if (!range.valid()) return range;
         }
     return range;
@@ -256,7 +278,11 @@ Line route(const Surface &surface, QVector3D a, QVector3D b, const RoadEdge &e, 
                 next.cost = cost;
                 next.reachable = reachable;
                 next.parent = id;
-                queue.emplace(cost + std::hypot(x-goal.x(), z-goal.y()), dest);
+                // Octile distance avoids expanding a wide fan of equal-cost
+                // cells along a long diagonal on relatively smooth terrain.
+                const int gx = std::abs(x-goal.x()), gz = std::abs(z-goal.y());
+                const double remaining = std::max(gx,gz) + (std::sqrt(2.)-1.) * std::min(gx,gz);
+                queue.emplace(cost + remaining * 1.08, dest);
             }
     }
     return {};
@@ -266,7 +292,8 @@ Line route(const Surface &surface, QVector3D a, QVector3D b, const RoadEdge &e, 
 // Project a smooth profile into the feasible intervals in both directions.
 // Averaging the two feasible profiles is still feasible, pins both junctions
 // and avoids favouring whichever endpoint was dragged first.
-bool profile(Line &line, const Surface &surface, const RoadEdge &e, Work &work) {
+bool profile(Line &line, const Surface &surface, const RoadEdge &e, Work &work,
+             int liftA = 0, int liftB = 0) {
     const size_t n = line.size();
     if (n < 2) return false;
     const auto &w = surface.w;
@@ -286,8 +313,11 @@ bool profile(Line &line, const Surface &surface, const RoadEdge &e, Work &work) 
         if (e.autoRoute) limits[i] = corridor(surface,at.x(),at.y(),e,work);
         if (e.tunnel) limits[i].limit(World::MinY + 1, World::MaxY - 1 - e.clearance);
         if (i == 0 || i + 1 == n) limits[i].limit(p.y(), p.y());
-        else if (!e.bridge && !e.tunnel && e.guide.empty())
-            p.setY(float(.65 * h + .35 * p.y()));
+        else if (!e.bridge && !e.tunnel && e.guide.empty()) {
+            const double u = double(i) / (n-1);
+            const double lifted = h + std::lerp(double(liftA),double(liftB),u*u*(3.-2.*u));
+            p.setY(float(.65 * lifted + .35 * std::lerp(double(line.front().y()),double(line.back().y()),u)));
+        }
         if (i) {
             step[i] = slope * distanceXZ(line[i-1],p);
             limits[i].receive(limits[i-1],step[i]);
@@ -318,18 +348,20 @@ bool profile(Line &line, const Surface &surface, const RoadEdge &e, Work &work) 
 struct Section {
     float squared;
     int y;
+    int sample;
 };
 using Footprint = std::unordered_map<int,Section>;
 
 // A cap is shared between adjacent sections. Choose the nearest sample, not
 // the earliest stamp, or every ramp ends up short by half a road width.
-Footprint raster(const World &w, const Line &line, const RoadEdge &e, Work &work) {
+Footprint raster(const World &w, const Line &line, const RoadEdge &e, Work &work,
+                 const RoadStyle *pattern) {
     Footprint result;
-    auto add = [&](int x, int z, int y, float dist) {
+    auto add = [&](int x, int z, int y, float dist, int sample) {
         if (!w.contains(x,0,z)) return;
-        auto [it,fresh] = result.try_emplace(w.column(x,z), Section{dist,y});
+        auto [it,fresh] = result.try_emplace(w.column(x,z), Section{dist,y,sample});
         auto &s = it->second;
-        if (!fresh && (dist < s.squared || (dist == s.squared && y < s.y))) s = {dist,y};
+        if (!fresh && (dist < s.squared || (dist == s.squared && y < s.y))) s = {dist,y,sample};
         if (result.size() > 1000000) throw std::runtime_error("道路影响超过100万地形列");
     };
     const float radius = e.width * .5f;
@@ -337,26 +369,32 @@ Footprint raster(const World &w, const Line &line, const RoadEdge &e, Work &work
     QPoint last;
     int previous = 0;
     bool initial = true;
-    auto stamp = [&](QVector3D p, bool horizontal) {
+    // Select the nearest sample first. Overlapping stamps must not paint
+    // over an intentionally blank cell in a neighbouring row.
+    auto stamp = [&](QVector3D p, QVector3D tangent, double distance) {
         work.tick();
         int y = qRound(p.y());
+        const int row = pattern ? int(std::floor(distance + .5)) % pattern->length : 0;
         if (e.width == 1) {
             QPoint pt = cell(p);
             if (!initial && pt.x() != last.x() && pt.y() != last.y()) {
                 // Always use the same shoulder at a diagonal step, even on
                 // reversal or after a split at exactly this sample.
                 const bool right = pt.x() > last.x();
-                add(right ? pt.x() : last.x(), right ? last.y() : pt.y(), std::min(y,previous), 1.f);
+                add(right ? pt.x() : last.x(), right ? last.y() : pt.y(), std::min(y,previous), 1.f,
+                    pattern ? row*pattern->width + pattern->width/2 : 0);
             }
             const float dx = pt.x()-p.x(), dz = pt.y()-p.z();
-            add(pt.x(),pt.y(),y,dx*dx+dz*dz);
+            add(pt.x(),pt.y(),y,dx*dx+dz*dz,pattern ? row*pattern->width + pattern->width/2 : 0);
             last = pt;
             previous = y;
             initial = false;
             return;
         }
+        const bool horizontal = std::abs(tangent.x()) >= std::abs(tangent.z());
         const float centerX = p.x() + (horizontal ? 0 : shift);
         const float centerZ = p.z() + (horizontal ? shift : 0);
+        const float len = pattern ? std::max(.0001f,std::hypot(tangent.x(),tangent.z())) : 1.f;
         const int front = std::max(w.originZ, int(std::ceil(centerZ-radius)));
         const int back = std::min(w.originZ+w.depth-1, int(std::floor(centerZ+radius)));
         for (int z=front; z<=back; ++z) {
@@ -367,18 +405,28 @@ Footprint raster(const World &w, const Line &line, const RoadEdge &e, Work &work
             for (int x=left; x<=right; ++x) {
                 work.tick();
                 const float dx = x-centerX;
-                add(x,z,y,dx*dx+dz*dz);
+                int sample = 0;
+                if (pattern) {
+                    const float lateral = (dz*tangent.x()-dx*tangent.z()) / len;
+                    const int col = std::clamp(int(std::floor((lateral/radius+1)*.5f*pattern->width)),
+                                               0,pattern->width-1);
+                    sample = row * pattern->width + col;
+                }
+                add(x,z,y,dx*dx+dz*dz,sample);
             }
         }
     };
-    stamp(line.front(),alongX(line[0],line[1]));
+    double distance = e.sampleOffset;
+    stamp(line.front(),line[1]-line[0],distance);
     for (size_t i=1; i<line.size(); ++i) {
         const auto a = line[i-1], b = line[i];
-        const bool horizontal = alongX(a,b);
+        const double segment = distanceXZ(a,b);
         // Sparse A* vertices and stretched guides can be over a block apart.
-        const int count = std::max(1,int(std::ceil(distanceXZ(a,b)/.75)));
-        for (int j=1; j<count; ++j) stamp(a+(b-a)*(float(j)/count),horizontal);
-        stamp(b,horizontal);
+        const int count = std::max(1,int(std::ceil(segment/.75)));
+        for (int j=1; j<count; ++j)
+            stamp(a+(b-a)*(float(j)/count),b-a,distance+segment*j/count);
+        distance += segment;
+        stamp(b,b-a,distance);
     }
     return result;
 }
@@ -389,6 +437,7 @@ struct RoadCell {
     int clearance;
     float distance;
     int rank;
+    int lift;
 };
 // Two pieces of a split ramp overlap for half a road width. Merge caps
 // with the same nearest-sample rule as raster(), without flattening the
@@ -401,6 +450,50 @@ bool owns(const RoadCell &candidate, const RoadCell &previous) {
 int priority(const RoadEdge &e) {
     return e.tunnel ? 3 : e.bridge ? 2 : paint(e) ? 0 : 1;
 }
+
+// Stable in world space across edits, file reorder, splits and local rebuilds.
+bool passes(int x, int z, int seed, int chance) {
+    if (chance >= 100) return true;
+    if (!chance) return false;
+    uint32_t n = uint32_t(x)*0x9e3779b9u ^ uint32_t(z)*0x7feb352du ^ uint32_t(seed);
+    n ^= n >> 16;
+    n *= 0x7feb352du;
+    n ^= n >> 15;
+    n *= 0x846ca68bu;
+    return (n ^ (n >> 16)) % 100 < uint32_t(chance);
+}
+
+// Spread embankments out from the road edge, dropping one block per
+// neighbour. Stop at dry natural ground, water, another road or the lift
+// radius. No additional paving is placed on the shoulders.
+void banks(const World &w, GeneratedCreation &out, const std::unordered_map<int,RoadCell> &ground,
+           Work &work) {
+    Surface surface{w,out};
+    std::priority_queue<std::tuple<int,int,int>> queue;
+    for (const auto &[key,s] : ground) {
+        if (s.lift < 2) continue;
+        const int h = surface.ground(w.originX+key%w.width,w.originZ+key/w.width);
+        if (s.y > h+1) queue.emplace(s.y,key,std::min(s.y-h,s.lift));
+    }
+    while (!queue.empty()) {
+        work.tick();
+        const auto [y,key,remaining] = queue.top();
+        queue.pop();
+        const int x = w.originX + key%w.width, z = w.originZ + key/w.width;
+        for (const auto step : {QPoint(1,0),QPoint(0,1),QPoint(-1,0),QPoint(0,-1)}) {
+            const int u = x+step.x(), v = z+step.y();
+            if (!w.contains(u,0,v)) continue;
+            const int next = w.column(u,v);
+            if (ground.contains(next)) continue;
+            const int h = surface.ground(u,v);
+            if (h >= y-1 || surface.fluid(u,v,h) > World::MinY ||
+                (out.channels && out.channels->surface.contains(next))) continue;
+            out.heights[next] = y-1;
+            if (out.heights.size()>1000000) throw std::runtime_error("道路边坡影响超过100万地形列");
+            if (remaining > 2) queue.emplace(y-1,next,remaining-1);
+        }
+    }
+}
 } // namespace
 
 void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
@@ -409,6 +502,12 @@ void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
                    const std::function<void()> &checkpoint) {
     Work work{checkpoint};
     Surface surface{w,out};
+    // Compile sparse sample overrides once per active style.
+    struct Tile { Block material; int chance; };
+    QHash<QString,const RoadStyle *> patterns;
+    QHash<QString,std::vector<Tile>> tiles;
+    for (const auto &style : w.creation.roadStyles)
+        if (!style.samples.empty()) patterns.insert(style.id,&style);
     QHash<QString,const RoadNode *> nodes;
     for (const auto &n : w.creation.roadNodes)
         if (n.enabled) nodes.insert(n.id, &n);
@@ -427,8 +526,17 @@ void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
     size_t spans = 0;
     const auto previous = w.generated.get();
     for (const auto *edge : edges) {
-        const RoadEdge &e = *edge;
-        const auto &a = *nodes.value(e.from), &b = *nodes.value(e.to);
+        const auto &a = *nodes.value(edge->from), &b = *nodes.value(edge->to);
+        const bool autoNode = (a.autoRoute || b.autoRoute) && edge->followTerrain && !edge->bridge && !edge->tunnel;
+        RoadEdge resolved;
+        const int lift = edge->bridge || edge->tunnel ? 0 : std::max(a.lift,b.lift);
+        if (autoNode || lift) {
+            resolved = *edge;
+            resolved.followTerrain = false;
+            resolved.autoRoute |= autoNode;
+        }
+        const RoadEdge &e = autoNode || lift ? resolved : *edge;
+        surface.lift = lift;
         const bool deck = e.bridge || e.tunnel;
         const bool painted = paint(e);
         const bool flip = std::tie(a.id) > std::tie(b.id);
@@ -443,20 +551,90 @@ void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
             skip();
             continue;
         }
-        Line line;
+        const auto raised = [&](RoadNode n) {
+            if (deck || (!lift && !autoNode)) return n;
+            const auto at = cell(n.position);
+            // An inserted node can lie partway up a graded ramp, between
+            // voxel heights. Preserve the exact guide Y until the node moves.
+            const bool pinned = !e.guide.empty() && [&] {
+                const auto &cap = n.id==e.from ? e.guide.front() : e.guide.back();
+                return distanceXZ(cap,n.position) < .0001 &&
+                       std::abs(cap.y() - n.position.y() - n.lift) < .0001;
+            }();
+            if (edge->followTerrain && !pinned && w.contains(at.x(),0,at.y()))
+                n.position.setY(surface.ground(at.x(),at.y()));
+            n.position.setY(n.position.y()+n.lift);
+            return n;
+        };
+        const RoadNode from = raised(a), to = raised(b);
+        const auto &start = flip ? to : from, &end = flip ? from : to;
+        Line line = buildRoadPolyline(from,to,e,.5f);
+        if (flip) std::reverse(line.begin(),line.end());
+        const auto fit = [&] {
+            return profile(line,surface,e,work,deck ? 0 : start.lift,deck ? 0 : end.lift);
+        };
+        bool valid = false;
         if (e.autoRoute && e.guide.empty()) {
-            line = route(surface, flip ? b.position : a.position, flip ? a.position : b.position, e,work);
+            // Preserve artistic bends where the route already fits. Seek a
+            // lower pass if the proposed path hits a cliff, water or a ridge.
+            const int tolerance = std::min(e.maxCut,2);
+            bool easy = true;
+            int previousHeight = 0;
+            for (size_t i=0; i<line.size(); ++i) {
+                work.tick();
+                const auto at = cell(line[i]);
+                if (!w.contains(at.x(),0,at.y())) { easy = false; break; }
+                const int h = surface.ground(at.x(),at.y());
+                if ((i && std::abs(h-previousHeight)>1) ||
+                    std::abs(h-line[i].y()) > tolerance + lift) { easy = false; break; }
+                previousHeight = h;
+            }
+            valid = easy && fit();
+            // A shortest-path frontier can discard a longer, gentler way
+            // into the same cell. Try traverses before searching in that
+            // case. Keep every candidate subject to the full corridor test.
+            const auto p = start.position, q = end.position;
+            const double direct = distanceXZ(p,q);
+            const double required = std::abs(q.y()-p.y())/slopeLimit(e);
+            if (!valid && required > direct && direct >= std::max(12,6*e.width)) {
+                const QVector3D side(float((p.z()-q.z())/direct),0,float((q.x()-p.x())/direct));
+                const double margin = std::clamp(std::ceil(direct*.45),20.,192.);
+                const int count = int(std::ceil(direct*2));
+                const int turns = std::min(8,int(direct/std::max(12,6*e.width)));
+                for (int n=1; n<=turns && !valid; ++n) {
+                    const double offset = std::sqrt(required*required-direct*direct)*.55/n;
+                    if (offset > margin) continue;
+                    for (int sign : {-1,1}) {
+                        line.resize(count+1);
+                        for (int j=0; j<=count; ++j) {
+                            work.tick();
+                            const double t = double(j)/count;
+                            line[j] = p + (q-p)*float(t) +
+                                      side*float(sign*offset*std::sin(3.141592653589793*n*t));
+                        }
+                        line.front() = p;
+                        line.back() = q;
+                        if (fit()) { valid = true; break; }
+                    }
+                }
+            }
+            if (!valid) {
+                line = route(surface,start.position,end.position,e,work);
+                valid = fit();
+            }
         } else {
-            line = buildRoadPolyline(a,b,e,.5f);
-            if (flip) std::reverse(line.begin(),line.end());
+            valid = fit();
         }
         if ((work.samples += line.size()) > 2000000)
             throw std::runtime_error("道路中心线采样超过200万，请减少道路数量或缩短道路");
-        if (!profile(line,surface,e,work)) {
+        if (!valid) {
             skip();
             continue;
         }
-        Footprint footprint = raster(w,line,e,work);
+        const auto *pattern = patterns.value(e.styleId);
+        // The road's authored direction defines left/right and pattern phase.
+        if (flip && pattern) std::reverse(line.begin(),line.end());
+        Footprint footprint = raster(w,line,e,work,pattern);
         bool unavailable = false;
         QRect bounds;
         for (auto &[key,s] : footprint) {
@@ -466,7 +644,7 @@ void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
             const int top = surface.fluid(x,z,h);
             if (painted) s.y = h;
             if ((top > World::MinY && (e.tunnel ? s.y+e.clearance >= h : !e.bridge || s.y <= top)) ||
-                (e.autoRoute && std::abs(s.y-h) > e.maxCut)) {
+                (e.autoRoute && (s.y-h > e.maxCut+lift || h-s.y > e.maxCut))) {
                 s.y = World::MinY;
                 unavailable = true;
             }
@@ -485,7 +663,7 @@ void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
             if (jump > 1)
                 warn(QStringLiteral("贴地路相邻采样高差达 %1 格，可改用自动选线或切填整平。").arg(jump));
         }
-        if (flip) std::reverse(line.begin(),line.end());
+        if (flip && !pattern) std::reverse(line.begin(),line.end());
         if (!dirty.isEmpty() && previous) {
             const auto old = previous->roadLines.constFind(e.id);
             if (old == previous->roadLines.cend() || *old != line || previous->roadBounds.value(e.id) != bounds)
@@ -494,9 +672,33 @@ void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
         out.roadLines.insert(e.id,std::move(line));
         out.roadBounds.insert(e.id,bounds);
         const Block material = block(e.surface);
+        const std::vector<Tile> *tile = nullptr;
+        if (pattern) {
+            auto &rows = tiles[e.styleId];
+            if (rows.empty()) {
+                if (pattern->width<1 || pattern->width>64 || pattern->length<1 || pattern->length>64)
+                    throw std::runtime_error("道路图案尺寸无效");
+                rows.resize(pattern->width * pattern->length, {Air,-1});
+                for (const auto &sample : pattern->samples) {
+                    if (sample.x<0 || sample.z<0 || sample.x>=pattern->width || sample.z>=pattern->length)
+                        throw std::runtime_error("道路采样点越界");
+                    const Block value = sample.block.isEmpty() || !sample.chance ? Air : block(sample.block);
+                    rows[sample.z*pattern->width + sample.x] = {value,sample.chance};
+                }
+            }
+            tile = &rows;
+        }
         for (auto [key,s] : footprint) {
             if (s.y <= World::MinY) continue;
-            const RoadCell road{s.y, material, e.tunnel ? e.clearance : 0, s.squared, priority(e)*65+e.width};
+            Block value = material;
+            if (tile) {
+                const auto &sample = tile->at(s.sample);
+                const int x = w.originX + key%w.width, z = w.originZ + key/w.width;
+                if (sample.chance >= 0)
+                    value = passes(x,z,e.bendSeed,sample.chance) ? sample.material : Air;
+                if (value == Air && deck) continue;
+            }
+            const RoadCell road{s.y, value, e.tunnel ? e.clearance : 0, s.squared, priority(e)*65+e.width,lift};
             if (!deck) {
                 auto [it, inserted] = ground.try_emplace(key, road);
                 if (!inserted && owns(road,it->second)) it->second = road;
@@ -522,10 +724,12 @@ void generateRoads(const World &w, GeneratedCreation &out, QRect &dirty,
     }
     // No road writes participate in another road's ground samples. This
     // prevents an early grade from burying a later junction or stale bed.
+    banks(w,out,ground,work);
     for (const auto &[key,s] : ground) {
+        if (s.block == Air && s.y == surface.ground(w.originX+key%w.width,w.originZ+key/w.width)) continue;
         out.heights[key] = s.y;
         if (out.heights.size() > 1000000) throw std::runtime_error("道路影响超过100万地形列");
-        put(w.originX+key%w.width,s.y,w.originZ+key/w.width,s.block,false,true);
+        if (s.block != Air) put(w.originX+key%w.width,s.y,w.originZ+key/w.width,s.block,false,true);
     }
     for (const auto &[key,layers] : elevated) {
         const int x = w.originX + key % w.width, z = w.originZ + key / w.width;

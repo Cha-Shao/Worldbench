@@ -281,7 +281,7 @@ QJsonObject Editor::libraryRow(const wb::World &world, const QString &id) {
         if (p.id==id) fill(p.name,"riverProfile","riverProfiles",p.width,p.depth,1);
     for (const auto &style : world.creation.roadStyles)
         if (style.id == id) {
-            fill(style.name,"road","roadStyles",style.width,1,style.width);
+            fill(style.name,"road","roadStyles",style.width,1,style.length);
             row["surface"]=style.surface;
         }
     for (const auto &a : world.creation.pcgAssets)

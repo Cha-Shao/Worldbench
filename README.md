@@ -39,6 +39,10 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 先提交代码和文档，保持源码工作树干净。`build.ps1 -Package` 强制完整回归并生成可运行目录（不可搭配 `-SkipTests`），`package.ps1` 会生成 Windows x64 ZIP、Inno Setup 标准安装包、自签名证书和 SHA-256 校验文件。安装器支持自选安装目录、开始菜单/桌面快捷方式、`.wbench` 文件关联和标准卸载；卸载时可选择是否删除 `Documents\\Worldbench` 用户数据。自签名证书用于标识和完整性校验，Windows 初次运行时可能显示发布者未受信任。
 
+## 致谢
+
+感谢 Turánszki János 和 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的贡献者。Worldbench 将其屏幕空间漫反射和运动模糊采样算法移植到 Qt 渲染管线。详见 [MIT 许可](licenses/WickedEngine-MIT.txt)。
+
 ## 许可
 
 Worldbench 以 GNU GPL v3.0 发布，详见 [LICENSE](LICENSE)。第三方组件和资源的许可信息见 [licenses](licenses)。Minecraft JAR、资源包和用户资产不随项目分发。
@@ -74,6 +78,10 @@ The current stable release is **[1.0.0](https://github.com/DanielFQZ/Worldbench/
 4. Use “File → Export Minecraft 1.20.1” to create a playable world.
 
 See [TESTING.md](TESTING.md) for verification steps and current limitations. The audited roadmap is in [DEVELOPMENT.md](DEVELOPMENT.md).
+
+## Acknowledgements
+
+Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse lighting and motion blur sampling for its Qt renderer. See the [MIT license](licenses/WickedEngine-MIT.txt).
 
 ## License
 

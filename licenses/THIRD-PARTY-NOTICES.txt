@@ -1603,3 +1603,8 @@ Qt-distributed binary build configuration (avutil_configuration):
 --disable-decoder=truemotion1 --toolchain=msvc --enable-shared --disable-static
 These libraries remain replaceable shared DLLs. Worldbench does not bundle Minecraft audio;
 block sounds are read from the user's existing local game/resource-pack files.
+
+Wicked Engine, copyright (c) 2026 Turánszki János
+https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a
+Adaptations of WickedEngine/shaders/ssgiCS.hlsl and motionblurCS.hlsl in
+shaders/navigation.frag. Distributed under MIT. See WickedEngine-MIT.txt.

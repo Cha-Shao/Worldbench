@@ -185,8 +185,21 @@ Item {
                         HelpIcon {hint:qsTr("连续移动时降低大视口的 3D 渲染分辨率，停止约 0.3 秒后恢复。界面和鼠标定位不变。")}
                     }
                     SettingRow {
-                        WorkbenchCheckBox {text:qsTr("转向时轻微运动模糊");checked:editor.cameraController?editor.cameraController.motionBlur:false;onToggled:if(editor.cameraController)editor.cameraController.motionBlur=checked}
-                        HelpIcon {hint:qsTr("实验功能。轻微柔化转向时的 3D 画面，保留文字和图标清晰度。会增加少量显卡负担。")}
+                        WorkbenchCheckBox {text:qsTr("屏幕空间间接光");checked:editor.cameraController?editor.cameraController.screenGI:true;onToggled:if(editor.cameraController)editor.cameraController.screenGI=checked}
+                        HelpIcon {hint:qsTr("让附近的亮面为墙角和地面补光。大窗口下会增加显存和渲染开销。")}
+                    }
+                    SettingRow {
+                        WorkbenchCheckBox {text:qsTr("导航运动模糊");checked:editor.cameraController?editor.cameraController.motionBlur:false;onToggled:if(editor.cameraController)editor.cameraController.motionBlur=checked}
+                        HelpIcon {hint:qsTr("模糊随转向和飞行速度变化。停止后恢复清晰，图标和文字始终保持清晰。")}
+                        Label {text:(editor.cameraController?editor.cameraController.motionBlurStrength:100)+"%";color:Theme.secondary}
+                    }
+                    WorkbenchSlider {
+                        objectName:"motionBlurStrength"
+                        Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20
+                        from:25;to:200;stepSize:5
+                        enabled:editor.cameraController ? editor.cameraController.motionBlur : false
+                        value:editor.cameraController ? editor.cameraController.motionBlurStrength : 100
+                        onMoved:if(editor.cameraController)editor.cameraController.motionBlurStrength=Math.round(value)
                     }
                     Label {text:qsTr("太阳阴影质量 · 近景 / 全图");Layout.leftMargin:20;color:Theme.text}
                     WorkbenchComboBox {objectName:"shadowQuality";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;model:[qsTr("节省 · 1024 / 512"),qsTr("均衡 · 2048 / 1024"),qsTr("精细 · 4096 / 2048")];currentIndex:editor.cameraController?editor.cameraController.shadowQuality:2;onActivated:if(editor.cameraController)editor.cameraController.shadowQuality=currentIndex}

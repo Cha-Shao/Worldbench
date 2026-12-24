@@ -941,7 +941,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                                     integer(args["y"], -63, 319),
                                     integer(args["z"], m_world.originZ, m_world.originZ + m_world.depth - 1));
         else if (action == "road_node")
-            ok = addRoadNode(integer(args["x"], m_world.originX, m_world.originX + m_world.width - 1),
+            ok = placeRoadNode(args["asset_id"].toString(), integer(args["x"], m_world.originX, m_world.originX + m_world.width - 1),
                              integer(args["y"], -63, 319),
                              integer(args["z"], m_world.originZ, m_world.originZ + m_world.depth - 1));
         else if (action == "file")

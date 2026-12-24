@@ -62,7 +62,10 @@ Canvas {
         case "输出":case "输入":
             if(kind==="输入"){c.translate(24,0);c.scale(-1,1)}
             line([12,4,4,4,4,20,12,20]);line([9,12,22,12]);line([17,7,22,12,17,17]);break
-        case "空间":case "open":case "closed":
+        case "open":
+            line([3,9,12,14,21,9,21,17,12,22,3,17,3,9]);line([12,14,12,22])
+            line([3,9,1,4,10,1,12,5,14,1,23,4,21,9]);line([3,9,12,5,21,9]);break
+        case "空间":case "closed":
             line([3,7,12,2,21,7,21,17,12,22,3,17,3,7,12,12,21,7]);line([12,12,12,22]);break
         case "噪声":
             c.moveTo(2,12);c.bezierCurveTo(6,-12,16,36,22,12);line([3,19,6,15,9,18]);break

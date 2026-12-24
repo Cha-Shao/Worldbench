@@ -661,7 +661,7 @@ static bool lightSurface(const World &w, const QRect &r, QImage &page) {
             if (light[j].level >= level-1) return;
             const int next = level-1-std::abs(top(xx,zz)-y);
             if (next > light[j].level) {
-                light[j] = {uint8_t(next),light[i].hue,0};
+                light[j] = {uint8_t(next),light[i].hue};
                 queue.push_back(j);
             }
         };

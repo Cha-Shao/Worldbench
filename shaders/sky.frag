@@ -67,5 +67,5 @@ void main(){
         color=mix(color,tint,opacity);
     }
     color*=u.groundColor.w;
-    fragColor=vec4(u.skyTextureEnabled>.5 ? pow(color/(vec3(1.0)+color),vec3(1.0/2.2)) : color/(vec3(1.0)+color*.35),1);
+    fragColor=vec4(u.skyTextureEnabled>.5 ? pow(color/(vec3(1.0)+color),vec3(1.0/2.2)) : color/(vec3(1.0)+color*.35),0);
 }

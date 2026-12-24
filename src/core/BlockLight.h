@@ -1,12 +1,12 @@
 #pragma once
 #include "Mesh.h"
-#include <algorithm>
+#include <array>
+#include <functional>
 
 namespace wb {
-// A bounded flood stores the strongest lamp, plus the axes along which
-// it travelled. Reject light that wrapped around a cube to its back face.
+// Shared emission palette for voxel rays and the distant heightfield.
 struct BlockLight {
-    uint8_t level = 0, hue = 0, travel = 0;
+    uint8_t level = 0, hue = 0;
     static uint8_t tint(const QString &name) {
         const auto id=QStringView(name).mid(10);
         if (id.startsWith(u"soul_")) return 1;
@@ -30,19 +30,29 @@ struct BlockLight {
             {.35f,.94f,.81f},{1,.045f,.025f},{1,.80f,.38f},{1,.43f,.12f},{1,.63f,.26f}};
         return colors[hue];
     }
-    BlockLight step(int dx,int dy,int dz) const {
-        const int bit=dx? (dx>0?1:2) : dy? (dy>0?4:8) : (dz>0?16:32);
-        return {uint8_t(level-1),hue,uint8_t(travel|bit)};
-    }
-    float material(float nx,float ny,float nz) const {
-        if (!level || level>World::LavaReach) return 1.f;
-        if ((nx>.9f && (travel&1)) || (nx<-.9f && (travel&2)) ||
-            (ny>.9f && (travel&4)) || (ny<-.9f && (travel&8)) ||
-            (nz>.9f && (travel&16)) || (nz<-.9f && (travel&32))) return 1.f;
-        const float strength=float(level)/World::LavaReach;
-        const auto c=color()*(255.f*strength*strength);
-        const int rgb=qRound(c.x()) | (qRound(c.y())<<8) | (qRound(c.z())<<16);
-        return Vertex::Incident+float(std::min(rgb,0xfffffa));
-    }
 };
-}
+
+// Spatially indexed emitters. No ray storage or per-frame work for unlit meshes.
+// Chunks, instanced models, structure previews and sculpt tiles use the same solver.
+struct VoxelLights {
+    struct Source {
+        int x, y, z;
+        BlockLight lamp;
+    };
+    using Key = std::array<int, 3>;
+    static constexpr int tile = 32;
+    std::map<Key, std::vector<Source>> buckets;
+
+    static Key key(int x, int y, int z) { return {floorDiv(x, tile), floorDiv(y, tile), floorDiv(z, tile)}; }
+    void add(const World &w, int x, int y, int z, Block b, int power = -1) {
+        if (power < 0) {
+            if (w.models[b]->emission <= 0)
+                return;
+            power = std::clamp(qRound(w.models[b]->emission * World::LavaReach), 1, World::LavaReach);
+        }
+        if (power > 0)
+            buckets[key(x, y, z)].push_back({x, y, z, {uint8_t(power), BlockLight::tint(w.palette[b].name)}});
+    }
+    void illuminate(const World &w, ChunkMesh &mesh, const std::function<Block(int, int, int)> &sample) const;
+};
+} // namespace wb

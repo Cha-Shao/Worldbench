@@ -57,8 +57,10 @@ int main(int argc, char **argv) {
     v->setNavigationScale(!app.arguments().contains("--native"));
     v->setMotionBlur(app.arguments().contains("--blur"));
     int minPixels=std::numeric_limits<int>::max();
-    auto *blur=window->findChild<QQuickItem *>("navigationBlur");
-    int blurredFrames=0;
+    v->setScreenGI(!app.arguments().contains("--no-gi"));
+    const int beforeBlur=v->renderMetrics()->blurFrames.load();
+    const int beforeGI=v->renderMetrics()->giFrames.load();
+    QJsonArray shutterRadius;
     const auto &w = editor.world();
     const auto quadrant = app.arguments().indexOf("--quadrant");
     bool valid=false;
@@ -107,7 +109,9 @@ int main(int argc, char **argv) {
         call.start();
         if (turn) camera(x0,90+step*4);
         else camera(x0 + step * 2);
-        if(blur && blur->isVisible() && blur->property("status").toInt()==0)++blurredFrames;
+        const auto span=v->blurStep();
+        shutterRadius.append(std::hypot(span.x()*v->width(),span.y()*v->height())+
+                             .5*std::hypot(v->width(),v->height())*std::abs(v->blurZoom()));
         minPixels=std::min(minPixels,v->renderMetrics()->pixelWidth.load());
         calls.append(double(call.nsecsElapsed()) / 1e6);
         gpu.append(v->renderMetrics()->gpuMicros.load() / 1000.);
@@ -119,6 +123,9 @@ int main(int argc, char **argv) {
     });
     cameraTimer.start(16);
     navigation.exec();
+    const int blurredFrames=v->renderMetrics()->blurFrames.load()-beforeBlur;
+    const int giFrames=v->renderMetrics()->giFrames.load()-beforeGI;
+    if(v->screenGI() && !giFrames)return 15;
     QElapsedTimer tail;
     tail.start();
     if (!settle())
@@ -138,7 +145,7 @@ int main(int argc, char **argv) {
         arrivals.append(double(tail.elapsed()));
     }
     QTest::qWait(500);
-    if(!v->blurStep().isNull() || (blur && blur->isVisible()))return 11;
+    if(!v->blurStep().isNull() || v->blurZoom()!=0)return 11;
     if(turn && v->motionBlur() && !blurredFrames)return 12;
     if (v->renderScale()==100 && v->fixedColorBufferWidth()!=0) return 13;
     auto stats = [](const QJsonArray &array) {
@@ -153,8 +160,10 @@ int main(int argc, char **argv) {
                            {"p95", values[size_t((values.size() - 1) * .95)]},
                            {"max", values.back()}};
     };
+    if(v->motionBlur() && (!blurredFrames || stats(shutterRadius)["p95"].toDouble()<2.)) return 14;
     QJsonObject report{
-        {"blurred_steps",blurredFrames}, {"navigation_min_width",minPixels},
+        {"blur_radius_px",stats(shutterRadius)},
+        {"blurred_frames",blurredFrames}, {"gi_frames",giFrames}, {"navigation_min_width",minPixels},
         {"method", "240 camera updates at 16ms timer cadence; native event loop"},
         {"path", turn ? "turn 4 degrees/step" : "fly 2 blocks/step"},
         {"quadrant",tile},{"x0",x0},{"z0",z0},

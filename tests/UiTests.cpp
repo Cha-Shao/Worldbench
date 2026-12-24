@@ -1131,6 +1131,48 @@ int main(int argc, char **argv) {
             };
             clickItem("roadNaturalBends");
             check(editor.roadStyle(style)["bend"].toInt()==8,"enable automatic bends");
+            auto pointOnPattern=[&](int x,int z){
+                auto *canvas=named("roadSampleGrid");
+                check(canvas && canvas->isVisible(),"road sample grid is visible");
+                const auto step=canvas->property("step").toDouble();
+                return canvas->mapToScene({canvas->property("ox").toDouble()+(x+.5)*step,
+                                          canvas->property("oy").toDouble()+(z+.5)*step}).toPoint();
+            };
+            auto patternSamples=[&]{return editor.roadStyle(style)["samples"].toList();};
+            check(editor.roadStyle(style)["length"].toInt()==8,"new style exposes eight rows");
+            auto *chance=named("roadChance");
+            check(chance && chance->setProperty("value",47),"set brush probability");
+            const auto paintStart=pointOnPattern(0,1), paintEnd=pointOnPattern(0,5);
+            QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,paintStart);
+            QTest::mouseMove(win,paintEnd,25);
+            check(patternSamples().isEmpty(),"preview does not rebuild under the brush");
+            QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,paintEnd);
+            wait();
+            check(patternSamples().size()==5 && patternSamples().first().toMap()["chance"].toInt()==47 &&
+                  patternSamples().first().toMap()["block"]=="minecraft:dirt_path",
+                  "a fast stroke paints every crossed cell with its probability and material");
+            editor.undo();wait();
+            check(patternSamples().isEmpty(),"one undo clears one whole road stroke");
+            editor.redo();wait();
+            QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,pointOnPattern(0,3));
+            wait();
+            check(patternSamples().size()==4,"right button restores the inherited surface");
+            clickItem("roadBrushTool1");
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,pointOnPattern(4,7));
+            wait();
+            check(patternSamples().size()==5 && patternSamples().last().toMap()["chance"].toInt()==0,
+                  "gap differs from removing an override");
+            check(editor.creationEdit("patch",{{"kind","roadStyles"},{"id",style},
+                  {"changes",QVariantMap{{"width",4},{"length",6}}}}) && patternSamples().size()==4,
+                  "resize keeps in-bounds samples");
+            editor.undo();wait();
+            check(patternSamples().size()==5,"undo resize restores cropped road points");
+            clickItem("roadBrokenEdges");
+            clickItem("roadInterval");
+            check(patternSamples().size()>10,"build broken edges and repeated gaps");
+            win->grabWindow().save(folder+"/road-pattern.png");
+            clickItem("roadResetPattern");
+            check(patternSamples().isEmpty(),"reset road sample overrides");
             win->grabWindow().save(folder+"/road-style.png");
             clickItem("roadMaterialButton");
             check(named("roadMaterialSearch") && named("roadMaterialSearch")->hasActiveFocus(),"road material search focused");
@@ -1223,6 +1265,10 @@ int main(int argc, char **argv) {
             QTest::qWait(230);
             const auto second=drop(.63,.56);
             check(first!=second && editor.world().creation.roadNodes.size()==2,"two independent nodes");
+            check(editor.world().creation.roadNodes.back().autoRoute,"new road nodes use terrain routing");
+            for (const auto &id : {first,second})
+                check(editor.creationEdit("patch",{{"kind","roadNodes"},{"id",id},
+                      {"changes",QVariantMap{{"autoRoute",false}}}}),"switch off routing to exercise exact ground following");
             wait();
             auto port=[&](const QString &id){
                 auto *p=named("roadSocket_"+id);
@@ -1294,6 +1340,14 @@ int main(int argc, char **argv) {
             wait();
             check(world.creation.roadEdges.size()==2 && world.creation.roadNodes.size()==3,
                   "split road at projected centerline");
+            const auto junction=editor.selectedNode();
+            check(!world.creation.roadEdges.front().guide.empty(),"split retains the sampled route");
+            check(editor.creationEdit("patch",{{"kind","roadNodes"},{"id",junction},
+                    {"changes",QVariantMap{{"curve",25},{"lift",1}}}}) &&
+                    world.creation.roadEdges.front().guide.empty() && world.creation.roadEdges.back().guide.empty(),
+                  "editing a junction releases both guides");
+            editor.undo();wait();
+            check(!world.creation.roadEdges.front().guide.empty(),"undo restores guide geometry");
             editor.undo();wait();
             check(world.creation.roadEdges.size()==1 && world.creation.roadNodes.size()==2,"undo road split");
             const auto from=port(second);
@@ -1310,6 +1364,16 @@ int main(int argc, char **argv) {
             win->grabWindow().save(folder+"/road-linked.png");
             check(QMetaObject::invokeMethod(win,"openAsset",Q_ARG(QVariant,QVariant(style))),"inspect linked roads");
             wait();
+            const auto continuousCount=world.generated->heights.size();
+            clickItem("roadInterval");
+            wait();
+            check(world.generated->heights.size()<continuousCount && !world.generated->heights.empty(),
+                  "sample edits immediately re-pave existing roads");
+            editor.undo();wait();
+            check(world.generated->heights.size()==continuousCount,"undo restores continuous paving");
+            clickItem("roadInterval");wait();
+            const auto roadPattern=patternSamples();
+            clickItem("roadEdgesTab");wait();
             win->grabWindow().save(folder+"/road-ready.png");
             check(QMetaObject::invokeMethod(win,"activate",Q_ARG(QVariant,QVariant(QString()))),"return to road scene");
             wait();
@@ -1325,7 +1389,8 @@ int main(int argc, char **argv) {
             wait();
             check(editor.world().creation.roadStyles.size()==1 && editor.world().creation.roadEdges.size()==1 &&
                   editor.world().creation.roadEdges.front().styleId==style &&
-                  editor.world().creation.roadEdges.front().bend==8 && editor.world().generated->heights==curved,
+                  editor.world().creation.roadEdges.front().bend==8 && editor.world().generated->heights==curved &&
+                  !roadPattern.isEmpty() && patternSamples()==roadPattern,
                   "curved roads round trip");
             check(editor.creationEdit("remove",{{"kind","roadNodes"},{"id",first}}) &&
                   editor.world().creation.roadEdges.empty(),"deleting node removes road");
@@ -1396,6 +1461,8 @@ int main(int argc, char **argv) {
                 check(nearSize>midSize && midSize>farSize && farSize>0 &&
                       std::abs(nearSize+farSize-2*midSize)<1e-5 && probe(80,5)==midSize,
                       "road badge shrinks linearly and keeps size while turning");
+                check(probe(248)>.30 && probe(300)<.16 && probe(343)>.01 && probe(343)<.015 &&
+                      probe(345)==0, "compact roads pass the old floor and disappear below one percent");
                 auto &ground=const_cast<wb::World &>(editor.world());
                 const int h=ground.height(0,8);
                 // Direct fixture mutations bypass the editor revision. Invalidate like a project reload.
@@ -1413,6 +1480,37 @@ int main(int argc, char **argv) {
                 emit editor.worldReset();
                 check(probe(86)>0,"visible again after removing a wall");
                 roads=saved;
+                auto &scene=ground.creation;
+                const auto before=scene;
+                for (int i=0;i<2;++i) {
+                    wb::PcgGraph graph;
+                    graph.id=QString("graph-%1").arg(i);
+                    graph.surfaceMaterial=i==1;
+                    scene.graphs.push_back(graph);
+                    wb::PcgVolume volume;
+                    volume.id="volume-"+graph.id;
+                    volume.graphId=graph.id;
+                    volume.min={float(i*4),15,0};
+                    volume.max=volume.min+QVector3D(2,2,2);
+                    scene.volumes.push_back(volume);
+                    wb::StructureAsset asset;
+                    asset.id=QString("icon-%1").arg(i);
+                    asset.category=i ? "closed" : "open";
+                    scene.assets.push_back(asset);
+                    wb::AssetPreset preset;
+                    preset.id="preset-"+asset.id;
+                    preset.assetId=asset.id;
+                    preset.position={float(-4-i*4),16,0};
+                    scene.presets.push_back(preset);
+                }
+                v->setInstanceIconOptions(Viewport::VolumeIcons|Viewport::StructureIcons|Viewport::CompactIcons);
+                QHash<QString,QString> glyphs;
+                for (const auto &m:v->creationOverlay())
+                    glyphs.insert(m.toMap()["id"].toString(),m.toMap()["glyph"].toString());
+                check(glyphs["volume-graph-0"]=="graph" && glyphs["volume-graph-1"]=="material" &&
+                      glyphs["preset-icon-0"]=="open" && glyphs["preset-icon-1"]=="closed",
+                      "scene identifies PCG and structure assets by their shelf glyphs");
+                scene=before;
                 v->setInstanceIconOptions(Viewport::DefaultIcons);
             }
             {

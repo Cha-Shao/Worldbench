@@ -91,40 +91,63 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
 }
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
     return a.riverProfiles==b.riverProfiles && a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&
-           a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges &&
+           a.roadNodes == b.roadNodes && a.roadEdges == b.roadEdges && a.roadStyles == b.roadStyles &&
            sameOutput(a, b, "output_surface", affected);
+}
+// Samples are held by the style, not copied into every segment. Changing a
+// sample must invalidate all its users even when their edge records match.
+QSet<QString> changedRoadStyles(const wb::CreationState &a, const wb::CreationState &b) {
+    QSet<QString> changed;
+    if (a.roadStyles == b.roadStyles) return changed;
+    QHash<QString,const wb::RoadStyle *> old;
+    for (const auto &s : a.roadStyles) old.insert(s.id, &s);
+    for (const auto &s : b.roadStyles) {
+        const auto *prior = old.take(s.id);
+        if (!prior || prior->width != s.width || prior->length != s.length || prior->surface != s.surface ||
+            prior->bend != s.bend || prior->bendSeed != s.bendSeed || prior->samples != s.samples)
+            changed.insert(s.id);
+    }
+    for (const auto &id : old.keys()) changed.insert(id);
+    return changed;
 }
 // Only the old and new footprints need fresh ground paint. Road generation
 // still runs before scatter so vegetation cannot survive on a new road.
-QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b) {
+QRect roadEditArea(const wb::CreationState &a, const wb::CreationState &b, const wb::GeneratedCreation *generated) {
     // generateCreation expands this hint to the actual changed ground after
     // both lake fills and river carving. A distant lake no longer forces a full repaint.
     const bool changedWater=a.waterNodes!=b.waterNodes || a.waterEdges!=b.waterEdges ||
                             a.riverProfiles!=b.riverProfiles || a.bedEdits!=b.bedEdits;
-    if ((!changedWater && a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
+    const auto changedStyles = changedRoadStyles(a, b);
+    if ((!changedWater && changedStyles.isEmpty() && a.roadEdges==b.roadEdges && a.roadNodes==b.roadNodes) ||
         a.volumes!=b.volumes || a.graphs!=b.graphs || a.presets!=b.presets ||
         a.assets!=b.assets || a.caveMarkers!=b.caveMarkers) return {};
     QRect result;
     if (changedWater) result = wb::waterFootprint(a, {}, &b).united(wb::waterFootprint(b, {}, &a));
     auto include=[&](const auto &state,const auto &other) {
-        QHash<QString,QVector3D> positions;
+        QHash<QString,const wb::RoadNode *> nodes;
         QHash<QString,wb::RoadNode> previous;
         QHash<QString,wb::RoadEdge> edges;
         for(const auto &n:other.roadNodes)previous.insert(n.id,n);
         for(const auto &e:other.roadEdges)edges.insert(e.id,e);
         QSet<QString> changed;
         for(const auto &n:state.roadNodes) {
-            positions[n.id]=n.position;
+            nodes[n.id]=&n;
             if(previous.value(n.id)!=n)changed.insert(n.id);
         }
         for(const auto &e:state.roadEdges) {
-            if (!e.enabled || (edges.value(e.id)==e && !changed.contains(e.from) && !changed.contains(e.to))) continue;
-            auto at=[&](const QString &key) {
-                const auto p=positions.value(key);
-                return QPoint(qRound(p.x()),qRound(p.z()));
-            };
-            const int r=e.width/2+3+e.bend;
-            auto bounds = QRect(at(e.from),at(e.to)).normalized();
+            if (!e.enabled || (!changedStyles.contains(e.styleId) && edges.value(e.id)==e &&
+                !changed.contains(e.from) && !changed.contains(e.to))) continue;
+            const auto *from=nodes.value(e.from), *to=nodes.value(e.to);
+            if (!from || !to) continue;
+            const int shoulder=std::max(from->lift,to->lift);
+            // A sample edit can leave the entire detour's centreline intact.
+            if (generated) {
+                const auto old = generated->roadBounds.value(e.id);
+                if (old.isValid()) result |= old.adjusted(-shoulder,-shoulder,shoulder,shoulder);
+            }
+            auto at=[](const QVector3D &p) { return QPoint(qRound(p.x()),qRound(p.z())); };
+            const int r=e.width/2+3+e.bend+shoulder;
+            auto bounds = QRect(at(from->position),at(to->position)).normalized();
             for (const auto &point : e.guide)
                 bounds |= QRect(qRound(point.x()), qRound(point.z()), 1, 1);
             result |= bounds.adjusted(-r,-r,r,r);
@@ -141,6 +164,10 @@ bool materialEditOnly(const wb::CreationState &a, const wb::CreationState &b) {
 bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationState &after) {
     auto metadata = before;
     metadata.pcgAssets = after.pcgAssets;
+    const auto changedStyles = changedRoadStyles(before, after);
+    if (!changedStyles.isEmpty())
+        for (const auto &e : after.roadEdges)
+            if (e.enabled && changedStyles.contains(e.styleId)) return false;
     metadata.roadStyles = after.roadStyles;
     if (before.riverProfiles!=after.riverProfiles) {
         QSet<QString> active;
@@ -162,12 +189,15 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
         }
     // Unconnected nodes never change the road surface.
     if (before.roadEdges == after.roadEdges) {
-        auto connected = [](const wb::CreationState &state) {
+        QSet<QString> connectedIds;
+        for (const auto &edge : after.roadEdges)
+            if (edge.enabled) {
+                connectedIds.insert(edge.from);
+                connectedIds.insert(edge.to);
+            }
+        auto connected = [&](const wb::CreationState &state) {
             auto nodes = state.roadNodes;
-            std::erase_if(nodes,[&](const auto &node) {
-                return std::none_of(state.roadEdges.begin(),state.roadEdges.end(),
-                    [&](const auto &e){return e.enabled && (e.from==node.id || e.to==node.id);});
-            });
+            std::erase_if(nodes,[&](const auto &node) { return !connectedIds.contains(node.id); });
             return nodes;
         };
         if (connected(before)==connected(after)) metadata.roadNodes=after.roadNodes;
@@ -650,7 +680,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
                               : prepareCreation(candidate, error, true, reuseMaterials, reuseScatter,
                                     reuseScatter && !reuseMaterials && previousGenerated &&
                                     !previousGenerated->paint.empty() ? paintChange :
-                                    !terrainSceneChanged && !reuseMaterials ? roadEditArea(before,after) : QRect{});
+                                    !terrainSceneChanged && !reuseMaterials ? roadEditArea(before,after,previousGenerated.get()) : QRect{});
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
     if (!prepared) {
         m_creationPending.reset();
@@ -1714,7 +1744,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         else if (reuseScatter && !reuseMaterials && previousGenerated && !previousGenerated->paint.empty())
             area = paintChange;
         else if (sameGround && !reuseMaterials)
-            area = roadEditArea(before.creation,candidate.creation);
+            area = roadEditArea(before.creation,candidate.creation,previousGenerated.get());
         std::shared_ptr<const wb::MeshScene> restored;
         bool reused = false;
         if (previousState && !isolated && !m_terrainSolo) {

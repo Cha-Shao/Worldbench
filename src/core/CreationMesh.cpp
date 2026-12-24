@@ -25,81 +25,6 @@ void bounds(ChunkMesh &mesh) {
             }
     mesh.center = (mesh.lower + mesh.upper) * .5f;
 }
-// Bake incident light once into each reusable object mesh. Work in bounded
-// tiles with a propagation halo so the result is independent of tile order.
-struct ObjectLights {
-    static constexpr int tile=32;
-    using Key=std::array<int,3>;
-    struct Source {int x,y,z,level; uint8_t hue;};
-    std::map<Key,std::vector<Source>> buckets;
-    static int coord(int u){return u>=0?u/tile:-1-((-1-u)/tile);}
-    static Key key(int x,int y,int z){return {coord(x),coord(y),coord(z)};}
-    void add(const World &w,int x,int y,int z,Block block) {
-        const float emission=w.models[block]->emission;
-        if(emission>0) buckets[key(x,y,z)].push_back(
-            {x,y,z,std::clamp(qRound(emission*World::LavaReach),1,World::LavaReach),BlockLight::tint(w.palette[block].name)});
-    }
-};
-template<class Sample>
-void lightObject(const World &w, const ObjectLights &lights, ChunkMesh &mesh, Sample sample) {
-    auto &v=mesh.opaque;
-    if (v.empty() || lights.buckets.empty()) return;
-    constexpr int reach=World::LavaReach, tile=ObjectLights::tile, side=tile+2*reach, plane=side*side;
-    std::map<ObjectLights::Key,std::vector<int>> faces;
-    auto cell=[&](int i) {
-        const auto &p=v[i], &q=v[i+2];
-        return ObjectLights::Key{int(std::floor((p.x+q.x)*.5f+.01f*p.nx)),
-                                 int(std::floor((p.y+q.y)*.5f+.01f*p.ny)),
-                                 int(std::floor((p.z+q.z)*.5f+.01f*p.nz))};
-    };
-    for(int i=0;i+5<int(v.size());i+=6) {
-        if (v[i].a!=1.f) continue;
-        const auto [x,y,z]=cell(i);
-        faces[ObjectLights::key(x,y,z)].push_back(i);
-    }
-    std::vector<BlockLight> field;
-    std::vector<int> queue;
-    for(const auto &[key,group]:faces) {
-        const auto [tx,ty,tz]=key;
-        const int x0=tx*tile-reach,y0=ty*tile-reach,z0=tz*tile-reach;
-        auto address=[&](int x,int y,int z){return x-x0+(z-z0)*side+(y-y0)*plane;};
-        queue.clear();
-        for(int a=-1;a<=1;++a) for(int b=-1;b<=1;++b) for(int c=-1;c<=1;++c) {
-            auto src=lights.buckets.find({tx+a,ty+b,tz+c});
-            if(src==lights.buckets.end())continue;
-            for(const auto &[x,y,z,level,hue]:src->second) {
-                if(unsigned(x-x0)>=side||unsigned(y-y0)>=side||unsigned(z-z0)>=side)continue;
-                if(queue.empty())field.assign(side*plane,BlockLight{});
-                const int k=address(x,y,z);
-                if(field[k].level<level){field[k]={uint8_t(level),hue,0};queue.push_back(k);}
-            }
-        }
-        if(queue.empty())continue;
-        for(size_t n=0;n<queue.size();++n) {
-            const int k=queue[n],next=field[k].level-1;
-            if(next<=0 || next>=reach)continue;
-            const int x=k%side,y=k/plane,z=k/side%side;
-            for(const auto &d:normals) {
-                const int xx=x+d[0],yy=y+d[1],zz=z+d[2];
-                if(unsigned(xx)>=side||unsigned(yy)>=side||unsigned(zz)>=side)continue;
-                const int j=xx+yy*plane+zz*side;
-                if(field[j].level>=next)continue;
-                const auto block=sample(xx+x0,yy+y0,zz+z0);
-                if(block!=Air && w.models[block]->full && !w.models[block]->translucent) {
-                    if(!field[j].level)field[j].level=255;
-                    continue;
-                }
-                field[j]=field[k].step(d[0],d[1],d[2]);
-                queue.push_back(j);
-            }
-        }
-        for(int i:group) {
-            const auto [x,y,z]=cell(i);
-            const auto a=field[address(x,y,z)].material(v[i].nx,v[i].ny,v[i].nz);
-            for(int j=i;j<i+6;++j)v[j].a=a;
-        }
-    }
-}
 template <class Sample>
 void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sample sample) {
     if (w.isAir(b))
@@ -474,7 +399,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                 continue;
             }
         }
-        ObjectLights lights;
+        VoxelLights lights;
         int x0 = w.width + w.originX, z0 = w.depth + w.originZ;
         int x1 = w.originX, z1 = w.originZ;
         for (auto key : keys[i]) {
@@ -516,8 +441,9 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                 // the contact faces in the committed scene.
                 cellMesh(w, *mesh, x, y, z, sample(x, y, z), ownNeighbor);
             }
-            lightObject(w,lights,*mesh,[&](int x,int y,int z)->Block{
-                if(!w.contains(x,y,z))return Air;
+            lights.illuminate(w, *mesh, [&](int x, int y, int z) -> Block {
+                if(!w.contains(x,y,z))
+                    return Air;
                 const auto k=w.key(x,y,z);
                 const auto owner=w.generated->objectCells.get(k);
                 return owner && *owner==i && !w.explicitOverride(k) ? sample(x,y,z) : Air;
@@ -715,7 +641,7 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
     else
         blocks.reserve(asset.blocks.size());
     QHash<QString, Block> palette;
-    ObjectLights lights;
+    VoxelLights lights;
     for (const auto &b : asset.blocks) {
         auto it = palette.constFind(b.state);
         if (it == palette.cend()) {
@@ -771,7 +697,7 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
             mesh->water.resize(water);
         }
     }
-    lightObject(w,lights,*mesh,sample);
+    lights.illuminate(w, *mesh, sample);
     bounds(*mesh);
     return mesh;
 }
@@ -785,6 +711,7 @@ struct SculptMeshCache {
         MeshPtr mesh;
     };
     std::map<Key, Tile> tiles;
+    VoxelLights lights;
     QHash<QString, Block> palette;
     std::map<Key, QString> previous;
     std::map<Key, Block> original;
@@ -832,17 +759,33 @@ std::vector<MeshPtr> sculptMeshes(SculptMeshCache &c, World &world, const Struct
             if (y >= clip)
                 continue;
             auto k = c.tile(x, y, z);
-            c.tiles[k].cells[c.slot(x, y, z)] = c.parse(b.state);
+            const auto block = c.parse(b.state);
+            c.tiles[k].cells[c.slot(x, y, z)] = block;
+            c.lights.add(*c.world, x, y, z, block);
         }
         for (const auto &[k, t] : c.tiles)
             dirty.insert(k);
     }
+    std::set<Key> relight;
     auto put = [&](Key k, Block b) {
         auto [x, y, z] = k;
         if (y >= clip)
             return;
         auto key = c.tile(x, y, z);
         auto &t = c.tiles[key];
+        const auto previous = c.at(x, y, z);
+        if (c.world->models[previous]->emission > 0) {
+            auto bucket = c.lights.buckets.find(VoxelLights::key(x, y, z));
+            if (bucket != c.lights.buckets.end()) {
+                std::erase_if(bucket->second,
+                              [&](const auto &s) { return s.x == x && s.y == y && s.z == z; });
+                if (bucket->second.empty())
+                    c.lights.buckets.erase(bucket);
+            }
+        }
+        c.lights.add(*c.world, x, y, z, b);
+        if (!c.lights.buckets.empty() || c.world->models[previous]->emission > 0)
+            relight.insert(key);
         if (b == Air)
             t.cells.erase(c.slot(x, y, z));
         else
@@ -866,6 +809,15 @@ std::vector<MeshPtr> sculptMeshes(SculptMeshCache &c, World &world, const Struct
         put(k, c.parse(s));
     }
     c.previous = changes;
+    // A changed lamp or occluder can affect distant receivers, including
+    // when the last light was removed. Expand only once per edited tile.
+    constexpr int radius = (World::LavaReach + 15) / 16;
+    for (const auto &[x, y, z] : relight)
+        for (int i = x - radius; i <= x + radius; ++i)
+            for (int j = y - radius; j <= y + radius; ++j)
+                for (int k = z - radius; k <= z + radius; ++k)
+                    if (c.tiles.contains({i, j, k}))
+                        dirty.insert({i, j, k});
     for (auto k : dirty) {
         auto it = c.tiles.find(k);
         if (it == c.tiles.end())
@@ -882,6 +834,7 @@ std::vector<MeshPtr> sculptMeshes(SculptMeshCache &c, World &world, const Struct
         for (auto [i, b] : t.cells)
             cellMesh(*c.world, *mesh, tx * 16 + i / 256, ty * 16 + (i / 16) % 16, tz * 16 + i % 16, b,
                      sample);
+        c.lights.illuminate(*c.world, *mesh, sample);
         bounds(*mesh);
         t.mesh = std::move(mesh);
     }

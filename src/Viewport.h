@@ -10,7 +10,7 @@
 
 struct RenderMetrics {
     std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0};
-    std::atomic_int previewCopies{0};
+    std::atomic_int previewCopies{0}, blurFrames{0}, giFrames{0};
     std::atomic_int submitMicros{0}, uploadKiB{0}, residentKiB{0}, draws{0};
     std::atomic_int effectKiB{0}, shadowUpdates{0}, reflectionUpdates{0};
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
@@ -49,6 +49,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(bool antialiasing READ antialiasing WRITE setAntialiasing NOTIFY cameraChanged)
     Q_PROPERTY(bool navigationScale READ navigationScale WRITE setNavigationScale NOTIFY cameraChanged)
     Q_PROPERTY(bool motionBlur READ motionBlur WRITE setMotionBlur NOTIFY cameraChanged)
+    Q_PROPERTY(bool screenGI READ screenGI WRITE setScreenGI NOTIFY cameraChanged)
+    Q_PROPERTY(int motionBlurStrength READ motionBlurStrength WRITE setMotionBlurStrength NOTIFY cameraChanged)
+    Q_PROPERTY(qreal blurZoom READ blurZoom NOTIFY blurStepChanged)
     Q_PROPERTY(QPointF blurStep READ blurStep NOTIFY blurStepChanged)
     Q_PROPERTY(int renderScale READ renderScale WRITE setRenderScale NOTIFY cameraChanged)
     Q_PROPERTY(int shadowQuality READ shadowQuality WRITE setShadowQuality NOTIFY cameraChanged)
@@ -118,6 +121,11 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QPointF blurStep() const { return m_blurStep; }
     void setNavigationScale(bool);
     void setMotionBlur(bool);
+    bool screenGI() const { return m_screenGI; }
+    void setScreenGI(bool);
+    int motionBlurStrength() const { return m_motionBlurStrength; }
+    void setMotionBlurStrength(int value);
+    qreal blurZoom() const { return m_blurZoom; }
     int renderScale() const { return m_renderScale; }
     int shadowQuality() const { return m_shadowQuality; }
     void setRenderScale(int value);
@@ -330,6 +338,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     struct MarkerAnchor {
         QString id, name;
         const char *kind;
+        QString glyph;
         QVector3D position;
         int priority;
         bool enabled, terrain;
@@ -360,16 +369,19 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D roadAnchor(const wb::RoadNode &n) const;
     void refreshIcons(bool force = false);
     int m_renderScale = 100, m_shadowQuality = 2;
-    bool m_navigationScale=true,m_motionBlur=false,m_reducePixels=false;
+    bool m_screenGI=true,m_navigationScale=true,m_motionBlur=false,m_reducePixels=false;
     QTimer m_restorePixels,m_endBlur,m_recenterDetail;
     QPoint m_detailCenter;
     uint64_t m_centerRevision=~uint64_t(0);
     QElapsedTimer m_lastMotion;
     QPointF m_blurStep;
+    QVector3D m_previousCamera;
+    int m_motionBlurStrength=100;
+    qreal m_blurZoom=0;
     float m_previousYaw=0,m_previousPitch=0;
     void noteMotion();
     void updateRenderSize();
-    QString m_ghostId, m_ghostName;
+    QString m_ghostId, m_ghostName, m_ghostGlyph;
     QFutureWatcher<wb::MeshPtr> m_proxyWatcher;
     wb::MeshPtr m_selectionProxy;
     const void *m_proxyBlocks = nullptr;

@@ -77,6 +77,66 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        // Match a night-time room with lamps flush with a masonry wall. Check
+        // rendered pixels beside the lamp, not the bright emitter itself.
+        if (app.arguments().contains("--lantern-room") || app.arguments().size()==1) {
+            auto room=wb::World::create({128,42,-60,12,0,true});
+            room.intern({"minecraft:sea_lantern",{}});
+            room.environment.enabled=true;
+            room.environment.night=true;
+            room.environment.atmosphere=false;
+            room.environment.clouds=false;
+            for(int x=-10;x<=10;++x)
+                for(int z=-5;z<=11;++z) {
+                    room.setBlock(x,12,z,wb::Stone);
+                    room.setBlock(x,23,z,wb::Stone);
+                    if (z==-5 || std::abs(x)==10)
+                        for(int y=13;y<23;++y) room.setBlock(x,y,z,wb::Stone);
+                }
+            QString why;
+            const auto path=temp.filePath("lantern.wbench");
+            check(wb::saveProject(path,room,why) && editor.open(QUrl::fromLocalFile(path)), "night room loads");
+            const auto grid=v->blockGrid();
+            v->setBlockGrid(false);
+            v->applyCamera({{"position",QJsonArray{.5,17.5,9.}},{"yaw",0},{"pitch",-12}});
+            settle();
+            const auto dark=window.grabWindow();
+            QJsonArray lamps;
+            for(int x : {-5,-4,4,5}) for(int y : {17,18})
+                lamps.append(QJsonObject{{"position",QJsonArray{x,y,-5}},{"block","minecraft:sea_lantern"}});
+            editor.executeTool("set_blocks",{{"blocks",lamps},{"expected_revision",double(editor.revision())}});
+            settle();
+            const auto lit=window.grabWindow();
+            const auto pixel=[&](const QImage &image,QVector3D p) {
+                const auto q=v->viewProjection()*QVector4D(p,1);
+                return image.pixelColor(qRound(image.width()*.5*(1+q.x()/q.w())),
+                                        qRound(image.height()*.5*(1-q.y()/q.w())));
+            };
+            const QVector3D wall{2.5f,17.5f,-4.f}, floor{.5f,13.f,1.5f};
+            const int wallGain=pixel(lit,wall).blue()-pixel(dark,wall).blue();
+            const int floorGain=pixel(lit,floor).blue()-pixel(dark,floor).blue();
+            std::cout<<"Night room blue gain wall/floor "<<wallGain<<"/"<<floorGain<<std::endl;
+            check(dark.save("test-output/lantern-off.png") && lit.save("test-output/lantern-on.png"),
+                  "save night room evidence");
+            check(wallGain>10 && floorGain>15, "flush lanterns light the wall and floor");
+            check(v->renderMetrics()->giFrames.load()>0,"the indirect pass ran");
+            v->setScreenGI(false);
+            settle();
+            const auto plain=window.grabWindow();
+            int brighter=0;
+            for(int y=0;y<lit.height();y+=4)
+                for(int x=0;x<lit.width();x+=4)
+                    if(lit.pixelColor(x,y).blue()>plain.pixelColor(x,y).blue()+3) ++brighter;
+            std::cout<<"Screen-space bounce samples "<<brighter<<std::endl;
+            check(brighter>100,"indirect pass changes visible surfaces");
+            v->setScreenGI(true);
+            editor.undo();
+            settle();
+            check(std::abs(pixel(window.grabWindow(),wall).blue()-pixel(dark,wall).blue())<3,
+                  "undo removes the wall lighting");
+            v->setBlockGrid(grid);
+            if (app.arguments().contains("--lantern-room")) return 0;
+        }
         if (app.arguments().contains("--pcg-preview")) {
             check(editor.createWorld(128, 42, 10, 0, -60, true), "PCG preview world");
             wb::StructureAsset asset;

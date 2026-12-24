@@ -64,6 +64,82 @@ class Renderer final : public QQuickRhiItemRenderer {
     QRhi *m_rhi = nullptr;
     std::unique_ptr<QRhiRenderPassDescriptor> m_mainPass;
     int m_mainSamples = 0;
+    // The linear-depth channel shares the scene color attachment. MSAA is
+    // resolved before sampling, never by reading the window's back buffer.
+    struct ScenePass {
+        QSize size;
+        int samples=0;
+        std::unique_ptr<QRhiTexture> color, multisampled;
+        std::unique_ptr<QRhiRenderBuffer> depth;
+        std::unique_ptr<QRhiRenderPassDescriptor> pass;
+        std::unique_ptr<QRhiTextureRenderTarget> target;
+        std::unique_ptr<QRhiShaderResourceBindings> bindings;
+        std::unique_ptr<QRhiGraphicsPipeline> resolve;
+    };
+    std::unique_ptr<ScenePass> m_post;
+    std::unique_ptr<QRhiBuffer> m_postUniform;
+    bool m_screenGI=false, m_blurEnabled=false;
+    QPointF m_shutter;
+    float m_radial=0;
+    QSize m_failedPostSize;
+    int m_failedPostSamples=0;
+    QRhiRenderTarget *sceneTarget() {
+        return m_post ? static_cast<QRhiRenderTarget *>(m_post->target.get()) : renderTarget();
+    }
+    void resetScenePipelines() {
+        m_outlinePipe.reset();
+        m_opaque.reset();
+        m_boundsPipe.reset();
+        m_fillPipe.reset();
+        m_alpha.reset();
+        m_sky.reset();
+        m_water.reset();
+    }
+    void prepareScenePass() {
+        const auto size=renderTarget()->pixelSize();
+        const int samples=renderTarget()->sampleCount();
+        const bool wanted=((m_screenGI && m_environment.enabled) || m_blurEnabled) && !m_builderActive;
+        if (m_post && (!wanted || m_post->size!=size || m_post->samples!=samples)) {
+            resetScenePipelines();
+            m_post.reset();
+        }
+        if (!wanted || m_post || (size==m_failedPostSize && samples==m_failedPostSamples)) return;
+        // Keep the original direct path available under memory pressure.
+        const qint64 bytes=qint64(size.width())*size.height()*(8+(samples>1?8*samples:0)+4*samples);
+        if (bytes>512ll*1024*1024 ||
+            !rhi()->isTextureFormatSupported(QRhiTexture::RGBA16F,QRhiTexture::RenderTarget)) return;
+        m_failedPostSize=size;
+        m_failedPostSamples=samples;
+        auto next=std::make_unique<ScenePass>();
+        next->size=size;
+        next->samples=samples;
+        next->color.reset(rhi()->newTexture(QRhiTexture::RGBA16F,size,1,QRhiTexture::RenderTarget));
+        next->depth.reset(rhi()->newRenderBuffer(QRhiRenderBuffer::DepthStencil,size,samples));
+        if (!next->color->create() || !next->depth->create()) return;
+        QRhiColorAttachment color(next->color.get());
+        if (samples>1) {
+            next->multisampled.reset(rhi()->newTexture(QRhiTexture::RGBA16F,size,samples,QRhiTexture::RenderTarget));
+            if (!next->multisampled->create()) return;
+            color.setTexture(next->multisampled.get());
+            color.setResolveTexture(next->color.get());
+        }
+        next->target.reset(rhi()->newTextureRenderTarget({color,next->depth.get()}));
+        next->pass.reset(next->target->newCompatibleRenderPassDescriptor());
+        next->target->setRenderPassDescriptor(next->pass.get());
+        if (!next->target->create()) return;
+        next->bindings.reset(rhi()->newShaderResourceBindings());
+        using Binding=QRhiShaderResourceBinding;
+        next->bindings->setBindings({
+            Binding::uniformBuffer(0,Binding::FragmentStage,m_postUniform.get()),
+            Binding::sampledTexture(1,Binding::FragmentStage,next->color.get(),m_nearest.get())
+        });
+        if (!next->bindings->create()) return;
+        next->resolve=pipeline(":/shaders/outline.vert.qsb",":/shaders/navigation.frag.qsb",
+                               next->bindings.get(),renderTarget(),false,true);
+        resetScenePipelines();
+        m_post=std::move(next);
+        m_failedPostSize={};
+    }
     std::unique_ptr<QRhiBuffer> m_uniform, m_reflectionUniform;
     std::array<std::unique_ptr<QRhiBuffer>, 2> m_shadowUniform;
     std::unique_ptr<QRhiTexture> m_atlas, m_white, m_skyTexture;
@@ -350,22 +426,22 @@ class Renderer final : public QQuickRhiItemRenderer {
                                     m_reflectionSkyBindings.get(), m_reflection.target.get(), false, true);
         if (!m_opaque)
             m_opaque = pipeline(":/shaders/voxel.vert.qsb", ":/shaders/voxel.frag.qsb", m_mainBindings.get(),
-                                renderTarget());
+                                sceneTarget());
         if (m_builderActive && !m_fillPipe)
             m_fillPipe = pipeline(":/shaders/bounds.vert.qsb", ":/shaders/bounds.frag.qsb",
-                                  m_boundsBindings.get(), renderTarget(), true);
+                                  m_boundsBindings.get(), sceneTarget(), true);
         if (!m_boundsPipe)
             m_boundsPipe = pipeline(":/shaders/bounds.vert.qsb", ":/shaders/bounds.frag.qsb",
-                                    m_boundsBindings.get(), renderTarget(), true, false, true);
+                                    m_boundsBindings.get(), sceneTarget(), true, false, true);
         if (!m_alpha)
             m_alpha = pipeline(":/shaders/voxel.vert.qsb", ":/shaders/voxel.frag.qsb", m_mainBindings.get(),
-                               renderTarget(), true);
+                               sceneTarget(), true);
         if (!m_sky)
             m_sky = pipeline(":/shaders/sky.vert.qsb", ":/shaders/sky.frag.qsb", m_skyBindings.get(),
-                             renderTarget(), false, true);
+                             sceneTarget(), false, true);
         if (!m_water)
             m_water = pipeline(":/shaders/voxel.vert.qsb", ":/shaders/water.frag.qsb", m_waterBindings.get(),
-                               renderTarget(), true);
+                               sceneTarget(), true);
     }
     std::unique_ptr<QRhiGraphicsPipeline> pipeline(const char *vert, const char *frag,
                                                    QRhiShaderResourceBindings *srb, QRhiRenderTarget *rt,
@@ -392,7 +468,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         QRhiGraphicsPipeline::TargetBlend blend;
         // The final texture is composed into a native window. Coverage and material
         // opacity affect RGB inside the pass; the resolved window must stay opaque.
-        if (rt == renderTarget())
+        if (rt == renderTarget() || (m_post && rt==sceneTarget() && alpha))
             blend.colorWrite = QRhiGraphicsPipeline::R | QRhiGraphicsPipeline::G | QRhiGraphicsPipeline::B;
         if (alpha) {
             blend.enable = true;
@@ -420,6 +496,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     qFatal("Unable to allocate uniform buffer");
                 return b;
             };
+            m_postUniform = uniform(32);
             m_maskUniform = uniform(64);
             m_occlusionUniform = uniform(64);
             m_uniform = uniform(UniformFloats * 4);
@@ -472,12 +549,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         // target's lifetime. A format or MSAA change still rebuilds them.
         const auto *pass = renderTarget()->renderPassDescriptor();
         if (!m_mainPass || m_mainSamples != renderTarget()->sampleCount() || !m_mainPass->isCompatible(pass)) {
-            m_outlinePipe.reset();
-            m_opaque.reset();
-            m_boundsPipe.reset(); m_fillPipe.reset();
-            m_alpha.reset();
-            m_sky.reset();
-            m_water.reset();
+            resetScenePipelines();
+            m_post.reset();
             m_mainPass.reset(pass->newCompatibleRenderPassDescriptor());
             m_mainSamples = renderTarget()->sampleCount();
         }
@@ -558,6 +631,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_buildingMatrix = v->buildingMatrix();
         m_buildingTiles = v->buildingTiles();
         m_buildingCommit = v->buildingCommit();
+        m_screenGI=v->screenGI();
+        m_blurEnabled=v->motionBlur();
+        m_shutter=v->blurStep();
+        m_radial=float(v->blurZoom());
         m_matrix = v->viewProjection();
         m_skyRays = v->skyRays();
         m_shadowQuality = v->shadowQuality();
@@ -955,7 +1032,15 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_uploadBytes = 0;
         m_uploadedThisFrame.clear();
         m_draws = 0;
+        prepareScenePass();
         auto *updates = rhi()->nextResourceUpdateBatch();
+        if (m_post) {
+            const auto size=m_post->size;
+            const float post[8]={float(m_shutter.x()),float(m_shutter.y()),m_radial,
+                                 m_screenGI && m_environment.enabled ? 1.f : 0.f,
+                                 1.f/size.width(),1.f/size.height(),float(size.width())/size.height(),0};
+            updates->updateDynamicBuffer(m_postUniform.get(),0,sizeof(post),post);
+        }
         if (!m_whiteReady) {
             updates->uploadTexture(m_white.get(), wb::whiteAtlas());
             m_whiteReady = true;
@@ -1624,8 +1709,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                 drawMask(extraSelections[i].first, m_extraMasks[i].bindings.get());
             cb->endPass();
         }
-        cb->beginPass(renderTarget(), QColor("#202c3b"), {1, 0});
-        viewport(cb, renderTarget());
+        cb->beginPass(sceneTarget(), m_post ? QColor(32,44,59,0) : QColor("#202c3b"), {1, 0});
+        viewport(cb, sceneTarget());
         if (m_environment.enabled) {
             cb->setGraphicsPipeline(m_sky.get());
             cb->setShaderResources(m_skyBindings.get());
@@ -1691,6 +1776,19 @@ class Renderer final : public QQuickRhiItemRenderer {
             cb->setShaderResources(m_copyDraws[i].bindings.get());
             draw(cb, c.transparent.get(), c.transparentCount);
         }
+        if (m_post) {
+            cb->endPass();
+            cb->beginPass(renderTarget(),Qt::black,{1,0});
+            viewport(cb,renderTarget());
+            cb->setGraphicsPipeline(m_post->resolve.get());
+            cb->setShaderResources(m_post->bindings.get());
+            cb->draw(3);
+            ++m_draws;
+            if (m_metrics) {
+                if (m_screenGI && m_environment.enabled) ++m_metrics->giFrames;
+                if (!m_shutter.isNull() || m_radial!=0) ++m_metrics->blurFrames;
+            }
+        }
         if (selected) {
             cb->setGraphicsPipeline(m_outlinePipe.get());
             cb->setShaderResources(m_outlineBindings.get());
@@ -1718,6 +1816,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                     break;
             }
             const int effectBytes =
+                (m_post ? m_post->size.width()*m_post->size.height()*
+                    (8+(m_post->samples>1 ? 8*m_post->samples : 0)+4*m_post->samples) : 0) +
                 (m_shadowSizes[0] * m_shadowSizes[0] + m_shadowSizes[1] * m_shadowSizes[1]) * 8 +
                 size.width() * size.height() * 4 + mipPixels * 4;
             m_metrics->gpuMicros = int(cb->lastCompletedGpuTime() * 1e6);

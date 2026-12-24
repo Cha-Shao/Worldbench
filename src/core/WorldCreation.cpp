@@ -487,8 +487,30 @@ bool WaterEdge::fromJson(const QJsonObject &o, WaterEdge &e, QString &error) {
     e.enabled=o["enabled"].toBool(true);
     return true;
 }
+bool RoadStyle::validateSamples(QString &error) const {
+    if (width < 1 || width > 64 || length < 1 || length > 64 || samples.size() > size_t(width * length)) {
+        error = "道路采样图案的宽度与重复长度须在 1 到 64 格内";
+        return false;
+    }
+    QSet<int> occupied;
+    for (const auto &s : samples) {
+        if (s.x < 0 || s.x >= width || s.z < 0 || s.z >= length || s.chance < 0 || s.chance > 100 ||
+            occupied.contains(s.x + width * s.z)) {
+            error = "道路采样点坐标越界、重复或铺设概率不在 0 到 100 之间";
+            return false;
+        }
+        occupied.insert(s.x + width * s.z);
+        BlockState state;
+        if (!s.block.isEmpty() && !parseCreationBlock(s.block, state, error)) return false;
+    }
+    return true;
+}
 QJsonObject RoadStyle::toJson() const {
-    return {{"id",id},{"name",name},{"width",width},{"surface",surface},{"bend",bend},{"bendSeed",bendSeed}};
+    QJsonArray points;
+    for (const auto &s : samples)
+        points.append(QJsonObject{{"x",s.x},{"z",s.z},{"block",s.block},{"chance",s.chance}});
+    return {{"id",id},{"name",name},{"width",width},{"surface",surface},{"bend",bend},{"bendSeed",bendSeed},
+            {"length", length}, {"samples", points}};
 }
 bool RoadStyle::fromJson(const QJsonObject &o, RoadStyle &out, QString &error) {
     if (!text(o, "id", out.id) || !text(o, "name", out.name) ||
@@ -499,13 +521,36 @@ bool RoadStyle::fromJson(const QJsonObject &o, RoadStyle &out, QString &error) {
     out.width = o["width"].toInt();
     out.bend = std::clamp(o["bend"].toInt(),0,128);
     out.bendSeed = std::clamp(o["bendSeed"].toInt(42),0,999999);
-    return true;
+    out.length = 1;
+    out.samples.clear();
+    if ((o.contains("length") && !readInteger(o["length"], out.length, 1, 64)) ||
+        (o.contains("samples") && (!o["samples"].isArray() || o["samples"].toArray().size() > out.width * out.length))) {
+        error = "道路采样图案长度或数量无效";
+        return false;
+    }
+    for (const auto &v : o["samples"].toArray()) {
+        const auto p = v.toObject();
+        RoadSample s;
+        if (!readInteger(p["x"], s.x, 0, out.width - 1) || !readInteger(p["z"], s.z, 0, out.length - 1) ||
+            !text(p,"block",s.block) || (p.contains("chance") && !readInteger(p["chance"], s.chance, 0, 100))) {
+            error = "道路采样点坐标、方块或概率无效";
+            return false;
+        }
+        out.samples.push_back(std::move(s));
+    }
+    return out.validateSamples(error);
 }
 QJsonObject RoadNode::toJson() const {
-    return {{"id", id}, {"name", name}, {"position", vec3(position)}, {"enabled", enabled}, {"styleId",styleId}};
+    return {{"id", id}, {"name", name}, {"position", vec3(position)}, {"enabled", enabled}, {"styleId",styleId},
+            {"lift",lift},{"curve",curve},{"autoRoute",autoRoute}};
 }
 bool RoadNode::fromJson(const QJsonObject &o, RoadNode &out, QString &error) {
+    out.lift = out.curve = 0;
+    out.autoRoute = o["autoRoute"].toBool();
     if (!text(o, "id", out.id) || !text(o, "name", out.name, false) ||
+        (o.contains("lift") && !readInteger(o["lift"],out.lift,0,64)) ||
+        (o.contains("curve") && !readInteger(o["curve"],out.curve,0,100)) ||
+        (o.contains("autoRoute") && !o["autoRoute"].isBool()) ||
         !readVec3(o["position"], out.position)) {
         error = "道路节点数据无效";
         return false;
@@ -533,6 +578,7 @@ QJsonObject RoadEdge::toJson() const {
         for (auto p : guide) points.append(vec3(p));
         result["guide"] = points;
     }
+    if (sampleOffset != 0) result["sampleOffset"] = sampleOffset;
     return result;
 }
 bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
@@ -553,8 +599,10 @@ bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
     out.enabled = o["enabled"].toBool(true);
     out.autoRoute = o["autoRoute"].toBool();
     out.bendOverride = o["bendOverride"].toBool();
+    out.sampleOffset = o["sampleOffset"].toDouble();
     out.maxCut = 8;
     if ((o.contains("maxCut") && !readInteger(o["maxCut"], out.maxCut, 0, 64)) ||
+        (o.contains("sampleOffset") && !o["sampleOffset"].isDouble()) ||
         (o.contains("autoRoute") && !o["autoRoute"].isBool()) ||
         (o.contains("bendOverride") && !o["bendOverride"].isBool()) ||
         (o.contains("guide") && (!o["guide"].isArray() || o["guide"].toArray().size() > 65537))) {
@@ -691,9 +739,14 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
         s.riverProfiles.push_back(std::move(x));
     }
     if (o.contains("roadStyles") && !arr("roadStyles")) {error="道路资产列表无效";return false;}
+    size_t roadSamples = 0;
     for (const auto &v : o["roadStyles"].toArray()) {
         RoadStyle x;
         if (!RoadStyle::fromJson(v.toObject(),x,error)) return false;
+        if ((roadSamples += x.samples.size()) > 262144) {
+            error = "道路图案采样点总量超过 262144";
+            return false;
+        }
         s.roadStyles.push_back(std::move(x));
     }
     for (const auto &v : o["roadNodes"].toArray()) {
@@ -877,11 +930,14 @@ std::vector<QVector3D> buildRoadPolyline(const RoadNode &start, const RoadNode &
     for (int i = 0; i < count; ++i)
         out.push_back(a->position + delta * (float(i) / (count - 1)));
     const float horizontal=std::hypot(delta.x(),delta.z());
-    if (edge.bend>0 && horizontal>=4) {
+    if ((edge.bend>0 || a->curve || b->curve) && horizontal>=4) {
         const QVector3D normal(-delta.z()/horizontal,0,delta.x()/horizontal);
         // Fade to zero offset and zero lateral velocity at junctions. Cap
         // displacement on short spans and keep bends broader than the road.
-        const float amplitude=std::min(float(edge.bend),horizontal*.15f);
+        const float cap = std::min(128.f,horizontal*.15f);
+        const float startAmplitude = std::min(float(edge.bend) + cap*a->curve*.01f,cap);
+        const float endAmplitude = std::min(float(edge.bend) + cap*b->curve*.01f,cap);
+        const float amplitude = std::max(startAmplitude,endAmplitude);
         const float span=std::max({16.f,amplitude*4.f,edge.width*2.f});
         const int spans=std::max(2,int(std::round(horizontal/span)));
         uint32_t hash=uint32_t(edge.bendSeed);
@@ -897,14 +953,15 @@ std::vector<QVector3D> buildRoadPolyline(const RoadNode &start, const RoadNode &
         std::vector<float> offsets(spans+1);
         float side=random()<.5f?-1.f:1.f;
         for(int k=1;k<spans;++k) {
-            offsets[k]=side*amplitude*(.38f+.62f*random());
+            offsets[k]=side*(.38f+.62f*random());
             if(random()<.8f)side=-side;
         }
         for(int i=1;i<count-1;++i) {
             const float u=float(i)*spans/(count-1);
             const int k=std::min(spans-1,int(u));
             const float t=u-k;
-            out[i]+=normal*std::lerp(offsets[k],offsets[k+1],t*t*(3-2*t));
+            const float strength = std::lerp(startAmplitude,endAmplitude,float(i)/(count-1));
+            out[i]+=normal*(strength*std::lerp(offsets[k],offsets[k+1],t*t*(3-2*t)));
         }
     }
     if(reverse)std::reverse(out.begin(),out.end());

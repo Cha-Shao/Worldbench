@@ -35,7 +35,7 @@ Item {
    border.color:badge.enabled?"#82cfdd":"#74818d";border.width:badge.selected?2:1
    WorkbenchGlyph {
     anchors.centerIn:parent;implicitWidth:16;implicitHeight:16
-    kind:parent.badge.kind==="water"?"river":parent.badge.kind==="asset"||parent.badge.kind==="volume"?"open":parent.badge.kind||"terrain"
+    kind:parent.badge.glyph||"terrain"
     ink:"#82cfdd"
    }
    Text {visible:!!parent.badge.selected;x:29;y:5;text:parent.badge.name||"";font.pixelSize:12;color:"#e0f5ff"}
