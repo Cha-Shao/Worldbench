@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.67",
+      "tag_name": "v1.1.0-pre.68",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.67",
-      "body": "保存工程后，通过「帮助 → 检查更新」升级到 1.1.0-pre.67。\n\n- 新建路网默认相交。宽度溢出允许在结构两侧额外抬升 0 到 32 格地形，新建默认 4 格。支持路网和节点独立设置。pre.66 工程保留原混合方式及原轮廓。\n- 资产引用下拉列表每行都能单独定位，跳转并选中目标资产，保留当前引用。\n- 移动场景地形后在后台重算关联内容，可接着拖动或绘制。多次操作保留独立撤销。大型工程仍需等待后台完成才能保存和导出。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.67/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.68",
+      "body": "请先保存工程，然后通过「帮助 → 检查更新」升级到 1.1.0-pre.68。\n\n- 恢复默认 Alt＋左键环绕、中键平移。Blender 预设用中键环绕、Shift＋中键平移。快捷键设置新增 15 项视口导航绑定，可按需录制和分享预设。\n- 修复抬高道路后路肩和边坡漏着色。拖动道路和河道节点后可以接着操作，减少无关地形、PCG 和水文重算。保存结构时按实际引用刷新。\n- 优化大地形拖动和连续绘制。大型工程的后台更新仍需时间，保存和导出前请等待完成。\n- 可选的 Wicked Engine 预览随包提供。在安装目录用 `Worldbench.exe --wicked-preview` 试用。视角停稳后主视口可显示 D3D12 画面，移动和编辑时由 Qt 绘制。实验模式占用更多显存，暂未启用硬件光追。正常启动使用 Qt。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.68/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.67-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.67/Worldbench-1.1.0-pre.67-setup.exe",
-          "size": 49171264,
-          "digest": "sha256:8d9ebac7eefa667fc63700551c64e14314a8f30f2a0df6a247ad7fc261af36af"
+          "name": "Worldbench-1.1.0-pre.68-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.68/Worldbench-1.1.0-pre.68-setup.exe",
+          "size": 51393616,
+          "digest": "sha256:40ff420ce74cf3a60a6ba4078a3b94bdf36c04a8276c92b3a097d0863a124581"
         },
         {
-          "name": "Worldbench-1.1.0-pre.67-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.67/Worldbench-1.1.0-pre.67-win-x64.zip",
-          "size": 63566297,
-          "digest": "sha256:d95e6389f6694cbcba7f66370022abb33a4ff99af3ef47d1c9856a683eec4081"
+          "name": "Worldbench-1.1.0-pre.68-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.68/Worldbench-1.1.0-pre.68-win-x64.zip",
+          "size": 66676344,
+          "digest": "sha256:7916bc40d800c0faa59fce2f7e32025f430cb7b8b86ac52ee4040aaf85c79021"
         }
       ]
     }
