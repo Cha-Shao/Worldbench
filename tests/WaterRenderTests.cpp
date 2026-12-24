@@ -183,7 +183,12 @@ int main(int argc, char **argv) {
         editor.setEnvironment(
             {{"waterWaves", true}, {"waveStrength", 80}, {"waveDensity", 70}, {"waveSpeed", 65}});
         settle();
+        // The viewport intentionally suspends wave ticks for background
+        // windows. Item focus alone does not activate a native window.
+        window.requestActivate();
+        check(QTest::qWaitForWindowActive(&window), "active window for idle waves");
         v->forceActiveFocus();
+        settle();
         const auto animatedScene = editor.scene();
         const auto frames = v->frameCounter()->load();
         const auto shadowCount = v->renderMetrics()->shadowUpdates.load(),
@@ -192,7 +197,8 @@ int main(int argc, char **argv) {
         QTest::qWait(1500);
         const auto second = window.grabWindow();
         std::cout << "Wave frames " << frames << " -> " << v->frameCounter()->load()
-                  << " visible=" << v->renderMetrics()->visibleWater.load() << std::endl;
+                  << " visible=" << v->renderMetrics()->visibleWater.load()
+                  << " active=" << window.isActive() << std::endl;
         check(v->frameCounter()->load() > frames, "water animates while camera is idle");
         check(editor.scene() == animatedScene && !editor.meshBusy(), "waves cause no CPU mesh build");
         check(v->renderMetrics()->shadowUpdates.load() == shadowCount &&
