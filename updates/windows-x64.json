@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.63",
+      "tag_name": "v1.1.0-pre.64",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.63",
-      "body": "请保存各窗口工程，通过「帮助 → 检查更新」升级到 1.1.0-pre.63。\n\n- 沿视线逐格检查地形和实体方块，改善道路与水体图标穿过薄墙和陡崖的问题。\n- 方块按光源种类传播彩色光，抑制相邻方块背面漏光。覆盖近景、结构预览、地表远景和全图渲染。\n- 性能与精度设置新增大窗口导航自动降分辨率及实验性转向运动模糊。停止移动后恢复设定的渲染比例，运动模糊默认关闭。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.63/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.64",
+      "body": "请先保存所有窗口的工程，通过「帮助 → 检查更新」升级到 1.1.0-pre.64。\n\n- 夜间嵌墙灯具能照亮相邻墙面和地板。近景与结构预览加入多光源体素射线和一次漫反射，主视口移植 [Wicked Engine](https://github.com/turanszkij/WickedEngine) 的屏幕空间间接光与深度加权运动模糊。保留 Qt / D3D11 后端，本版不含硬件 DXR。\n- 「性能与精度」可关闭屏幕空间间接光，导航运动模糊默认关闭，强度可调 25%–200%。大窗口显存开销会增加。\n- 道路资产支持 1–64 格宽度和重复长度的平面采样，逐格绘制材质、概率和空白。可一键生成破碎边缘和间断路面。节点支持地面抬升、独立弯曲与按地形寻路。旧测试项目请先备份，建议新建道路测试。\n- 紧凑显示中的普通道路和河流节点缩至 1% 后继续拉远会隐藏，PCG 和结构图案与资产浏览器统一。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.64/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.63-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.63/Worldbench-1.1.0-pre.63-setup.exe",
-          "size": 49124592,
-          "digest": "sha256:ef0caeb091e153486507a8c12030391df6ff2e5cf30679924ef457fd1543e0d9"
+          "name": "Worldbench-1.1.0-pre.64-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.64/Worldbench-1.1.0-pre.64-setup.exe",
+          "size": 49160672,
+          "digest": "sha256:393ab81c8c3f4e00ffdfb9e2339b8fad9a01528026da03137a8d75e92703287f"
         },
         {
-          "name": "Worldbench-1.1.0-pre.63-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.63/Worldbench-1.1.0-pre.63-win-x64.zip",
-          "size": 63514612,
-          "digest": "sha256:5d9d03e5f1726c7c6e8fcc965c90a03023ec34aba798a7b6a7d13d4b67c894ee"
+          "name": "Worldbench-1.1.0-pre.64-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.64/Worldbench-1.1.0-pre.64-win-x64.zip",
+          "size": 63558703,
+          "digest": "sha256:089e91ac722de8fefda0b1f2903bb71820329eb1e06d60e5912870127940f8e8"
         }
       ]
     }
