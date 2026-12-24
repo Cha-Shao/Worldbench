@@ -453,6 +453,11 @@ ApplicationWindow {
                             onClicked:win.closeTab(tab.assetId)
                         }
                     }
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.MiddleButton
+                        onClicked: win.closeTab(tab.assetId)
+                    }
                     Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:2;color:win.activeId===tab.assetId?Theme.accent:Theme.divider}
                 }
             }
