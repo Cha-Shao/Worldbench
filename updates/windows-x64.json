@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.66",
+      "tag_name": "v1.1.0-pre.67",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.66",
-      "body": "保存工程后，通过「帮助 → 检查更新」升级到 1.1.0-pre.66。建议使用项目副本验证冰面和路网。\n\n- 左侧工具栏加入新版路网。拖入道路节点并连接，在大纲里选中路网，点击＋引用已有结构。可用来铺路、排城墙或沿线放置塔楼。\n- 支持多种结构和权重、采样密度、弯曲度、随机种子、单独调整与手动抬高。遇陡坡尝试绕行，找不到符合 45° 限制的路径会提示。可选常规、相交和差值混合。旧版试验路网不参与生成。\n- 资产浏览器支持选中。引用栏加入定位和应用选中图标。PCG 资产类型统一为「PCG 范围」。\n- 修正冰与封闭结构交界处的重复透明面，以及蓝冰、浮冰的透明分类。\n- 源码加入可选的 Wicked Engine D3D12 离屏验证模块。发布包沿用 Qt 主视口，硬件光追尚未开启。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.66/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.67",
+      "body": "保存工程后，通过「帮助 → 检查更新」升级到 1.1.0-pre.67。\n\n- 新建路网默认相交。宽度溢出允许在结构两侧额外抬升 0 到 32 格地形，新建默认 4 格。支持路网和节点独立设置。pre.66 工程保留原混合方式及原轮廓。\n- 资产引用下拉列表每行都能单独定位，跳转并选中目标资产，保留当前引用。\n- 移动场景地形后在后台重算关联内容，可接着拖动或绘制。多次操作保留独立撤销。大型工程仍需等待后台完成才能保存和导出。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.67/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.66-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.66/Worldbench-1.1.0-pre.66-setup.exe",
-          "size": 49169400,
-          "digest": "sha256:686596bd41735c4f478b3a4db0282fe732a6433ea88a5aa615409dec9422814f"
+          "name": "Worldbench-1.1.0-pre.67-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.67/Worldbench-1.1.0-pre.67-setup.exe",
+          "size": 49171264,
+          "digest": "sha256:8d9ebac7eefa667fc63700551c64e14314a8f30f2a0df6a247ad7fc261af36af"
         },
         {
-          "name": "Worldbench-1.1.0-pre.66-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.66/Worldbench-1.1.0-pre.66-win-x64.zip",
-          "size": 63562425,
-          "digest": "sha256:522f02c62b02490a8f94fec1b3475962e9a62013c5390483f5c756a9adee59be"
+          "name": "Worldbench-1.1.0-pre.67-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.67/Worldbench-1.1.0-pre.67-win-x64.zip",
+          "size": 63566297,
+          "digest": "sha256:d95e6389f6694cbcba7f66370022abb33a4ff99af3ef47d1c9856a683eec4081"
         }
       ]
     }
