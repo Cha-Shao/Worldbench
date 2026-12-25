@@ -18,6 +18,7 @@ struct WbHit {
     float opacity;
     float fresnel;
     float transmission;
+    float emission;
     bool blended;
 };
 
@@ -74,6 +75,9 @@ WbHit wbMaterial(uint id, uint geometry, uint prim, float2 bary, float lod) {
     hit.transmission = 0.;
     hit.color = texel.rgb * color.rgb;
     float emission = saturate(page ? (1.-texel.a)*1.25 : abs(color.a)-1.);
+    if (!page && abs(color.a-2.25)<.01)
+        emission=.035+.95*smoothstep(.22,.78,texel.r)*smoothstep(.055,.32,texel.g);
+    hit.emission = blended ? 0. : emission;
     hit.normal = N;
     hit.light = local + emission * 1.45;
     hit.opacity = page ? 1. : texel.a * saturate(abs(color.a)) - (color.a < 0 ? .35 : .05);
@@ -228,7 +232,15 @@ float3 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
         float3 N = mul(hit.normal,(float3x3)q.CommittedWorldToObject3x4());
         N = dot(N,N) < 1e-8 ? -ray : normalize(N);
         if (dot(N,ray) > 0) N = -N;
-        float3 color = wbDisplay(wbShadeHit(hit,r.Origin,N,ray,t));
+        float3 radiance = wbShadeHit(hit,r.Origin,N,ray,t);
+        float3 color = wbDisplay(radiance);
+#ifndef WB_WATER_PASS
+        // Keep bright reflected sources in HDR until the dielectric
+        // Fresnel blend. Compressing lava like a diffuse wall first loses
+        // nearly all of its contribution at normal incidence.
+        float3 source = hit.color * hit.emission;
+        color += source * (u_sunColor.w > .5 ? 4.5 * u_groundColor.w : 2.);
+#endif
         float weight = 1. - smoothstep(76.,96.,t);
         if (!hit.blended) {
             background = lerp(background,color,weight);

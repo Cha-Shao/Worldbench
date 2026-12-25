@@ -22,4 +22,19 @@ void main(){
         blockLight=vec3(float(rgb&255),float((rgb>>8)&255),float((rgb>>16)&255))*(1.65/255.0);
         baseColor.a=1.0;
     }
-    gl_Position=u.mvp*vec4(worldPos,1.0);}
+    gl_Position=u.mvp*vec4(worldPos,1.0);
+    // Keep a tiny distant lamp from alternating between zero and one
+    // covered samples. Expand only its raster footprint, preserving depth,
+    // visibility, shadow geometry, ray geometry and actual world position.
+    if (texcoord.x<=-2. && color.a>1. && color.a<=2.25 && abs(u.renderData.w)>1.) {
+        int bits=int(-texcoord.x-2.);
+        vec3 corner=vec3(float(bits&1),float((bits>>1)&1),float((bits>>2)&1))-.5;
+        if(u.renderData.y>.5) corner=mat3(u.model)*corner;
+        float diameter=abs(u.renderData.w)*.8660254*length(corner)*1.1547005/max(1.,gl_Position.w);
+        float scale=clamp(2.1/max(.001,diameter),1.,4.);
+        vec4 offset=u.mvp*vec4(corner,0.);
+        gl_Position.xy+=(offset.xy-gl_Position.xy*(offset.w/max(1.,gl_Position.w)))*(scale-1.);
+        float energy=color.a==2.25 ? .2 : color.a-1.;
+        baseColor.a=1.+energy/(scale*scale);
+    }
+}

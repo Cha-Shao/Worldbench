@@ -19,10 +19,12 @@ Receiver main(SPIRV_Cross_Input v) {
     float3 ambient = lerp(u_groundColor.rgb, u_skyColor.rgb, n.y*.5+.5)*u_skyColor.w;
     // Stratify a cosine hemisphere. Rotate neighboring probes by different
     // angles to avoid repeating projected silhouettes on large flat floors.
-    float2 cell = floor(v.gl_FragCoord.xy);
-    float spin = 6.2831853 * frac(dot(cell, float2(.754877666, .569840296)));
+    // Stable world-space stratification keeps the sample pattern attached
+    // to receivers as the camera moves. Quantize locally on each face.
+    float3 cell = floor((p - n*.0125)*3.);
+    float spin = 6.2831853 * frac(dot(cell, float3(.754877666, .438579, .569840296)));
     float3 delta = 0;
-    const uint samples = u_navigationRays > .5 ? 6u : 16u;
+    const uint samples = u_navigationRays > .5 ? 6u : (d2 < 16.*16. ? 24u : 16u);
     [loop] for (uint i=0; i<samples; ++i) {
         float r2 = (float(i)+.5)/samples;
         float angle = spin + 2.39996323*float(i);

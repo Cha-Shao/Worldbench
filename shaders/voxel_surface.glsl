@@ -122,6 +122,10 @@ void main(){
     bool page=atlasTile.x>=0.0 && abs(baseColor.a-3.0)<.5;
     bool cutout=baseColor.a<0.0;
     float emission=baseColor.a>4.5 ? 0.0 : clamp(page ? (1.0-sampled.a)*1.25 : abs(baseColor.a)-1.0,0.0,1.0);
+    // A magma block emits level three into the world. Its luminous
+    // cracks need separate surface radiance from the dark basalt crust.
+    if(abs(baseColor.a-2.25)<.01)
+        emission=.035+.95*smoothstep(.22,.78,sampled.r)*smoothstep(.055,.32,sampled.g);
     float dryLava=page ? 1.0-smoothstep(0.0,.2,sampled.a) : (step(3.5,baseColor.a)-step(4.5,baseColor.a));
     sampled.rgb*=baseColor.rgb;
     sampled.a=page ? 1.0 : sampled.a*min(1.0,abs(baseColor.a));

@@ -251,7 +251,8 @@ struct ReceiverLights {
             if (touchingLamp && d2)
                 continue;
             const float distance = std::sqrt(float(d2));
-            const float relative = (distance + travelled + 1.f) / s.lamp.level;
+            // A level-one source still illuminates its immediate contact.
+            const float relative = (distance + travelled + (s.lamp.level==1 ? .5f : 1.f)) / s.lamp.level;
             if (relative >= 1)
                 continue;
             const float fade = (1.f - relative * relative) * (s.lamp.level / reach);

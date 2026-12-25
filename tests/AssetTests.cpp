@@ -119,6 +119,14 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     QTemporaryDir tmp;
     try {
+        const auto level=[](QString name,QMap<QString,QString> properties={}) {
+            return qRound(wb::fallbackModel(wb::BlockCount,{"minecraft:"+name,properties})->emission*15);
+        };
+        check(level("magma_block")==3 && level("lava")==15 && level("nether_portal")==11 &&
+              level("glow_lichen")==0 && level("glow_lichen",{{"north","true"}})==7 &&
+              level("sea_pickle",{{"pickles","4"}})==15 && level("sea_pickle",{{"waterlogged","false"}})==0 &&
+              level("light",{{"level","0"}})==0 && level("light")==15 && level("campfire")==15 &&
+              level("soul_campfire",{{"lit","false"}})==0,"Java light levels and default states");
         if (app.arguments().contains("--cache-benchmark")) {
             const auto args = app.arguments();
             const int at = args.indexOf("--cache-benchmark");
@@ -439,6 +447,40 @@ int main(int argc, char **argv) {
             check(real->version == "1.20.1" && real->catalog.size() > 1000,
                   "official client complete asset catalog");
             checkOpticalVolumes(real);
+            // Optional independent oracle. Each row is the server's state
+            // string, getLightEmission() and a default-state flag.
+            const auto registry=qEnvironmentVariable("WB_LIGHT_REGISTRY");
+            if (!registry.isEmpty()) {
+                QFile input(registry);
+                check(input.open(QIODevice::ReadOnly),"open light registry");
+                int total=0, emitting=0, mismatches=0;
+                QSet<QString> blocks, lights;
+                while (!input.atEnd()) {
+                    auto cols=QString::fromUtf8(input.readLine()).trimmed().split('\t');
+                    check(cols.size()==3,"registry row");
+                    const auto token=cols[0];
+                    wb::BlockState s{token.section('{',1).section('}',0,0),{}};
+                    for (const auto &kv:token.section('[',1).chopped(1).split(',',Qt::SkipEmptyParts))
+                        s.properties[kv.section('=',0,0)]=kv.section('=',1);
+                    blocks.insert(s.name);
+                    ++total;
+                    const int level=cols[1].toInt();
+                    if (level) { ++emitting; lights.insert(s.name); }
+                    auto compare=[&](const wb::BlockState &state) {
+                        const auto model=real->model(state);
+                        const int actual=qRound(model->emission*15);
+                        if (actual!=level || qRound(wb::fallbackModel(wb::BlockCount,state)->emission*15)!=level) {
+                            if (++mismatches<=10) std::cerr<<state.label().toStdString()<<" "<<actual<<" expected "<<level<<std::endl;
+                        }
+                    };
+                    compare(s);
+                    if (cols[2]=="1") compare({s.name,{}});
+                }
+                std::cout<<"Java registry "<<blocks.size()<<" blocks, "<<total<<" states, "
+                         <<lights.size()<<" lights, "<<emitting<<" positive, "<<mismatches<<" mismatches"<<std::endl;
+                check(blocks.size()==1003 && total==24135 && lights.size()==88 && emitting==1532 &&
+                      !mismatches,"all vanilla block states and defaults match 1.20.1");
+            }
             const auto grass = real->model({"minecraft:grass", {}});
             check(grass->faces.size() == 2 && grass->faces[0].unshaded && grass->faces[1].unshaded,
                   "real tinted_cross contains one face per sheet");

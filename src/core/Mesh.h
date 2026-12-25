@@ -12,7 +12,7 @@ struct Vertex {
     // emission above 1; a negative sign marks two-sided alpha-tested sheets.
     // Terrain page alpha encodes 1 - 0.8 * emission. Zero is reserved for
     // open lava, whose top can be below sea level with no water above it.
-    static constexpr float SurfacePage = 3.f, ExposedLava = 4.f;
+    static constexpr float SurfacePage = 3.f, ExposedLava = 4.f, Magma = 2.25f;
     // Transparent pass only. These identify closed volumes independently
     // of the texture alpha, including fully clear glass texels.
     static constexpr float IceSurface = -2.f, GlassSurface = -3.f;
@@ -28,6 +28,7 @@ struct Vertex {
         if (model.opticalCube == BlockModel::OpticalCube::Ice) return IceSurface;
         if (model.opticalCube == BlockModel::OpticalCube::Glass) return GlassSurface;
         if (model.translucent) return face.color.w();
+        if (model.magma) return Magma;
         const float value = face.color.w() + model.emission;
         return face.doubleSided ? -value : value;
     }

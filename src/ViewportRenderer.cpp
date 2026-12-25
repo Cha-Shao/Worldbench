@@ -1001,7 +1001,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             u[163]=bool(m_seaPreview);
         }
         u[166] = float(m_atlas->pixelSize().width());
-        u[167] = m_blockGrid;
+        // Sign encodes the grid toggle, magnitude supplies the physical
+        // raster height for emitter coverage during navigation scaling.
+        u[167] = (m_blockGrid ? 1.f : -1.f) * renderTarget()->pixelSize().height();
         u[164] = 1.f / m_shadowSizes[1];
         QMatrix4x4 identity;
         std::memcpy(u.data() + 168, identity.constData(), 64);

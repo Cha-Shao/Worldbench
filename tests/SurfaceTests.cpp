@@ -543,6 +543,12 @@ int main(int argc, char **argv) {
                 check(objects.size() == 1 && !objects[0].lods.empty() && litGeometry(objects[0].mesh) &&
                           std::all_of(objects[0].lods.begin(), objects[0].lods.end(), litGeometry),
                       "structure LOD chain preserves incident light");
+                for (const auto &lod:objects[0].lods) {
+                    size_t emitter=0;
+                    for (auto i:lod->opaqueIndices)
+                        if (lod->opaque[i].a==2.f) ++emitter;
+                    check(emitter==36,"all six faces of a distant freestanding lamp survive every LOD");
+                }
                 const auto sceneColors = wb::surfaceMaterials(scene);
                 east.mesh = wb::buildSurfaceMesh(scene, east, sceneColors, 5);
                 check(readPixel(east, 2, 8).alpha() < 255, "structure lamps illuminate distant terrain");

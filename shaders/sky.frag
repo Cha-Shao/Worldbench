@@ -5,11 +5,17 @@ layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 par
 layout(binding=5) uniform sampler2D skyTexture;
 const float PI=3.14159265359;
 float cloudHash(vec2 p){
-    p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32);
-    return fract(p.x*p.y);
+    // Hash integer lattice corners. Reassociation of floating-point
+    // products can otherwise give two values to the same shared corner.
+    uvec2 cell=uvec2(ivec2(p));
+    uint h=cell.x*0x9e3779b9u+cell.y*0x85ebca6bu;
+    h=(h^(h>>16u))*0x7feb352du;
+    h=(h^(h>>15u))*0x846ca68bu;
+    return float((h^(h>>16u))>>8u)*(1.0/16777216.0);
 }
 float cloudNoise(vec2 p){
-    vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+    vec2 i=floor(p), f=fract(p);
+    f=f*f*f*(f*(f*6.0-15.0)+10.0);
     float a=cloudHash(i), b=cloudHash(i+vec2(1,0));
     float c=cloudHash(i+vec2(0,1)), d=cloudHash(i+vec2(1,1));
     return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);

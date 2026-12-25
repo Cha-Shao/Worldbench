@@ -11,13 +11,14 @@ struct BlockLight {
     static uint8_t tint(const QString &name) {
         const auto id=QStringView(name).mid(10);
         if (id.startsWith(u"soul_")) return 1;
-        if (id==u"sea_lantern") return 2;
-        if (id==u"end_rod") return 3;
+        if (id==u"sea_lantern" || id==u"beacon" || id==u"conduit") return 2;
+        if (id==u"end_rod" || id==u"light") return 3;
         if (id==u"end_gateway" || id==u"end_portal") return 4;
-        if (id==u"nether_portal" || id==u"respawn_anchor") return 5;
-        if (id==u"amethyst_cluster" || id==u"pearlescent_froglight") return 6;
+        if (id==u"nether_portal" || id==u"respawn_anchor" || id==u"crying_obsidian" || id==u"dragon_egg") return 5;
+        if (id==u"amethyst_cluster" || id.endsWith(u"_amethyst_bud") || id==u"pearlescent_froglight") return 6;
         if (id==u"sea_pickle" || id==u"verdant_froglight") return 7;
-        if (id==u"glow_lichen") return 8;
+        if (id==u"glow_lichen" || id.startsWith(u"sculk_") || id==u"calibrated_sculk_sensor" ||
+            id==u"ender_chest" || id==u"end_portal_frame" || id==u"enchanting_table") return 8;
         if (id.contains(u"redstone") && id!=u"redstone_lamp") return 9;
         if (id==u"glowstone" || id==u"ochre_froglight" || id.startsWith(u"cave_vines")) return 10;
         if (id==u"shroomlight" || id==u"jack_o_lantern" || id==u"fire") return 11;

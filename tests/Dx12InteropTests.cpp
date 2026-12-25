@@ -605,6 +605,42 @@ int main(int argc, char **argv) {
                 check(green.green()>red.green()+30 && green.red()+30<red.red() &&
                       std::abs(red.blue()-green.blue())<=2,"reflected color did not follow the offscreen wall");
             }
+            // A lowered horizontal lava pool below a vertical dielectric
+            // must remain bright after the near-normal Fresnel blend. A
+            // dark, identical quad distinguishes emission from orange tint.
+            for (float tag : {Vertex::GlassSurface,Vertex::IceSurface}) {
+                const bool ice = tag==Vertex::IceSurface;
+                camera(0,5);
+                scene[17]=2.f;
+                view.setToIdentity();
+                view.perspective(42,512.f/288,.1f,400);
+                view.lookAt({0,2,5},{0,0,0},{0,1,0});
+                scene[51]=scene[47]=1;
+                scene[43]=.02f;
+                visible[0]=quad(0,0,5,tag,.24f,.35f,.45f,true);
+                auto floor=[&](float material) {
+                    auto m=quad(0,0,3,material,1,.34f,.04f,false);
+                    for (auto &v:m->opaque) {
+                        v.z=5+v.y; v.y=-2.125f;
+                        v.ny=1; v.nz=0;
+                    }
+                    m->center={0,-2.125f,5};
+                    m->lower={-3,-2.125f,2}; m->upper={3,-2.125f,8};
+                    return m;
+                };
+                visible[1]=floor(1);
+                auto dark=pixel(ice ? "ice-cold" : "glass-cold");
+                visible[1]=floor(Vertex::ExposedLava);
+                auto hot=pixel(ice ? "ice-lava" : "glass-lava");
+                check(hot.red()>dark.red()+25 && hot.red()>hot.blue()+16,
+                      "emissive lava lost in near-normal reflection");
+                visible[1]=floor(2);
+                auto placed=pixel(ice ? "ice-placed" : "glass-placed");
+                check(std::abs(placed.red()-hot.red())<=2,"placed and exposed lava radiance differ");
+            }
+            scene={};
+            camera(4,1);
+            visible[0]=quad(0,0,5,Vertex::IceSurface,.24f,.35f,.45f,true);
             // Same allocation class, different vertices and bounds. A stale
             // acceleration structure would still intersect the old green wall.
             auto beforeRecycle = bridge.stats();

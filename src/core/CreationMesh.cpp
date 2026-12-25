@@ -56,6 +56,36 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
         }
     }
 }
+// A one-block light can be smaller than the allowed geometric error.
+// Keep emitters and a sparse set of the brightest receivers per 4-cell region.
+size_t simplifyGeometry(unsigned *out, const std::vector<unsigned> &indices,
+                        const std::vector<Vertex> &vertices, size_t target,
+                        float tolerance, float &error, bool opaque) {
+    std::vector<unsigned char> locked;
+    if (opaque) {
+        std::map<std::tuple<int,int,int>,std::pair<float,size_t>> peaks;
+        for (size_t i=0;i<vertices.size();++i) {
+            const auto &v=vertices[i];
+            float tag=std::abs(v.a);
+            if (v.a>Vertex::Incident) {
+                auto &peak=peaks[{int(std::floor(v.x*.25f)),int(std::floor(v.y*.25f)),int(std::floor(v.z*.25f))}];
+                const float strength=Vertex::incident(v.a).lengthSquared();
+                if (strength>peak.first) peak={strength,i};
+                continue;
+            }
+            if (tag<=1 || tag>=Vertex::Incident || tag==Vertex::SurfacePage) continue;
+            if (locked.empty()) locked.resize(vertices.size());
+            locked[i]=meshopt_SimplifyVertex_Lock;
+        }
+        if (!peaks.empty() && locked.empty()) locked.resize(vertices.size());
+        for (const auto &[key,peak]:peaks)
+            locked[peak.second]=meshopt_SimplifyVertex_Lock;
+    }
+    return meshopt_simplifyWithAttributes(out,indices.data(),indices.size(),&vertices[0].x,
+        vertices.size(),sizeof(Vertex),nullptr,0,nullptr,0,locked.empty()?nullptr:locked.data(),
+        target,tolerance,meshopt_SimplifyLockBorder,&error);
+}
+
 void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> &outputIndices, float ratio,
                   float error, float &surfaceError, bool blended = false) {
     if (v.empty())
@@ -94,6 +124,18 @@ void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> 
             v[i].g *= color.y();
             v[i].b *= color.z();
             v[i].u = v[i].v = -1;
+            // Store the signs of the corner relative to its cube centre
+            // in the unused UV of unit emissive LOD faces. This is local
+            // to the prototype, including after an instance translation.
+            if (!blended && v[i].a>1.f && v[i].a<=Vertex::Magma && face+5<v.size()) {
+                const auto &p=v[face], &q=v[face+2];
+                const float x=2*v[i].x-p.x-q.x+p.nx;
+                const float y=2*v[i].y-p.y-q.y+p.ny;
+                const float z=2*v[i].z-p.z-q.z+p.nz;
+                if (std::abs(std::abs(x)-1)<.001f && std::abs(std::abs(y)-1)<.001f &&
+                    std::abs(std::abs(z)-1)<.001f)
+                    v[i].u=-2.f-float((x>0)+2*(y>0)+4*(z>0));
+            }
             // Alpha-tested sheets lose the cutout at distance. Closed
             // transparent volumes still need their original material tag.
             if (!blended)
@@ -106,7 +148,7 @@ void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> 
     // Keep emissive boundaries when welding, so lamps cannot light an entire wall.
     // Keep corners sharp on transparent surfaces. Smoothing across a
     // right angle would flip the entering/exiting test inside a visible face.
-    meshopt_Stream streams[] = {{&v[0].x, 12, sizeof(Vertex)}, {&v[0].a, sizeof(float), sizeof(Vertex)},
+    meshopt_Stream streams[] = {{&v[0].x, 12, sizeof(Vertex)}, {&v[0].a, 2*sizeof(float), sizeof(Vertex)},
                                {&v[0].nx, 12, sizeof(Vertex)}};
     size_t unique = meshopt_generateVertexRemapMulti(remap.data(), nullptr, v.size(), v.size(), streams,
                                                     blended ? 3 : 2);
@@ -131,9 +173,8 @@ void simplifyPart(const World &w, std::vector<Vertex> &v, std::vector<uint32_t> 
     v = std::move(welded);
     outputIndices.resize(indices.size());
     float achieved = 0;
-    size_t count = meshopt_simplify(
-        outputIndices.data(), indices.data(), indices.size(), &v[0].x, v.size(), sizeof(Vertex),
-        std::max(size_t(36), size_t(indices.size() * ratio) / 3 * 3), error, meshopt_SimplifyLockBorder, &achieved);
+    size_t count = simplifyGeometry(outputIndices.data(),indices,v,
+        std::max(size_t(36),size_t(indices.size()*ratio)/3*3),error,achieved,!blended);
     if (count < 3) {
         outputIndices = indices;
         count = indices.size();
@@ -201,9 +242,8 @@ MeshPtr nextLevel(const MeshPtr &previous, float ratio, float tolerance) {
     mesh->revision = previous->revision;
     mesh->opaqueIndices.resize(indices.size());
     float error = 0;
-    auto count = meshopt_simplify(
-        mesh->opaqueIndices.data(), indices.data(), indices.size(), &src[0].x, src.size(), sizeof(Vertex),
-        std::max(size_t(24), size_t(indices.size() * ratio) / 3 * 3), tolerance, meshopt_SimplifyLockBorder, &error);
+    auto count = simplifyGeometry(mesh->opaqueIndices.data(),indices,src,
+        std::max(size_t(24),size_t(indices.size()*ratio)/3*3),tolerance,error,true);
     if (count < 3 || count >= indices.size())
         return previous;
     mesh->opaqueIndices.resize(count);

@@ -113,6 +113,36 @@ int main(int argc, char **argv) {
         check(editor.setEnvironment({{"night",true}}), "switch to moonlight");
         const auto night = capture("sky-night");
         check(mean(cloudy,night,cloudy.rect()) > 8, "night visibly changes sky, surfaces and reflections");
+        // Subtract a matching sky to remove stars. A continuous cloud field
+        // cannot have large isolated one-pixel jumps near the zenith.
+        v->applyCamera({{"position",QJsonArray{100,95,170}},{"yaw",-28},{"pitch",55}});
+        editor.setEnvironment({{"cloudSpeed",0}});
+        const auto dome=capture("cloud-dome");
+        editor.setEnvironment({{"clouds",false}});
+        const auto stars=capture("cloud-stars");
+        auto cloud=[&](int x,int y){return qBlue(dome.pixel(x,y))-qBlue(stars.pixel(x,y));};
+        // Only measure gradients on the smooth background. Turning on
+        // clouds attenuates the stars too, so bright point sources would
+        // otherwise be mistaken for discontinuities in the noise field.
+        int jumps=0,cloudContrast=0,samples=0;
+        for(int y=2;y<dome.height()-2;++y) for(int x=2;x<dome.width()-2;++x) {
+            const int background=qBlue(stars.pixel(x,y));
+            if (background>64 ||
+                std::abs(background-qBlue(stars.pixel(x-1,y)))>1 ||
+                std::abs(background-qBlue(stars.pixel(x,y-1)))>1 ||
+                std::abs(background-qBlue(stars.pixel(x+1,y)))>1 ||
+                std::abs(background-qBlue(stars.pixel(x,y+1)))>1) continue;
+            ++samples;
+            const auto c=cloud(x,y);
+            cloudContrast=std::max(cloudContrast,std::abs(c));
+            jumps+=std::abs(c-cloud(x-1,y))>4 || std::abs(c-cloud(x,y-1))>4;
+        }
+        std::cout<<"Night dome samples/contrast/jumps "<<samples<<"/"<<cloudContrast<<"/"<<jumps<<std::endl;
+        check(samples>dome.width()*dome.height()/2 && cloudContrast>=3 && jumps<dome.width(),
+              "night cloud lattice continuity");
+        editor.undo();
+        editor.undo();
+        v->applyCamera({{"position",QJsonArray{100,95,170}},{"yaw",-28},{"pitch",-24}});
         editor.undo();
         check(editor.world().environment == day && editor.scene() == waterScene,
               "day settings and scene survive night preview undo");

@@ -79,6 +79,61 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        if (app.arguments().contains("--lamp-flight")) {
+            auto w=wb::World::create({256,42,-30,12,0,true});
+            w.environment.enabled=w.environment.night=true;
+            w.environment.atmosphere=w.environment.clouds=w.environment.shadows=false;
+            wb::StructureAsset a;
+            a.id=a.name="bunker";
+            a.category="open";
+            a.width=a.depth=9; a.height=3; a.pivot={4,0,4};
+            for(int x=0;x<9;++x) for(int z=0;z<9;++z)
+                for(int y=0;y<3;++y)
+                    a.blocks.push_back({x,y,z,x==4 && z==4 && y==2 ? "minecraft:sea_lantern":"minecraft:stone"});
+            w.creation.assets={a};
+            for(int z=-80;z<=80;z+=20) for(int x=-80;x<=80;x+=20) {
+                wb::AssetPreset p; p.id=QString("lamp-%1-%2").arg(x).arg(z); p.assetId=a.id;
+                p.position={float(x),13,float(z)};
+                w.creation.presets.push_back(p);
+            }
+            QString why;
+            const auto file=temp.filePath("bunkers.wbench");
+            check(w.rebuildCreation(why) && wb::saveProject(file,w,why) &&
+                editor.open(QUrl::fromLocalFile(file)),"bunker fixtures");
+            v->setShowInstanceIcons(false);
+            v->setNavigationScale(false); v->setMotionBlur(false);
+            v->setScreenGI(false); v->setBlockGrid(false); v->setAntialiasing(false);
+            const auto stats=v->renderMetrics();
+            const auto shared=qEnvironmentVariableIntValue("WB_DX12_PRESENT")==1;
+            int missing=0, total=0, lowest=255, highest=0;
+            for(int i=0;i<16;++i) {
+                const double alt=1250.+i*3;
+                v->applyCamera({{"position",QJsonArray{i*.26,16.+alt,alt*.017455+i*.12}},
+                                {"yaw",0},{"pitch",-89}});
+                settle();
+                if (shared) check(QTest::qWaitFor([&] {
+                    v->update();
+                    return stats->sharedActive && !stats->sharedPending &&
+                        stats->sharedOutputToken.load()==stats->sharedToken.load();
+                },30000),"bunker scene presented");
+                auto frame=window.grabWindow();
+                check(stats->objectLods>0,"distant bunker LOD active");
+                if (i==0) frame.save("test-output/bunkers.png");
+                for(int z=-80;z<=80;z+=20) for(int x=-80;x<=80;x+=20) {
+                    auto p=v->viewProjection().map(QVector3D(x+.5f,16,z+.5f));
+                    int sx=qRound((p.x()+1)*frame.width()*.5f),sy=qRound((1-p.y())*frame.height()*.5f);
+                    int peak=0;
+                    for(int j=-3;j<=3;++j) for(int k=-3;k<=3;++k)
+                        peak=std::max(peak,frame.pixelColor(sx+j,sy+k).blue());
+                    lowest=std::min(lowest,peak); highest=std::max(highest,peak);
+                    missing+=peak<55;
+                    ++total;
+                }
+            }
+            std::cout<<"Bunker lamps missing "<<missing<<"/"<<total<<", peak range "<<lowest<<"-"<<highest<<std::endl;
+            check(!missing && highest-lowest<55,"subpixel lamps disappeared or pulsed");
+            return 0;
+        }
         if (app.arguments().contains("--pool-optics")) {
             const auto stats=v->renderMetrics();
             const int expected=qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") ? 3 :

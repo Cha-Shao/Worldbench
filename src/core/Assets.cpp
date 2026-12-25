@@ -122,16 +122,30 @@ static float emissionFor(const BlockState &state) {
     const auto &p = state.properties;
     if (id == u"lava" || id == u"lava_cauldron" || id == u"glowstone" || id == u"sea_lantern" ||
         id == u"lantern" || id == u"shroomlight" || id == u"jack_o_lantern" || id == u"fire" ||
-        id == u"end_gateway" || id == u"end_portal" || id.endsWith(u"_froglight"))
+        id == u"end_gateway" || id == u"end_portal" || id == u"beacon" || id == u"conduit" ||
+        id == u"ochre_froglight" || id == u"pearlescent_froglight" || id == u"verdant_froglight")
         return 1.f;
     if (id == u"torch" || id == u"wall_torch" || id == u"end_rod") return 14.f / 15;
     if (id == u"soul_lantern" || id == u"soul_torch" || id == u"soul_wall_torch" ||
-        id == u"soul_fire" || id == u"nether_portal") return 10.f / 15;
+        id == u"soul_fire" || id == u"crying_obsidian") return 10.f / 15;
     if (id == u"magma_block") return 3.f / 15;
-    if (id == u"glow_lichen") return 7.f / 15;
+    if (id == u"nether_portal") return 11.f / 15;
+    if (id == u"light") return std::clamp(p.value("level","15").toInt(),0,15)/15.f;
+    if (id == u"enchanting_table" || id == u"ender_chest") return 7.f / 15;
+    if (id == u"glow_lichen") {
+        for (auto key : {"up","down","east","west","north","south"})
+            if (p.value(key) == "true") return 7.f / 15;
+        return 0;
+    }
+    if (id == u"sculk_catalyst") return 6.f / 15;
+    if (id == u"large_amethyst_bud") return 4.f / 15;
+    if (id == u"medium_amethyst_bud") return 2.f / 15;
+    if (id == u"small_amethyst_bud" || id == u"brown_mushroom" || id == u"brewing_stand" ||
+        id == u"end_portal_frame" || id == u"dragon_egg" || id == u"sculk_sensor" ||
+        id == u"calibrated_sculk_sensor") return 1.f / 15;
     if (id == u"amethyst_cluster") return 5.f / 15;
     if (id == u"cave_vines" || id == u"cave_vines_plant") return p.value("berries") == "true" ? 14.f / 15 : 0;
-    if (id == u"sea_pickle" && p.value("waterlogged") == "true")
+    if (id == u"sea_pickle" && p.value("waterlogged","true") == "true")
         return (3 * std::clamp(p.value("pickles").toInt(), 1, 4) + 3) / 15.f;
     if (id == u"respawn_anchor") {
         const int charges = std::clamp(p.value("charges").toInt(), 0, 4);
@@ -139,7 +153,7 @@ static float emissionFor(const BlockState &state) {
     }
     if (id == u"redstone_torch" || id == u"redstone_wall_torch")
         return p.value("lit") == "false" ? 0 : 7.f / 15;
-    if (p.value("lit") != "true") return 0;
+    if (p.value("lit", (id == u"campfire" || id == u"soul_campfire") ? "true" : "false") != "true") return 0;
     if (id == u"redstone_lamp" || id == u"campfire") return 1.f;
     if (id == u"soul_campfire") return 10.f / 15;
     if (id == u"furnace" || id == u"blast_furnace" || id == u"smoker") return 13.f / 15;
@@ -178,6 +192,8 @@ std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) 
         return m;
     const auto &c = info(Block(b));
     m->emission = emissionFor(state);
+    if (state.name == "minecraft:light") return m;
+    m->magma = state.name == "minecraft:magma_block";
     const bool snow = validSnow(state);
     const float height = snow ? state.properties.value("layers", "8").toInt() / 8.f : b == Slab ? .5f : 1.f;
     m->full = height == 1.f;
@@ -507,6 +523,8 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
         return std::make_shared<BlockModel>();
     auto m = std::make_shared<BlockModel>();
     m->emission = emissionFor(state);
+    if (state.name == "minecraft:light") return m;
+    m->magma = state.name == "minecraft:magma_block";
     const auto bs = m_states.value(state.name);
     QList<QJsonObject> applied;
     auto props = catalog.value(state.name).defaults.properties;

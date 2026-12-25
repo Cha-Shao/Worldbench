@@ -31,7 +31,7 @@ struct BlockModel {
     enum class OpticalCube { None, Ice, Glass };
     std::vector<ModelFace> faces;
     bool full = false, translucent = false, fallback = false;
-    bool leafCube = false;
+    bool leafCube = false, magma = false;
     OpticalCube opticalCube = OpticalCube::None;
     float emission = 0; // Relative self-illumination, independent of face orientation.
     bool hidesFace(const BlockModel &neighbor, bool sameState) const {
