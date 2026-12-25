@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.71",
+      "tag_name": "v1.1.0-pre.72",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.71",
-      "body": "请先保存工程，再通过「帮助 → 检查更新」升级到 1.1.0-pre.71。\n\n- 对照 Java 1.20.1 全部 24135 个方块状态，补齐 88 种光源的发光等级与状态判断。开发文档 §12.85 含完整清单。\n- 岩浆块亮纹和深色外壳分开显示，周围照明保留 3 级。改善近景 DXR 中冰与玻璃对熔岩的反射，并提高静止近景的漫反射采样。\n- 远景简化保留小灯和周围受光面，减少飞过地堡时的闪烁。修复程序化夜空的云层直线接缝。\n\n测试时请开启「环境预览」中的光照和水面反射，在偏好设置中勾选间接光。点击底栏切换渲染模式，靠近场景后确认显示「Wicked · DXR」。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.71/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.71/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.72",
+      "body": "请先保存工程，再通过「帮助 → 检查更新」升级到 1.1.0-pre.72。\n\n- 开启「环境预览 → 大气 · 空气透视」，调节大气浓度即可比较灯光和熔岩周围的有色辉光，水面反射也会随之变化。\n- 近景 Wicked · DXR 下冰和玻璃反射局部辉光。反射光线再穿过玻璃或冰时加入有限厚度的折射近似。直视透射和水下画面保持原样。\n- 将 LightLab 作为长期渲染基准，提供 88 种发光方块、209 个展位和 14 个专项区域。请使用本机 Java 1.20.1 资源包，下载副本到可写目录。\n\n[LightLab 工程](https://github.com/DanielFQZ/Worldbench/raw/refs/tags/v1.1.0-pre.72/tests/LightLab/LightLab.wbench) · [展位导览](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.72/tests/LightLab/Guide.html) · [本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.72/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.72/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.71-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.71/Worldbench-1.1.0-pre.71-setup.exe",
-          "size": 51499160,
-          "digest": "sha256:758877ec62e8b81a5c7b31e34504bdf41fa8078591e58b23d248987b136c8a5c"
+          "name": "Worldbench-1.1.0-pre.72-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.72/Worldbench-1.1.0-pre.72-setup.exe",
+          "size": 51530768,
+          "digest": "sha256:47f041ea1b2b8055af2ed4bc762a38362e5763fd074ca2e5c6d233ddca82aa4f"
         },
         {
-          "name": "Worldbench-1.1.0-pre.71-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.71/Worldbench-1.1.0-pre.71-win-x64.zip",
-          "size": 66815585,
-          "digest": "sha256:36f5e609ef64401f4697d572da31a79aa75759030befb74be6e2a1f641b8db05"
+          "name": "Worldbench-1.1.0-pre.72-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.72/Worldbench-1.1.0-pre.72-win-x64.zip",
+          "size": 65598857,
+          "digest": "sha256:3014a2d1be20baf3e8720d9f9d3c11cf40f792e55695fd95f758d2ce500c966b"
         }
       ]
     }
