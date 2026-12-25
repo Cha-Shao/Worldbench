@@ -7,6 +7,9 @@ ColumnLayout {
     id: body
     required property var host
     required property var current
+    required property var boardView
+    required property var layoutData
+    readonly property int padding: boardView.cardPadding
     readonly property string nodeId: current?.id || ""
     readonly property var macros: host.macroTools
     readonly property string hint: {
@@ -20,7 +23,7 @@ ColumnLayout {
 
      Loader {
       active:body.current?.type==="macro";visible:active
-      Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
+      Layout.leftMargin:body.padding;Layout.rightMargin:body.padding;Layout.fillWidth:true
       sourceComponent:RowLayout {
        spacing:3
        WorkbenchButton {objectName:"unpackMacro";leftPadding:2;rightPadding:2;text:qsTr("展开编辑");Layout.fillWidth:true;onClicked:body.macros.unpack(body.nodeId)}
@@ -33,11 +36,11 @@ ColumnLayout {
       }
      }
      ColumnLayout {
-      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       visible:pad.visible
-      Label {
-       Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary
-       text:pad.shapes?qsTr("拖动白点 · 单击加点 · 右键删点\nShift 拖动或按住中键移动同组形状"):pad.remap?qsTr("拖动调节 · 单击加点 · 右键删点"):qsTr("拖动两端调整方向和范围")
+      Repeater {
+       model:body.layoutData.instructions
+       Label {required property string modelData;text:modelData;wrapMode:Text.NoWrap;color:Theme.secondary}
       }
       WorkbenchComboBox {
        visible:pad.remap;Layout.fillWidth:true
@@ -90,7 +93,7 @@ ColumnLayout {
          required property var modelData
          visible:modelData[0]!=="width" || pad.figure.kind===2
          Layout.fillWidth:true
-         Label {text:shapeRow.modelData[1];color:Theme.secondary;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight}
+         Label {text:shapeRow.modelData[1];color:Theme.secondary;Layout.fillWidth:true;wrapMode:Text.NoWrap}
          WorkbenchSpinBox {
           objectName:"shape_"+shapeRow.modelData[0]
           readonly property int factor:shapeRow.modelData[0]==="group"?1:1000
@@ -107,7 +110,7 @@ ColumnLayout {
       }
      }
      Loader {
-      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       active:body.current?.type==="subgraph";visible:active
       sourceComponent:Component {
        ReferencePicker {
@@ -126,25 +129,26 @@ ColumnLayout {
       }
      }
      WorkbenchButton {
-      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       visible:body.host.terrainMode && body.current?.type==="image_input"
       text:body.current?.parameters.bitmap?qsTr("重新定位 PNG…"):qsTr("选择 PNG…")
       objectName:"terrainSelectImage";onClicked:body.host.selectBitmap(body.nodeId,false)
      }
      WorkbenchButton {
-      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       visible:body.host.terrainMode && body.current?.type==="image_input"
       text:(body.current?.parameters.bitmap||"").startsWith("png:")?qsTr("替换已嵌入的 PNG…"):qsTr("嵌入 PNG（≤ 512 KiB）…")
       onClicked:body.host.selectBitmap(body.nodeId,true)
      }
      RowLayout {
       visible:body.host.terrainMode && !!body.nodeId
-      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       WorkbenchComboBox {
        id:bitmapMode;Layout.fillWidth:true; Layout.minimumWidth:0;model:[qsTr("节点位图"),qsTr("数值蒙版 · 16 位"),qsTr("湿度 / 侵蚀 / 沉积 RGB")]
       }
       WorkbenchButton {
-       objectName:"exportTerrainField";text:qsTr("导出…");implicitWidth:66
+       objectName:"exportTerrainField";text:qsTr("导出…");Layout.minimumWidth:66
+       leftPadding:6;rightPadding:6
        enabled:bitmapMode.currentIndex!==2||!body.host.unbuilt
        onClicked:body.host.exportBitmap(body.nodeId,bitmapMode.currentIndex)
       }
@@ -152,41 +156,33 @@ ColumnLayout {
      Repeater {
       id:numericFields
       // Keep editors alive when the values or node positions change.
-      property string keys:{
-       const n=body.current
-       if(!n)return ""
-       return Object.keys(Object.assign({},body.host.nodeSpec(n).parameters,n.parameters))
-           .filter(k=>!["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(k)).join("|")
-      }
+      property string keys:Object.keys(body.layoutData.fields).join("|")
       model:keys?keys.split("|"):[]
       delegate:GridLayout {
        id:row
-       readonly property bool inlineValue: !material && !weighted && !choices && !blendMode && !["colorA","colorB","biome","assetId"].includes(modelData) && (typeof fieldValue==="number" || typeof fieldValue==="boolean")
-       columns:inlineValue?2:1;columnSpacing:4;rowSpacing:2
+       readonly property var field:body.layoutData.fields[modelData] || {}
+       readonly property bool inlineValue:!!field.inlineValue
+       columns:inlineValue?2:1;columnSpacing:body.boardView.columnGap;rowSpacing:2
        required property string modelData
-       Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
        readonly property var current:body.current
        readonly property string kind:current?.type||""
-       readonly property var fieldValue:current?(current.parameters[modelData]??body.host.nodeSpec(current).parameters[modelData]):undefined
-       readonly property bool blendMode:kind==="combine" && modelData==="mode"
-       readonly property var choices:body.host.spec(kind).choices?.[modelData]||
-           ({vectorMode:[qsTr("兼容引导图"),qsTr("角度与强度"),qsTr("X / Z 双轴")],boundary:[qsTr("钳制"),qsTr("镜像"),qsTr("循环")],
-             blurMode:[qsTr("十字平滑"),qsTr("方向性"),qsTr("保边")],field:kind==="erode"?[qsTr("冲刷后高度"),qsTr("流量"),qsTr("侵蚀量"),qsTr("沉积量")]:null})[modelData]
+       readonly property var fieldValue:field.value
+       readonly property bool blendMode:!!field.blendMode
+       readonly property var choices:field.choices
        readonly property bool option:["extend","linear","rawGradient","bipolar","relative","rift","rgb"].includes(modelData)
        readonly property bool material:modelData==="block"||modelData==="under"
        readonly property bool weighted:modelData==="assets"||modelData==="alternatives"
-       readonly property var exported:kind==="macro"?macros.display(current.parameters.definition).fields.find(f=>f.key===modelData):null
        readonly property var sensitivity:macros.sensitivity(current,modelData)
        visible:fieldValue!==undefined && !(kind==="combine" && modelData==="softness" && (current?.parameters.mode||0)>1)
        Label {
-        text:row.exported?.label||body.host.paramName(row.modelData)
-        Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; maximumLineCount:2
-        elide:Text.ElideRight; color:Theme.secondary
-        ToolTip.visible:truncated && hover.hovered; ToolTip.text:text; ToolTip.delay:300
-        HoverHandler {id:hover}
+        objectName:"pcgParamLabel_"+row.modelData
+        text:row.field.label || ""
+        textFormat:Text.PlainText
+        Layout.fillWidth:true; wrapMode:Text.NoWrap; color:Theme.secondary
        }
        Loader {
-        Layout.fillWidth:!row.inlineValue; Layout.preferredWidth:row.inlineValue?104:-1
+        Layout.fillWidth:!row.inlineValue; Layout.preferredWidth:row.inlineValue?body.boardView.editorWidth:-1
         sourceComponent:(row.modelData==="colorA"||row.modelData==="colorB")?colorField:row.modelData==="biome"?biomeField:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.choices?choiceField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
                         typeof row.fieldValue==="boolean"?toggleField:textField
        }
@@ -324,7 +320,7 @@ ColumnLayout {
      Image {
       id: fieldPreview
       objectName: "pcgFieldPreview_" + body.nodeId
-      Layout.fillWidth:true; Layout.leftMargin:12; Layout.rightMargin:12
+      Layout.fillWidth:true; Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       // Reserve the square even before the first layout assigns the image its width.
       Layout.preferredHeight:body.width-Layout.leftMargin-Layout.rightMargin
       fillMode:Image.PreserveAspectFit; cache:false

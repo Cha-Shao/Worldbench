@@ -2,6 +2,7 @@
 #include "ViewportRenderer.h"
 #include <QCoreApplication>
 #include <QCursor>
+#include <QQuaternion>
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
 #include <QJsonArray>
@@ -146,6 +147,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     QSettings settings;
     m_snapEnabled = settings.value("input/transformSnap", false).toBool();
     m_rawInput = settings.value("input/raw", true).toBool();
+    m_invertMiddleShift = settings.value("input/invertMiddleShift", true).toBool();
     m_flightInertia = settings.value("input/flightInertia", true).toBool();
     m_sensitivity = std::clamp(settings.value("input/sensitivity", .12).toDouble(), .01, 1.0);
     setSampleCount(settings.value("rendering/antialiasing", true).toBool() ? 4 : 1);
@@ -943,7 +945,11 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
             (m_editor->selectedNode() != m_focusedPlacement ||
              QVector3D::dotProduct(m_pivot - m_camera, forward()) <= .01f))
             m_focusedPlacement.clear();
-        if (!wasNavigating && m_editor && m_focusedPlacement.isEmpty()) {
+        if (e->button() == Qt::MiddleButton)
+            m_focusedPlacement.clear();
+        if (e->button() == Qt::MiddleButton && m_hit.valid) {
+            m_pivot = m_hit.position;
+        } else if (!wasNavigating && m_editor && m_focusedPlacement.isEmpty()) {
             // Freeze a pivot on the view axis for this gesture. Picking at the cursor
             // forces the camera to realign on the first orbit delta and causes a snap.
             const auto direction = forward();
@@ -1198,6 +1204,11 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         (e->key() == Qt::Key_W || e->key() == Qt::Key_A || e->key() == Qt::Key_S || e->key() == Qt::Key_D ||
          e->key() == Qt::Key_Q || e->key() == Qt::Key_E))
         beginBuilderNavigation();
+    if (e->key() == Qt::Key_Shift && m_buttons.testFlag(Qt::MiddleButton)) {
+        m_reverse = true;
+        e->accept();
+        return;
+    }
     if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
         if (m_builder->tool() == "sculpt" && (matchesShortcut(e, m_editor->shortcut("brushSmaller")) ||
                                               matchesShortcut(e, m_editor->shortcut("brushLarger")))) {
@@ -1274,7 +1285,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             e->accept();
             return;
         }
-        if (e->key() == Qt::Key_F) {
+        if (matchesShortcut(e, m_editor->shortcut("focus"))) {
             resetCamera();
             e->accept();
             return;
@@ -1449,7 +1460,7 @@ void Viewport::advanceNavigation() {
             move -= QVector3D(0, 1, 0);
         const auto target = move.normalized() * m_speed * (m_keys.contains(Qt::Key_Shift) ? 3.f : 1.f);
         QVector3D displacement;
-        if (m_flightInertia) {
+        if (flightInertia()) {
             // Exact integration of exponential acceleration/braking, independent of tick rate.
             const float tau = move.isNull() ? .09f : .12f;
             const float decay = std::exp(-dt / tau);
@@ -1514,28 +1525,54 @@ Viewport::~Viewport() {
     endRawInput();
     QCoreApplication::instance()->removeNativeEventFilter(this);
 }
+void Viewport::setNavigationSource(Viewport *source) {
+    if (source == this || source == m_navigationSource || (source && source->navigationSource()))
+        return;
+    if (m_navigationSource)
+        disconnect(m_navigationSource, &Viewport::navigationSettingsChanged, this, &Viewport::navigationSettingsChanged);
+    m_navigationSource = source;
+    if (source)
+        connect(source, &Viewport::navigationSettingsChanged, this, &Viewport::navigationSettingsChanged);
+    emit navigationSourceChanged();
+    emit navigationSettingsChanged();
+}
+void Viewport::setInvertMiddleShift(bool value) {
+    if (m_navigationSource)
+        return m_navigationSource->setInvertMiddleShift(value);
+    if (m_invertMiddleShift == value)
+        return;
+    m_invertMiddleShift = value;
+    QSettings().setValue("input/invertMiddleShift", value);
+    emit navigationSettingsChanged();
+}
 void Viewport::setRawInput(bool value) {
+    if (m_navigationSource)
+        return m_navigationSource->setRawInput(value);
     stopInput();
     m_rawInput = value;
     QSettings().setValue("input/raw", value);
-    emit cameraChanged();
+    emit navigationSettingsChanged();
 }
 void Viewport::setSensitivity(double value) {
+    if (m_navigationSource)
+        return m_navigationSource->setSensitivity(value);
     if (!std::isfinite(value))
         return;
     m_sensitivity = std::clamp(value, .01, 1.0);
     QSettings().setValue("input/sensitivity", m_sensitivity);
-    emit cameraChanged();
+    emit navigationSettingsChanged();
 }
 void Viewport::setFlightInertia(bool value) {
+    if (m_navigationSource)
+        return m_navigationSource->setFlightInertia(value);
     m_flightInertia = value;
     m_velocity = {};
     QSettings().setValue("input/flightInertia", value);
-    emit cameraChanged();
+    emit navigationSettingsChanged();
 }
 void Viewport::beginRawInput() {
 #ifdef Q_OS_WIN
-    if (!m_rawInput || m_rawActive || !window())
+    if (!rawInput() || m_rawActive || !window())
         return;
     RAWINPUTDEVICE device{1, 2, 0, reinterpret_cast<HWND>(window()->winId())};
     if (!RegisterRawInputDevices(&device, 1, sizeof(device)))
@@ -1589,18 +1626,30 @@ void Viewport::navigate(float dx, float dy) {
     if (!std::isfinite(dx) || !std::isfinite(dy) || (dx == 0 && dy == 0))
         return;
     const float radius = std::max(.01f, (m_camera - m_pivot).length());
-    const float distance = std::max(5.f, radius), scale = float(m_sensitivity / .2);
-    if (m_buttons.testFlag(Qt::MiddleButton) ||
+    const float rate = float(sensitivity());
+    const float distance = std::max(5.f, radius), scale = rate / .2f;
+    const bool middle = m_buttons.testFlag(Qt::MiddleButton);
+    const bool pan = m_reverse != invertMiddleShift();
+    if ((middle && pan) ||
         (m_buttons.testFlag(Qt::LeftButton) && m_buttons.testFlag(Qt::RightButton))) {
         QVector3D move = (-right() * dx + QVector3D(0, 1, 0) * dy) * (distance * .0015f * scale);
         m_focusedPlacement.clear();
         m_camera += move;
         m_pivot += move;
+    } else if (middle) {
+        // Rotate both the camera offset and the view to keep an off-axis hit under the pointer.
+        const float yawDelta = dx * rate;
+        const float pitch = std::clamp(m_pitch - dy * rate, -89.f, 89.f);
+        const auto rotation = QQuaternion::fromAxisAndAngle(0, 1, 0, -yawDelta) *
+                              QQuaternion::fromAxisAndAngle(right(), pitch - m_pitch);
+        m_camera = m_pivot + rotation.rotatedVector(m_camera - m_pivot);
+        m_yaw += yawDelta;
+        m_pitch = pitch;
     } else if (m_altNav && m_buttons.testFlag(Qt::RightButton))
         m_camera += forward() * (dx - dy) * distance * .005f * scale;
     else {
-        m_yaw += dx * float(m_sensitivity);
-        m_pitch = std::clamp(m_pitch - dy * float(m_sensitivity), -89.f, 89.f);
+        m_yaw += dx * rate;
+        m_pitch = std::clamp(m_pitch - dy * rate, -89.f, 89.f);
         if (m_altNav)
             m_camera = m_pivot - forward() * radius;
         else

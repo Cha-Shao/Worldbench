@@ -393,7 +393,14 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             check(editor.world().creation.graphs.front().connections.empty(), "Alt click on outer half disconnects input");
             auto *preview = named("pcgWirePreview"), *outputLabel = named("pcgPinLabel_constant:out");
             check(preview && outputLabel, "output label and preview found");
-            const auto labelOrigin = center(outputLabel), nearOutput = output-QPoint(70,10);
+            const auto labelOrigin = center(outputLabel), nearOutput = output+QPoint(24,-8);
+            auto *surfaceLabel = named("pcgPinLabel_surface:value");
+            auto *depthLabel = named("pcgParamLabel_depth");
+            check(surfaceLabel && depthLabel && surfaceLabel->mapToItem(other,{0,0}).x()==12 &&
+                  depthLabel->mapToItem(other,{0,0}).x()==12 && previewTop.x()==12 &&
+                  qAbs(card->width()-outputLabel->mapToItem(card,{outputLabel->width(),0}).x()-12)<.1 &&
+                  depthLabel->property("lineCount").toInt()==1 && depthLabel->width()>=depthLabel->implicitWidth()-1 &&
+                  other->width()>card->width(), "port and field labels share padding and expand a card for one line");
             QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,outsideInput);
             QTest::mouseMove(window,nearOutput,20);
             check(QTest::qWaitFor([&]{return canvas->property("snapped").toBool();},1000) &&
@@ -401,9 +408,9 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                   center(outputLabel)==labelOrigin &&
                   (center(out)-preview->mapToScene(preview->property("a").toPointF()).toPoint()).manhattanLength() <= 1,
                   "reverse snap pulls only the output dot and wire by thirty percent");
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,outsideOutput);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,nearOutput);
             check(editor.world().creation == original && pin("constant:out")==output,
-                  "reverse drag between outer halves restores connection");
+                  "reverse drag snaps before entering the card and releases at a distance");
             const auto empty = output + QPoint(60,125);
             dragPort(input,empty);
             check(editor.world().creation.graphs.front().connections.empty(), "drag input to empty canvas disconnects");
@@ -431,7 +438,7 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             QTest::mouseMove(window,header,20);
             check(QTest::qWaitFor([&]{return inputB->property("hot").toBool();},1000),
                   "card header prefers free B over occupied A");
-            const auto nearA = centerA+QPoint(80,10);
+            const auto nearA = centerA-QPoint(24,8);
             QTest::mouseMove(window,nearA,20);
             check(QTest::qWaitFor([&]{return inputA->property("hot").toBool();},1000) &&
                   (center(inputA)-centerA-(nearA-centerA)*.3).manhattanLength() <= 1 && center(inputLabel)==labelA,
@@ -441,13 +448,22 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                   !inputB->property("hot").toBool() && canvas->property("snapped").toBool(),
                   "full input row selects occupied A precisely");
             const auto pulled = center(inputA);
-            check(pulled==target->mapToScene({30,53}).toPoint() && center(inputLabel)==labelA &&
-                  pulled.x() < inputLabel->mapToScene({0,0}).x() &&
+            check(pulled==target->mapToScene({3,53}).toPoint() && center(inputLabel)==labelA &&
+                  pulled.x()+7 < inputLabel->mapToScene({0,0}).x() &&
                   (pulled-preview->mapToScene(preview->property("b").toPointF()).toPoint()).manhattanLength() <= 1 &&
                   editor.world().creation == branched, "socket and preview stop before the fixed label without editing graph");
             if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
                 window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-snap.png");
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,header);
+            const auto nearHeader = header-QPoint(0,39);
+            QTest::mouseMove(window,nearHeader-QPoint(0,24),20);
+            check(QTest::qWaitFor([&]{return !canvas->property("snapped").toBool();},1000),
+                  "leaving the card's attraction radius clears the target");
+            QTest::mouseMove(window,nearHeader,20);
+            check(QTest::qWaitFor([&]{return inputB->property("hot").toBool();},1000),
+                  "approaching a header from above prefers the free input");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-approach.png");
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,nearHeader);
             const auto &connections = editor.world().creation.graphs.front().connections;
             check(connections.size()==3 && connections.back().toNode==multiply && connections.back().toPort=="b" &&
                   pin(multiply+":a")==centerA, "release uses final snap target and resets attraction");
@@ -508,6 +524,16 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             check(editor.world().creation == branched, "replacement and node creation each undo once");
             const auto originalZoom = canvas->property("zoom").toDouble();
             canvas->setProperty("zoom",originalZoom*.65);
+            const auto scaledSource = pin("constant:out"), scaledInput = pin(multiply+":a");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,scaledSource);
+            QTest::mouseMove(window,scaledInput-QPoint(27,0),20);
+            check(QTest::qWaitFor([&]{return canvas->property("snapped").toBool();},1000),
+                  "zoomed out canvas snaps at the same screen distance");
+            QTest::mouseMove(window,scaledInput-QPoint(36,0),20);
+            check(QTest::qWaitFor([&]{return !canvas->property("snapped").toBool();},1000),
+                  "zoomed out canvas releases the target outside the screen radius");
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,scaledInput-QPoint(36,0));
             auto *branch = named("pcgWire_"+multiply+"_a");
             check(branch, "branch available after undo");
             const auto mid = (pin("constant:out")+pin(multiply+":a"))/2;
@@ -538,7 +564,7 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             QTest::keyClick(window,Qt::Key_Escape);
             check(QTest::qWaitFor([&]{return !picker->property("visible").toBool();},1000) &&
                   editor.revision()==beforeOutputDrag, "closing the picker preserves every output branch and history");
-            dragPort(centerA,(output+centerA)/2);
+            dragPort(centerA,(output+centerA)/2-QPoint(10,0));
             check(editor.world().creation.graphs.front().connections==original.graphs.front().connections,
                   "dropping a tail where its hidden curve used to be disconnects just that branch");
             editor.undo();
@@ -560,7 +586,20 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             check(editor.world().creation == original && canvas->property("mode").toString().isEmpty(),
                   "Escape cancels loose wire");
 
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,named("pcgNode_constant")->mapToScene({60,16}).toPoint());
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,(input+output)/2);
+            check(!picker->property("visible").toBool() && editor.world().creation==original,
+                  "double clicking a card or wire does not add a node");
             QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,empty);
+            check(QTest::qWaitFor([&]{return picker->property("visible").toBool();},1000),
+                  "right click on blank canvas opens node search");
+            const auto rightWhere=picker->property("where");
+            QTest::keyClick(window,Qt::Key_Escape);
+            check(QTest::qWaitFor([&]{return !picker->property("visible").toBool();},1000),"close right-click search");
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,empty);
+            check(QTest::qWaitFor([&]{return picker->property("visible").toBool();},1000) &&
+                  picker->property("where")==rightWhere && canvas->property("mode").toString().isEmpty(),
+                  "double click opens the same picker at the same position and ends box selection");
             QTest::qWait(100);
             for (auto k : QByteArray("PERLIN")) QTest::keyClick(window,Qt::Key(k));
             QTest::keyClick(window,Qt::Key_Return);
@@ -572,6 +611,11 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             check(noise && noisePreview && seed && fold &&
                   QTest::qWaitFor([&]{return noisePreview->property("status").toInt()==1;},3000),
                   "new noise card has a live field and seed control");
+            auto *scaleLabel=named("pcgParamLabel_scale");
+            check(scaleLabel && scaleLabel->property("lineCount").toInt()==1 &&
+                  scaleLabel->width()>=scaleLabel->implicitWidth()-1 && noise->width()>named("pcgNode_constant")->width() &&
+                  pin(noiseId+":out")==noise->mapToScene({noise->width(),53}).toPoint(),
+                  "wide noise node keeps scale label on one line and socket on its right edge");
             const auto beforeSeed=noisePreview->property("source").toUrl();
             const auto beforeEdit=editor.world().creation;
             QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,named("pcgNode_constant")->mapToScene({50,15}).toPoint());
@@ -645,6 +689,22 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             editor.undo();
             check(editor.graphData(graphId)==savedLayout && editor.world().creation==original,
                   "automatic spacing takes no undo step");
+            editor.setLanguage("en");
+            const bool translated = QTest::qWaitFor([&] {
+                auto *label=named("pcgParamLabel_probability"), *node=named("pcgNode_surface");
+                return label && node && label->property("text").toString()=="Weight by probability" &&
+                       label->property("lineCount").toInt()==1 && label->width()>=label->implicitWidth()-1 &&
+                       qAbs(label->mapToItem(node,{0,0}).x()-12)<.1 && node->width()>=label->implicitWidth()+24+104;
+            },1500);
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-en.png");
+            if (!translated) {
+                auto *label=named("pcgParamLabel_probability"), *node=named("pcgNode_surface");
+                if (label && node) qWarning() << "Translated label" << label->property("text") << label->width()
+                    << label->implicitWidth() << label->mapToItem(node,{0,0}) << node->width();
+            }
+            check(translated,"live language change expands the card for the longer translated parameter");
+            editor.setLanguage("zh-CN");
         }
         item->setVisible(false);
         object->deleteLater();

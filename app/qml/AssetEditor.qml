@@ -1208,6 +1208,7 @@ Item {
                             objectName: "assetPreviewViewport"
                             anchors.fill: parent
                             editor: root.controller.assetInspector
+                            navigationSource: root.controller.cameraController
                             builder: root.builder
                             textureAnisotropy: root.controller.cameraController?.textureAnisotropy ?? 8
                         }

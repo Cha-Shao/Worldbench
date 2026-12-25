@@ -39,6 +39,58 @@ static void check(bool b, const char *what) {
     if (!b)
         throw std::runtime_error(what);
 }
+static void checkNavigation(Viewport *scene, Viewport *view) {
+    check(scene && view && (scene == view || view->navigationSource() == scene),
+          "viewport shares main input preferences");
+    const auto sceneCamera = scene->cameraState();
+    const auto rate = scene->sensitivity();
+    const bool raw = scene->rawInput(), inertia = scene->flightInertia(), inverted = scene->invertMiddleShift();
+    scene->setRawInput(true);
+    scene->setFlightInertia(!inertia);
+    scene->setSensitivity(.24);
+    check(view->rawInput() && view->flightInertia()!=inertia && view->sensitivity()==.24,
+          "open viewport follows input changes immediately");
+    scene->setRawInput(false);
+    auto *window = view->window();
+    check(QTest::qWaitFor([&]{return view->width()>60 && view->height()>60 && view->isVisible();},1500),
+          "viewport has received its layout before mouse navigation");
+    for (bool shiftOrbit : {true, false}) {
+        scene->setInvertMiddleShift(shiftOrbit);
+        for (bool shift : {true, false}) {
+            view->resetCamera();
+            const auto start = view->mapToScene({view->width()*.54,view->height()*.56}).toPoint();
+            const auto end = start + QPoint(20,8);
+            const auto mods = shift ? Qt::ShiftModifier : Qt::NoModifier;
+            const auto camera = view->camera();
+            const auto before = view->viewProjection();
+            const auto yaw = view->cameraState()["yaw"].toDouble();
+            QTest::mousePress(window,Qt::MiddleButton,mods,start);
+            const auto pivot = view->orbitPivot();
+            check(view->camera()==camera && (!view->hit().valid || pivot==view->hit().position),
+                  "middle press keeps camera still and anchors the hit");
+            QMouseEvent move(QEvent::MouseMove,end,window->mapToGlobal(end),Qt::NoButton,Qt::MiddleButton,mods);
+            QCoreApplication::sendEvent(window,&move);
+            QTest::mouseRelease(window,Qt::MiddleButton,mods,end);
+            const auto delta = view->camera()-camera;
+            const auto rotation = view->cameraState()["yaw"].toDouble()-yaw;
+            if (shift == shiftOrbit) {
+                const QVector4D p(pivot,1);
+                check(std::abs(rotation-4.8)<.001 && view->orbitPivot()==pivot &&
+                      ((before*p).toVector3DAffine()-(view->viewProjection()*p).toVector3DAffine()).length()<.001,
+                      "middle orbit uses main sensitivity and holds the pivot under the cursor");
+            } else {
+                check(rotation==0 && delta.length()>.001 && (view->orbitPivot()-pivot-delta).length()<.001,
+                      "middle pan moves camera and pivot without rotating");
+            }
+        }
+    }
+    scene->setInvertMiddleShift(inverted);
+    scene->setRawInput(raw);
+    scene->setSensitivity(rate);
+    scene->setFlightInertia(inertia);
+    view->resetCamera();
+    check(view==scene || scene->cameraState()==sceneCamera, "preview navigation leaves scene camera alone");
+}
 // These inline integration suites use StabilityBridge declared by StabilityUiTests.
 // clang-format off
 #include "StabilityUiTests.h"
@@ -1851,6 +1903,14 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (app.arguments().contains("--preferences-only")) {
+            checkNavigation(v,v);
+            auto *invert = win->findChild<QObject *>("invertMiddleShift");
+            check(invert && v->invertMiddleShift(), "Shift plus middle mouse orbits by default");
+            for (bool enabled : {false,true}) {
+                check(QMetaObject::invokeMethod(invert,"toggle") && QMetaObject::invokeMethod(invert,"toggled") &&
+                      v->invertMiddleShift()==enabled && QSettings().value("input/invertMiddleShift").toBool()==enabled,
+                      "middle mouse mapping toggles and persists");
+            }
             editor.setShortcut("focus", "Ctrl+Space");
             check(editor.shortcut("assetLibrary") == "Shift+Space",
                   "upgrade preserves custom Ctrl Space owner");
