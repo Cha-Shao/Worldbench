@@ -1,6 +1,7 @@
 #include "Editor.h"
 #include "Viewport.h"
 #include "core/Project.h"
+#include "core/LiquidSurface.h"
 #include <QBuffer>
 #include <QDir>
 #include <QGuiApplication>
@@ -78,6 +79,92 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        if (app.arguments().contains("--pool-optics")) {
+            const auto stats=v->renderMetrics();
+            const int expected=qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") ? 3 :
+                qEnvironmentVariableIntValue("WB_DX12_INTEROP");
+            const QString base=QString("test-output/optics-%1-").arg(expected);
+            v->setShowInstanceIcons(false);
+            v->setMotionBlur(false);
+            v->setScreenGI(false);
+            v->setBlockGrid(false);
+            v->setNavigationScale(false);
+            v->setAntialiasing(false);
+            auto capture=[&](const wb::World &w,QString name,QJsonArray pos,int pitch) {
+                QString why;
+                const auto path=temp.filePath(name+".wbench");
+                check(wb::saveProject(path,w,why) && editor.open(QUrl::fromLocalFile(path)),"load optics scene");
+                v->applyCamera({{"position",pos},{"yaw",0},{"pitch",pitch}});
+                settle();
+                const auto start=v->frameCounter()->load();
+                check(QTest::qWaitFor([&] {
+                    v->update();
+                    return !v->navigatingRays() && !stats->uploadPending && !editor.meshBusy() &&
+                        v->frameCounter()->load()>start+2 && stats->rendererStatus==expected &&
+                        stats->sharedActive==(expected!=0) && !stats->rayPending &&
+                        stats->sharedToken.load()==stats->sharedOutputToken.load() &&
+                        stats->renderedMeshRevision.load()==editor.scene()->revision &&
+                        (expected!=3 || (stats->rayFrames>0 && stats->rayInstances>0));
+                },30000),"optics renderer failed to converge");
+                const auto result=window.grabWindow().convertToFormat(QImage::Format_RGB32);
+                check(result.save(base+name+".png"),"save optics evidence");
+                return result;
+            };
+            auto pool=wb::World::create({128,42,-20,12,0,true});
+            auto ice=pool.intern({"minecraft:ice",{}});
+            pool.environment.enabled=true;
+            pool.environment.clouds=pool.environment.shadows=pool.environment.waterWaves=false;
+            pool.environment.water=pool.environment.waterReflections=true;
+            for(int x=-15;x<15;++x) {
+                for(int z=-2;z<12;++z) pool.setBlock(x,13,z,wb::Water);
+                for(int y=13;y<=23;++y) pool.setBlock(x,y,-6,wb::Stone);
+            }
+            const QJsonArray eye{0,18,13};
+            const auto empty=capture(pool,"baseline",eye,-17);
+            for(int x=-8;x<8;++x) for(int y=14;y<20;++y)
+                if (x< -1 || x>=1) pool.setBlock(x,y,-3,x<0 ? ice : wb::Glass);
+            const auto panels=capture(pool,"panels",eye,-17);
+            const auto gain=[&](QVector3D p) {
+                const auto q=v->viewProjection()*QVector4D(p,1);
+                const auto center=QPoint(qRound(panels.width()*.5*(1+q.x()/q.w())),
+                                         qRound(panels.height()*.5*(1-q.y()/q.w())));
+                const auto box=QRect(center-QPoint(65,50),QSize(131,101));
+                check(panels.rect().contains(box),"pool sample inside viewport");
+                double delta=0;
+                for(int y=box.top();y<=box.bottom();++y) for(int x=box.left();x<=box.right();++x) {
+                    const auto a=panels.pixelColor(x,y),b=empty.pixelColor(x,y);
+                    delta+=std::abs(a.red()-b.red())+std::abs(a.green()-b.green())+std::abs(a.blue()-b.blue());
+                }
+                return delta/(3*box.width()*box.height());
+            };
+            const float mirrorY=2*wb::liquidSurface(13)-17;
+            const auto left=gain({-4.5f,mirrorY,-2}),right=gain({4.5f,mirrorY,-2});
+            std::cout<<"Pool mode "<<expected<<" ice/ glass reflected MAD "<<left<<" / "<<right
+                     <<" ray frames "<<stats->rayFrames.load()<<std::endl;
+            check(left>1 && right>.5,"both ice and glass visible in the raised pool reflection");
+
+            auto hall=wb::World::create({128,42,-20,12,0,true});
+            const auto lamp=hall.intern({"minecraft:sea_lantern",{}});
+            const auto warm=hall.intern({"minecraft:glowstone",{}});
+            hall.environment.enabled=hall.environment.night=true;
+            hall.environment.clouds=hall.environment.atmosphere=false;
+            for(int x=-18;x<=18;++x) {
+                for(int z=-10;z<=15;++z) hall.setBlock(x,12,z,wb::Stone);
+                for(int z=-10;z<=-5;++z)
+                    for(int y=13;y<9-z;++y) hall.setBlock(x,y,z,wb::Stone);
+                for(int y=13;y<25;++y)
+                    hall.setBlock(x,y,-10,y==20 && std::abs(x)%7<2 ? lamp : wb::Stone);
+            }
+            for(int x:{-5,5}) {
+                for(int y=13;y<17;++y) hall.setBlock(x,y,1,wb::Stone);
+                hall.setBlock(x,17,1,x<0 ? warm : lamp);
+                for(auto d:{QPoint(-1,0),QPoint(1,0),QPoint(0,-1),QPoint(0,1)})
+                    hall.setBlock(x+d.x(),13,1+d.y(),wb::Stone);
+            }
+            v->setScreenGI(true);
+            capture(hall,"night",{.5,19,14},-15);
+            return 0;
+        }
         if (app.arguments().contains("--renderer-switch")) {
             auto world = wb::World::create({128,42,-60,12,0,true});
             auto ice=world.intern({"minecraft:ice",{}});

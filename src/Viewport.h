@@ -29,7 +29,7 @@ struct RenderMetrics {
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
         objectBatches{0};
     std::atomic_bool visibleWater{false}, seaPreview{false};
-    std::atomic_int seaSurface{0};
+    std::atomic<float> seaSurface{0};
     std::atomic_bool uploadPending{false}, uploadFailed{false};
     std::atomic_uint uploadRetry{0};
     std::atomic_uint64_t gpuBudgetBytes{0}, uploadPeakBytes{0};

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.69" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.70" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -202,6 +202,7 @@ qt_add_executable(worldbench_render_tests tests/RenderTests.cpp src/Editor.cpp s
 target_link_libraries(worldbench_render_tests PRIVATE worldbench_core Qt6::CorePrivate Qt6::Quick Qt6::Multimedia Qt6::Concurrent Qt6::Network Qt6::GuiPrivate Qt6::Test)
 qt_add_shaders(worldbench_render_tests worldbench_render_test_shaders GLSL "300es,150" PREFIX /shaders BASE shaders FILES shaders/voxel.vert shaders/voxel.frag shaders/transparent.frag shaders/navigation.frag shaders/interop.frag shaders/sky.vert shaders/sky.frag shaders/shadow.vert shaders/shadow.frag shaders/water.frag shaders/selection.frag shaders/occlusion.frag shaders/building-outline.frag shaders/outline.vert shaders/outline.frag shaders/bounds.vert shaders/bounds.frag)
 add_test(NAME worldbench_render COMMAND worldbench_render_tests)
+add_test(NAME worldbench_pool_optics COMMAND worldbench_render_tests --pool-optics)
 add_test(NAME worldbench_display_options COMMAND worldbench_render_tests --display-options)
 add_test(NAME worldbench_pcg_preview COMMAND worldbench_render_tests --pcg-preview)
 set_tests_properties(worldbench_render PROPERTIES TIMEOUT 300 LABELS "desktop")
@@ -230,7 +231,7 @@ set_tests_properties(worldbench_terrain_design_ui PROPERTIES TIMEOUT 180 LABELS 
 set_tests_properties(worldbench_terrain_stress PROPERTIES TIMEOUT 240 LABELS "performance" RUN_SERIAL TRUE)
 set_tests_properties(worldbench_creation_ui PROPERTIES TIMEOUT 300 LABELS "desktop")
 set_tests_properties(worldbench_ui worldbench_preferences worldbench_update_ui worldbench_stability_ui
-  worldbench_render worldbench_display_options worldbench_water worldbench_surface_preview worldbench_creation_ui
+  worldbench_render worldbench_pool_optics worldbench_display_options worldbench_water worldbench_surface_preview worldbench_creation_ui
   PROPERTIES LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 set_tests_properties(worldbench_water_macros worldbench_structure_road_ui worldbench_marker_ui worldbench_stability_ui worldbench_instance_gestures worldbench_pcg_preview PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 add_test(NAME worldbench_release_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/ReleaseGateTests.py)

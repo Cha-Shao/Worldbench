@@ -1,5 +1,6 @@
 #include "BlockLight.h"
 #include "TerrainSurface.h"
+#include "LiquidSurface.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -65,6 +66,13 @@ static int visibleHeight(const World &w, int x, int z, int h) {
     if (!w.imported && !w.moltenColumn(x,z)) return h;
     const int top = w.columnTop(x, z, h);
     return top > h && w.palette[w.blockAtHeight(x, top, z, h)].name == "minecraft:lava" ? top : h;
+}
+
+static float displayHeight(const World &w, int x, int z, int h) {
+    const int top = visibleHeight(w, x, z, h);
+    if (top != h && freeLiquidTop(w, w.blockAtHeight(x,top+1,z,h)))
+        return liquidSurface(top);
+    return float(top + 1);
 }
 
 // Subtract the READY exact rectangle from the continuous surface. Each clipped
@@ -148,7 +156,7 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
                     const float next = std::min(stop, float(column + 1));
                     const int x = side < 2 ? (side == 0 ? area.left() : area.right()) : column;
                     const int z = side >= 2 ? (side == 2 ? area.top() : area.bottom()) : column;
-                    const float height = float(visibleHeight(w, x, z, w.height(x, z)) + 1);
+                    const float height = displayHeight(w, x, z, w.height(x, z));
                     auto p0 = interpolate(a, b, (cursor - start) / (end - start));
                     auto p1 = interpolate(a, b, (next - start) / (end - start));
                     auto p2 = p1, p3 = p0;
@@ -206,7 +214,7 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                 (it->second < w.seaLevel && !w.seaExcluded(x,z))) return World::MinY;
             const int level = it->second;
             const auto above = w.block(x,level+1,z);
-            return w.block(x,level,z)==Water && (above==Air || (above!=Water && w.models[above]->translucent))
+            return isWaterBlock(w, w.block(x,level,z)) && freeLiquidTop(w, above)
                 ? level : World::MinY;
         };
         auto quad = [&](QVector3D a,QVector3D b,QVector3D c,QVector3D d,QVector3D n,float waterDepth) {
@@ -232,7 +240,7 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                         const int bed=top==World::MinY?top:w.height(x,z);
                         if (top!=roof || top-bed!=runDepth) {
                             if (roof!=World::MinY) {
-                                const float a=float(start),b=float(x),y=float(roof+1),s=float(z);
+                                const float a=float(start),b=float(x),y=liquidSurface(roof),s=float(z);
                                 quad({a,y,s},{a,y,s+1},{b,y,s+1},{b,y,s},{0,1,0},float(runDepth));
                             }
                             start=x;roof=top;runDepth=top-bed;
@@ -242,12 +250,14 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                             const int i=x+delta.x(), j=z+delta.y();
                             if (!w.contains(i,0,j)) continue;
                             const int sea=w.seaExcluded(i,j) ? World::MinY : w.seaLevel;
-                            const int low=std::max({bed,sea,visibleTop(i,j),w.height(i,j)});
-                            if (low>=top) continue;
+                            const float low=std::max(float(std::max(bed, w.height(i,j)) + 1),
+                                                     liquidSurface(std::max(sea, visibleTop(i,j))));
+                            const float high=liquidSurface(top);
+                            if (low>=high) continue;
                             const QVector3D n(float(delta.x()),0,float(delta.y()));
-                            const QVector3D mid=QVector3D(x+.5f,float(top+1),z+.5f)+.5f*n;
-                            const QVector3D t(-n.z()*.5f,0,n.x()*.5f),drop(0,float(top-low),0);
-                            quad(mid-t,mid+t,mid+t-drop,mid-t-drop,n,float(top-low));
+                            const QVector3D mid=QVector3D(x+.5f,high,z+.5f)+.5f*n;
+                            const QVector3D t(-n.z()*.5f,0,n.x()*.5f),drop(0,high-low,0);
+                            quad(mid-t,mid+t,mid+t-drop,mid-t-drop,n,high-low);
                         }
                     }
                 }
@@ -268,7 +278,7 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
         return std::clamp((float(w.seaLevel) - terrain) / 64.f, 0.f, 1.f);
     };
     auto append = [&](const QRect &rect) {
-        const float y = float(w.seaLevel + 1);
+        const float y = liquidSurface(w.seaLevel);
         const float x0 = float(rect.x()), x1 = float(rect.x() + rect.width());
         const float z0 = float(rect.y()), z1 = float(rect.y() + rect.height());
         auto v = [&](float x, float z, float depth) {
@@ -292,8 +302,7 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                 return false;
             const int h = int(grid.heights[size_t(z) * side + x]) - 1;
             const auto above = w.blockAtHeight(wx, w.seaLevel + 1, wz, h);
-            return w.blockAtHeight(wx, w.seaLevel, wz, h) == Water && above != Water &&
-                   (above == Air || w.models[above]->translucent);
+            return isWaterBlock(w, w.blockAtHeight(wx, w.seaLevel, wz, h)) && freeLiquidTop(w, above);
         };
         for (int x = 0; x < width;) {
             if (!wet(x)) {
@@ -589,7 +598,7 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
         const float px = wx + .5f + (x == 0 && left ? -.5f : x == r.width() && right ? .5f : 0.f);
         const float pz = wz + .5f + (z == 0 && top ? -.5f : z == r.height() && bottom ? .5f : 0.f);
         id = int32_t(mesh->opaque.size());
-        const float top = float(visibleHeight(w, wx, wz, h) + 1);
+        const float top = displayHeight(w, wx, wz, h);
         const float tag = surfaceAlpha(w, block, wx, wz, h) == 0 ? Vertex::ExposedLava : 1 + w.models[block]->emission;
         mesh->opaque.push_back({px, top, pz, 0, 0, 0, color.x(), color.y(), color.z(), tag, -1, -1});
         ++mesh->sampleCount;
@@ -661,7 +670,7 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
                 auto v = [&](uint32_t k) {
                     auto p = mesh->opaque[k];
                     const float terrain = p.y - 1.f;
-                    p.y = float(w.seaLevel + 1);
+                    p.y = liquidSurface(w.seaLevel);
                     p.nx = 0;
                     p.ny = 1;
                     p.nz = 0;
@@ -691,8 +700,8 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
         mesh->upper.setY(std::max(mesh->upper.y(), v.y));
     }
     if (!mesh->water.empty()) {
-        mesh->lower.setY(std::min(mesh->lower.y(), float(w.seaLevel + 1)));
-        mesh->upper.setY(std::max(mesh->upper.y(), float(w.seaLevel + 1)));
+        mesh->lower.setY(std::min(mesh->lower.y(), liquidSurface(w.seaLevel)));
+        mesh->upper.setY(std::max(mesh->upper.y(), liquidSurface(w.seaLevel)));
     }
     mesh->referenceVertices = mesh->opaque.size();
     mesh->center = (mesh->lower + mesh->upper) * .5f;
@@ -890,11 +899,12 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
                     // Allocate a second grid only for tiles that contain exposed lava.
                     if (molten->heights.empty()) *molten = *grid;
                     // The padded strip repeats the real edge samples.
+                    const float level = freeLiquidTop(w, w.blockAtHeight(wx,top+1,wz,h)) ? liquidSurface(top) : float(top + 1);
                     const int lastX = x == r.width() ? tile.step : x;
                     const int lastZ = z == r.height() ? tile.step : z;
                     for (int zz = z; zz <= lastZ; ++zz)
                         for (int xx = x; xx <= lastX; ++xx)
-                            molten->heights[zz * (tile.step + 1) + xx] = float(top + 1);
+                            molten->heights[zz * (tile.step + 1) + xx] = level;
                 }
             }
             auto c = in.colors.at(block);
@@ -944,7 +954,7 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
     auto sourceHeight = [&](int x, int z) {
         x = std::clamp(x, w.originX, w.originX + w.width - 1);
         z = std::clamp(z, w.originZ, w.originZ + w.depth - 1);
-        return float(visibleHeight(w, x, z, w.height(x, z)) + 1);
+        return displayHeight(w, x, z, w.height(x, z));
     };
     // Discard nonintersecting instances in this worker's immutable copy, without
     // changing their ordering or the authoritative world. This is a bound test,
@@ -985,7 +995,7 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             auto &range = mesh->terrainRanges[(z / 16) * chunksWide + x / 16];
             const auto y = short(grid.heights[z * side + x]);
             range.low = std::min(range.low, y);
-            range.high = std::max(range.high, short(display.heights[z * side + x]));
+            range.high = std::max(range.high, short(std::ceil(display.heights[z * side + x])));
         }
     mesh->provisional = tolerance > 1.f;
     mesh->surfaceError = topology.certifiedError;

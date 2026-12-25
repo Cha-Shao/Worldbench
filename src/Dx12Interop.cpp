@@ -268,7 +268,7 @@ struct Dx12Interop::Impl {
     std::map<qint64, Texture> pages;
     std::vector<UINT> freeViews;
     std::vector<Item> items;
-    std::vector<const Item *> blended;
+    std::vector<const Item *> blended, reflectedAlpha;
     ComPtr<ID3D12InfoQueue> debug;
     std::future<void> compiling;
     explicit Impl(QRhi *rhi, QSize size, bool wicked, bool dxr, bool immediate)
@@ -1003,9 +1003,10 @@ struct Dx12Interop::Impl {
             const bool main = draw.passes & MainPass;
             const bool effect = (canTrace && (draw.passes & RayPass)) || (scene[126] > .5f && (draw.passes & ReflectionPass)) ||
                                 (scene[128] > .5f && (draw.passes & (NearShadowPass | FarShadowPass)));
+            const bool useAlpha = !mesh.transparent.empty() && (main ||
+                (canTrace && (draw.passes & RayPass)) || (scene[126] > .5f && (draw.passes & ReflectionPass)));
             if ((!main && !effect) ||
-                (mesh.opaque.empty() &&
-                 (!main || (mesh.transparent.empty() && (mesh.water.empty() || !draw.water)))))
+                (mesh.opaque.empty() && !useAlpha && !(main && draw.water && !mesh.water.empty())))
                 continue;
             if (main)
                 ++stats.visibleMeshes;
@@ -1095,7 +1096,7 @@ struct Dx12Interop::Impl {
         rayInputs.clear();
         rayInputs.reserve(items.size());
         for (const auto &item : items) {
-            if (item.mesh->opaque.empty() ||
+            if ((item.mesh->opaque.empty() && item.mesh->transparent.empty()) ||
                 !(item.draw.passes & (MainPass | RayPass | NearShadowPass))) continue;
             const UINT page = item.colorSlot < FirstSurface ? 0 : item.colorSlot - FirstSurface + 1;
             rayInputs.push_back({item.range->gpu.Get(), item.mesh, item.draw.transform, item.draw.offsets, page,
@@ -1295,6 +1296,7 @@ struct Dx12Interop::Impl {
                 scene[row] = -scene[row];
             scene[127] = scene[147];
             scene[130] = 1;
+            scene[146] = 0; // Mirror-camera distance is not submerged path length.
         }
         begin(id);
         const auto common = dynamic(scene.data(), sizeof scene);
@@ -1336,6 +1338,29 @@ struct Dx12Interop::Impl {
                 ++stats.reflectionDraws;
             else
                 stats.instanceDraws += it.count;
+        }
+        if (reflect) {
+            // The reflected solids have populated depth. Transmit through
+            // optical faces once, without recursively drawing water into itself.
+            reflectedAlpha.clear();
+            for (const auto &it : items)
+                if ((it.draw.passes & ReflectionPass) && !it.mesh->transparent.empty())
+                    reflectedAlpha.push_back(&it);
+            if (!reflectedAlpha.empty()) {
+                const QVector3D eye(scene[16], scene[17], scene[18]);
+                const auto depth = [&](const Item *it) {
+                    return (it->draw.transform.map(it->mesh->center) - eye).lengthSquared();
+                };
+                std::stable_sort(reflectedAlpha.begin(), reflectedAlpha.end(),
+                                 [&](const auto *a,const auto *b){ return depth(a) > depth(b); });
+                material(Transparent);
+                commands->SetGraphicsRootDescriptorTable(3, gpu(atlas.ready ? Atlas : White));
+                for (const auto *it : reflectedAlpha) {
+                    constants(it->uniform);
+                    submit(*it, Transparent);
+                    ++stats.reflectionDraws;
+                }
+            }
         }
         // Match Qt: depth-tested bounds go over opaque geometry and under
         // glass/water. Never write the depth buffer or the linear depth in A.

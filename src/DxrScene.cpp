@@ -191,7 +191,10 @@ struct Geometry {
     uint64_t generation = 0;
     ComPtr<ID3D12Resource> source;
     Buffer bottom;
-    D3D12_RAYTRACING_GEOMETRY_DESC shape{};
+    // One BLAS per immutable mesh, including meshes with only a blended
+    // stream. Keep their original vertex ranges in the raster buffer.
+    std::array<D3D12_RAYTRACING_GEOMETRY_DESC, 2> shapes{};
+    UINT shapeCount = 0, opaqueVertices = 0;
     uint64_t size = 0, scratch = 0;
     uint32_t primitives = 0, offset = 0, stride = 0, words = 0;
     Coverage::Scan scan;
@@ -201,8 +204,8 @@ struct Geometry {
         Inputs desc{};
         desc.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
         desc.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-        desc.NumDescs = 1;
-        desc.pGeometryDescs = &shape;
+        desc.NumDescs = shapeCount;
+        desc.pGeometryDescs = shapes.data();
         return desc;
     }
 
@@ -213,28 +216,39 @@ struct Geometry {
         const uint64_t start = (vertices + mesh.transparent.size() + mesh.water.size()) * sizeof(Vertex);
         const uint64_t bytes = aligned(start + mesh.gpuIndexBytes(), 4);
         const auto desc = buffer->GetDesc();
-        if (count % 3 || count > UINT_MAX || bytes > UINT_MAX ||
+        if (count % 3 || count > UINT_MAX || mesh.transparent.size() % 3 || bytes > UINT_MAX ||
             desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || desc.Width < bytes ||
             (desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) ||
             std::ranges::any_of(mesh.opaqueIndices, [vertices](auto i) { return i >= vertices; }))
             return false;
         source = buffer;
         words = UINT(bytes / 4);
-        primitives = UINT(count / 3);
+        primitives = UINT((count + mesh.transparent.size()) / 3);
         offset = UINT(start);
-        shape.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-        shape.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        opaqueVertices = UINT(vertices);
         const auto address = source->GetGPUVirtualAddress();
-        auto &tri = shape.Triangles;
-        tri.VertexBuffer = {address, sizeof(Vertex)};
-        tri.VertexCount = UINT(vertices);
-        tri.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-        if (indices) {
-            stride = ChunkMesh::shortIndices(vertices) ? 2 : 4;
-            tri.IndexFormat = stride == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
-            tri.IndexBuffer = address + offset;
-            tri.IndexCount = UINT(indices);
+        auto append = [&](UINT startVertex, UINT vertexCount, D3D12_RAYTRACING_GEOMETRY_FLAGS flags)
+            -> D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC & {
+            auto &shape = shapes[shapeCount++];
+            shape.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+            shape.Flags = flags;
+            auto &tri = shape.Triangles;
+            tri.VertexBuffer = {address + startVertex * sizeof(Vertex), sizeof(Vertex)};
+            tri.VertexCount = vertexCount;
+            tri.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+            return tri;
+        };
+        if (opaqueVertices) {
+            auto &tri = append(0, opaqueVertices, D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE);
+            if (indices) {
+                stride = ChunkMesh::shortIndices(vertices) ? 2 : 4;
+                tri.IndexFormat = stride == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
+                tri.IndexBuffer = address + offset;
+                tri.IndexCount = UINT(indices);
+            }
         }
+        if (!mesh.transparent.empty())
+            append(opaqueVertices, UINT(mesh.transparent.size()), D3D12_RAYTRACING_GEOMETRY_FLAG_NONE);
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
         const auto build = inputs();
         device->GetRaytracingAccelerationStructurePrebuildInfo(&build, &info);
@@ -305,7 +319,7 @@ struct DxrScene::Impl {
         groups.clear();
         sources.clear();
         for (const auto &it : input) {
-            if (!it.mesh || it.mesh->opaque.empty())
+            if (!it.mesh || (it.mesh->opaque.empty() && it.mesh->transparent.empty()))
                 continue;
             const float det = it.transform.determinant();
             if (!it.buffer || it.colorIndex > 16384 || !it.transform.isAffine() || !std::isfinite(det) ||
@@ -415,8 +429,8 @@ struct DxrScene::Impl {
             const bool fresh = it == cache.end();
             if (fresh) {
                 const auto &mesh = *input.mesh;
-                const auto triangles =
-                    (mesh.opaqueIndices.empty() ? mesh.opaque.size() : mesh.opaqueIndices.size()) / 3;
+                const auto solid = mesh.opaqueIndices.empty() ? mesh.opaque.size() : mesh.opaqueIndices.size();
+                const auto triangles = (solid + mesh.transparent.size()) / 3;
                 // A single oversized mesh must still be able to make progress.
                 if (result.built >= MaxBuilds ||
                     (result.built && builtTriangles + triangles > FrameTriangles)) {
@@ -519,14 +533,15 @@ struct DxrScene::Impl {
                 Instance instance{};
                 std::memcpy(instance.Transform, candidate.transform.data(), sizeof(instance.Transform));
                 instance.InstanceID = UINT(metadata.size());
-                instance.InstanceMask = 0xff;
+                // Lighting rays can skip fully transparent instances in hardware.
+                instance.InstanceMask = geo.opaqueVertices ? 0xff : 0x02;
                 instance.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
                 if (!color && coverage.test(geo.scan, *candidate.input->mesh, atlas))
                     instance.Flags |= D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
                 instance.AccelerationStructure = geo.bottom.address();
                 instances.push_back(instance);
                 metadata.push_back(
-                    {slot | (color << 16), geo.offset, geo.stride, geo.shape.Triangles.VertexCount});
+                    {slot | (color << 16), geo.offset, geo.stride, geo.opaqueVertices});
             }
             ++slot;
         }

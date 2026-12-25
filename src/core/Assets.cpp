@@ -1,4 +1,5 @@
 #include "Assets.h"
+#include "BlockLight.h"
 #include "Search.h"
 #include "World.h"
 #include <QBuffer>
@@ -196,6 +197,8 @@ std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) 
             face.color = {.93f, .97f, 1.f, 1.f};
         else if (state.name == "minecraft:lava")
             face.color = {.85f, .41f, .1f, 1};
+        else if (m->fallback && m->emission>0)
+            face.color=QVector4D(BlockLight{0,BlockLight::tint(state.name)}.color(),1.f);
         else if (state.name == "minecraft:blackstone")face.color={.18f,.15f,.19f,1};
         else if (state.name == "minecraft:obsidian")face.color={.10f,.07f,.16f,1};
         else if (state.name == "minecraft:cobblestone")face.color={.47f,.47f,.47f,1};

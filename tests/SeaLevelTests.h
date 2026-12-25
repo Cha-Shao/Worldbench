@@ -55,7 +55,7 @@ static void runSeaLevelChecks(Editor &editor, QQmlApplicationEngine &engine, QQu
         check(QTest::qWaitFor(
                   [&] {
                       return view->renderMetrics()->seaPreview &&
-                             view->renderMetrics()->seaSurface == before + 11;
+                             view->renderMetrics()->seaSurface == before + 10.875f;
                   },
                   1500),
               "GPU displays sea preview before release");
@@ -106,7 +106,7 @@ static void runSeaLevelChecks(Editor &editor, QQmlApplicationEngine &engine, QQu
     check(editor.setSeaLevel(-64) && editor.setSeaLevel(319) && editor.setSeaLevel(12),
           "overlapping updates accept boundaries");
     settle();
-    check(editor.scene()->seaSurface == 13 && editor.world().seaLevel == 12,
+    check(editor.scene()->seaSurface == 12.875f && editor.world().seaLevel == 12,
           "latest sea wins in-flight builds");
     check(editor.createWorld(3072, 2026, 24, 12, 22, false), "3K Perlin terrain");
     settle();
@@ -121,7 +121,7 @@ static void runSeaLevelChecks(Editor &editor, QQmlApplicationEngine &engine, QQu
     check(editor.scene()->revision == sourceMesh && !editor.meshBusy() && editor.world().seaLevel == 22,
           "3K repeated updates have no mesh or authority work");
     check(QTest::qWaitFor(
-              [&] { return view->renderMetrics()->seaPreview && view->renderMetrics()->seaSurface == 30; },
+              [&] { return view->renderMetrics()->seaPreview && view->renderMetrics()->seaSurface == 29.875f; },
               2000),
           "3K latest preview rendered");
     if (!evidence.isEmpty())

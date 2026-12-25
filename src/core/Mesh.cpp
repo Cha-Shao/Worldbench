@@ -1,8 +1,11 @@
 #include "Mesh.h"
+#include "LiquidSurface.h"
 #include "BlockLight.h"
 #include "RenderSupport.h"
 #include <algorithm>
+#include <bit>
 #include <bitset>
+#include <unordered_map>
 #include <cmath>
 #include <limits>
 namespace wb {
@@ -123,6 +126,58 @@ struct VoxelVolume {
         }
         return {};
     }
+    // Sample a finite emitter in a local fixed-point grid. The ray starts
+    // in the free cell and ends inside the source. At a corner, every
+    // incident side must be open, just as for the centre ray.
+    bool openTo(Key p, Key d, int axis, int a, int b) {
+        Key next{4,4,4}, span{8*d[0],8*d[1],8*d[2]}, step{};
+        span[(axis+1)%3] += a;
+        span[(axis+2)%3] += b;
+        int remaining = 0;
+        for (int j=0; j<3; ++j) {
+            step[j] = span[j] > 0 ? 1 : -1;
+            span[j] = std::abs(span[j]);
+            remaining += std::abs(d[j]);
+        }
+        while (remaining > 1) {
+            int first = -1;
+            for (int j=0; j<3; ++j)
+                if (next[j] < span[j] && (first < 0 || next[j]*span[first] < next[first]*span[j]))
+                    first=j;
+            if (first<0) return false;
+            int mask = 1<<first;
+            for (int j=first+1; j<3; ++j)
+                if (next[j]<span[j] && next[j]*span[first]==next[first]*span[j]) mask |= 1<<j;
+            // Check all nonempty subsets of the simultaneous crossing.
+            for (int bits=mask; bits; bits=(bits-1)&mask) {
+                if (bits==mask && remaining==std::popcount(unsigned(mask))) continue;
+                auto q=p;
+                for (int j=0;j<3;++j)
+                    if (bits & (1<<j)) q[j]+=step[j];
+                if (solid(q)!=Air) return false;
+            }
+            for (int j=0; j<3; ++j)
+                if (mask & (1<<j)) {
+                    next[j]+=8;
+                    p[j]+=step[j];
+                    --remaining;
+                }
+        }
+        return true;
+    }
+    float visibility(Key p, Key d, bool area) {
+        const bool center = trace(p,d,true).block == Air;
+        if (!area) return float(center);
+        int axis = 0;
+        for (int i=1;i<3;++i)
+            if (std::abs(d[i]) > std::abs(d[axis])) axis=i;
+        if (std::abs(d[axis]) < 2) return float(center);
+        int lit = int(center);
+        for (int a : {-3,3})
+            for (int b : {-3,3})
+                lit += openTo(p,d,axis,a,b);
+        return float(lit)*.2f;
+    }
     QVector3D albedo(Block b) {
         auto [it, added] = reflectance.try_emplace(b);
         if (added) {
@@ -172,7 +227,7 @@ struct ReceiverLights {
         nearest[count++] = item;
         std::push_heap(nearest.begin(), nearest.begin() + count);
     }
-    QVector3D direct(VoxelVolume &volume, Key p, Key n, float travelled) const {
+    QVector3D direct(VoxelVolume &volume, Key p, Key n, float travelled, bool area = false) const {
         QVector3D total;
         float molten = 0;
         constexpr float reach = float(World::LavaReach);
@@ -196,8 +251,7 @@ struct ReceiverLights {
             if (touchingLamp && d2)
                 continue;
             const float distance = std::sqrt(float(d2));
-            const float range = .75f * distance + .25f * (std::abs(d[0]) + std::abs(d[1]) + std::abs(d[2]));
-            const float relative = (range + travelled + 1.f) / s.lamp.level;
+            const float relative = (distance + travelled + 1.f) / s.lamp.level;
             if (relative >= 1)
                 continue;
             const float fade = (1.f - relative * relative) * (s.lamp.level / reach);
@@ -207,12 +261,13 @@ struct ReceiverLights {
             // voxel makes the bank brighter as more of the lake comes into view.
             if (s.lamp.hue == 0 && strength <= molten)
                 continue;
-            if (volume.trace(p, d, true).block != Air)
-                continue;
+            // Dense fields still get the area term for their closest lights.
+            const float coverage = volume.visibility(p, d, area && i < 4);
+            if (!coverage) continue;
             if (s.lamp.hue == 0)
-                molten = strength;
+                molten = std::max(molten, strength * coverage);
             else
-                total += s.lamp.color() * strength;
+                total += s.lamp.color() * (strength * coverage);
         }
         if (molten > 0)
             total += BlockLight{}.color() * (1.6f * molten);
@@ -228,14 +283,20 @@ struct ReceiverLights {
             return 1.f;
         Key n{};
         n[axis] = sign;
-        auto energy = direct(volume, p, n, 0);
-        // Nine fixed hemisphere directions. Only the first diffuse surface
+        auto energy = direct(volume, p, n, 0, pass == VoxelLights::Pass::Full);
+        // Cover the hemisphere including grazing rays to nearby risers and
+        // the undersides of lamp supports. Only the first diffuse surface
         // contributes, and its own shadow ray must also reach a lamp. Charge
         // both legs to one reach budget so edit invalidation stays local.
         constexpr int rays[][3] = {{8, 0, 0}, {5, 7, 0},  {5, -7, 0}, {5, 0, 7},  {5, 0, -7},
-                                   {6, 5, 4}, {6, -5, 4}, {6, 5, -4}, {6, -5, -4}};
+                                   {6, 5, 4}, {6, -5, 4}, {6, 5, -4}, {6, -5, -4},
+                                   {2, 8, 2}, {2, 8, -2}, {2, -8, 2}, {2, -8, -2},
+                                   {2, 2, 8}, {2, -2, 8}, {2, 2, -8}, {2, -2, -8}};
         if (occupant == Air && pass == VoxelLights::Pass::Full) {
-            for (const auto &ray : rays) {
+            // Bound the work in lava fields and dense lamp arrays.
+            const int samples = count > 8 ? 9 : int(std::size(rays));
+            for (int j = 0; j < samples; ++j) {
+                const auto &ray = rays[j];
                 Key d;
                 d[axis] = ray[0] * sign;
                 d[(axis + 1) % 3] = ray[1];
@@ -247,7 +308,7 @@ struct ReceiverLights {
                 const float dist = std::sqrt(float(x * x + y * y + z * z)) + .5f;
                 auto incident = direct(volume, hit.outside, hit.normal, dist);
                 if (!incident.isNull())
-                    energy += incident * volume.albedo(hit.block) * (.85f / std::size(rays));
+                    energy += incident * volume.albedo(hit.block) * (1.35f / samples);
             }
         }
         const float peak = std::max({energy.x(), energy.y(), energy.z()});
@@ -368,16 +429,12 @@ void VoxelLights::illuminate(const World &w, ChunkMesh &mesh,
         const auto [x, y, z] = outside;
         faces[key(x, y, z)].push_back({i, outside, axis, n > 0 ? 1 : -1});
     }
-    illuminate(w, faces, sample);
-    for (const auto &[k, group] : faces)
-        for (const auto &face : group)
-            for (int i = 0; i < 6; ++i)
-                v[face.index + i].a = face.material;
+    illuminate(w, faces, sample, Pass::Full, nullptr, &mesh);
 }
 
 void VoxelLights::illuminate(const World &w, Receivers &faces,
                              const std::function<Block(int, int, int)> &sample,
-                             Pass pass, const std::atomic_bool *cancelled) const {
+                             Pass pass, const std::atomic_bool *cancelled, ChunkMesh *mesh) const {
     constexpr int side = VoxelVolume::side;
     constexpr int reach = World::LavaReach;
     constexpr int cell = 3;
@@ -403,8 +460,20 @@ void VoxelLights::illuminate(const World &w, Receivers &faces,
             continue;
         volume.cells.assign(side * side * side, std::numeric_limits<Block>::max());
         std::map<Key, ReceiverLights> lists;
-        for (auto &face : group) {
-            const auto [x, y, z] = face.p;
+        // Adjacent quads share the same exposed-side samples, even on
+        // separately built chunks. Cache the expensive light solve, never
+        // averaging the packed RGB integers or mixing opposing normals.
+        std::unordered_map<unsigned,float> solved;
+        if (mesh) solved.reserve(group.size());
+        auto solve = [&](const Key &p, int axis, int sign) {
+            const auto [x, y, z] = p;
+            const unsigned location = unsigned((x-volume.origin[0]) + side *
+                ((z-volume.origin[2]) + side * (y-volume.origin[1])));
+            const auto id = location * 6 + 2*axis + (sign>0);
+            if (mesh) {
+                const auto found = solved.find(id);
+                if (found != solved.end()) return found->second;
+            }
             const Key center{floorDiv(x, cell) * cell + cell / 2, floorDiv(y, cell) * cell + cell / 2,
                              floorDiv(z, cell) * cell + cell / 2};
             auto [it, added] = lists.try_emplace(center);
@@ -416,7 +485,73 @@ void VoxelLights::illuminate(const World &w, Receivers &faces,
                 auto &set = it->second;
                 std::sort_heap(set.nearest.begin(), set.nearest.begin() + set.count);
             }
-            face.material = it->second.material(volume, face.p, face.axis, face.sign, pass);
+            const float material = it->second.material(volume, p, axis, sign, pass);
+            if (mesh) solved.emplace(id, material);
+            return material;
+        };
+        for (auto &face : group) {
+            const auto p = face.p;
+            const int axis = face.axis, sign = face.sign;
+            face.material = solve(p, axis, sign);
+            if (!mesh) continue;
+            auto *vertices = mesh->opaque.data() + face.index;
+            // Skip unlit faces only if the entire corner neighbourhood
+            // is in the same empty candidate cell. A dark receiver beside
+            // a lit one must still share its boundary samples.
+            const int a = (axis+1)%3, b = (axis+2)%3;
+            if (face.material==1.f && p[a]==floorDiv(p[a],cell)*cell+1 &&
+                p[b]==floorDiv(p[b],cell)*cell+1) {
+                Key center=p;
+                center[axis]=floorDiv(p[axis],cell)*cell+1;
+                if (!lists.at(center).count) continue;
+            }
+            auto backing = p;
+            backing[axis] -= sign;
+            const auto block = volume.solid(backing);
+            // Keep small models and embedded fragments on their own receiver.
+            if (block == Air || volume.solid(p) != Air) {
+                for (int j=0; j<6; ++j) vertices[j].a = face.material;
+                continue;
+            }
+            auto openFace = [&](Key other) {
+                if (volume.solid(other)!=Air) return false;
+                other[axis]-=sign;
+                const auto surface=volume.solid(other);
+                return surface!=Air && w.models[surface]->emission<=0;
+            };
+            float corners[4]{};
+            for (int j=0; j<6; ++j) {
+                auto &v=vertices[j];
+                const float pos[]{v.x,v.y,v.z};
+                const int da=pos[a] > p[a]+.5f ? 1 : -1;
+                const int db=pos[b] > p[b]+.5f ? 1 : -1;
+                auto &value=corners[(da>0)*2+(db>0)];
+                if (value==0) {
+                    auto u=p, t=p, diag=p;
+                    u[a]+=da;
+                    t[b]+=db;
+                    diag[a]+=da;
+                    diag[b]+=db;
+                    // Reject the diagonal across a closed edge. A wall, step,
+                    // lamp or hole splits the receiver footprint.
+                    const bool acrossU=openFace(u), acrossT=openFace(t);
+                    int n=0, r=0, g=0, blue=0;
+                    auto add=[&](float packed) {
+                        const int rgb=int(std::max(0.f,packed-Vertex::Incident));
+                        r+=rgb & 255;
+                        g+=(rgb>>8) & 255;
+                        blue+=rgb>>16;
+                        ++n;
+                    };
+                    add(face.material);
+                    if (acrossU) add(solve(u,axis,sign));
+                    if (acrossT) add(solve(t,axis,sign));
+                    if (acrossU && acrossT && openFace(diag)) add(solve(diag,axis,sign));
+                    const int rgb=((r+n/2)/n) | (((g+n/2)/n)<<8) | (((blue+n/2)/n)<<16);
+                    value=rgb ? Vertex::Incident+float(std::min(rgb,0xfffffa)) : 1.f;
+                }
+                v.a=value;
+            }
         }
     }
 }
@@ -548,7 +683,9 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                 const bool molten = m.emission == 1 && w.palette[b].name == "minecraft:lava" && (w.imported || w.moltenColumn(x,z)) &&
                                     y == w.columnTop(x, z, heights[lz + 1][lx + 1]) &&
                                     w.isAir(blockAt(x, y + 1, z));
-                auto &vertices = b == Water ? mesh->water : m.translucent ? mesh->transparent : mesh->opaque;
+                const bool water = isWaterBlock(w, b);
+                const float cellHeight = liquidCellHeight(w, b, x, y, z, blockAt);
+                auto &vertices = water ? mesh->water : m.translucent ? mesh->transparent : mesh->opaque;
                 const bool generatedSolid =
                     distantPatch && w.generated->geometryCells.contains(w.key(x, y, z)) &&
                     !w.generated->objectCells.contains(w.key(x, y, z)) && !w.explicitOverride(w.key(x, y, z));
@@ -571,6 +708,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                         y == heights[lz + 1][lx + 1] &&
                         (!w.generated || !w.generated->geometryCells.contains(w.key(x, y, z))))
                         continue;
+                    float base = 0;
                     if (face.cull >= 0) {
                         const auto &n = normals[face.cull];
                         Block nb = blockAt(x + n[0], y + n[1], z + n[2]);
@@ -584,12 +722,12 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                             w.generated->objectCells.contains(neighborKey) &&
                             !w.explicitOverride(neighborKey))
                             nb = Air;
-                        const auto &neighbor = *w.models[nb];
-                        if (nb != Air && m.hidesFace(neighbor, nb == b))
+                        base = faceBase(w, b, cellHeight, nb, x+n[0], y+n[1], z+n[2], n[1] == 0, blockAt);
+                        if (base >= cellHeight)
                             continue;
                     }
-                    auto color = b == Water ? waterColor : face.color;
-                    if (distantPatch && b != Water) {
+                    auto color = water ? waterColor : face.color;
+                    if (distantPatch && !water) {
                         auto [it, added] = distantColors.try_emplace(b);
                         if (added)
                             it->second = surfaceColor(w, b);
@@ -598,20 +736,21 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                     }
                     if (b == Grass && face.normal.y() > .5f)
                         color = w.grassColor(color,x,z);
-                    if (b != Water)
+                    if (!water)
                         color.setW(molten ? Vertex::ExposedLava : Vertex::material(m, face));
                     const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
                     for (int t : tri) {
                         const auto &p = face.points[t];
                         auto c = color;
-                        if (b == Water) {
+                        if (water) {
                             // Encode the column's water depth in the alpha lane.
                             // The water shader turns this into depth-dependent
                             // absorption and shoreline foam.
                             const int columnHeight = heights[lz + 1][lx + 1];
                             c.setW(std::clamp(float((w.seaExcluded(x,z) ? y : std::max(y,w.seaLevel)) - columnHeight) / 64.f, 0.f, 1.f));
                         }
-                        vertices.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(),
+                        const float py = base + (cellHeight - base) * p.y();
+                        vertices.push_back({x + p.x(), y + py, z + p.z(), n.x(), n.y(), n.z(), c.x(),
                                             c.y(), c.z(), c.w(), distantPatch ? -1.f : face.uv[t].x(),
                                             distantPatch ? -1.f : face.uv[t].y()});
                     }

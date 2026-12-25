@@ -45,6 +45,8 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 Windows 版默认使用 Qt。点击底栏渲染状态，或到「偏好设置 → 性能与精度 → 视口渲染模式」选择「Wicked Engine」或「Wicked Engine + 硬件光追」。打开「环境预览 → 启用光照预览」及「太阳投影阴影」，在偏好设置中开启「间接光」。靠近冰面或玻璃斜看画外物体的倒影。底栏显示「Wicked · DXR」时当前画面使用了光追。选择会保存在个人设置里。`Worldbench.exe --wicked-preview` 和 `Worldbench.exe --wicked-dxr` 可分别临时试用两种模式。
 
+水和岩浆露天液面低于方块上沿 1/8 格。三种模式的主要水面都能映出冰和玻璃。近景 DXR 还支持冰和玻璃相互映照，可合成最多两层透明表面及后方实体。Qt 和普通 Wicked 的冰和玻璃表面使用环境反射。
+
 光追需要 DXR 1.1、Shader Model 6.5 和资源绑定层级 2 或以上，使用额外显存。近景支持光追阴影、一次间接光反弹和反射。远景使用光栅渲染，设备不可用或资源加载时可回退。构建 Windows 模块时给 `scripts/build.ps1` 传入 `-WickedEngineRoot` 和 [固定源码版本](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a) 的本地路径。使用 Windows SDK 的 `dxc` 编译光追着色器，在支持的设备上可加 `-ValidateDxr` 验证。
 
 ## 许可
@@ -88,6 +90,8 @@ See [TESTING.md](TESTING.md) for verification steps and current limitations. The
 Thanks to Turánszki János and the [Wicked Engine](https://github.com/turanszkij/WickedEngine) contributors. Worldbench adapts their screen-space diffuse sampling. The [Windows module](src/WickedSurface.cpp) uses a custom Wicked Engine render path, D3D12 device, post-processing and shared textures. Worldbench implements voxel rendering and DXR ray queries. See the [MIT license](licenses/WickedEngine-MIT.txt).
 
 Windows defaults to Qt. Click the renderer in the status bar or open **Preferences → Performance → Viewport renderer** to select **Wicked Engine** or **Wicked Engine + hardware ray tracing**. Enable lighting preview and sun shadows in Environment and indirect light in Preferences. Look across ice or glass at an angle to see reflections of nearby objects outside the view. **Wicked · DXR** indicates a ray-traced frame. The app saves your choice in your preferences. To try either mode for one session, run `Worldbench.exe --wicked-preview` or `Worldbench.exe --wicked-dxr`.
+
+Exposed water and lava sit 1/8 block below the rim. In all three modes the dominant water plane reflects ice and glass. Nearby DXR reflections also show glass in ice and ice in glass, compositing up to two transparent surfaces over the opaque background. Ice and glass use environment reflections in Qt and standard Wicked mode.
 
 Ray tracing requires DXR 1.1, Shader Model 6.5 and Resource Binding Tier 2 or higher. It uses additional video memory for nearby shadows, single-bounce indirect light and reflections. Distant views use rasterization. The renderer can fall back during loading or on unsupported devices. To build the Windows module, pass `-WickedEngineRoot` and the local path to the [pinned source](https://github.com/turanszkij/WickedEngine/tree/755b51790c7d0e17032e5cf4c7f9127b91fbeb9a) to `scripts/build.ps1`. The ray shaders use `dxc` from the Windows SDK. Add `-ValidateDxr` on supported hardware to run the GPU checks.
 

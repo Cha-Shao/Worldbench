@@ -37,8 +37,10 @@ class DxrScene {
 
     // base reserves MaxMeshes raw SRVs for this scene. Metadata is a uint4 per
     // InstanceID: (slot | colorIndex << 16, index byte offset, index stride
-    // or 0 for triangle lists, opaque vertex count). A zero TLAS means that
-    // no rays should be submitted for this frame.
+    // or 0 for triangle lists, opaque vertex count). The latter doubles as
+    // the first vertex of the non-indexed translucent stream. Geometry 0 is
+    // opaque unless this count is zero. Mask bit 0 is for light and bit 1 for
+    // reflections. A zero TLAS means no rays should be submitted this frame.
     Result build(ID3D12GraphicsCommandList *list, std::span<const Input> input, const QVector3D &camera,
                  D3D12_CPU_DESCRIPTOR_HANDLE base, UINT stride, const QImage *atlas = nullptr);
 

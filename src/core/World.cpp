@@ -1,4 +1,5 @@
 #include "World.h"
+#include "LiquidSurface.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -424,19 +425,28 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
             lastZ = c[2];
             columnHeight = generatedOnly ? MinY : terrainOnly ? brushHeight(c[0], c[2]) : height(c[0], c[2]);
         }
-        const auto *generatedCell = generatedOnly && generated ? generated->cells.get(key(c[0],c[1],c[2])) : nullptr;
-        if (generatedOnly && generated && !generatedCell)
-            generatedCell=generated->paintAt(c[0]-originX,c[1],c[2]-originZ);
-        const Block b = generatedOnly ? (generatedCell ? *generatedCell : Air) : terrainOnly ? brushBlock(c[0], c[1], c[2], columnHeight)
-                                    : blockAtHeight(c[0], c[1], c[2], columnHeight);
+        const auto sample = [&](int x, int y, int z) -> Block {
+            if (!contains(x,y,z)) return Air;
+            if (!generatedOnly)
+                return terrainOnly ? brushBlock(x,y,z,columnHeight) : blockAtHeight(x,y,z,columnHeight);
+            if (!generated) return Air;
+            const auto *cell = generated->cells.get(key(x,y,z));
+            if (!cell) cell = generated->paintAt(x-originX,y,z-originZ);
+            return cell ? *cell : Air;
+        };
+        const Block b = sample(c[0],c[1],c[2]);
         float closest = modelMaxDistance + 1;
         QVector3D normal;
-        if (b != Air && (!terrainOnly || b != Water) && b < models.size())
+        if (b != Air && b < models.size() && (!terrainOnly || !isWaterBlock(*this, b))) {
+            const float cellHeight = liquidCellHeight(*this, b, c[0], c[1], c[2], sample);
             for (const auto &face : models[b]->faces) {
                 const QVector3D cell{float(c[0]), float(c[1]), float(c[2])};
                 for (int triangle = 0; triangle < 2; ++triangle) {
                     auto a = cell + face.points[0], edge1 = face.points[triangle + 1] - face.points[0],
                          edge2 = face.points[triangle + 2] - face.points[0];
+                    a.setY(cell.y() + face.points[0].y() * cellHeight);
+                    edge1.setY(edge1.y() * cellHeight);
+                    edge2.setY(edge2.y() * cellHeight);
                     auto h = QVector3D::crossProduct(d, edge2);
                     float det = QVector3D::dotProduct(edge1, h);
                     if (std::abs(det) < 1e-8f)
@@ -460,6 +470,7 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
                     }
                 }
             }
+        }
         if (closest <= modelMaxDistance)
             return {true, c[0], c[1], c[2], modelRayOrigin + d * closest, normal, b};
         int a = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : (next[1] < next[2] ? 1 : 2);

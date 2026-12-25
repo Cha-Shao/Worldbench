@@ -620,6 +620,105 @@ int main(int argc, char **argv) {
             auto hole = pixel("cutout");
             atlas.fill(Qt::red);
             check(pixel("solid-atlas").green()+10 < hole.green(),"ray cutout alpha not respected");
+            // A pure blended mesh sits between the mirror and an indexed
+            // blue backing. It is absent from every raster pass. Varying the
+            // atlas tests both the color in the reflection and transmission.
+            auto pane = [&](float tag) {
+                auto m = quad(-4,1,1.75f,tag,1,1,1,true);
+                for (auto &v : m->transparent) {
+                    v.nz = -1;
+                    v.u = v.v = .75f;
+                }
+                return m;
+            };
+            atlas = QImage(64,64,QImage::Format_RGBA8888);
+            atlas.fill(Qt::red);
+            draws.push_back(draws[1]);
+            for (float tag : {Vertex::GlassSurface, Vertex::IceSurface}) {
+                const bool ice = tag == Vertex::IceSurface;
+                auto target = pane(ice ? Vertex::GlassSurface : Vertex::IceSurface);
+                auto backing = quad(-8,2,3,1,0,0,1,false);
+                visible = {quad(0,0,5,tag,.24f,.35f,.45f,true),target,backing};
+                atlas.fill(Qt::red);
+                const auto reflectedRed = pixel(ice ? "glass-in-ice" : "ice-in-glass");
+                const auto built = bridge.stats().rayBuilt;
+                atlas.fill(Qt::green);
+                const auto reflectedGreen = pixel(ice ? "green-glass-in-ice" : "green-ice-in-glass");
+                check(reflectedRed.red() > reflectedGreen.red()+6 &&
+                      reflectedGreen.green() > reflectedRed.green()+6 &&
+                      bridge.stats().rayBuilt == built, "opposed transparent reflection lost its atlas");
+                visible[2] = quad(-8,2,3,1,0,0,0,false);
+                const auto dark = pixel(ice ? "glass-backing" : "ice-backing");
+                check(reflectedGreen.blue()>dark.blue()+4,"reflected pane blocked its backing");
+                // Both streams in one BLAS. The transparent primitive offset
+                // must bypass the opaque index buffer. Reversed faces must
+                // not double the coverage of a closed glass or ice volume.
+                auto mixed = quad(-8,2,3,1,0,0,1,false);
+                mixed->transparent = target->transparent;
+                mixed->lower.setZ(1);
+                mixed->upper.setX(-2);
+                for (auto v : target->transparent) {
+                    v.nz = 1;
+                    v.z += .1f;
+                    mixed->transparent.push_back(v);
+                }
+                visible = {visible[0],mixed};
+                const auto both = pixel(ice ? "mixed-glass" : "mixed-ice");
+                expect(both,reflectedGreen.red(),reflectedGreen.green(),reflectedGreen.blue(),
+                       "mixed stream or exit face error");
+            }
+            // Rotate the mirror onto the horizontal XZ plane and keep the
+            // target out of ReflectionPass. Only DXR can put its color here.
+            draws.resize(2);
+            auto pool = quad(0,0,5,1,1,1,1,true);
+            pool->water.swap(pool->transparent);
+            for (auto &v : pool->water) {
+                v.z = -v.y;
+                v.y = 0;
+                v.ny = 1;
+                v.nz = 0;
+            }
+            pool->lower = {-5,0,-5};
+            pool->upper = {5,0,5};
+            scene[17]=1;
+            scene[18]=0;
+            view.setToIdentity();
+            view.perspective(42,512.f/288,.1f,400);
+            view.lookAt({4,1,0},{0,0,0},{0,1,0});
+            scene[108]=scene[113]=scene[118]=scene[123]=1;
+            scene[126]=scene[156]=scene[157]=scene[158]=1;
+            for (float tag : {Vertex::GlassSurface, Vertex::IceSurface}) {
+                const bool ice = tag == Vertex::IceSurface;
+                auto target = pane(tag);
+                for (auto &v : target->transparent) {
+                    v.z = -v.y;
+                    v.y = 1;
+                    v.ny = -1;
+                    v.nz = 0;
+                }
+                target->lower = {-5.75f,1,-1.75f};
+                target->upper = {-2.25f,1,1.75f};
+                auto backing = quad(-8,2,3,1,0,0,1,false);
+                for (auto &v : backing->opaque) {
+                    v.z = -v.y;
+                    v.y = 2;
+                    v.ny = -1;
+                    v.nz = 0;
+                }
+                backing->lower = {-11,2,-3};
+                backing->upper = {-5,2,3};
+                visible = {pool,target,backing};
+                draws.resize(3);
+                draws[2].passes = Dx12Interop::RayPass;
+                atlas.fill(Qt::red);
+                const auto reflectedRed = pixel(ice ? "ice-in-water" : "glass-in-water");
+                atlas.fill(Qt::green);
+                const auto reflectedGreen = pixel(ice ? "green-ice-in-water" : "green-glass-in-water");
+                check(reflectedRed.red()>reflectedGreen.red()+4 && reflectedGreen.green()>reflectedRed.green()+4,
+                      "water did not reflect the blended mesh");
+            }
+            draws.resize(2);
+            scene = {};
             atlas = {};
             camera(0,3);
             visible = {quad(0,0,2,1,.82f,.82f,.82f,false),quad(1,1,.6f,1,1,0,0,false)};
@@ -635,6 +734,12 @@ int main(int argc, char **argv) {
             visible.resize(1);
             auto light = pixel("sun");
             check(light.red()>shadow.red()+70 && bridge.stats().rayInstances==1,"shadow survives deletion");
+            auto transmissive = quad(1,1,.6f,Vertex::GlassSurface,1,1,1,true);
+            for (auto &v : transmissive->transparent) v.nz = -1;
+            visible.push_back(transmissive);
+            const auto transmitted = pixel("sun-through-glass");
+            expect(transmitted,light.red(),light.green(),light.blue(),"glass casts a solid shadow");
+            visible.resize(1);
             scene[128]=scene[39]=0;
             const auto rayCount=bridge.stats().rayFrames;
             frame();

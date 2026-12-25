@@ -153,8 +153,8 @@ int main(int argc, char **argv) {
                       basin.block(6,21,0)==wb::Air && basin.block(1,23,0)==wb::Water,
                       "exclusion keeps lake, river and explicit water at authored levels");
                 const auto low=wb::buildSurfaceMesh(basin,tile,wb::surfaceMaterials(basin),2);
-                check(std::any_of(low->water.begin(),low->water.end(),[](auto v){return v.ny>.5f && v.y==19;}) &&
-                      std::any_of(low->water.begin(),low->water.end(),[](auto v){return v.ny>.5f && v.y==21;}),
+                check(std::any_of(low->water.begin(),low->water.end(),[](auto v){return v.ny>.5f && v.y==18.875f;}) &&
+                      std::any_of(low->water.begin(),low->water.end(),[](auto v){return v.ny>.5f && v.y==20.875f;}),
                       "far water retains authored levels below the excluded sea");
                 wb::CreationState copy;
                 check(wb::loadCreation(wb::saveCreation(basin.creation),copy,error) && copy==basin.creation,
@@ -480,15 +480,15 @@ int main(int argc, char **argv) {
             }
             const auto exact=wb::buildChunkMesh(w,-3,0,1,false,false,true);
             check(std::any_of(exact->water.begin(),exact->water.end(),[](auto v){
-                return v.ny>.5 && v.y==35 && std::abs(v.a*64-4)<.001;
+                return v.ny>.5 && v.y==34.875f && std::abs(v.a*64-4)<.001;
             }),"high river encodes its actual depth above the global sea");
             const auto tile=wb::planSurfaceTiles(w).front();
             const auto surfaces=wb::surfaceMaterials(w);
             auto distant=wb::buildSurfaceMesh(w,tile,surfaces,2);
             check(std::any_of(distant->water.begin(),distant->water.end(),[](auto v){
-                return v.ny>.5 && v.y==35 && v.x<0;
+                return v.ny>.5 && v.y==34.875f && v.x<0;
             }) && std::any_of(distant->water.begin(),distant->water.end(),[](auto v){
-                return v.nx>.5 && v.x>-10 && v.x<0 && v.y==35;
+                return v.nx>.5 && v.x>-10 && v.x<0 && v.y==34.875f;
             }),"distant river and waterfall face");
             distant=wb::buildSurfaceMesh(w,tile,surfaces,3,.5f,nullptr,QRect(-64,-64,128,128));
             check(distant->water.empty(),"far river excluded under near voxels");

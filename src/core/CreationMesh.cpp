@@ -1,4 +1,5 @@
 #include "BlockLight.h"
+#include "LiquidSurface.h"
 #include "Mesh.h"
 #include "MemoryBudget.h"
 #include "RenderSupport.h"
@@ -30,15 +31,18 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
     if (w.isAir(b))
         return;
     const auto &model = *w.models[b];
-    auto &out = b == Water ? mesh.water : model.translucent ? mesh.transparent : mesh.opaque;
+    const bool water = isWaterBlock(w, b);
+    const float cellHeight = liquidCellHeight(w, b, x, y, z, sample);
+    auto &out = water ? mesh.water : model.translucent ? mesh.transparent : mesh.opaque;
     if ((mesh.opaque.size() + mesh.transparent.size()) * sizeof(Vertex) > 128ull * 1024 * 1024)
         throw std::runtime_error("单资产显示网格超过128MiB预算");
     for (const auto &face : model.faces) {
+        float base = 0;
         if (face.cull >= 0) {
             const auto &n = normals[face.cull];
             Block nb = sample(x + n[0], y + n[1], z + n[2]);
-            const auto &other = *w.models[nb];
-            if (nb != Air && model.hidesFace(other, nb == b))
+            base = faceBase(w, b, cellHeight, nb, x+n[0], y+n[1], z+n[2], n[1] == 0, sample);
+            if (base >= cellHeight)
                 continue;
         }
         const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
@@ -46,7 +50,8 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
         for (int t : triangles) {
             const auto &p = face.points[t];
             const auto &c = face.color;
-            out.push_back({x + p.x(), y + p.y(), z + p.z(), n.x(), n.y(), n.z(), c.x(), c.y(), c.z(), material,
+            const float py = base + (cellHeight - base) * p.y();
+            out.push_back({x + p.x(), y + py, z + p.z(), n.x(), n.y(), n.z(), c.x(), c.y(), c.z(), material,
                            face.uv[t].x(), face.uv[t].y()});
         }
     }

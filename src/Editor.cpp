@@ -6,6 +6,7 @@
 #include <QKeySequence>
 #include "McpServer.h"
 #include "core/Project.h"
+#include "core/LiquidSurface.h"
 #include "core/MinecraftImport.h"
 #include "core/SharedLibrary.h"
 #include <QTemporaryDir>
@@ -2550,7 +2551,7 @@ void Editor::startMesh() {
             next->editedChunkIds = wb::editedTerrainChunks(snapshot, &next->overlayChunkIds);
         }
         next->worldArea = QRect(snapshot.originX, snapshot.originZ, snapshot.width, snapshot.depth);
-        next->seaSurface = float(snapshot.seaLevel + 1);
+        next->seaSurface = wb::liquidSurface(snapshot.seaLevel);
         try {
             if (inspection && !snapshot.heights.instances.empty()) {
                 auto mesh = wb::buildTerrainAssetPreview(snapshot.heights.instances.front(), 385);

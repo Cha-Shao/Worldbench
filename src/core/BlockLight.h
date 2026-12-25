@@ -63,7 +63,7 @@ struct VoxelLights {
     using Receivers = std::map<Key, std::vector<Receiver>>;
     enum class Pass { Full, Preview };
     void illuminate(const World &w, Receivers &faces, const std::function<Block(int, int, int)> &sample,
-                    Pass pass = Pass::Full, const std::atomic_bool *cancelled = nullptr) const;
+                    Pass pass = Pass::Full, const std::atomic_bool *cancelled = nullptr, ChunkMesh *mesh = nullptr) const;
     void illuminate(const World &w, ChunkMesh &mesh, const std::function<Block(int, int, int)> &sample) const;
 };
 } // namespace wb

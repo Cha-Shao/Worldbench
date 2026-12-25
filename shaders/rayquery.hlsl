@@ -16,6 +16,9 @@ struct WbHit {
     float3 normal;
     float3 light;
     float opacity;
+    float fresnel;
+    float transmission;
+    bool blended;
 };
 
 uint wbIndex(uint4 meta, uint k) {
@@ -30,16 +33,24 @@ float3 wbIncident(float a) {
     return float3(light & 255, (light >> 8) & 255, (light >> 16) & 255) * (1.65 / 255.);
 }
 
-WbHit wbMaterial(uint id, uint prim, float2 bary, float lod) {
+WbHit wbMaterial(uint id, uint geometry, uint prim, float2 bary, float lod) {
     uint4 m = wbMetadata[id];
     uint slot = m.x & 65535;
-    uint page = m.x >> 16;
+    // A mixed BLAS contains opaque geometry first. An all-glass
+    // BLAS starts directly at its blended triangle list, with m.w == 0.
+    bool blended = geometry != 0 || m.w == 0;
+    uint page = blended ? 0 : m.x >> 16;
     float3 weights = float3(1.0 - bary.x - bary.y, bary);
     float4 color = 0;
     float2 uv = 0;
     float3 N = 0, local = 0;
     [unroll] for (uint i = 0; i < 3; ++i) {
-        uint offset = min(wbIndex(m, prim * 3 + i), m.w-1) * 48;
+        uint k = prim * 3 + i;
+        uint vertex = m.w + k;
+        // A blended primitive can outnumber the opaque index stream by
+        // thousands of triangles. Never speculate an opaque index load here.
+        [branch] if (!blended) vertex = min(wbIndex(m, k), m.w-1);
+        uint offset = vertex * 48;
         float4 v = asfloat(wbBuffers[NonUniformResourceIndex(slot)].Load4(offset + 24));
         local += weights[i] * wbIncident(v.a);
         if (v.a > 5) v.a = 1;
@@ -58,11 +69,25 @@ WbHit wbMaterial(uint id, uint prim, float2 bary, float lod) {
         texel = wbAtlas.SampleLevel(wbLinear, uv, lod);
     }
     WbHit hit;
+    hit.blended = blended;
+    hit.fresnel = 0.;
+    hit.transmission = 0.;
     hit.color = texel.rgb * color.rgb;
     float emission = saturate(page ? (1.-texel.a)*1.25 : abs(color.a)-1.);
     hit.normal = N;
     hit.light = local + emission * 1.45;
     hit.opacity = page ? 1. : texel.a * saturate(abs(color.a)) - (color.a < 0 ? .35 : .05);
+    if (blended) {
+        // Negative glass/ice tags are not cutouts or emission. Match
+        // voxel_surface.glsl, including clear texels that still reflect.
+        bool ice = abs(color.a + 2.) < .1;
+        bool glass = abs(color.a + 3.) < .1;
+        bool plain = uv.x < 0. || all(uv * u_renderData.z < 32.);
+        hit.fresnel = ice ? .02 : glass ? .04 : 0.;
+        hit.transmission = ice ? .68 : 1.;
+        hit.opacity = texel.a * (ice ? .68 : glass ? (plain ? .20 : .54) : saturate(color.a));
+        hit.light = 0.;
+    }
     return hit;
 }
 
@@ -77,17 +102,22 @@ RayDesc wbRay(float3 origin, float3 normal, float3 ray, float lengthLimit) {
     return r;
 }
 
-// Alpha-tested leaves, fences and grass commit only solid texels. The compiler
-// discards the color/normal loads for these opacity-only candidate queries.
+// Shadow and diffuse queries retain binary alpha-tested cutouts, but
+// never treat the separate blended stream as an opaque blocker.
+bool wbOccludes(uint id, uint geometry, uint prim, float2 bary) {
+    if (geometry != 0 || wbMetadata[id].w == 0) return false;
+    return wbMaterial(id, 0, prim, bary, 0.).opacity >= 0.;
+}
+
 #define WB_PROCEED(q) while (q.Proceed()) { \
     if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && \
-        wbMaterial(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), 0.).opacity >= 0.) \
-        q.CommitNonOpaqueTriangleHit(); \
+        wbOccludes(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), \
+                   q.CandidateTriangleBarycentrics())) q.CommitNonOpaqueTriangleHit(); \
 }
 
 float wbLightRay(float3 p, float3 n, float3 ray, float limit) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(wbScene, RAY_FLAG_NONE, 255, wbRay(p,n,ray,limit));
+    q.TraceRayInline(wbScene, RAY_FLAG_NONE, 1, wbRay(p,n,ray,limit));
     WB_PROCEED(q)
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0. : 1.;
 }
@@ -112,19 +142,7 @@ float wbSun(float3 p, float3 normal, float raster) {
     return lerp(light * lerp(.45,1.,smoothstep(0.,.45,raster)), raster, smoothstep(64.,96.,distanceToEye));
 }
 
-float3 wbRadiance(float3 p, float3 n, float3 ray, float radius, bool reflection, out float t) {
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(wbScene, RAY_FLAG_NONE, 255, wbRay(p,n,ray,radius));
-    WB_PROCEED(q)
-    t = radius;
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return 0;
-    t = q.CommittedRayT();
-    float lod = reflection ? clamp(log2(max(1., t*.09)),0.,3.) : 3.;
-    WbHit hit = wbMaterial(q.CommittedInstanceID(), q.CommittedPrimitiveIndex(),
-                           q.CommittedTriangleBarycentrics(), lod);
-    float3 N = mul(hit.normal,(float3x3)q.CommittedWorldToObject3x4());
-    N = dot(N,N) < 1e-8 ? -ray : normalize(N);
-    if (dot(N,ray) > 0) N = -N;
+float3 wbShadeHit(WbHit hit, float3 p, float3 N, float3 ray, float t) {
     if (u_sunColor.w < .5)
         return hit.color * (.52 + .48 * saturate(dot(N,normalize(float3(-.45,.85,.3)))) + .5 * hit.light);
     float3 ambient = lerp(u_groundColor.rgb, u_skyColor.rgb, N.y*.5+.5) * u_skyColor.w;
@@ -132,6 +150,39 @@ float3 wbRadiance(float3 p, float3 n, float3 ray, float radius, bool reflection,
     if (direct > 0 && u_effects.x > .5)
         direct *= wbLightRay(p + ray*t, N, u_sunDirection.xyz, 76.);
     return hit.color * (ambient + u_sunColor.rgb*direct + hit.light);
+}
+
+float3 wbRadiance(float3 p, float3 n, float3 ray, float radius, bool reflection, out float t) {
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    q.TraceRayInline(wbScene, RAY_FLAG_NONE, 1, wbRay(p,n,ray,radius));
+    WB_PROCEED(q)
+    t = radius;
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return 0;
+    t = q.CommittedRayT();
+    float lod = reflection ? clamp(log2(max(1., t*.09)),0.,3.) : 3.;
+    WbHit hit = wbMaterial(q.CommittedInstanceID(), q.CommittedGeometryIndex(),
+                           q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics(), lod);
+    float3 N = mul(hit.normal,(float3x3)q.CommittedWorldToObject3x4());
+    N = dot(N,N) < 1e-8 ? -ray : normalize(N);
+    if (dot(N,ray) > 0) N = -N;
+    return wbShadeHit(hit,p,N,ray,t);
+}
+
+float3 wbDisplay(float3 light) {
+    if (u_sunColor.w < .5) return light;
+    light *= u_groundColor.w;
+    return light / (1. + .35 * light);
+}
+
+// Secondary highlights terminate at the environment. The transmitted
+// portion continues along the original reflected direction.
+float3 wbDistantLight(float3 ray) {
+    float3 horizon = u_sunColor.w < .5 ? float3(1.1,1.2,1.3) : u_horizonColor.rgb;
+    float3 sky = u_sunColor.w < .5 ? float3(.46,.69,.95) : u_skyColor.rgb;
+    float3 ground = u_sunColor.w < .5 ? float3(.20,.26,.32) : u_groundColor.rgb;
+    float3 color = lerp(horizon, ray.y > 0 ? sky : ground, sqrt(abs(ray.y)));
+    if (u_sunColor.w > .5 && u_envFlags.x < .5) color = float3(.06,.08,.11);
+    return wbDisplay(color);
 }
 
 float3 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
@@ -146,13 +197,60 @@ float3 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
     }
 #endif
     if (d >= 112.) return sky;
-    float t;
-    float3 radiance = wbRadiance(p,normalize(normal),normalize(ray),96.,true,t);
-    if (u_sunColor.w > .5) {
-        radiance *= u_groundColor.w;
-        radiance /= (1. + .35*radiance);
+    ray = normalize(ray);
+    RayDesc r = wbRay(p,normalize(normal),ray,96.);
+    float3 sum = 0.;
+    float through = 1.;
+    float3 background = sky;
+    // Nearest hit order is essential: DXR candidates are unordered. Trace
+    // at most two entering interfaces, then look only for a solid backing.
+    [loop] for (uint layer = 0; layer < 3; ++layer) {
+        RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+        q.TraceRayInline(wbScene, RAY_FLAG_NONE, layer < 2 ? 2 : 1, r);
+        while (q.Proceed()) {
+            if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+            WbHit candidate = wbMaterial(q.CandidateInstanceID(), q.CandidateGeometryIndex(),
+                                         q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), 0.);
+            if (candidate.blended) {
+                if (layer >= 2) continue;
+                if (candidate.fresnel > 0.) {
+                    float3 localRay = q.CandidateObjectRayDirection();
+                    if (dot(candidate.normal,localRay) >= 0.) continue;
+                } else if (candidate.opacity < .05) continue;
+            } else if (candidate.opacity < 0.) continue;
+            q.CommitNonOpaqueTriangleHit();
+        }
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+        float t = q.CommittedRayT();
+        float lod = clamp(log2(max(1.,t*.09)),0.,3.);
+        WbHit hit = wbMaterial(q.CommittedInstanceID(), q.CommittedGeometryIndex(),
+                               q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics(), lod);
+        float3 N = mul(hit.normal,(float3x3)q.CommittedWorldToObject3x4());
+        N = dot(N,N) < 1e-8 ? -ray : normalize(N);
+        if (dot(N,ray) > 0) N = -N;
+        float3 color = wbDisplay(wbShadeHit(hit,r.Origin,N,ray,t));
+        float weight = 1. - smoothstep(76.,96.,t);
+        if (!hit.blended) {
+            background = lerp(background,color,weight);
+            break;
+        }
+        float f = 0.;
+        if (hit.fresnel > 0.) {
+            f = hit.fresnel + (1.-hit.fresnel)*pow(1.-saturate(-dot(N,ray)),5.);
+            f += hit.transmission * f * (1.-f)/(1.+f);
+        }
+        float body = (1.-f)*hit.opacity;
+        sum += through * weight * (body * color + f * wbDistantLight(reflect(ray,N)));
+        through *= 1. - weight * (body + f);
+#ifdef WB_WATER_PASS
+        // The planar fallback already contains the same glass. A ray
+        // through a pane that misses all solids must not count it twice.
+        if (layer == 0) background = lerp(sky,wbDistantLight(ray),weight);
+#endif
+        r.TMin = t + .001;
+        if (through < .005 || r.TMin >= r.TMax) break;
     }
-    return lerp(radiance,sky,max(smoothstep(76.,96.,t),smoothstep(80.,112.,d)));
+    return lerp(sum + through * background,sky,smoothstep(80.,112.,d));
 }
 
 // Ten bits of octahedral normal, plus one so that zero denotes an empty pixel.

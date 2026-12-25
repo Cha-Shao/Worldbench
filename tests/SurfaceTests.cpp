@@ -309,7 +309,7 @@ int main(int argc, char **argv) {
             check(molten.red() > molten.green() && molten.alpha() == 0 &&
                       page.mesh->surfaceColors.pixelColor(2, 2).alpha() == 255,
                   "far color page retains emission independently from terrain opacity");
-            check(page.mesh->upper.y() == 30 && page.mesh->water.empty() && imported.height(0, 0) == 24,
+            check(page.mesh->upper.y() == 29.875f && page.mesh->water.empty() && imported.height(0, 0) == 24,
                   "exposed lava rises above the bed without changing the sea or editable terrain");
             check(wb::recolorSurface(imported, page, palette, 2) == page.mesh,
                   "recolor agrees with original lava projection");
@@ -318,7 +318,7 @@ int main(int argc, char **argv) {
             const auto exact = wb::buildChunkMesh(imported, 0, 0, 4);
             for (const auto &mesh : {preview, exact})
                 check(std::any_of(mesh->opaque.begin(), mesh->opaque.end(),
-                                  [](const auto &v) { return v.y == 30 && v.a == wb::Vertex::ExposedLava; }),
+                                  [](const auto &v) { return v.y == 29.875f && v.a == wb::Vertex::ExposedLava; }),
                       "preview and exact mesh retain the elevated emitting lava surface");
             auto topLight = [](const auto &mesh, int x, int z, int y) {
                 float best = 0;
@@ -331,7 +331,8 @@ int main(int argc, char **argv) {
                 return best;
             };
             check(topLight(exact,5,0,25) > topLight(exact,9,0,25) && topLight(exact,9,0,25) > 0 &&
-                  topLight(exact,15,15,25) == 0, "warmth decays away from an imported lava bank");
+                  topLight(exact,9,0,25) > topLight(exact,15,15,25) && topLight(exact,15,15,25)>0,
+                  "warmth decays radially out to the diagonal of the imported lava bank");
             const auto bank = page.mesh->surfaceColors.pixelColor(22,17);
             check(bank.alpha() < 255 && bank.alpha() > 51, "far bank receives light without becoming lava");
             auto blocks = wb::World::create({32, 7, -30, 24, 0, true, 32});
@@ -341,6 +342,32 @@ int main(int argc, char **argv) {
                   "warmth crosses the local chunk boundary");
             check(topLight(wb::buildChunkMesh(blocks,0,0,5),12,0,25)>0,
                   "lava illuminates the bank fourteen cells away");
+            const auto bankMesh=wb::buildChunkMesh(blocks,0,0,5);
+            check(topLight(bankMesh,15,15,25)==0, "no energy outside the combined light radius");
+            auto corners=[](const auto &mesh,int x,int z) {
+                std::array<float,4> values{};
+                for (size_t i=0;i+5<mesh->opaque.size();i+=6) {
+                    const auto &v=mesh->opaque[i], &q=mesh->opaque[i+2];
+                    if (v.ny<.9f || v.y!=25 || v.x+q.x!=2*x+1 || v.z+q.z!=2*z+1) continue;
+                    for (int j=0;j<6;++j) {
+                        const auto &p=mesh->opaque[i+j];
+                        values[(p.x>x)*2+(p.z>z)]=p.a;
+                    }
+                }
+                return values;
+            };
+            const auto east=corners(bankMesh,0,4);
+            const auto west=corners(wb::buildChunkMesh(blocks,-1,0,5),-1,4);
+            check(east[0]>wb::Vertex::Incident && east[0]!=east[1] &&
+                  east[0]==west[2] && east[1]==west[3],
+                  "lit quads vary within a face and match along the entire chunk seam");
+            auto meanLight=[&](int x,int z) {
+                float result=0;
+                for (float a:corners(bankMesh,x,z)) result+=wb::Vertex::incident(a).length();
+                return result*.25f;
+            };
+            check(meanLight(8,0)>.05f && std::abs(meanLight(8,0)-meanLight(4,8))<.015f,
+                  "a single lava source has equal falloff for axial and oblique ten-cell paths");
             blocks.setBlock(-2,25,0,blocks.intern({"minecraft:redstone_lamp",{{"lit","false"}}}));
             check(topLight(wb::buildChunkMesh(blocks,0,0,5),1,0,25)==0,"unlit lamp releases light");
             blocks.setBlock(-2,25,0,blocks.intern({"minecraft:redstone_lamp",{{"lit","true"}}}));
@@ -554,6 +581,48 @@ int main(int argc, char **argv) {
                       underwater->surfaceColors.pixelColor(18, 17).alpha() == 51,
                   "a submerged lamp and lava leave water rendering active");
         }
+        // Exercise both voxel and asset paths. A two-cell column meets a
+        // one-cell column exactly at the low surface, even at a chunk border.
+        for (bool molten : {false, true}) {
+            auto w = wb::World::create({64, 7, -30, 0, 0, true});
+            const auto id = molten ? "minecraft:lava[level=0]" : "minecraft:water[level=0]";
+            const wb::Block fluid = molten ? w.intern({"minecraft:lava", {{"level","0"}}}) : wb::Water;
+            w.setBlock(15,1,0,fluid);
+            w.setBlock(15,2,0,fluid);
+            w.setBlock(16,1,0,fluid);
+            w.setBlock(17,1,0,wb::Stone);
+            const auto high = wb::buildChunkMesh(w,0,0,1);
+            const auto low = wb::buildChunkMesh(w,1,0,1);
+            auto inspect = [&](const wb::MeshPtr &part, float edge) {
+                const auto &stream = molten ? part->opaque : part->water;
+                float area = 0;
+                for (size_t i=0; i+5<stream.size(); i+=6) {
+                    const auto &a=stream[i], &b=stream[i+2];
+                    if (a.x != edge || a.nx < .9f || a.z+b.z != 1 || std::max(a.y,b.y)<=1) continue;
+                    check(std::min(a.y,b.y)>=1.875f && std::max(a.y,b.y)<=2.875f,
+                          "waterfall edge matches both lowered levels");
+                    area+=std::abs(a.y-b.y);
+                }
+                check(area==1.f, "no missing or doubled waterfall lip");
+            };
+            inspect(high,16);
+            check(std::any_of(low->opaque.begin(),low->opaque.end(),[](const auto &v) {
+                    return v.x==17 && v.nx<-.9f && v.y==2 && v.z<=1;
+                }),"lowered liquid exposes solid bank");
+            const auto picked=w.raycast({15.5f,9,.5f},{0,-1,0});
+            check(picked.valid && picked.block==fluid && picked.y==2 && picked.position.y()==2.875f &&
+                  w.block(15,2,0)==fluid && w.height(15,0)==0, "lowered top pick preserves cell and terrain");
+            const auto skim=w.raycast({16.5f,1.94f,.5f},{1,0,0});
+            check(skim.valid && skim.block==wb::Stone && skim.x==17,"horizontal pick in free liquid gap hits bank");
+            wb::StructureAsset s;
+            s.width=2; s.height=3; s.depth=1;
+            s.blocks.push_back({0,1,0,id});
+            s.blocks.push_back({0,2,0,id});
+            s.blocks.push_back({1,1,0,id});
+            const auto ghost=wb::buildAssetGhost(w,s);
+            inspect(ghost,1);
+            check(ghost->upper.y()==2.875f,"structure preview agrees with exact fluid heights");
+        }
         // Independently count sea-level cell coverage across odd rectangular
         // patch boundaries and the exact-region cutout. No cell may be repeated.
         auto lake = wb::World::create({97, 42, 12, 0, 0, true, 65});
@@ -567,7 +636,7 @@ int main(int argc, char **argv) {
             check(mesh->water.size() % 6 == 0, "water consists of complete quads");
             for (size_t i = 0; i < mesh->water.size(); i += 6) {
                 const auto &a = mesh->water[i];
-                if (a.ny < .9f || a.y != 13) continue;
+                if (a.ny < .9f || a.y != 12.875f) continue;
                 float x0=a.x, x1=a.x, z0=a.z, z1=a.z;
                 for(size_t k=i;k<i+6;++k) {
                     const auto &p=mesh->water[k];
@@ -589,6 +658,10 @@ int main(int argc, char **argv) {
         const auto oceanTile=wb::planSurfaceTiles(ocean,256).front();
         const auto oceanMesh=wb::buildSurfaceMesh(ocean,oceanTile,wb::surfaceMaterials(ocean),1);
         check(oceanMesh->water.size()==6,"flat open water patch merges to two triangles, not per-cell quads");
+        const auto seaPreview=wb::buildInteractiveSurfaceMesh(ocean,oceanTile,wb::surfaceMaterials(ocean),2);
+        for (const auto &mesh : {oceanMesh,seaPreview})
+            check(!mesh->water.empty() && std::all_of(mesh->water.begin(),mesh->water.end(),
+                  [](const auto &v){return v.y==12.875f;}), "sea and navigation preview agree on free surface");
         wb::Environment original, loaded;
         auto previewWorld=wb::World::create({263,42,12,25,35,false,137});
         const auto previewHeights=previewWorld.heights;
