@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0",
+      "tag_name": "v1.2.0-pre.1",
       "draft": false,
-      "prerelease": false,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0",
-      "body": "Worldbench 1.1.0 正式版面向 Windows x64，Minecraft Java 资源和导出版本为 1.20.1。请先保存并备份工程，再通过「帮助 → 检查更新」升级。首次安装可下载 setup.exe，便携使用可下载 win-x64.zip 并完整解压。\n\n### 从 1.0.0 升级\n\n- 在地形编辑器中连接生成器、滤镜与蒙版，搭配地表着色、PCG 撒点和结构资产制作地图。\n- 用节点编辑河道、湖泊、岩浆和排除海水区域。路网可沿地表按权重铺设结构资产。\n- 资产引用可定位并应用选中项，支持快捷键预设、语言切换和 MCP 工程编辑。\n- 默认使用 Qt。在「偏好设置 → 性能与精度 → 视口渲染模式」可切换 Wicked Engine，支持 DXR 1.1 的设备可试用近景光追，底栏显示实际运行模式。\n\n### 从 pre.73 升级\n\n撤回局部光源硬阴影，恢复 pre.72 的柔和照明与「太阳投影阴影」开关。保留太阳投影、间接光、辉光、反射和折射。LightLab 四个 DXR 固定机位均已与 pre.72 截图核对。\n\n[LightLab 工程](https://github.com/DanielFQZ/Worldbench/raw/refs/tags/v1.1.0/tests/LightLab/LightLab.wbench) · [展位导览](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0/tests/LightLab/Guide.html) · [本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "prerelease": true,
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.1",
+      "body": "Worldbench 1.2.0-pre.1 是 Windows x64 预览版。请先备份整个项目目录，用项目副本体验新版。1.1.0 无法直接读取新格式。\n\n- 在一个项目中管理多个场景、共享资产、设置启动场景，按场景批量导出独立的 Minecraft Java 1.20.1 存档。\n- 新建项目从平坦地面开始，可预览分区和地图尺寸。用选择工具拖动地壳或海面的绿色轴，也可以直接输入数值。\n- 左侧「分区」工具支持拖框扩图、移动、多选、裁剪、加载和卸载。以 16 格为单位，可留空洞，外围可选海洋、虚空或原版种子生成。原版区域在编辑器中留空，交界可以形成断崖。\n- 「标记」工具支持出生点、地名、WorldGuard 圈地、群系、备注与生成区域。WorldGuard 配置导出到存档内的 WorldGuard/regions.yml，请单独合并到服务器。\n- 分区卸载会减少显示和拾取开销，编辑数据仍保留在内存并参与导出。已有导入存档的地壳高度固定。\n\n旧目录项目首次升级时，入口和清单备份在 Saved/Backups。旧单文件转成分区格式时，旁边会保留 pre-v17 备份。两种备份都不能替代完整项目目录副本。\n\n预览验证中曾出现 PCG 拖动前后 5 个像素变化，以及一次资产悬停提示延迟。两项在同一提交复测通过，偶发原因仍待确认。\n\n可通过「帮助 → 检查更新」或下载下方安装包升级。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.1/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.1/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0/Worldbench-1.1.0-setup.exe",
-          "size": 51530768,
-          "digest": "sha256:6636ea6b70150225a1cef9194d6489dcfc1bd0904ed7056240d6fce33fc640fe"
+          "name": "Worldbench-1.2.0-pre.1-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.1/Worldbench-1.2.0-pre.1-setup.exe",
+          "size": 51620208,
+          "digest": "sha256:d22158b2ef073889a8bb646b76d2586d0e493c9e657b8745e57a05e3658bc2c7"
         },
         {
-          "name": "Worldbench-1.1.0-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0/Worldbench-1.1.0-win-x64.zip",
-          "size": 65598813,
-          "digest": "sha256:57849f3ea06a1fc49579bff2254f1fd6d5cbcf9f6529314d3ba1467ad8d24436"
+          "name": "Worldbench-1.2.0-pre.1-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.1/Worldbench-1.2.0-pre.1-win-x64.zip",
+          "size": 65726186,
+          "digest": "sha256:9324576ac79238979d1e61beca1053b50e7238d35cf8a2219243f421043a147c"
         }
       ]
     }
