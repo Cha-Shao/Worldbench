@@ -2098,7 +2098,9 @@ int main(int argc, char **argv) {
         check(brushPanel && brushPanel->isVisible() &&
                   brushPanel->mapToScene({0, 0}).x() < v->mapToScene({0, 0}).x(),
               "brush settings expand to left of viewport");
-        check(editor.sceneNodes().size() == 7 && editor.sceneNodes()[0].toMap()["name"] == "兼容全局雕刻层",
+        check(editor.sceneNodes().size() == 8 && editor.sceneNodes()[0].toMap()["name"] == "兼容全局雕刻层" &&
+                  editor.sceneNodes()[1].toMap()["id"] == "terrain-foundation" &&
+                  editor.sceneNodes()[2].toMap()["id"] == "scene-sea",
               "outliner contains terrain and environment scene components");
         editor.setTool(-1);
         QTest::qWait(40);
@@ -2428,7 +2430,7 @@ int main(int argc, char **argv) {
         auto sceneInfo = QJsonDocument::fromJson(
                              sceneResult["content"].toArray()[0].toObject()["text"].toString().toUtf8())
                              .object();
-        check(sceneInfo["scene_nodes"].toArray().size() == 7 &&
+        check(sceneInfo["scene_nodes"].toArray()==QJsonArray::fromVariantList(editor.sceneNodes()) &&
                   sceneInfo["scene_nodes"].toArray()[0].toObject()["id"] == "terrain-base-1",
               "MCP uses same actual scene nodes as outliner");
         check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 15000), "environment test mesh ready");
@@ -2634,7 +2636,7 @@ int main(int argc, char **argv) {
         const auto cameraBeforeImport = v->viewProjection();
         editor.importHeightmap(QUrl::fromLocalFile(tmp.filePath("hill.png")));
         check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 15000) &&
-                  editor.sceneNodes().size() == 8 && editor.world().height(0, 0) > beforeImport,
+                  editor.sceneNodes().size() == 9 && editor.world().height(0, 0) > beforeImport,
               "heightmap imported as a composed scene component");
         auto instanceId = editor.selectedNode();
         auto *instancePanel = win->findChild<QQuickItem *>("terrainInstanceControls");
@@ -2705,7 +2707,7 @@ int main(int argc, char **argv) {
                                 instanceScene["content"].toArray()[0].toObject()["text"].toString().toUtf8())
                                 .object();
         check(instanceInfo["terrain_instances"].toArray().size() == 1 &&
-                  instanceInfo["scene_nodes"].toArray().size() == 8,
+                  instanceInfo["scene_nodes"].toArray()==QJsonArray::fromVariantList(editor.sceneNodes()),
               "MCP reports actual terrain instances");
         const int composed = editor.world().height(0, 0);
         result = call("terrain_instance", {{"id", instanceId},
@@ -2781,7 +2783,7 @@ int main(int argc, char **argv) {
         check(editor.world().height(0, 0) > beforeImport, "remove mask restores contribution");
         editor.importHeightmap(QUrl::fromLocalFile(tmp.filePath("hill.png")));
         check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 15000) &&
-                  editor.sceneNodes().size() == 9,
+                  editor.sceneNodes().size() == 10,
               "multiple instances in outliner");
         check(v->viewProjection() == cameraBeforeImport, "heightmap imports preserve the current camera");
         const auto topId = editor.selectedNode();
@@ -2790,14 +2792,14 @@ int main(int argc, char **argv) {
         editor.undo();
         check(editor.world().heights.instances[1].id == topId, "instance ordering undo");
         editor.removeTerrain();
-        check(editor.sceneNodes().size() == 8, "remove instance");
+        check(editor.sceneNodes().size() == 9, "remove instance");
         editor.undo();
-        check(editor.sceneNodes().size() == 9, "undo removal restores instance");
+        check(editor.sceneNodes().size() == 10, "undo removal restores instance");
         check(editor.save(QUrl::fromLocalFile(tmp.filePath("terrain.wbench"))), "save instance project");
         QFile::remove(tmp.filePath("hill.png"));
         QFile::remove(tmp.filePath("mask.png"));
         check(editor.open(QUrl::fromLocalFile(tmp.filePath("terrain.wbench"))) &&
-                  editor.sceneNodes().size() == 9,
+                  editor.sceneNodes().size() == 10,
               "embedded terrain reopens without PNGs");
         editor.setSelectedNode(topId);
         editor.setTool(-1);
@@ -4031,7 +4033,7 @@ int main(int argc, char **argv) {
             editor.addSculptLayer();
         QTest::qWait(100);
         auto *list = win->findChild<QQuickItem *>("sceneNodeList");
-        check(list && list->property("count").toInt() == 29, "stable model contains all scene nodes");
+        check(list && list->property("count").toInt() == 30, "stable model contains all scene nodes");
         list->setProperty("contentY", 360);
         QTest::qWait(80);
         const auto nodeId = editor.sceneNodes()[12].toMap()["id"].toString();

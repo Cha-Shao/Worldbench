@@ -9,6 +9,9 @@ Rectangle {
     property var viewport
     property var docking
     function viewPoint(item,mouse) {
+        // Stay in logical coordinates while the drawer moves. Floating
+        // windows still need the cross-screen conversion.
+        if (home) return item.mapToItem(viewport,mouse.x,mouse.y)
         const global=item.mapToGlobal(mouse.x,mouse.y)
         return viewport.mapFromGlobal(global.x,global.y)
     }
@@ -16,7 +19,8 @@ Rectangle {
     // focus, double-click recognition and pointer grabs until the catalog changes.
     property string inventorySignature:JSON.stringify(editor.libraryAssets)
     property string selectedScene:""
-    readonly property var sceneCards:scope==="project"?JSON.parse(JSON.stringify(editor.projectScenes)):[]
+    readonly property string sceneSignature:scope==="project"?JSON.stringify(editor.projectScenes):"[]"
+    readonly property var sceneCards:JSON.parse(sceneSignature)
     readonly property var entries:JSON.parse(inventorySignature).concat(sceneCards)
     function openScene(id) {
         if(id===editor.activeSceneId)return
@@ -527,7 +531,14 @@ Rectangle {
                 id:grid;objectName:"assetShelfGrid";anchors.top:crumbs.bottom;anchors.bottom:parent.bottom;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:8
                 clip:true;cellWidth:150;cellHeight:142
                 onContentYChanged: root.tooltipCard = null
-                model:root.showingBody?root.items():[]
+                // Defer catalog refreshes until the pressed delegate has
+                // finished dropping, even when the preview updates its entry.
+                property var pendingItems:root.showingBody?root.items():[]
+                property var displayedItems:[]
+                function refreshItems(){if(!root.dragActive)displayedItems=pendingItems}
+                onPendingItemsChanged:refreshItems()
+                Connections{target:root;function onDragActiveChanged(){if(!root.dragActive)Qt.callLater(grid.refreshItems)}}
+                model:displayedItems
                 onHeightChanged:if(root.pendingLocation)Qt.callLater(root.scrollToReference)
                 onModelChanged:if(root.pendingLocation)Qt.callLater(root.scrollToReference)
                 ScrollBar.vertical: WorkbenchScrollBar {}

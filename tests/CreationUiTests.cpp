@@ -799,7 +799,8 @@ int main(int argc, char **argv) {
             check(editor.selectedNode().isEmpty(), "Escape clears scene selection");
             clickWorld({0, 38, 8});
             clickWorld({20, 25, 15});
-            check(editor.selectedNode().isEmpty(), "empty terrain click clears instance selection");
+            check(editor.selectedNodes()==QStringList{"terrain-foundation"} && !editor.creationDetails()["valid"].toBool(),
+                  "click on the ground replaces the previous instance selection with the crust");
             write("undo", {});
             write("undo", {});
             editor.setEnvironment({{"enabled", lighting}});
