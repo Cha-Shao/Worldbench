@@ -1331,7 +1331,7 @@ struct Dx12Interop::Impl {
             constants(it.uniform);
             commands->SetGraphicsRootDescriptorTable(3, gpu(it.colorSlot));
             submit(it, Opaque);
-            if (ray && (useIrradiance || (scene[51] > .5f && scene[128] > .5f && scene[39] > 0))) {
+            if (ray && (useIrradiance || scene[203] > .5f || (scene[51] > .5f && scene[128] > .5f && scene[39] > 0))) {
                 ++stats.rayDraws;
                 renderedRays = true;
             }

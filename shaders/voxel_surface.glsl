@@ -92,6 +92,7 @@ vec4 filteredTexture(){
 float wbSun(vec3 p, vec3 n, float raster) { return raster; }
 vec4 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return vec4(sky,0.); }
 vec3 wbBounce(vec3 p, vec3 n, vec3 ambient, vec2 pixel) { return ambient; }
+vec3 wbLocalShadow(vec3 p, vec3 n, vec3 baked) { return baked; }
 #endif
 void main(){
     if(u.effects.z>.5 && worldPos.y<u.water.w-.02)discard;
@@ -154,7 +155,11 @@ void main(){
         visibility=sunlight;
 #endif
         vec3 direct=u.sunColor.rgb*max(0.0,dot(faceNormal,u.sunDirection.xyz))*u.sunDirection.w*sunlight;
-        col=sampled.rgb*(ambient+direct+blockLight+vec3(1.45*emission))*u.groundColor.w;
+        vec3 local = blockLight;
+#if defined(WB_DXR) && !defined(WB_BLENDED)
+        local = wbLocalShadow(worldPos,faceNormal,local);
+#endif
+        col=sampled.rgb*(ambient+direct+local+vec3(1.45*emission))*u.groundColor.w;
         if(u.envFlags.z>0.5){
             // Keep low settings useful over large maps; high settings also work
             // at editing distance (100% has a 250-block e-folding distance).

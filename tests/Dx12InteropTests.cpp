@@ -822,6 +822,33 @@ int main(int argc, char **argv) {
             frame();
             check(!bridge.stats().dxrPresented && rayCount==bridge.stats().rayFrames,
                   "lighting disabled but reported traced opaque draws");
+            // Same silhouette as the solar test. Turn off both the sun
+            // and GI: only a local emitter can activate these shadow rays.
+            auto plain = visible.front();
+            visible[0]=quad(0,0,2,Vertex::Incident+float(0x606060),.82f,.82f,.82f,false);
+            scene[200]=scene[202]=scene[203]=1;
+            scene[204]=scene[206]=3;
+            scene[207]=float(0x7f7f7f);
+            const auto clearLocal=pixel("local-clear");
+            visible.push_back(quad(1,1,.6f,1,1,0,0,false));
+            const auto darkLocal=pixel("local-blocked");
+            check(clearLocal.red()>darkLocal.red()+60 && darkLocal.red()>=shadow.red(),
+                  "local shadow visibility or indirect floor");
+            // A second light outside the blocker must still reach this pixel.
+            scene[200]=2; scene[202]=3;
+            scene[208]=-3; scene[210]=3; scene[211]=float(0x7f7f7f);
+            const auto half=pixel("local-two-lamps");
+            check(half.red()>darkLocal.red()+20 && half.red()+20<clearLocal.red(),
+                  "a single blocker erased or ignored the other lamp");
+            scene[200]=scene[202]=1;
+            visible[1]=transmissive;
+            const auto glassLocal=pixel("local-transmitted");
+            expect(glassLocal,clearLocal.red(),clearLocal.green(),clearLocal.blue(),"glass blocked local light");
+            visible[1]=quad(2.5f,2.5f,.6f,2,1,1,1,false);
+            const auto emitter=pixel("local-self");
+            expect(emitter,clearLocal.red(),clearLocal.green(),clearLocal.blue(),"emitter shadowed itself");
+            std::fill(scene.begin()+200,scene.end(),0.f);
+            visible={plain};
             post[3]=1;
             auto neutral = pixel("bounce-neutral");
             visible.push_back(quad(0,1,4,2,1,0,0,false));

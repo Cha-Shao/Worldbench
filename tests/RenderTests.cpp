@@ -134,7 +134,8 @@ int main(int argc, char **argv) {
             check(!missing && highest-lowest<55,"subpixel lamps disappeared or pulsed");
             return 0;
         }
-        if (app.arguments().contains("--pool-optics") || app.arguments().contains("--light-lab")) {
+        if (app.arguments().contains("--pool-optics") || app.arguments().contains("--light-lab") ||
+            app.arguments().contains("--local-shadow")) {
             const auto stats=v->renderMetrics();
             const int expected=qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") ? 3 :
                 qEnvironmentVariableIntValue("WB_DX12_INTEROP");
@@ -165,7 +166,8 @@ int main(int argc, char **argv) {
                 check(result.save(base+name+".png"),"save optics evidence");
                 return result;
             };
-            const int lab=app.arguments().indexOf("--light-lab");
+            const int shadowLab=app.arguments().indexOf("--local-shadow");
+            const int lab=shadowLab>0 ? shadowLab : app.arguments().indexOf("--light-lab");
             if (lab>0) {
                 wb::World w;
                 QString error;
@@ -176,6 +178,46 @@ int main(int argc, char **argv) {
                 w.environment.atmosphere=true;
                 w.environment.cloudSpeed=0;
                 w.environment.waterWaves=false;
+                if (shadowLab>0) {
+                    w.environment.haze=15;
+                    w.environment.shadows=true;
+                    auto measure=[&](QString name,QJsonArray pos,int pitch) {
+                        capture(w,name,pos,pitch);
+                        // Measure redraws including presentation. Use the same pose
+                        // sequence in each build and report navigation separately.
+                        for (bool moving : {false,true}) {
+                            std::vector<double> times;
+                            auto initial=stats->rayFrames.load();
+                            for (int i=0;i<72;++i) {
+                                const auto before=v->frameCounter()->load();
+                                QElapsedTimer timer;
+                                timer.start();
+                                if (moving) {
+                                    auto at=pos;
+                                    at[0]=pos[0].toDouble()+3.*std::sin(i*.11);
+                                    v->applyCamera({{"position",at},{"yaw",4.*std::sin(i*.12)},{"pitch",pitch}});
+                                }
+                                v->update();
+                                while (v->frameCounter()->load()==before && timer.elapsed()<2000)
+                                    QCoreApplication::processEvents(QEventLoop::AllEvents,2);
+                                check(v->frameCounter()->load()>before,"local shadow frame timeout");
+                                if (i>=12) times.push_back(timer.nsecsElapsed()/1.e6);
+                            }
+                            std::sort(times.begin(),times.end());
+                            std::cout<<name.toStdString()<<" mode "<<expected<<(moving ? " orbit" : " still")
+                                     <<" P50/P95 ms "<<times[30]<<" / "<<times[56]
+                                     <<" rays "<<stats->rayFrames.load()-initial<<std::endl;
+                        }
+                    };
+                    measure("local-09-10",{-68,38,-33},-39);
+                    measure("local-dense",{46,23,-45},-24);
+                    measure("local-pool",{.5,19,20},-15);
+                    w.environment.sun=false;
+                    w.environment.haze=0;
+                    v->setScreenGI(true);
+                    measure("local-10-no-sun",{-48,23,-46},-32);
+                    return 0;
+                }
                 const QJsonArray start{.5,19,20};
                 for (int h : {0,50,100}) {
                     w.environment.haze=h;
