@@ -53,10 +53,13 @@ Rectangle {
         }
         return rows
     }
+    function lifted(c) {
+        return !!reroute && c.toNode === reroute.toNode && c.toPort === reroute.toPort
+    }
     readonly property var occupied: {
         const pins = Object.create(null)
         for (const c of links) {
-            pins[c.toNode + ":" + c.toPort] = c
+            if (!lifted(c)) pins[c.toNode + ":" + c.toPort] = c
             pins[c.fromNode + ":out"] = c
         }
         return pins
@@ -68,7 +71,7 @@ Rectangle {
         if (!sourcePin) return ids
         const neighbors = Object.create(null)
         for (const c of links) {
-            if (reroute && c.toNode === reroute.toNode && c.toPort === reroute.toPort) continue
+            if (lifted(c)) continue
             const id = sourcePin.output ? c.toNode : c.fromNode
             if (!neighbors[id]) neighbors[id] = []
             neighbors[id].push(sourcePin.output ? c.fromNode : c.toNode)
@@ -164,7 +167,7 @@ Rectangle {
         let best = radius*radius, index = -1
         for (let i = wires.count-1; i >= 0; --i) {
             const wire = wires.itemAt(i)
-            if (!wire) continue
+            if (!wire || !wire.visible) continue
             const distance = wire.distanceSquared(q,radius)
             if (distance < best) {
                 best = distance
@@ -263,8 +266,8 @@ Rectangle {
     }
     function link(g,a,b,old) {
         const from = a.output ? a : b, to = a.output ? b : a
-        if (occupied[to.key]?.fromNode === from.id &&
-            (!old || (old.toNode === to.id && old.toPort === to.port))) return false
+        if (old ? old.toNode === to.id && old.toPort === to.port : occupied[to.key]?.fromNode === from.id)
+            return false
         g.connections = g.connections.filter(c => !(c.toNode === to.id && c.toPort === to.port) &&
             !(old && c.toNode === old.toNode && c.toPort === old.toPort))
         g.connections.push({fromNode:from.id,fromPort:"value",toNode:to.id,toPort:to.port})
@@ -334,9 +337,11 @@ Rectangle {
         }
         if (s) {
             if (m.modifiers & Qt.AltModifier) { disconnectPin(s); return }
-            disconnectOnDrop = occupied[s.key] && !(m.modifiers & Qt.ShiftModifier) ? s : null
-            reroute = !s.output && (m.modifiers & Qt.ControlModifier) ? occupied[s.key] : null
+            // Lift only the destination. The graph stays intact until a valid drop.
+            reroute = s.output ? null : occupied[s.key] || null
+            disconnectOnDrop = reroute && !(m.modifiers & Qt.ShiftModifier) ? s : null
             sourcePin = reroute ? socket(reroute.fromNode,true,"value") : s
+            if (reroute) over = s
             mode = "wire"
             return
         }
@@ -558,7 +563,7 @@ Rectangle {
                 readonly property color baseInk: board.picked.includes(modelData.fromNode) || board.picked.includes(modelData.toNode) ? "#acd1ff" : "#759bca"
                 z: board.hoveredWire === index ? .5 : 0
                 ink: board.hoveredWire === index ? Qt.lighter(baseInk,1.2) : baseInk
-                opacity: board.reroute && board.reroute.toNode===modelData.toNode && board.reroute.toPort===modelData.toPort ? .18 : 1
+                visible: !board.lifted(modelData)
             }
         }
         Repeater {

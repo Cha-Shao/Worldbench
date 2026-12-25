@@ -421,6 +421,33 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             editor.undo();
             check(editor.world().creation == branched, "one undo restores both original branches");
             const auto rowB = named("pcgNode_"+multiply)->mapToScene({172,79}).toPoint();
+            const auto freeEnd = output + QPoint(240,-110);
+            const auto beforeLift = editor.revision();
+            auto *lifted = named("pcgWire_"+multiply+"_a");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,centerA);
+            QTest::mouseMove(window,freeEnd,20);
+            check(QTest::qWaitFor([&] {
+                return preview->isVisible() && lifted && !lifted->isVisible() &&
+                       (preview->mapToScene(preview->property("a").toPointF()).toPoint()-output).manhattanLength() <= 1 &&
+                       (preview->mapToScene(preview->property("b").toPointF()).toPoint()-freeEnd).manhattanLength() <= 1;
+            },1000), "dragging a connected input lifts its wire from the original output without a ghost");
+            check(!named("pcgPin_"+multiply+":a")->property("live").toBool() &&
+                  named("pcgWire_surface_value")->isVisible() && editor.revision()==beforeLift,
+                  "lifting a wire frees the input visually and leaves sibling branches untouched");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-lift.png");
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,freeEnd);
+            check(lifted->isVisible() && !preview->isVisible() && named("pcgPin_"+multiply+":a")->property("live").toBool() &&
+                  editor.revision()==beforeLift, "Escape puts the wire back without editing history");
+            dragPort(centerA,rowA);
+            check(editor.revision()==beforeLift, "dropping a tail back onto the same row is a no-op");
+            dragPort(centerA,rowB);
+            check(editor.world().creation.graphs.front().connections.size()==2 &&
+                  named("pcgWire_"+multiply+"_b") && !named("pcgWire_"+multiply+"_a") && named("pcgWire_surface_value"),
+                  "plain drag moves only the grabbed tail to a different row");
+            editor.undo();
+            check(editor.world().creation == branched, "one undo restores the lifted tail");
             dragPort(input,rowB,Qt::ControlModifier);
             check(editor.world().creation.graphs.front().connections.size()==2 &&
                   named("pcgWire_"+multiply+"_b") && !named("pcgWire_surface_value"), "Ctrl reroutes only the dragged branch to row B");
@@ -470,10 +497,19 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                   "right click removes only the hit wire from a branched output");
             editor.undo();
             canvas->setProperty("zoom",originalZoom);
+            auto *picker = canvas->findChild<QObject *>("pcgAddMenu");
+            const auto beforeOutputDrag = editor.revision();
             dragPort(output,output-QPoint(0,100));
-            check(editor.world().creation.graphs.front().connections.empty(), "drop connected output on blank canvas disconnects its wires");
+            check(picker && QTest::qWaitFor([&]{return picker->property("visible").toBool();},1000) &&
+                  editor.world().creation == branched, "dragging a branched output to blank canvas offers a new node without disconnecting");
+            QTest::keyClick(window,Qt::Key_Escape);
+            check(QTest::qWaitFor([&]{return !picker->property("visible").toBool();},1000) &&
+                  editor.revision()==beforeOutputDrag, "closing the picker preserves every output branch and history");
+            dragPort(centerA,(output+centerA)/2);
+            check(editor.world().creation.graphs.front().connections==original.graphs.front().connections,
+                  "dropping a tail where its hidden curve used to be disconnects just that branch");
             editor.undo();
-            check(editor.world().creation == branched, "one undo restores all output wires");
+            check(editor.world().creation == branched, "one undo restores the disconnected branch");
             editor.undo();
             check(editor.world().creation == original, "single undo removes new node and wire");
             canvas->forceActiveFocus();
