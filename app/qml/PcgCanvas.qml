@@ -14,10 +14,24 @@ Rectangle {
     readonly property int cardWidth: 202
     readonly property int pinY: 53
     readonly property int rowStep: 26
+    readonly property int maxPullX: 30
+    readonly property int pinLabelInset: maxPullX + 12
     property real zoom: 1
     property point pan: Qt.point(0, 0)
     property real lastWidth: 0
     property real lastHeight: 0
+    property bool awaitingLayout: true
+    // The terrain workspace can finish loading the graph after the editor
+    // becomes visible. Wait for the first actual graph and a layout pass.
+    Timer {
+        id: initialFit
+        interval: 32
+        running: board.awaitingLayout && board.visible && !!board.graph.id && board.width>0 && board.height>0
+        onTriggered: {
+            board.awaitingLayout=false
+            board.arrangeCards()
+        }
+    }
     onWidthChanged: if (width>0) {
         if(lastWidth>0) pan=Qt.point(pan.x+(width-lastWidth)/2,pan.y)
         lastWidth=width
@@ -42,14 +56,17 @@ Rectangle {
     property var clipboard: null
     property int serial: 0
     property bool snapping: true
+    property var initialPlacement: ({})
     readonly property var picked: host.selected && !group.includes(host.selected) ? [host.selected] : group
     readonly property var table: {
         const rows = Object.create(null)
         for (let i = 0; i < nodes.length; ++i) {
             const n = nodes[i], p = n.parameters, inputs = host.nodeSpec(n).inputs
-            rows[n.id] = {id:n.id, type:n.type, inputs:inputs, output:!n.type.startsWith("output_"),
-                x:p.uiX ?? (48 + 256 * (i % 4)), y:p.uiY ?? (64 + 160 * Math.floor(i / 4)),
-                height:72 + rowStep * Math.max(0, inputs.length - 1)}
+            const x=p.uiX ?? (48 + 256 * (i % 4)), y=p.uiY ?? (64 + 160 * Math.floor(i / 4))
+            const initial=initialPlacement[n.id]
+            rows[n.id] = {id:n.id, index:i, type:n.type, inputs:inputs, output:!n.type.startsWith("output_"),
+                x:x, y:initial && initial.x===x && initial.y===y ? initial.top : y,
+                portHeight:72 + rowStep * Math.max(0, inputs.length - 1)}
         }
         return rows
     }
@@ -89,8 +106,9 @@ Rectangle {
     readonly property point pull: {
         if (!snapped) return Qt.point(0,0)
         const p = anchor(over), q = world(cursor)
-        // Keep the dot in its own row even on tall macros.
-        return Qt.point((q.x-p.x)*.1, Math.max(-6,Math.min(6,(q.y-p.y)*.1)))
+        // Keep the enlarged dot clear of the fixed label and adjacent rows.
+        return Qt.point(Math.max(-maxPullX,Math.min(maxPullX,(q.x-p.x)*.3)),
+                        Math.max(-6,Math.min(6,(q.y-p.y)*.3)))
     }
     clip: true
     color: "#1b1c1e"
@@ -107,9 +125,11 @@ Rectangle {
         const moving = mode === "move" && picked.includes(id)
         return Qt.point(row.x + (moving ? delta.x : 0), row.y + (moving ? delta.y : 0))
     }
+    function pinX(output) { return output ? cardWidth : 0 }
+    function cardHeight(row) { return cards.itemAt(row.index)?.height || row.portHeight }
     function pin(id, output, index) {
         const p = position(id)
-        return Qt.point(p.x + (output ? cardWidth - 10 : 10), p.y + pinY + index * rowStep)
+        return Qt.point(p.x + pinX(output), p.y + pinY + index * rowStep)
     }
     function socket(id, output, port) {
         return {id:id, output:output, port:port, key:id+":"+(output ? "out" : port)}
@@ -129,11 +149,11 @@ Rectangle {
                 const row = table[nodes[i].id]
                 if (Number(picked.includes(row.id)) !== layer) continue
                 const x = q.x - row.x, y = q.y - row.y
-                if (x < -margin || x > cardWidth+margin || y < 0 || y > row.height) continue
-                if (row.output && Math.abs(x-cardWidth+10) <= margin && Math.abs(y-pinY) <= margin)
+                if (x < -margin || x > cardWidth+margin || y < 0 || y > cardHeight(row)) continue
+                if (row.output && Math.abs(x-cardWidth) <= margin && Math.abs(y-pinY) <= margin)
                     return {pin:socket(row.id,true,"value"), id:row.id}
                 const k = Math.round((y-pinY)/rowStep)
-                if (Math.abs(x-10) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
+                if (Math.abs(x) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
                     return {pin:socket(row.id,false,row.inputs[k]), id:row.id}
                 if (x >= 0 && x <= cardWidth) return {id:row.id}
             }
@@ -197,7 +217,26 @@ Rectangle {
         actions.close()
         choose([])
         clipboard = null
-        Qt.callLater(function() { board.frame(false) })
+        initialPlacement = Object.create(null)
+        awaitingLayout=true
+    }
+    function arrangeCards() {
+        // Older graphs only reserved space for ports. Space out overlapping cards
+        // on open without modifying the asset, local layout history or a later drag.
+        const placed = Object.create(null)
+        const rows = nodes.map(n=>table[n.id]).sort((a,b)=>a.y-b.y)
+        for (let i=0; i<rows.length; ++i) {
+            const r=rows[i]
+            let top=r.y
+            for (let j=0; j<i; ++j) {
+                const above=rows[j]
+                if (Math.abs(above.x-r.x)<cardWidth+12)
+                    top=Math.max(top,placed[above.id].bottom+28)
+            }
+            placed[r.id]={x:r.x,y:r.y,top:top,bottom:top+cardHeight(r)}
+        }
+        initialPlacement=placed
+        frame(false)
     }
     function frame(selection) {
         if (!nodes.length || width <= 0 || height <= 0) return
@@ -208,7 +247,7 @@ Rectangle {
             left = Math.min(left,r.x)
             top = Math.min(top,r.y)
             right = Math.max(right,r.x+cardWidth)
-            bottom = Math.max(bottom,r.y+r.height)
+            bottom = Math.max(bottom,r.y+cardHeight(r))
         }
         if (!isFinite(left)) return
         zoom = Math.max(.15, Math.min(selection ? 1.25 : 1, (width-96)/(right-left), (height-96)/(bottom-top)))
@@ -305,7 +344,7 @@ Rectangle {
         const g = host.clone(), id = newId(), origin = menu.origin
         let x = menu.where.x, y = menu.where.y
         if (origin) {
-            x -= origin.output ? 10 : cardWidth - 10
+            x -= pinX(!origin.output)
             y -= pinY
             link(g,origin,socket(id,!origin.output,origin.output ? spec.inputs[0] : "value"),menu.previous)
         }
@@ -371,7 +410,7 @@ Rectangle {
             const ids = nodes.filter(n=>{
                 const r = table[n.id]
                 return r.x <= Math.max(a.x,b.x) && r.x+cardWidth >= Math.min(a.x,b.x) &&
-                       r.y <= Math.max(a.y,b.y) && r.y+r.height >= Math.min(a.y,b.y)
+                       r.y <= Math.max(a.y,b.y) && r.y+cardHeight(r) >= Math.min(a.y,b.y)
             }).map(n=>n.id)
             if (m.modifiers & Qt.ControlModifier) choose(beforeBox.filter(id=>!ids.includes(id)).concat(ids.filter(id=>!beforeBox.includes(id))))
             else if (m.modifiers & Qt.ShiftModifier) choose(beforeBox.concat(ids.filter(id=>!beforeBox.includes(id))))
@@ -420,6 +459,7 @@ Rectangle {
         cancel()
     }
     Keys.onShortcutOverride: function(event) {
+        if (!activeFocus) return
         if ((event.modifiers & Qt.ControlModifier) &&
             [Qt.Key_A,Qt.Key_C,Qt.Key_X,Qt.Key_V,Qt.Key_D,Qt.Key_G].includes(event.key))
             event.accepted = true
@@ -427,6 +467,7 @@ Rectangle {
             event.accepted = true
     }
     Keys.onPressed: function(event) {
+        if (!activeFocus) return
         const ctrl = event.modifiers & Qt.ControlModifier
         if (event.key === Qt.Key_Escape) cancel()
         else if (mode) return
@@ -534,8 +575,9 @@ Rectangle {
         readonly property bool hot: !!board.over && board.over.key === socketData.key
         readonly property bool live: !!board.occupied[socketData.key]
         readonly property bool valid: board.compatible(socketData)
-        readonly property real pullX: hot && valid ? board.pull.x : 0
-        transform: Translate { x: dot.pullX; y: dot.hot && dot.valid ? board.pull.y : 0 }
+        readonly property point offset: hot && valid ? board.pull : Qt.point(0,0)
+        x: board.pinX(socketData.output) - width/2
+        transform: Translate { x: dot.offset.x; y: dot.offset.y }
         width: 12
         height: 12
         radius: 6
@@ -547,6 +589,9 @@ Rectangle {
         objectName: "pcgPin_" + socketData.key
     }
     Item {
+        // Put the card controls above the canvas MouseArea. A wire drag keeps
+        // the original mouse grab while crossing the controls and preview.
+        z: 1
         x: board.pan.x
         y: board.pan.y
         scale: board.zoom
@@ -567,24 +612,28 @@ Rectangle {
             }
         }
         Repeater {
+            id: cards
             model: board.nodes.length
             delegate: Rectangle {
                 id: card
                 required property int index
-                readonly property var modelData: board.nodes[index] || {id:"",type:""}
+                readonly property var modelData: board.nodes[index] || {id:"",type:"",parameters:{}}
                 objectName: "pcgNode_" + modelData.id
                 ToolTip.delay:450
-                ToolTip.visible:!board.mode && !menu.visible && board.hoverId===modelData.id && ToolTip.text.length>0
-                ToolTip.text:board.host.nodeSpec(modelData).description || ""
-                readonly property var row: board.table[modelData.id] || {inputs:[],height:72}
+                ToolTip.visible:!board.mode && !menu.visible && titleHover.hovered
+                ToolTip.text:nodeBody.hint
+                readonly property var row: board.table[modelData.id] || {inputs:[],portHeight:72}
                 readonly property point spot: board.position(modelData.id)
                 readonly property bool chosen: board.picked.includes(modelData.id)
                 readonly property color accent: board.tone(modelData.type)
+                property bool expanded: true
+                property string nodeId: modelData.id
+                onNodeIdChanged:expanded=true
                 x: spot.x
                 y: spot.y
                 z: chosen ? 2 : 1
                 width: board.cardWidth
-                height: row.height
+                height: row.portHeight + (expanded ? nodeBody.implicitHeight+12 : 0)
                 radius: 6
                 color: "#292b2f"
                 border.color: chosen ? Theme.accent : "#484b50"
@@ -606,24 +655,34 @@ Rectangle {
                     color: Qt.tint("#27292b",Qt.rgba(card.accent.r,card.accent.g,card.accent.b,.23))
                     NodeGlyph { x:7; y:6; kind:card.modelData.type; ink:card.accent }
                     Text {
-                        anchors { left:parent.left; leftMargin:33; right:parent.right; rightMargin:9; verticalCenter:parent.verticalCenter }
+                        anchors { left:parent.left; leftMargin:33; right:parent.right; rightMargin:31; verticalCenter:parent.verticalCenter }
+                        HoverHandler { id:titleHover }
                         text: board.host.nodeSpec(card.modelData).name
                         font.bold: true
                         color: Theme.text
                         elide: Text.ElideRight
                     }
+                    WorkbenchButton {
+                        objectName: "pcgFold_" + card.nodeId
+                        anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter
+                        width:28; height:28; padding:0; flat:true
+                        text:card.expanded ? "▾" : "▸"
+                        Accessible.name:board.host.nodeSpec(card.modelData).name
+                        onClicked:{card.expanded=!card.expanded;board.forceActiveFocus()}
+                    }
                 }
                 Socket {
                     id: outputDot
                     visible: !!card.row.output
-                    x: card.width-16
-                    y: board.pinY-6
+                    y: board.pinY-height/2
                     socketData: board.socket(card.modelData.id,true,"value")
                 }
                 Text {
+                    id: outputLabel
+                    objectName: "pcgPinLabel_" + outputDot.socketData.key
                     visible: !!card.row.output
                     anchors.right: parent.right
-                    anchors.rightMargin: 24-outputDot.pullX
+                    anchors.rightMargin: board.pinLabelInset
                     y: board.pinY-height/2
                     color: Theme.secondary
                     text: qsTr("数值")
@@ -631,9 +690,10 @@ Rectangle {
                 Text {
                     x: 14
                     y: board.pinY-height/2
-                    width: 108
+                    width: outputLabel.x-x-8
                     elide: Text.ElideRight
                     color: card.accent
+                    visible: !card.expanded
                     text: card.modelData.type==="constant" ? String(card.modelData.parameters.value ?? 1) :
                           card.modelData.type==="parameter" ? card.modelData.parameters.name || "" : ""
                 }
@@ -643,12 +703,32 @@ Rectangle {
                         required property string modelData
                         required property int index
                         y: board.pinY + index*board.rowStep
-                        Socket { id:inputDot; x:4; y:-6; socketData:board.socket(card.modelData.id,false,modelData) }
+                        Socket { id:inputDot; y:-height/2; socketData:board.socket(card.modelData.id,false,modelData) }
                         Text {
-                            x:24+inputDot.pullX; y:-height/2
+                            objectName: "pcgPinLabel_" + inputDot.socketData.key
+                            x:board.pinLabelInset; y:-height/2
                             color: Theme.text
-                            width:109;elide:Text.ElideRight
+                            width: (index===0 && card.row.output ? outputLabel.x-8 : card.width-14)-x
+                            elide:Text.ElideRight
                             text: card.modelData.type==="macro"?(board.host.macroTools.display(card.modelData.parameters.definition).inputs[index]?.label||modelData):({a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:board.host.terrainMode?qsTr("高度"):qsTr("数值")})[modelData] || modelData
+                        }
+                    }
+                }
+                PcgNodeBody {
+                    id:nodeBody
+                    host:board.host
+                    current:card.modelData
+                    visible:card.expanded
+                    width:card.width
+                    y:card.row.portHeight
+                    height:implicitHeight
+                    PointHandler {
+                        // Select controls passively so the canvas can still drag a group.
+                        acceptedButtons:Qt.LeftButton
+                        acceptedModifiers:Qt.NoModifier
+                        onActiveChanged: {
+                            if (active && board.host.selected!==card.nodeId)
+                                board.choose(card.chosen ? board.picked : [card.nodeId],card.nodeId)
                         }
                     }
                 }
@@ -666,6 +746,7 @@ Rectangle {
         }
     }
     Rectangle {
+        z: 2
         visible: board.mode === "box"
         x: Math.min(board.cursor.x,board.start.x)
         y: Math.min(board.cursor.y,board.start.y)
@@ -721,6 +802,7 @@ Rectangle {
         ContextAction {glyph:qsTr("选区");text:qsTr("聚焦所选");shortcutText:"F";onTriggered:board.frame(true)}
     }
     Rectangle {
+        z: 2
         visible:menu.dragSpec!==null && menu.inside
         x:board.pan.x+menu.drop.x*board.zoom
         y:board.pan.y+menu.drop.y*board.zoom
