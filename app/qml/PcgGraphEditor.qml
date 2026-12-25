@@ -195,7 +195,9 @@ Rectangle {
       nodeColor:canvasView.tone(nodeType)
       helpName:"nodeDetailsHelp"
       hint:{
-       if(!parent.current)return qsTr("右键添加或拖动平移，滚轮缩放，左键框选。F 聚焦，Ctrl+D 创建副本，Delete 删除。\n")+(root.terrainMode?qsTr("从生成节点开始，接到高度输出。用实例蒙版控制与其他地形的交界。右键添加节点，也可从端口拖到空白处。"):qsTr("拖动端口连线，松到空白处添加节点。Alt 单击断线，Ctrl 拖动已连接的输入可改接。"))
+       if(!parent.current)return qsTr("右键添加或拖动平移，滚轮缩放，左键框选。F 聚焦，Ctrl+D 创建副本，Delete 删除。\n")+
+           qsTr("拖到节点自动吸附，移到端口所在行可指定连接。右键单击连线断开，或把已连接的端口拖到空白处断开。Shift 拖到空白处添加节点，Ctrl 拖动输入改接，Alt 单击端口断线。")+
+           (root.terrainMode?"\n"+qsTr("从生成节点开始，接到高度输出。用实例蒙版控制与其他地形的交界。"):"")
        const lines=[root.nodeSpec(parent.current).description||""]
        lines.push(isolatePad.enabled?qsTr("点击或拖动预览图定位中心。横纵半径控制保留范围，羽化控制交界。"):curve.visible?qsTr("在预览图拖动控制点，左键追加，右键移除。半径使用 0 至 1 的相对值。"):root.terrainMode?qsTr("黑色为 0，白色为 1。将字段接到对应输出，构建后可在材质和散点图直接读取。"):qsTr("字段预览中黑色为 0，白色为 1。手绘蒙版可点击图像绘制圆盘，范围取当前图的第一个实例。"))
        if(numericFields.count>0)lines.push(qsTr("拖动数值时，Shift 精调 ×0.1，Ctrl 快调 ×10。"))
@@ -629,7 +631,24 @@ Rectangle {
     }
    }
   }
-  Label {Layout.fillWidth:true;Layout.margins:8;text:canvasView.sourcePin ? (canvasView.over ? (canvasView.compatible(canvasView.sourcePin,canvasView.over) ? qsTr("松开连接 · 已占用的输入将被替换") : qsTr("端口方向相同或会形成循环")) : qsTr("松到空白处搜索兼容节点 · Esc 取消")) : root.message||"";color:Theme.secondary;elide:Text.ElideRight}
+  Label {
+   Layout.fillWidth:true
+   Layout.margins:8
+   color:Theme.secondary
+   elide:Text.ElideRight
+   text:{
+       if(!canvasView.sourcePin)return canvasView.hoveredWire>=0?qsTr("右键单击断开这条连线"):root.message||""
+       if(canvasView.snapped){
+           const input=canvasView.sourcePin.output?canvasView.over:canvasView.sourcePin
+           return canvasView.occupied[input.key]?qsTr("松开连接 · 已占用的输入将被替换"):qsTr("松开连接 · 移到目标行可指定端口")
+       }
+       if(canvasView.hoverId)return qsTr("没有兼容端口或会形成循环")
+       if(canvasView.disconnectOnDrop)return canvasView.disconnectOnDrop.output?
+           qsTr("松到空白处断开此输出的全部连线 · Shift 拖动添加节点 · Esc 取消"):
+           qsTr("松到空白处断开此输入 · Shift 拖动添加节点 · Esc 取消")
+       return qsTr("松到空白处搜索兼容节点 · Esc 取消")
+   }
+  }
  }
  FileDialog {
     id:imageFile;property bool embed:false;nameFilters:["PNG (*.png)"]

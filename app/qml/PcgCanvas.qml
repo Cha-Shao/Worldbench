@@ -29,6 +29,7 @@ Rectangle {
     property point cursor: Qt.point(0, 0)
     property point start: Qt.point(0, 0)
     property point oldPan
+    property bool panned: false
     property point delta: Qt.point(0, 0)
     property string mode: ""
     property var group: []
@@ -36,6 +37,8 @@ Rectangle {
     property var sourcePin: null
     property var over: null
     property var reroute: null
+    property var disconnectOnDrop: null
+    property int hoveredWire: -1
     property var clipboard: null
     property int serial: 0
     property bool snapping: true
@@ -57,6 +60,34 @@ Rectangle {
             pins[c.fromNode + ":out"] = c
         }
         return pins
+    }
+    // All inputs of a card have the same cycle constraint. Walk the graph once
+    // per drag, upstream from an output or downstream from an input.
+    readonly property var blocked: {
+        const ids = new Set()
+        if (!sourcePin) return ids
+        const neighbors = Object.create(null)
+        for (const c of links) {
+            if (reroute && c.toNode === reroute.toNode && c.toPort === reroute.toPort) continue
+            const id = sourcePin.output ? c.toNode : c.fromNode
+            if (!neighbors[id]) neighbors[id] = []
+            neighbors[id].push(sourcePin.output ? c.fromNode : c.toNode)
+        }
+        const queue = [sourcePin.id]
+        while (queue.length) {
+            const id = queue.pop()
+            if (ids.has(id)) continue
+            ids.add(id)
+            for (const next of neighbors[id] || []) queue.push(next)
+        }
+        return ids
+    }
+    readonly property bool snapped: compatible(over)
+    readonly property point pull: {
+        if (!snapped) return Qt.point(0,0)
+        const p = anchor(over), q = world(cursor)
+        // Keep the dot in its own row even on tall macros.
+        return Qt.point((q.x-p.x)*.1, Math.max(-6,Math.min(6,(q.y-p.y)*.1)))
     }
     clip: true
     color: "#1b1c1e"
@@ -80,9 +111,13 @@ Rectangle {
     function socket(id, output, port) {
         return {id:id, output:output, port:port, key:id+":"+(output ? "out" : port)}
     }
-    function endOf(s) {
+    function anchor(s) {
         if (!s || !table[s.id]) return Qt.point(0,0)
         return pin(s.id, s.output, s.output ? 0 : table[s.id].inputs.indexOf(s.port))
+    }
+    function endOf(s) {
+        const p = anchor(s)
+        return snapped && s && s.key === over.key ? Qt.point(p.x+pull.x,p.y+pull.y) : p
     }
     function hit(p) {
         const q = world(p), margin = Math.min(18, Math.max(10, 11/zoom))
@@ -102,6 +137,42 @@ Rectangle {
         }
         return {}
     }
+    function compatible(s) {
+        return !!sourcePin && !!s && sourcePin.output !== s.output && !blocked.has(s.id)
+    }
+    function wireTarget(item) {
+        if (item.pin || !item.id || blocked.has(item.id)) return item.pin || null
+        const row = table[item.id]
+        if (!sourcePin.output) return row.output ? socket(row.id,true,"value") : null
+        if (!row.inputs.length) return null
+
+        // An explicit row can replace its connection. Elsewhere on the card,
+        // prefer the nearest free input over replacing one by accident.
+        const y = (world(cursor).y-row.y-pinY)/rowStep
+        const index = Math.round(y)
+        if (index >= 0 && index < row.inputs.length) return socket(row.id,false,row.inputs[index])
+        const first = y < 0 ? 0 : row.inputs.length-1
+        const step = y < 0 ? 1 : -1
+        for (let i = first; i >= 0 && i < row.inputs.length; i += step) {
+            const s = socket(row.id,false,row.inputs[i])
+            if (!occupied[s.key]) return s
+        }
+        return socket(row.id,false,row.inputs[first])
+    }
+    function wireAt(p) {
+        const q = world(p), radius = 6/zoom
+        let best = radius*radius, index = -1
+        for (let i = wires.count-1; i >= 0; --i) {
+            const wire = wires.itemAt(i)
+            if (!wire) continue
+            const distance = wire.distanceSquared(q,radius)
+            if (distance < best) {
+                best = distance
+                index = i
+            }
+        }
+        return index
+    }
     function choose(ids, primary) {
         group = ids
         host.selected = primary || ids[ids.length-1] || ""
@@ -113,6 +184,8 @@ Rectangle {
         sourcePin = null
         over = null
         reroute = null
+        disconnectOnDrop = null
+        hoveredWire = -1
         delta = Qt.point(0,0)
     }
     function resetView() {
@@ -188,28 +261,14 @@ Rectangle {
         g.connections = g.connections.filter(c => s.output ? c.fromNode !== s.id : c.toNode !== s.id || c.toPort !== s.port)
         if (links.length !== g.connections.length) host.save(g)
     }
-    function compatible(a,b) {
-        if (!a || !b || a.output === b.output || a.id === b.id) return false
-        const from = a.output ? a : b, to = a.output ? b : a
-        // A path from the destination back to the source would close a cycle.
-        const visited = new Set([to.id]), queue = [to.id]
-        while (queue.length) {
-            const id = queue.pop()
-            for (const c of links) {
-                if (c.fromNode !== id || visited.has(c.toNode) ||
-                    (reroute && c.toNode === reroute.toNode && c.toPort === reroute.toPort)) continue
-                if (c.toNode === from.id) return false
-                visited.add(c.toNode)
-                queue.push(c.toNode)
-            }
-        }
-        return true
-    }
     function link(g,a,b,old) {
         const from = a.output ? a : b, to = a.output ? b : a
+        if (occupied[to.key]?.fromNode === from.id &&
+            (!old || (old.toNode === to.id && old.toPort === to.port))) return false
         g.connections = g.connections.filter(c => !(c.toNode === to.id && c.toPort === to.port) &&
             !(old && c.toNode === old.toNode && c.toPort === old.toPort))
         g.connections.push({fromNode:from.id,fromPort:"value",toNode:to.id,toPort:to.port})
+        return true
     }
     property string category:""
     property string hoverId:""
@@ -263,15 +322,19 @@ Rectangle {
     function press(m) {
         forceActiveFocus()
         host.message = ""
+        hoveredWire = -1
+        over = null
         cursor = start = Qt.point(m.x,m.y)
         const target = hit(start), s = target.pin
         if (m.button !== Qt.LeftButton) {
             mode = "pan"
+            panned = false
             oldPan = pan
             return
         }
         if (s) {
             if (m.modifiers & Qt.AltModifier) { disconnectPin(s); return }
+            disconnectOnDrop = occupied[s.key] && !(m.modifiers & Qt.ShiftModifier) ? s : null
             reroute = !s.output && (m.modifiers & Qt.ControlModifier) ? occupied[s.key] : null
             sourcePin = reroute ? socket(reroute.fromNode,true,"value") : s
             mode = "wire"
@@ -292,8 +355,10 @@ Rectangle {
     function move(m) {
         cursor = Qt.point(m.x,m.y)
         const dx = cursor.x-start.x, dy = cursor.y-start.y
-        if (mode === "pan") pan = Qt.point(oldPan.x+dx,oldPan.y+dy)
-        else if (mode === "move") {
+        if (mode === "pan") {
+            if (Math.abs(dx)+Math.abs(dy) > 3) panned = true
+            if (panned) pan = Qt.point(oldPan.x+dx,oldPan.y+dy)
+        } else if (mode === "move") {
             const grid = snapping && !(m.modifiers & Qt.AltModifier) ? 8 : 1
             delta = Qt.point(Math.round(dx/zoom/grid)*grid,Math.round(dy/zoom/grid)*grid)
         } else if (mode === "box") {
@@ -307,15 +372,16 @@ Rectangle {
             else if (m.modifiers & Qt.ShiftModifier) choose(beforeBox.concat(ids.filter(id=>!beforeBox.includes(id))))
             else choose(ids)
         } else {
-            const item=hit(cursor)
-            over = item.pin || null
-            hoverId=item.id || ""
+            const item = hit(cursor)
+            hoverId = item.id || ""
+            const next = sourcePin ? wireTarget(item) : item.pin || null
+            if (next?.key !== over?.key) over = next
+            hoveredWire = !mode && !item.id ? wireAt(cursor) : -1
         }
     }
     function release(m) {
         if (!mode) return
         move(m)
-        const target = hit(cursor), s = sourcePin, old = reroute
         const dragged = Math.abs(m.x-start.x)+Math.abs(m.y-start.y) > 3
         if (mode === "move" && !dragged && !(m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
             choose([host.selected])
@@ -327,15 +393,19 @@ Rectangle {
                 n.parameters.uiY = p.y
             }
             host.commitMove(g,picked)
-        } else if (mode === "wire" && dragged) {
-            if (!target.id) showMenu(cursor,s,old,false)
-            else if (compatible(s,target.pin)) {
+        } else if (mode === "wire" && dragged && contains(cursor)) {
+            if (!hoverId) {
+                if (!disconnectOnDrop) showMenu(cursor,sourcePin,reroute,false)
+                else if (wireAt(cursor) < 0) disconnectPin(disconnectOnDrop)
+            } else if (snapped) {
                 const g = host.clone()
-                link(g,s,target.pin,old)
-                host.save(g)
+                if (link(g,sourcePin,over,reroute)) host.save(g)
             } else host.message = qsTr("连接已取消，请选择另一节点上方向相反且不形成循环的端口")
-        } else if (mode === "pan" && !dragged && m.button === Qt.RightButton) {
+        } else if (mode === "pan" && !panned && m.button === Qt.RightButton) {
+            const target = hit(cursor)
+            const wire = !target.id && links[wireAt(cursor)]
             if (target.pin && !target.pin.output) disconnectPin(target.pin)
+            else if (wire) disconnectPin(socket(wire.toNode,false,wire.toPort))
             else {
                 if (target.id && !picked.includes(target.id)) choose([target.id])
                 showMenu(cursor,null,null,!!target.id)
@@ -374,6 +444,7 @@ Rectangle {
         event.accepted = true
     }
     onActiveFocusChanged: if (!activeFocus && mode && !menu.visible) cancel()
+    onLinksChanged: hoveredWire = -1
     onNodesChanged: {
         if (mode && host && host.committingMove) return
         if (mode) cancel()
@@ -414,6 +485,27 @@ Rectangle {
         property color ink: "#90b4e0"
         property real bend: Math.min(240,Math.max(48,Math.abs(b.x-a.x)*.48))
         preferredRendererType: Shape.CurveRenderer
+        function distanceSquared(q,radius) {
+            // Cull by the cubic's control bounds, then project onto short
+            // segments of the same curve. This also handles backward links.
+            const x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y
+            if (q.y < Math.min(y0,y1)-radius || q.y > Math.max(y0,y1)+radius ||
+                q.x < Math.min(x0,x1-bend)-radius || q.x > Math.max(x0+bend,x1)+radius) return Infinity
+            const dx = x1-x0, dy = y1-y0
+            const steps = Math.min(96, Math.max(12,Math.ceil(Math.sqrt((Math.abs(dx-3*bend)+Math.abs(dy))*board.zoom))))
+            let best = Infinity, x = x0, y = y0
+            for (let i = 1; i <= steps; ++i) {
+                const t = i/steps, f = t*t*(3-2*t)
+                const nx = x0+dx*f+3*bend*t*(1-t)*(1-2*t), ny = y0+dy*f
+                const vx = nx-x, vy = ny-y, px = q.x-x, py = q.y-y
+                const u = Math.max(0,Math.min(1,(px*vx+py*vy)/(vx*vx+vy*vy || 1)))
+                const ex = px-u*vx, ey = py-u*vy
+                best = Math.min(best,ex*ex+ey*ey)
+                x = nx
+                y = ny
+            }
+            return best
+        }
         ShapePath {
             fillColor: "transparent"
             strokeColor: wire.ink
@@ -432,10 +524,13 @@ Rectangle {
         }
     }
     component Socket: Rectangle {
+        id: dot
         required property var socketData
         readonly property bool hot: !!board.over && board.over.key === socketData.key
         readonly property bool live: !!board.occupied[socketData.key]
-        readonly property bool valid: board.compatible(board.sourcePin,socketData)
+        readonly property bool valid: board.compatible(socketData)
+        readonly property real pullX: hot && valid ? board.pull.x : 0
+        transform: Translate { x: dot.pullX; y: dot.hot && dot.valid ? board.pull.y : 0 }
         width: 12
         height: 12
         radius: 6
@@ -452,14 +547,17 @@ Rectangle {
         scale: board.zoom
         transformOrigin: Item.TopLeft
         Repeater {
+            id: wires
             model: board.links.length
             delegate: Wire {
                 required property int index
                 readonly property var modelData: board.links[index] || {fromNode:"",toNode:"",toPort:""}
                 objectName: "pcgWire_"+modelData.toNode+"_"+modelData.toPort
-                a: board.pin(modelData.fromNode,true,0)
+                a: board.endOf(board.socket(modelData.fromNode,true,"value"))
                 b: board.endOf(board.socket(modelData.toNode,false,modelData.toPort))
-                ink: board.picked.includes(modelData.fromNode) || board.picked.includes(modelData.toNode) ? "#acd1ff" : "#759bca"
+                readonly property color baseInk: board.picked.includes(modelData.fromNode) || board.picked.includes(modelData.toNode) ? "#acd1ff" : "#759bca"
+                z: board.hoveredWire === index ? .5 : 0
+                ink: board.hoveredWire === index ? Qt.lighter(baseInk,1.2) : baseInk
                 opacity: board.reroute && board.reroute.toNode===modelData.toNode && board.reroute.toPort===modelData.toPort ? .18 : 1
             }
         }
@@ -487,6 +585,16 @@ Rectangle {
                 border.color: chosen ? Theme.accent : "#484b50"
                 border.width: chosen ? 2 : 1
                 Rectangle {
+                    visible: board.snapped && board.over.id === card.modelData.id
+                    x: 3
+                    y: visible ? board.anchor(board.over).y-card.y-height/2 : 0
+                    width: card.width-6
+                    height: board.rowStep-2
+                    radius: 4
+                    color: Theme.success
+                    opacity: .16
+                }
+                Rectangle {
                     anchors { top:parent.top; left:parent.left; right:parent.right; margins:2 }
                     height: 33
                     radius: 4
@@ -501,6 +609,7 @@ Rectangle {
                     }
                 }
                 Socket {
+                    id: outputDot
                     visible: !!card.row.output
                     x: card.width-16
                     y: board.pinY-6
@@ -509,7 +618,7 @@ Rectangle {
                 Text {
                     visible: !!card.row.output
                     anchors.right: parent.right
-                    anchors.rightMargin: 24
+                    anchors.rightMargin: 24-outputDot.pullX
                     y: board.pinY-height/2
                     color: Theme.secondary
                     text: qsTr("数值")
@@ -529,9 +638,9 @@ Rectangle {
                         required property string modelData
                         required property int index
                         y: board.pinY + index*board.rowStep
-                        Socket { x:4; y:-6; socketData:board.socket(card.modelData.id,false,modelData) }
+                        Socket { id:inputDot; x:4; y:-6; socketData:board.socket(card.modelData.id,false,modelData) }
                         Text {
-                            x:24; y:-height/2
+                            x:24+inputDot.pullX; y:-height/2
                             color: Theme.text
                             width:109;elide:Text.ElideRight
                             text: card.modelData.type==="macro"?(board.host.macroTools.display(card.modelData.parameters.definition).inputs[index]?.label||modelData):({a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:board.host.terrainMode?qsTr("高度"):qsTr("数值")})[modelData] || modelData
@@ -541,14 +650,14 @@ Rectangle {
             }
         }
         Wire {
+            objectName: "pcgWirePreview"
             z: 4
             visible: !!board.sourcePin
-            readonly property bool ok: board.compatible(board.sourcePin,board.over)
             readonly property point fixedPin: board.endOf(board.sourcePin)
-            readonly property point loose: ok ? board.endOf(board.over) : board.world(board.cursor)
+            readonly property point loose: board.snapped ? board.endOf(board.over) : board.world(board.cursor)
             a: board.sourcePin && board.sourcePin.output ? fixedPin : loose
             b: board.sourcePin && board.sourcePin.output ? loose : fixedPin
-            ink: !board.over ? "#b8d9ff" : ok ? Theme.success : "#ee7777"
+            ink: board.snapped ? Theme.success : board.hoverId ? "#ee7777" : "#b8d9ff"
         }
     }
     Rectangle {
@@ -577,14 +686,17 @@ Rectangle {
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         hoverEnabled: true
         preventStealing: true
-        cursorShape: board.mode==="pan" ? Qt.ClosedHandCursor : board.over ? Qt.PointingHandCursor : Qt.ArrowCursor
+        cursorShape: board.mode==="pan" ? Qt.ClosedHandCursor : board.over || board.hoveredWire >= 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
         onPressed: m=>board.press(m)
         onPositionChanged: m=>board.move(m)
         onReleased: m=>board.release(m)
         onCanceled: board.cancel()
-        onExited: {board.hoverId=""; if (!pressed) board.over = null}
+        onExited: {board.hoverId=""; board.hoveredWire=-1; if (!pressed) board.over = null}
         onWheel: function(w) {
-            if (!board.mode) board.zoomAt(Qt.point(w.x,w.y),Math.pow(1.14,w.angleDelta.y/120))
+            if (!board.mode) {
+                board.zoomAt(Qt.point(w.x,w.y),Math.pow(1.14,w.angleDelta.y/120))
+                board.move(w)
+            }
             w.accepted = true
         }
     }

@@ -367,28 +367,115 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                 return center(p);
             };
             const auto input = pin("surface:value"), output = pin("constant:out");
+            auto *canvas = named("pcgCanvas");
+            check(canvas, "PCG canvas exists");
+            auto dragPort = [&](QPoint from, QPoint to, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+                QTest::mousePress(window,Qt::LeftButton,mods,from);
+                QTest::mouseMove(window,to,20);
+                QTest::mouseRelease(window,Qt::LeftButton,mods,to);
+            };
             QTest::mouseClick(window,Qt::LeftButton,Qt::AltModifier,input);
             check(editor.world().creation.graphs.front().connections.empty(), "Alt click disconnects input");
-            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,input);
-            QTest::mouseMove(window,output,40);
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,output);
+            dragPort(input,output);
             check(editor.world().creation == original, "reverse port drag restores connection");
             const auto empty = output + QPoint(60,125);
-            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,output);
-            QTest::mouseMove(window,empty,40);
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,empty);
+            dragPort(input,empty);
+            check(editor.world().creation.graphs.front().connections.empty(), "drag input to empty canvas disconnects");
+            dragPort(input,named("pcgNode_constant")->mapToScene({60,14}).toPoint());
+            check(editor.world().creation == original, "reverse drag onto card header snaps to output");
+            dragPort(output,empty,Qt::ShiftModifier);
             QTest::qWait(100);
             for (auto k : QByteArray("MULTIPLY")) QTest::keyClick(window,Qt::Key(k));
             QTest::keyClick(window,Qt::Key_Return);
             check(QTest::qWaitFor([&] { return editor.world().creation.graphs.front().nodes.size()==3; },1500) &&
                   editor.world().creation.graphs.front().connections.size()==2 &&
-                  editor.world().creation.graphs.front().nodes.back().type=="multiply", "wire drop creates connected compatible node");
+                  editor.world().creation.graphs.front().nodes.back().type=="multiply", "Shift drag adds a node from a connected output");
             QTest::qWait(180);
             window->grabWindow().save(QCoreApplication::applicationDirPath()+"/pcg28.png");
+            const auto branched = editor.world().creation;
+            const auto multiply = branched.graphs.front().nodes.back().id;
+            auto *target = named("pcgNode_"+multiply), *preview = named("pcgWirePreview");
+            auto *inputA = named("pcgPin_"+multiply+":a"), *inputB = named("pcgPin_"+multiply+":b");
+            check(target && preview && inputA && inputB, "two input snap fixture");
+            const auto header = target->mapToScene({100,15}).toPoint();
+            const auto rowA = target->mapToScene({136,53}).toPoint();
+            const auto centerA = center(inputA);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,output);
+            QTest::mouseMove(window,header,20);
+            check(QTest::qWaitFor([&]{return inputB->property("hot").toBool();},1000),
+                  "card header prefers free B over occupied A");
+            QTest::mouseMove(window,rowA,20);
+            check(QTest::qWaitFor([&]{return inputA->property("hot").toBool();},1000) &&
+                  !inputB->property("hot").toBool() && canvas->property("snapped").toBool(),
+                  "full input row selects occupied A precisely");
+            const auto pulled = center(inputA);
+            check((pulled-centerA-(rowA-centerA)*.1).manhattanLength() <= 1 &&
+                  (pulled-preview->mapToScene(preview->property("b").toPointF()).toPoint()).manhattanLength() <= 1 &&
+                  editor.world().creation == branched, "socket and preview move together by ten percent without editing graph");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-snap.png");
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,header);
+            const auto &connections = editor.world().creation.graphs.front().connections;
+            check(connections.size()==3 && connections.back().toNode==multiply && connections.back().toPort=="b" &&
+                  pin(multiply+":a")==centerA, "release uses final snap target and resets attraction");
+            editor.undo();
+            check(editor.world().creation == branched, "one undo restores both original branches");
+            const auto rowB = named("pcgNode_"+multiply)->mapToScene({172,79}).toPoint();
+            dragPort(input,rowB,Qt::ControlModifier);
+            check(editor.world().creation.graphs.front().connections.size()==2 &&
+                  named("pcgWire_"+multiply+"_b") && !named("pcgWire_surface_value"), "Ctrl reroutes only the dragged branch to row B");
+            editor.undo();
+            dragPort(pin(multiply+":out"),canvas->mapToScene({45,canvas->height()*.7}).toPoint());
+            QTest::qWait(100);
+            for (auto k : QByteArray("INVERT")) QTest::keyClick(window,Qt::Key(k));
+            QTest::keyClick(window,Qt::Key_Return);
+            check(QTest::qWaitFor([&]{return editor.world().creation.graphs.front().nodes.size()==4;},1500) &&
+                  editor.world().creation.graphs.front().nodes.back().type=="invert", "free port still opens the connected node picker");
+            const auto tail = editor.world().creation.graphs.front().nodes.back().id;
+            const auto beforeInvalid = editor.revision();
+            dragPort(pin(tail+":out"),rowB);
+            dragPort(pin(multiply+":b"),named("pcgNode_"+tail)->mapToScene({90,18}).toPoint());
+            dragPort(pin(multiply+":out"),rowA);
+            dragPort(input,canvas->mapToScene({canvas->width()+20,75}).toPoint());
+            check(editor.revision()==beforeInvalid, "cycles in either direction, self-links and drops outside canvas are ignored");
+            dragPort(pin(tail+":out"),named("pcgNode_surface")->mapToScene({148,53}).toPoint());
+            check(editor.world().creation.graphs.front().connections.size()==3 &&
+                  editor.world().creation.graphs.front().connections.back().fromNode==tail &&
+                  editor.world().creation.graphs.front().connections.back().toNode=="surface",
+                  "explicit row replaces an occupied input");
+            editor.undo();
+            editor.undo();
+            check(editor.world().creation == branched, "replacement and node creation each undo once");
+            const auto originalZoom = canvas->property("zoom").toDouble();
+            canvas->setProperty("zoom",originalZoom*.65);
+            auto *branch = named("pcgWire_"+multiply+"_a");
+            check(branch, "branch available after undo");
+            const auto mid = (pin("constant:out")+pin(multiply+":a"))/2;
+            const auto ink = branch->property("ink").value<QColor>();
+            QTest::mouseMove(window,mid,20);
+            check(QTest::qWaitFor([&]{return branch->property("ink").value<QColor>().lightness() > ink.lightness();},1000),
+                  "hover brightens curved wire");
+            QTest::mouseMove(window,mid+QPoint(-35,0),20);
+            check(QTest::qWaitFor([&]{return branch->property("ink").value<QColor>() == ink;},1000),
+                  "moving off curve restores normal color");
+            const auto pan = canvas->property("pan").toPointF();
+            QTest::mousePress(window,Qt::RightButton,Qt::NoModifier,mid);
+            QTest::mouseMove(window,mid+QPoint(34,12),20);
+            check(QTest::qWaitFor([&]{return canvas->property("pan").toPointF()!=pan;},1000),
+                  "right drag on wire pans the canvas");
+            QTest::mouseRelease(window,Qt::RightButton,Qt::NoModifier,mid);
+            check(editor.world().creation==branched, "returning from pan to the wire does not disconnect");
+            QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,mid);
+            check(editor.world().creation.graphs.front().connections==original.graphs.front().connections,
+                  "right click removes only the hit wire from a branched output");
+            editor.undo();
+            canvas->setProperty("zoom",originalZoom);
+            dragPort(output,output-QPoint(0,100));
+            check(editor.world().creation.graphs.front().connections.empty(), "drop connected output on blank canvas disconnects its wires");
+            editor.undo();
+            check(editor.world().creation == branched, "one undo restores all output wires");
             editor.undo();
             check(editor.world().creation == original, "single undo removes new node and wire");
-            auto *canvas = named("pcgCanvas");
-            check(canvas, "PCG canvas exists");
             canvas->forceActiveFocus();
             QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
             QTest::keyClick(window,Qt::Key_D,Qt::ControlModifier);
