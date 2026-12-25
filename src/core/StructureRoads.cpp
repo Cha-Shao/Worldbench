@@ -265,10 +265,11 @@ struct Path {
         return path;
     }
     bool traversable(QPoint p, QPoint q, int h, int k) const {
-        if (std::abs(h-k) > 1) return false;
+        if (std::abs(h-k) > 1 || !w.hasPartition(q.x(),q.y())) return false;
         if (p.x() != q.x() && p.y() != q.y()) {
             // Do not cross a cliff through a diagonal crack.
             auto wall = [&](QPoint r) {
+                if (!w.hasPartition(r.x(),r.y())) return true;
                 int v = level(r);
                 return std::abs(v-h)>1 || std::abs(v-k)>1;
             };
@@ -338,7 +339,7 @@ struct Path {
                 for (int x=-1; x<=1; ++x) {
                     if (!x && !z) continue;
                     auto q=p+QPoint(x,z);
-                    if (!area.contains(q)) continue;
+                    if (!area.contains(q) || !w.hasPartition(q.x(),q.y())) continue;
                     const int index=id(q);
                     auto prior=seen.find(index);
                     if (prior!=seen.end() && prior->second.done) continue;
@@ -454,7 +455,7 @@ void generateStructureRoads(const World &w, GeneratedCreation &out, const RoadPl
             if (out.diagnostics.size() < 128)
                 out.diagnostics << QString("道路 %1 → %2：%3").arg(a->name,b->name,reason);
         };
-        if (!bounds.contains(start) || !bounds.contains(end)) {
+        if (!w.hasPartition(start.x(),start.y()) || !w.hasPartition(end.x(),end.y())) {
             issue("节点位于地形之外");
             continue;
         }
@@ -462,7 +463,9 @@ void generateStructureRoads(const World &w, GeneratedCreation &out, const RoadPl
                   h1-w.heights[w.column(end.x(),end.y())],searchArea(start,end).intersected(bounds),budget};
         auto route = path.route();
         if (route.empty()) route=path.raisedFallback();
-        if (route.empty()) {
+        if (route.empty() || std::any_of(route.begin(),route.end(),[&](QPoint p) {
+                return !w.hasPartition(p.x(),p.y());
+            })) {
             issue("未找到坡度不超过 45° 的路线，请调整节点高度或添加途经点");
             continue;
         }

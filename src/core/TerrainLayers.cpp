@@ -151,6 +151,7 @@ void World::refreshTerrainCells(QRect area) {
     }
     for (int index : columns) {
         const int x = index % width + originX, z = index / width + originZ;
+        if (!hasPartition(x,z)) continue;
         double value =
             heights.rawBase(index) + (heights.foundation ? heights.foundation->heights.get(index) : 0);
         double ownerSurface = value;
@@ -159,7 +160,7 @@ void World::refreshTerrainCells(QRect area) {
             value = -63;
         for (size_t n = 0; n < heights.instances.size(); ++n) {
             const auto &i = heights.instances[n];
-            if (i.libraryOnly || (!heights.soloTarget.isEmpty() && heights.soloTarget != i.id))
+            if (i.libraryOnly || !heights.allowsTerrain(i,x,z) || (!heights.soloTarget.isEmpty() && heights.soloTarget != i.id))
                 continue;
             double surface, u, v, alpha;
             if (!i.surface(x, z, surface, u, v, alpha))
@@ -321,7 +322,9 @@ bool TerrainStroke::stampGround(const Hit &hit, int tool, int radius, int streng
         brush.selectionEnabled = false;
         brush.targetFilter = [this, options](int x, int y, int z) {
             const auto p = matrix.map({float(x), float(y), float(z)});
-            if (!world.contains(int(std::floor(p.x())), int(std::floor(p.y())), int(std::floor(p.z()))))
+            if (!world.contains(int(std::floor(p.x())), int(std::floor(p.y())), int(std::floor(p.z()))) ||
+                !world.heights.visibleAt(int(std::floor(p.x())), int(std::floor(p.z()))) ||
+                !world.heights.allowsTerrain(instance, int(std::floor(p.x())), int(std::floor(p.z()))))
                 return false;
             if (options.targetFilter && !options.targetFilter(int(std::floor(p.x())),int(std::floor(p.y())),
                                                              int(std::floor(p.z())))) return false;

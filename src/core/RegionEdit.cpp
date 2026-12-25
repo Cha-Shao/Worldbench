@@ -60,12 +60,15 @@ HeightRegionResult prepareTerrainHeightRegion(const HeightField &field, QRect ar
             for (int x = scan.left(); x <= scan.right(); ++x) {
                 ++done;
                 int index; double base;
+                if (foundation && !field.visibleAt(x,z)) continue;
                 if (foundation) { index = (z - field.originZ) * width + x - field.originX; base = field.rawBase(index); }
                 else {
                     index = z * width + x;
                     base = instance->low + (instance->high - instance->low) *
                         instance->image->sample(width > 1 ? double(x) / (width - 1) : .5, depth > 1 ? double(z) / (depth - 1) : .5);
                     const auto p = matrix.map(QVector3D(float(x),float(base+after->heights.get(index)),float(z)));
+                    if (!field.visibleAt(int(std::lround(p.x())), int(std::lround(p.z()))) ||
+                        !field.allowsTerrain(*instance, int(std::lround(p.x())), int(std::lround(p.z())))) continue;
                     if(p.y() < -63 || p.y() >= 320 || !area.contains(int(std::lround(p.x())),int(std::lround(p.z())))) continue;
                 }
                 const int old = std::clamp(int(std::lround(base)) + after->heights.get(index), -63, 318);
@@ -136,6 +139,7 @@ HeightRegionResult prepareHeightRegion(const HeightField &field, QRect area, int
                 for (int z = tz; z <= std::min(tz + World::ChunkSize - 1, area.bottom()); ++z)
                     for (int x = tx; x <= std::min(tx + World::ChunkSize - 1, area.right()); ++x) {
                         const int index = (z - field.originZ) * field.width + x - field.originX;
+                        if (!field.visibleAt(x,z)) { ++done; continue; }
                         int other = field.base(index);
                         for (const auto &layer : field.layers)
                             if (layer.enabled && layer.id != field.activeLayer) {

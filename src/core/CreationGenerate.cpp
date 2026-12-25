@@ -1558,6 +1558,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     fill(useSlope ? z+1 : z);
                                     auto ground = [&](int x,int wz) {return row(wz)[x-x0+1];};
                                     for (int x=x0; x<x1; ++x) {
+                                        if (!w.hasPartition(x,z)) continue;
                                         if (out->channels && out->heights.contains(w.column(x,z)) &&
                                             channelOwns(w.column(x,z))) continue;
                                         auto sample = computeSample(x,z,ground);
@@ -1695,6 +1696,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             for (int k = 0; k < count; ++k) {
                                 const int x = candidates[z - z0][k];
                                 drain(z,x);
+                                if (!w.hasPartition(x,z)) continue;
                                 const int index = w.column(x, z);
                                 const auto oldSample = sampleCache->find(index);
                                 const bool reuse = !scatterDirty.contains(x,z) && oldSample != sampleCache->end();

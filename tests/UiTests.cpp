@@ -47,6 +47,7 @@ static void check(bool b, const char *what) {
 #include "PlacementFeedbackTests.h"
 #include "ProjectLibraryTests.h"
 #include "SeaLevelTests.h"
+#include "MapWorkflowTests.h"
 #include "TerrainLibraryTests.h"
 #include "TerrainEditingUiTests.h"
 #include "TerrainPerformance.h"
@@ -309,6 +310,12 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--terrain-editing-only")) {
             runTerrainEditingChecks(editor, win);
             std::cout << "PASS " << checks << " terrain editing GUI/MCP checks\n";
+            return 0;
+        }
+        if (app.arguments().contains("--map-workflow")) {
+            const int at=app.arguments().indexOf("--map-workflow");
+            runMapWorkflow(editor,win,app.arguments().value(at+1));
+            std::cout<<"PASS "<<checks<<" scene and partition checks"<<std::endl;
             return 0;
         }
         if (app.arguments().contains("--sea-level-only")) {
@@ -3940,7 +3947,7 @@ int main(int argc, char **argv) {
         QTest::qWait(100);
         auto *terrainMode=win->findChild<QObject *>("newTerrainType");
         auto *thickness=win->findChild<QObject *>("crustThickness");
-        check(terrainMode && terrainMode->property("currentIndex")==1 && thickness &&
+        check(!terrainMode && thickness &&
               thickness->property("value")==88,"flat project starts with surface Y 24");
         auto *widthControl = win->findChild<QObject *>("newMapWidth");
         widthControl->setProperty("value", 16384);

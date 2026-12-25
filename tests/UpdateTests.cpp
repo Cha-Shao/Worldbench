@@ -106,6 +106,9 @@ public:
             service.m_currentVersion = "1.1.0";
             check(service.parseRelease(manifest().replace("0.26.3-pre.2", "1.1.0-pre.73"), true) && !service.updateAvailable(),
                   "cached preview cannot replace the final release");
+            check(service.parseRelease(manifest().replace("0.26.3-pre.2", "1.2.0-pre.1"), true) &&
+                  service.updateAvailable() && service.latestVersion()=="v1.2.0-pre.1",
+                  "1.1.0 accepts the next minor preview");
         }
         for (const auto response : {Response{404, "not found", {}}, Response{200, "invalid", {}},
                                     Response{200, "{\"schema\":2,\"releases\":[]}", {}}}) {

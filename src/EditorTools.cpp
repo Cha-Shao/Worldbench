@@ -65,7 +65,7 @@ QVariantList Editor::sceneNodes() const {
                              {"kind", "terrain"},
                              {"visible", it->enabled},
                              {"active", it->id == m_world.heights.activeTarget}};
-    nodes << QVariantMap{{"id", "terrain-foundation"}, {"name", "基础地形实例"}, {"kind", "terrain"},
+    nodes << QVariantMap{{"id", "terrain-foundation"}, {"name", "地壳"}, {"kind", "terrain"},
                          {"visible", true}, {"active", m_world.heights.activeTarget == "terrain-foundation"}};
     for (auto it = m_world.creation.volumes.rbegin(); it != m_world.creation.volumes.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
@@ -116,6 +116,7 @@ QVariantList Editor::sceneNodes() const {
                              {"name",QString("路网 · %1  (%2)").arg(n.name).arg(it->size())}};
         for (const auto *child : *it) appendRoad(*child,parent);
     }
+    nodes << QVariantMap{{"id","scene-sea"},{"name","海平面"},{"kind","sea"},{"visible",true}};
     const auto e = environmentDetails();
     nodes << QVariantMap{
         {"id", "environment"}, {"name", "环境"}, {"kind", "environment"}, {"visible", e["enabled"]}};

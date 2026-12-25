@@ -359,4 +359,103 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
         settle();
     }
     editor.setMcpEnabled(false);
+    // Exercise the real interactive loader and stable scene identifiers, including
+    // an inactive scene that alone retains a reference, then export two worlds.
+    check(editor.createPartitionProject(QUrl::fromLocalFile(files.path()), "Maps", 64, 64, 18, 22, 4,
+              {{"outside","void"}}), "create scene project");
+    settle();
+    const QString entry=editor.projectEntry();
+    check(editor.activeSceneId()=="main" && editor.projectScenes().size()==1 && editor.projectPath()==entry,
+          "project entry opens primary scene");
+    check(editor.createProjectScene("Caves","",96,64,43,16,-10,{{"outside","void"}}),
+          "create another scene with independent dimensions");
+    auto sceneId=[&](const QString &name) {
+        for (auto r:editor.projectScenes()) if (r.toMap()["name"].toString()==name) return r.toMap()["id"].toString();
+        return QString{};
+    };
+    const auto caves=sceneId("Caves");
+    check(QTest::qWaitFor([&]{
+        const auto cards=shelf->property("entries").value<QJSValue>().toVariant().toList();
+        for (const auto &card:cards) {
+            auto row=card.toMap();
+            if (row["kind"]=="scene" && row["id"]==caves) return true;
+        }
+        return false;
+    }), "scene cards join asset grid as individual rows");
+    check(!caves.isEmpty() && editor.editProjectScene(caves,"copy","Lake") &&
+          editor.editProjectScene(caves,"rename","Caverns") && sceneId("Caverns")==caves,
+          "copy and rename use immutable scene IDs");
+    const auto lake=sceneId("Lake");
+    check(editor.createAssetFolder("Dungeons") && editor.editProjectScene(caves,"move","Dungeons") &&
+          editor.editProjectScene(caves,"default") && editor.editProjectScene(lake,"delete"),
+          "organize and retire extra scenes");
+    check(QFileInfo::exists(files.filePath("Maps/Scenes/"+caves+".wbench")) &&
+          !QFileInfo::exists(files.filePath("Maps/Scenes/"+lake+".wbench")), "scene retention and trash paths");
+    check(editor.createPcgGraph("linked",true),"create shared graph");
+    const auto sharedGraph=editor.world().creation.graphs.back().id;
+    check(editor.addPcgVolume(sharedGraph),"bind scene graph");
+    settle();
+    check(editor.save(),"save project graph links");
+    check(editor.open(QUrl::fromLocalFile(entry)),"project entry reopens configured default");
+    settle();
+    check(editor.activeSceneId()==caves && editor.world().width==96 && editor.world().seaLevel==-10 &&
+          !editor.canUndo() && editor.world().creation.volumes.empty(),"inactive scene state not retained");
+    check(!editor.projectAssetReferences(sharedGraph).empty() && !editor.libraryDeleteReason(sharedGraph).isEmpty(),
+          "inactive scene protects graph from deletion");
+    check(editor.prepareLibraryAsset(sharedGraph),"load existing shared graph in another scene");
+    check(editor.renameLibraryAsset(sharedGraph,"linked-renamed"),"rename project asset from second scene");
+    check(editor.setSeaLevel(6) && editor.save(),"save cave-specific sea level");
+    auto switchTo=[&](const QString &id) {
+        QSignalSpy done(&editor,&Editor::projectReadFinished);
+        check(editor.openProjectScene(id) && QTest::qWaitFor([&]{return !done.isEmpty();},30000)
+                  && done.front().front().toBool(),"scene switch succeeds");
+        settle();
+        check(editor.activeSceneId()==id && !editor.canUndo(),"scene history reset");
+    };
+    switchTo("main");
+    check(editor.world().width==64 && editor.world().seaLevel==4 && editor.world().creation.volumes.size()==1 &&
+          editor.world().creation.graphs.front().name=="linked-renamed","shared asset follows rename across scene boundary");
+    switchTo(caves);
+    check(editor.world().seaLevel==6,"saved independent scene state");
+    check(editor.copyProject(QUrl::fromLocalFile(files.path()),"CopyMaps") && editor.projectScenes().size()==2,
+          "copy all scenes and their project references");
+    settle();
+    const auto primary=sceneId("主场景");
+    check(!primary.isEmpty() && editor.exportProjectScenes(QUrl::fromLocalFile(files.path()),{"main",primary}),
+          "start batch export");
+    check(QTest::qWaitFor([&]{return !editor.exportBusy();},60000) &&
+          QFileInfo::exists(files.filePath("CopyMaps-Worlds/Caverns/level.dat")) &&
+          QFileInfo::exists(files.filePath("CopyMaps-Worlds/主场景/level.dat")),
+          "two independent exported saves");
+    // A schema-1 directory must remain intact until its first successful write.
+    const QString legacy=files.filePath("Legacy");
+    check(QDir().mkpath(legacy+"/Content") && QFile::copy(entry,legacy+"/Legacy.wbench"),"legacy snapshot");
+    QFile manifest(legacy+"/.worldbench-project.json");
+    check(manifest.open(QIODevice::WriteOnly) && manifest.write(R"({"schema":1,"project":"Legacy.wbench"})")>0,
+          "legacy entry");
+    manifest.close();
+    {
+        QString leaseError;
+        wb::ProjectSession lease(legacy+"/Legacy.wbench");
+        check(lease.acquire(leaseError),"simulate another writer holding old project");
+        check(editor.open(QUrl::fromLocalFile(legacy+"/Legacy.wbench")) && editor.projectReadOnly(),
+              "locked legacy scene opens in read-only mode");
+        settle();
+        check(QDir(legacy+"/Content").entryList(QDir::Files|QDir::Hidden).isEmpty() &&
+              !QFileInfo::exists(legacy+"/Saved/Backups"),"read-only open cannot publish assets or upgrade");
+    }
+    check(editor.open(QUrl::fromLocalFile(legacy+"/Legacy.wbench")),"legacy directory opens");
+    settle();
+    check(editor.activeSceneId()=="main" && editor.save(),"save migrates single-scene project");
+    QDirIterator backups(legacy+"/Saved/Backups",{"*.wbench"},QDir::Files,QDirIterator::Subdirectories);
+    check(backups.hasNext(),"legacy snapshot backed up");
+    check(editor.setSeaLevel(13) && editor.modified(),"local scene has pending edits");
+    check(manifest.open(QIODevice::Append) && manifest.write("\n")==1,"simulate concurrent manifest change");
+    manifest.close();
+    check(!editor.save() && editor.modified() && editor.world().seaLevel==13,
+          "concurrent write preserves pending local state");
+    wb::World diskWorld;
+    QString diskError;
+    check(wb::loadProject(legacy+"/Legacy.wbench",diskWorld,diskError) && diskWorld.seaLevel==4,
+          "stale editor cannot rewrite the scene before detecting changed manifest");
 }

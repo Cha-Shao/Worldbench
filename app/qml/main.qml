@@ -530,10 +530,10 @@ ApplicationWindow {
     }
     function finishAction() {
         const action = pendingAction; pendingAction = ""
-        if (action === "new") {newWorldDialog.projectCopy=false;newWorldDialog.open()}
+        if (action === "new") {newWorldDialog.sceneOnly=false;newWorldDialog.projectCopy=false;newWorldDialog.open()}
         else if(action==="minecraft") minecraftDialog.open()
         else if(action==="hub") {win.activate("");openTabs.clear();win.projectHubOpen=true}
-        else if(action==="copyProject") {newWorldDialog.projectCopy=true;newWorldDialog.open()}
+        else if(action==="copyProject") {newWorldDialog.sceneOnly=false;newWorldDialog.projectCopy=true;newWorldDialog.open()}
         else if (action === "open") { openDialog.currentFolder=editor.dialogFolder("openProject"); openDialog.open() }
         else if (action === "drop") { const url = pendingProject; pendingProject=""; editor.rememberDialogFolder("openProject",url); win.openProject(url) }
         else if (action === "installUpdate") updater.applyUpdate()
@@ -604,7 +604,14 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent; spacing: 0
         visible: !win.projectHubOpen
-        ToolRail { visible:win.sceneVisible; Layout.preferredWidth: 46; Layout.fillHeight: true }
+        ToolRail {
+            onMapRequested:mode=>{
+                editor.beginPlacement("")
+                editor.tool=-1
+                mapWindow.mode=mode
+                mapWindow.open()
+            }
+            visible:win.sceneVisible; Layout.preferredWidth: 46; Layout.fillHeight: true }
         Pane {
             objectName: "leftBrushSettings"
             id:toolSettings
@@ -791,6 +798,32 @@ ApplicationWindow {
         fileMode: FileDialog.OpenFile; nameFilters: [qsTr("Minecraft 资源 (*.jar *.zip)")]
         onAccepted: { editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",selectedFile); editor.importResource(selectedFile, overlay) }
         onRejected: editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",currentFolder,true)
+    }
+    Connections {
+        target:editor
+        function onCreateSceneRequested(folder) {
+            newWorldDialog.projectCopy=false
+            newWorldDialog.sceneFolder=folder
+            newWorldDialog.sceneOnly=true
+            newWorldDialog.open()
+        }
+    }
+    Popup {
+        id:mapWindow;objectName:"mapWindow"
+        property string mode:""
+        anchors.centerIn:parent
+        width:parent.width-24;height:parent.height-24
+        modal:true;focus:true;padding:1
+        closePolicy:Popup.CloseOnEscape
+        background:Rectangle{color:Theme.border;radius:4}
+        contentItem:Loader{
+            id:mapLoader
+            active:mapWindow.visible
+            source:mapWindow.mode==="partitions"?"MapPartitions.qml":"MapMarkers.qml"
+            onLoaded:item.forceActiveFocus()
+            Connections{target:mapLoader.item;function onCloseRequested(){mapWindow.close()}}
+        }
+        Connections{target:editor;function onWorldReset(){mapWindow.close()}}
     }
     NewWorldDialog { id:newWorldDialog;anchors.centerIn:parent;onProjectCreated:win.projectHubOpen=false }
     MinecraftImportDialog { id:minecraftDialog; anchors.centerIn:parent }

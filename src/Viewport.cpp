@@ -452,6 +452,7 @@ void Viewport::setEditor(Editor *e) {
             update();
         });
         connect(e, &Editor::worldReset, this, [this] {
+            m_planeAnchor.reset();
             m_hit = {};
             m_iconHeights.clear();
             m_anchorsDirty=m_iconsDirty=true;
@@ -1092,7 +1093,20 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_stampClock.restart();
     } else if (e->button() == Qt::LeftButton && m_editor && m_editor->tool() == -1 &&
                !m_editor->inspectionOnly() && (m_editor->placementAsset().isEmpty() || m_editor->placementAsset()=="@water" || m_editor->placementAsset()=="@road")) {
-        m_editor->selectSceneNode(pickCreation(e->position()), e->modifiers().testFlag(Qt::ShiftModifier));
+        auto target=pickCreation(e->position());
+        if(target.isEmpty() && m_hit.valid && m_editor->placementAsset().isEmpty() && !m_reverse) {
+            const auto &w=m_editor->world();
+            if(m_hit.block==wb::Water && m_hit.y==w.seaLevel && !w.channel(w.column(m_hit.x,m_hit.z)))
+                target="scene-sea";
+            else if(m_hit.block!=wb::Water && m_hit.y==w.brushHeight(m_hit.x,m_hit.z))
+                target="terrain-foundation";
+            if(!target.isEmpty()) {
+                m_planeAnchor=QPoint(m_hit.x,m_hit.z);
+                setGizmoMode(0);
+            }
+        }
+        m_editor->selectSceneNode(target, e->modifiers().testFlag(Qt::ShiftModifier));
+        emit cameraChanged();
     }
     e->accept();
 }

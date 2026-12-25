@@ -96,6 +96,12 @@ QJsonObject projectMetadata(const World &w, bool inlinePayload) {
         root["terrainEditLayers"] = terrainEdits;
         root["activeTerrainTarget"] = w.heights.activeTarget;
     }
+    if (!w.layout.isEmpty()) {
+        root["format"] = inlinePayload ? 16 : 17;
+        root["layout"] = w.layout;
+        root["terrainEditLayers"] = terrainEdits;
+        root["activeTerrainTarget"] = w.heights.activeTarget;
+    }
     if (!w.savedCamera.isEmpty()) root["camera"] = w.savedCamera;
     return root;
 }
@@ -222,7 +228,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         return v.isDouble() && v.toDouble() == v.toInt(INT_MIN) && v.toInt() >= lo && v.toInt() <= hi;
     };
     const int format = o["format"].toInt();
-    if (!integer(o["format"], 1, 15) || (format == 9 || format == 11 || format == 13 || format == 15) != bool(payload))
+    if (!integer(o["format"], 1, 17) || (format == 9 || format == 11 || format == 13 || format == 15 || format == 17) != bool(payload))
         return fail("不支持的工程版本");
     const auto widthValue = o[format >= 3 ? "width" : "size"];
     const auto depthValue = format >= 3 ? o["depth"] : widthValue;
@@ -251,12 +257,16 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         options.baseHeight = t["baseHeight"].toInt();
         options.variation = t["variation"].toInt();
         options.flat = t["flat"].toBool();
-        if (format >= 14) {
+        if (format >= 14 && (format < 16 || t.contains("generator"))) {
             if (t["generator"].toString() != "perlin-fbm-v1") return fail("不支持的地形生成算法");
             options.generator = 1;
         } else if (t.contains("generator")) return fail("地形生成算法与工程版本不匹配");
     }
     w.heights.configure(options, w.originX, w.originZ);
+    if (format >= 16) {
+        if (!o["layout"].isObject() || o["layout"].toObject().isEmpty()) return fail("场景缺少分区布局");
+        if (!w.restoreLayout(o["layout"].toObject(),error)) return false;
+    } else if (o.contains("layout")) return fail("场景布局与工程版本不匹配");
     if (!o["heights"].isArray())
         return fail("高度基底数据无效");
     const auto hs = o["heights"].toArray();

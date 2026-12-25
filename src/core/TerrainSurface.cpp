@@ -156,7 +156,8 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
                     const float next = std::min(stop, float(column + 1));
                     const int x = side < 2 ? (side == 0 ? area.left() : area.right()) : column;
                     const int z = side >= 2 ? (side == 2 ? area.top() : area.bottom()) : column;
-                    const float height = displayHeight(w, x, z, w.height(x, z));
+                    const float height = w.visiblePartition(x,z)
+                        ? displayHeight(w, x, z, w.height(x, z)) : float(World::MinY);
                     auto p0 = interpolate(a, b, (cursor - start) / (end - start));
                     auto p1 = interpolate(a, b, (next - start) / (end - start));
                     auto p2 = p1, p3 = p0;
@@ -179,7 +180,10 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
     for (size_t i = 0; i < indices.size(); i += 3) {
         const auto a = mesh.opaque[indices[i]], b = mesh.opaque[indices[i + 1]],
                    c = mesh.opaque[indices[i + 2]];
-        if (std::max({a.x, b.x, c.x}) < left || std::min({a.x, b.x, c.x}) > right ||
+        // Seams emitted by an earlier cut have zero projected area. They
+        // already terminate at the boundary and must survive adjacent cuts.
+        if ((a.ny == 0 && b.ny == 0 && c.ny == 0) ||
+            std::max({a.x, b.x, c.x}) < left || std::min({a.x, b.x, c.x}) > right ||
             std::max({a.z, b.z, c.z}) < top || std::min({a.z, b.z, c.z}) > bottom) {
             mesh.opaqueIndices.insert(mesh.opaqueIndices.end(), {indices[i], indices[i + 1], indices[i + 2]});
             continue;
@@ -191,6 +195,84 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
         }
     }
 }
+
+// Sparse patch planning is proportional to 16x16 ownership cells. Keep the
+// regular tile numbering (the renderer and undo queues use it as an index).
+// Include the extra row and column shared with the next patch in solid clipping,
+// but not in water coverage, which owns each whole column exactly once.
+struct PartitionCuts {
+    std::vector<QRect> hidden, ocean;
+    bool empty = false;
+    PartitionCuts(const World &w,const QRect &area) {
+        if (!w.heights.partitions || !w.heights.partitions->sparse) return;
+        const bool sea = w.layout.value("outside") == "ocean" && w.seaLevel > World::MinY;
+        empty = true;
+        const auto samples = area.adjusted(0,0,1,1);
+        const auto cells = area.adjusted(0,0,samples.right()==w.originX+w.width-1,
+                                            samples.bottom()==w.originZ+w.depth-1);
+        auto collect = [&](const QRect &r, bool water, std::vector<QRect> &out) {
+            std::map<std::pair<int,int>,size_t> last;
+            const int x0 = floorDiv(r.left(),16)*16, z0 = floorDiv(r.top(),16)*16;
+            for (int z=z0; z<=r.bottom(); z+=16) {
+                auto include = [&](int x) {
+                    if (water) return !w.hasPartition(x,z);
+                    if (!w.visiblePartition(x,z)) return true;
+                    empty = false;
+                    return false;
+                };
+                for (int x=x0; x<=r.right();) {
+                    if (!include(x)) { x+=16; continue; }
+                    int start=x;
+                    do { x+=16; } while (x<=r.right() && include(x));
+                    // Keep the clipping edges on actual partition boundaries.
+                    // Only water needs to be trimmed to the patch itself.
+                    auto rect = QRect(start,z,x-start,16);
+                    if (water) rect = rect.intersected(r);
+                    const auto key = std::make_pair(start,x);
+                    auto existing = last.find(key);
+                    if (existing != last.end() && out[existing->second].bottom()+1==rect.top())
+                        out[existing->second].setBottom(rect.bottom());
+                    else {
+                        last[key]=out.size();
+                        out.push_back(rect);
+                    }
+                }
+            }
+        };
+        collect(samples,false,hidden);
+        if (sea && !hidden.empty()) collect(cells,true,ocean);
+    }
+    void clip(ChunkMesh &mesh,const World &w) const {
+        if (hidden.empty() || empty) return;
+        const auto cut=mesh.surfaceCutout;
+        const auto vertices=mesh.referenceVertices;
+        for (const auto &r:hidden) cutExactArea(mesh,w,r);
+        mesh.surfaceCutout=cut;
+        mesh.referenceVertices=vertices;
+        if (mesh.opaqueIndices.empty()) {
+            mesh.opaque.clear();
+            mesh.referenceVertices=0;
+        }
+    }
+    void addOcean(ChunkMesh &mesh,const World &w,const QVector4D &color) const {
+        const float y=liquidSurface(w.seaLevel);
+        for (auto r : ocean) {
+            auto vertex=[&](int x,int z) {
+                return Vertex{float(x),y,float(z),0,1,0,color.x(),color.y(),color.z(),.5f,-1,-1};
+            };
+            auto a=vertex(r.left(),r.top()), b=vertex(r.right()+1,r.top());
+            auto c=vertex(r.right()+1,r.bottom()+1), d=vertex(r.left(),r.bottom()+1);
+            mesh.water.insert(mesh.water.end(),{a,c,b,a,d,c});
+        }
+    }
+    void setEmpty(ChunkMesh &mesh,const World &w,const QRect &area,const QVector4D &color) const {
+        addOcean(mesh,w,color);
+        const float y=ocean.empty()?float(World::MinY):liquidSurface(w.seaLevel);
+        mesh.lower = {float(area.x()),y,float(area.y())};
+        mesh.upper = {float(area.right()+2),y,float(area.bottom()+2)};
+        mesh.center = (mesh.lower+mesh.upper)*.5f;
+    }
+};
 
 // Match authoritative sea-level cells exactly, including explicit air/solid
 // overrides. Merge identical row runs instead of emitting two triangles per
@@ -208,7 +290,7 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
         const auto &channels = *w.generated->channels;
         const auto area = channels.bounds.intersected(QRect(r.x(),r.y(),width,depth));
         auto visibleTop = [&](int x,int z) -> int {
-            if (!channels.bounds.contains(x,z)) return World::MinY;
+            if (!channels.bounds.contains(x,z) || !w.visiblePartition(x,z)) return World::MinY;
             const auto it = channels.top.find(w.column(x,z));
             if (it == channels.top.end() || it->second == w.seaLevel ||
                 (it->second < w.seaLevel && !w.seaExcluded(x,z))) return World::MinY;
@@ -297,7 +379,7 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
         std::map<Run, QRect> current;
         auto wet = [&](int x) {
             const int wx = r.x() + x, wz = r.y() + z;
-            if (exactArea.contains(wx, wz) || std::any_of(editCutouts.begin(), editCutouts.end(),
+            if (!w.visiblePartition(wx,wz) || exactArea.contains(wx, wz) || std::any_of(editCutouts.begin(), editCutouts.end(),
                                                          [&](const auto &r) { return r.contains(wx, wz); }))
                 return false;
             const int h = int(grid.heights[size_t(z) * side + x]) - 1;
@@ -560,6 +642,18 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
     mesh->provisional = true;
     mesh->previewStride = uint8_t(stride);
     mesh->sparseEdges = sparseEdges;
+    const PartitionCuts cuts(w,r);
+    if (cancelled && cancelled->load()) return {};
+    if (cuts.empty) {
+        cuts.setEmpty(*mesh,w,r,in.colors.at(Water));
+        return mesh;
+    }
+    if (!cuts.hidden.empty()) {
+        // Keep coarse water quads aligned with the ownership grid.
+        stride=std::min(16,stride);
+        while (16%stride) --stride;
+        cuts.addOcean(*mesh,w,in.colors.at(Water));
+    }
     auto heights = w.heights;
     std::erase_if(heights.instances, [&](const TerrainInstance &i) {
         return !i.enabled || !i.bounds().intersects(QRectF(r.adjusted(-2, -2, 3, 3)));
@@ -651,6 +745,7 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
             bool wet = false;
             for (size_t i = 0; i < rimCount; ++i)
                 wet |= mesh->opaque[rim[i]].y <= w.seaLevel + 1;
+            if (wet && !cuts.hidden.empty() && !w.visiblePartition(r.x()+x,r.y()+z)) wet=false;
             if (wet && w.imported) {
                 // An imported ocean is made of actual water blocks. Do not
                 // flood sub-sea lava or dry pits while the exact tile streams.
@@ -681,6 +776,12 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
                     return p;
                 };
                 auto a = v(vertex(x, z)), b = v(vertex(x1, z)), c0 = v(vertex(x1, z1)), d = v(vertex(x, z1));
+                if (!cuts.hidden.empty()) {
+                    a.x=d.x=float(r.x()+x);
+                    a.z=b.z=float(r.y()+z);
+                    b.x=c0.x=float(r.x()+x1+(right && x1==r.width()));
+                    c0.z=d.z=float(r.y()+z1+(bottom && z1==r.height()));
+                }
                 mesh->water.insert(mesh->water.end(), {a, b, c0, a, c0, d});
             }
         }
@@ -704,6 +805,8 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
         mesh->upper.setY(std::max(mesh->upper.y(), liquidSurface(w.seaLevel)));
     }
     mesh->referenceVertices = mesh->opaque.size();
+    cuts.clip(*mesh,w);
+    if (!cuts.hidden.empty()) mesh->lower.setY(float(World::MinY));
     mesh->center = (mesh->lower + mesh->upper) * .5f;
     return mesh;
 }
@@ -948,6 +1051,17 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
                          const std::vector<QRect> &editCutouts) {
     const auto r = tile.area;
     const int n = tile.step, side = n + 1;
+    const PartitionCuts cuts(w,r);
+    if (cancelled && cancelled->load()) return {};
+    if (cuts.empty) {
+        auto blank = std::make_shared<ChunkMesh>();
+        blank->revision=revision;
+        blank->surfaceCutout=exactArea;
+        blank->editCutouts=editCutouts;
+        blank->provisional=tolerance>1.f;
+        cuts.setEmpty(*blank,w,r,in.colors.at(Water));
+        return blank;
+    }
     SurfaceGrid grid{n, std::vector<float>(size_t(side) * side)};
     grid.clipWidth = r.width();
     grid.clipDepth = r.height();
@@ -992,6 +1106,7 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
     mesh->terrainRanges.resize(chunksWide * ((r.height() + 15) / 16));
     for (int z = 0; z < r.height(); ++z)
         for (int x = 0; x < r.width(); ++x) {
+            if (!cuts.hidden.empty() && !w.visiblePartition(r.x()+x,r.y()+z)) continue;
             auto &range = mesh->terrainRanges[(z / 16) * chunksWide + x / 16];
             const auto y = short(grid.heights[z * side + x]);
             range.low = std::min(range.low, y);
@@ -1080,6 +1195,9 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             }
             mesh->opaqueIndices.insert(mesh->opaqueIndices.end(), {a, a + 1, a + 2, a, a + 2, a + 3});
         }
+    mesh->referenceVertices=mesh->opaque.size();
+    cuts.clip(*mesh,w);
+    cuts.addOcean(*mesh,w,in.colors.at(Water));
     cutExactArea(*mesh, w, exactArea);
     const auto referenceVertices = mesh->referenceVertices;
     for (const auto &area : editCutouts) cutExactArea(*mesh, w, area);

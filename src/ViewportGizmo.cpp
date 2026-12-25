@@ -121,6 +121,28 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
     const auto id = m_editor->selectedNode();
     t = wb::TerrainInstance{};
     t.id = id;
+    if((id=="terrain-foundation" || id=="scene-sea") && !m_builder && !m_editor->inspectionOnly()
+       && m_editor->placementAsset().isEmpty()) {
+        const auto &w=m_editor->world();
+        kind=id=="scene-sea"?"sea":"crust";
+        const int y=kind=="sea"?m_editor->seaLevel():w.heights.baseHeight;
+        int x=w.originX+w.width/2,z=w.originZ+w.depth/2;
+        const bool pinned=m_planeAnchor && w.visiblePartition(m_planeAnchor->x(),m_planeAnchor->y());
+        if(pinned) {
+            x=m_planeAnchor->x();z=m_planeAnchor->y();
+        }
+        const auto f=forward();
+        if(std::abs(f.y())>.001f) {
+            const float distance=(y+1-m_camera.y())/f.y();
+            if(distance>0 && !pinned) {
+                const auto p=m_camera+distance*f;
+                x=std::clamp(int(p.x()),w.originX,w.originX+w.width-1);
+                z=std::clamp(int(p.z()),w.originZ,w.originZ+w.depth-1);
+            }
+        }
+        anchor={float(x)+.5f,float(y+1),float(z)+.5f};
+        if(m_gizmoDragging && m_gizmoKind=="crust")anchor.setY(anchor.y()+m_planeDelta);
+    }
     if (const auto *v = gizmoTarget(state.volumes, id, m_gizmoIndices.volume); v && v->visible) {
         kind = "volume";
         t.rotationX = qRound(v->rotation.x());
@@ -196,7 +218,9 @@ QVariantMap Viewport::gizmoOverlay() const {
     // Selection handles are independent of the icon filter. Badge picking
     // reads this exact list, so suppressed icons never intercept a click.
     QVariantMap result{{"markers", creationOverlay()}, {"axes", axes}, {"mode", m_gizmoMode}};
-    if ((kind=="water" || kind=="river" || kind=="road") && m_gizmoMode != 0)
+    const bool vertical=kind=="crust" || kind=="sea";
+    result["vertical"]=vertical;
+    if ((vertical || kind=="water" || kind=="river" || kind=="road") && m_gizmoMode != 0)
         return result;
     if (!selected || m_editor->tool() != -1)
         return result;
@@ -231,7 +255,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     QVariantList planes;
     if (m_gizmoMode != 1) {
         for (int n = 0; n < 3; ++n) {
-            if (kind=="river" && n!=1) continue;
+            if (vertical || (kind=="river" && n!=1)) continue;
             QVariantList points;
             for (auto pair : {QPointF(.22, .22), QPointF(.43, .22), QPointF(.43, .43), QPointF(.22, .43)}) {
                 const auto p = projectPoint(
@@ -246,7 +270,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     result["planes"] = planes;
     const QString colors[3] = {"#ef6666", "#76d789", "#70a9ff"};
     for (int k = 0; k < 3; ++k) {
-        if (kind=="river" && k==1) continue;
+        if ((vertical && k!=1) || (kind=="river" && k==1)) continue;
         if (kind == "asset" && m_gizmoMode == 1 && k != 1)
             continue;
         QVariantList points;
@@ -302,7 +326,7 @@ int Viewport::hitGizmo(QPointF p, const QVariantMap &overlay) const {
         return -1;
     QPointF center(overlay["cx"].toDouble(), overlay["cy"].toDouble());
     if (m_gizmoMode != 1 && QLineF(p, center).length() < 9)
-        return 3;
+        return overlay["vertical"].toBool()?1:3;
     for (auto item : overlay["planes"].toList()) {
         auto plane = item.toMap();
         QPolygonF polygon;
@@ -339,6 +363,7 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
                                      builderControlGizmo()["active"].toBool()))))
         return false;
     auto overlay = gizmoOverlay();
+    if(duplicate && overlay["vertical"].toBool())return false;
     const int axis = hitGizmo(p, overlay);
     if (duplicate && axis < 0) return false;
     if (axis < 0) {
@@ -399,7 +424,11 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
             m_rotationStart = basis[(axis + 1) % 3];
         m_rotationLast = m_rotationStart;
     }
-    if (m_builder)
+    m_planeDelta=0;
+    if(m_gizmoKind=="sea" || m_gizmoKind=="crust") {
+        if(m_editor->commandBusy() || m_editor->exportBusy())return false;
+        if(m_gizmoKind=="sea")m_editor->beginSeaLevelEdit();
+    } else if (m_builder)
         m_builder->beginGesture();
     else if (duplicate) {
         if (!m_editor->beginInstanceDuplicate()) return false;
@@ -448,6 +477,19 @@ void Viewport::moveGizmo(QPointF p) {
     auto quantize = [snap](double value, int step) {
         return int(std::lround(value / (snap ? step : 1))) * (snap ? step : 1);
     };
+    if(m_gizmoKind=="sea" || m_gizmoKind=="crust") {
+        const bool sea=m_gizmoKind=="sea";
+        const int initial=i.y-1;
+        const int change=quantize((projected>25?t:-d.y()/90.)*m_gizmoWorldLength,4);
+        const int level=std::clamp(initial+change,sea?-64:-63,sea?319:318);
+        m_planeDelta=level-initial;
+        m_gizmoLast=p;
+        if(sea)m_editor->setSeaLevel(level);
+        m_gizmoReadout=sea?QString("海面 Y  %1").arg(level):QString("地壳  %1 格").arg(level+64);
+        emit cameraChanged();
+        update();
+        return;
+    }
     if (m_gizmoMode == 0) {
         if (m_gizmoAxis >= 4) {
             double det = m_gizmoPlaneU.x() * m_gizmoPlaneV.y() - m_gizmoPlaneU.y() * m_gizmoPlaneV.x();
@@ -609,7 +651,10 @@ void Viewport::finishGizmo(bool cancel) {
     m_gizmoHover = -1;
     const bool duplicate = m_duplicateDrag;
     m_duplicateDrag = false;
-    if (m_builder)
+    if(m_gizmoKind=="sea")m_editor->endSeaLevelEdit(cancel);
+    else if(m_gizmoKind=="crust") {
+        if(!cancel && m_planeDelta)m_editor->setCrustThickness(m_gizmoInitial.y+63+m_planeDelta);
+    } else if (m_builder)
         m_builder->endGesture(cancel || (duplicate && m_duplicateDelta.isNull()));
     else if (duplicate)
         m_editor->finishInstanceDuplicate(cancel ? QVector3D{} : m_duplicateDelta);

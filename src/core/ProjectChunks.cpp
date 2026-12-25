@@ -5,6 +5,14 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QBuffer>
+#include <QTemporaryFile>
+#include <QFileInfo>
+#ifdef Q_OS_WIN
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+#include <QDir>
 #include <QtEndian>
 #include <cmath>
 #include <set>
@@ -25,7 +33,102 @@ bool integer(QJsonValue value, qint64 low, qint64 high) {
 QByteArray digest(const QByteArray &bytes) {
     return projectDigest(bytes);
 }
-bool backupLegacy(const QString &path, QString &error, bool instanceFormat) {
+// In a v17 file, each of two separate sectors can publish one manifest.
+// All blocks are immutable once published. A failed append or torn slot leaves
+// the other slot usable, and a compact rewrite always uses QSaveFile.
+constexpr qint64 SlotStride = 4096, PayloadStart = SlotStride*2;
+struct Snapshot {
+    qint64 slot = -1, offset = -1;
+    QByteArray header, raw;
+};
+bool readSnapshot(QIODevice &file,Snapshot &current) {
+    if (file.size() > MaxFile || file.size() < PayloadStart) return false;
+    for (qint64 slot : {qint64(0),SlotStride}) {
+        if (!file.seek(slot)) continue;
+        const auto h = file.read(HeaderSize);
+        if (h.size()!=HeaderSize || !h.startsWith("WBENCH17")) continue;
+        const auto at = qFromLittleEndian<quint64>(h.constData()+8);
+        const auto len = qFromLittleEndian<quint32>(h.constData()+16);
+        if (at<PayloadStart || at>quint64(file.size()) || len<4 || len>MaxManifest+65536 ||
+            at+len>quint64(file.size()) || qint64(at)<=current.offset || !file.seek(qint64(at))) continue;
+        const auto packed = file.read(len);
+        QByteArray bytes;
+        if (packed.size()!=len || !unpackProjectBlock(packed,MaxManifest,bytes) || digest(bytes)!=h.mid(20)) continue;
+        current={slot,qint64(at),h,std::move(bytes)};
+    }
+    return current.slot>=0;
+}
+bool syncFile(QFile &file) {
+    if (!file.flush() || file.handle()<0) return false;
+#ifdef Q_OS_WIN
+    return _commit(file.handle()) == 0;
+#else
+    return fsync(file.handle()) == 0;
+#endif
+}
+struct Increment {
+    QFile original;
+    Snapshot current;
+    QByteArray slotsBefore, header;
+    qint64 bytes = 0, live = 0;
+    QHash<QByteArray,QList<QJsonObject>> reusable;
+    bool prepare(const QString &path) {
+        original.setFileName(path);
+        if (!original.open(QIODevice::ReadOnly) || !readSnapshot(original,current)) return false;
+        const auto doc=QJsonDocument::fromJson(current.raw).object();
+        const auto blocks=doc.value("blocks").toArray();
+        if (!doc.value("blocks").isArray() || blocks.size()>MaxRecords ||
+            doc.value("world").toObject().value("format").toInt()!=17) return false;
+        std::map<qint64,qint64> extents;
+        for (const auto &v:blocks) {
+            const auto e=v.toObject();
+            if (!integer(e["offset"],PayloadStart,current.offset) || !integer(e["stored"],4,MaxBlock+65536)
+                || !integer(e["raw"],1,MaxBlock)) return false;
+            const qint64 at=qint64(e["offset"].toDouble()), end=at+e["stored"].toInt();
+            const auto after=extents.lower_bound(at);
+            if (end>current.offset || (after!=extents.end() && after->first<end) ||
+                (after!=extents.begin() && std::prev(after)->second>at)) return false;
+            extents.emplace_hint(after,at,end);
+            const auto sha=QByteArray::fromHex(e["sha256"].toString().toLatin1());
+            if (sha.size()!=32 || e["packedSha256"].toString().size()!=64) return false;
+            reusable[sha].push_back(e);
+        }
+        bytes=original.size();
+        if (!original.seek(0)) return false;
+        slotsBefore=original.read(PayloadStart);
+        return slotsBefore.size()==PayloadStart;
+    }
+    bool append(const QString &path,QTemporaryFile &delta,QString &error) {
+        original.close();
+        QFile file(path);
+        if (!file.open(QIODevice::ReadWrite|QIODevice::ExistingOnly) ||
+            file.size()!=bytes || file.read(PayloadStart)!=slotsBefore) {
+            error="工程已被其他程序修改或无法写入，请另存为新文件";
+            return false;
+        }
+        if (header.mid(20)==current.header.mid(20)) return true;
+        if (!delta.seek(0) || !file.seek(bytes)) {
+            error="无法定位工程增量数据";
+            return false;
+        }
+        const qint64 slot=SlotStride-current.slot;
+        auto rollback=[&](bool published) {
+            if (published && file.seek(slot)) file.write(slotsBefore.mid(slot,HeaderSize));
+            file.resize(bytes);
+            syncFile(file);
+            error="增量保存失败，上一版索引仍可恢复";
+            return false;
+        };
+        while (delta.pos()<delta.size()) {
+            const auto data=delta.read(1<<20);
+            if (data.isEmpty() || file.write(data)!=data.size()) return rollback(false);
+        }
+        if (!syncFile(file) || !file.seek(slot)) return rollback(false);
+        if (file.write(header)!=HeaderSize || !syncFile(file)) return rollback(true);
+        return true;
+    }
+};
+bool backupLegacy(const QString &path, QString &error, bool instanceFormat, bool partitionFormat) {
     QFile original(path);
     if (!original.exists())
         return true;
@@ -34,13 +137,15 @@ bool backupLegacy(const QString &path, QString &error, bool instanceFormat) {
         return false;
     }
     const auto magic = original.read(8);
-    if (magic != "WBENCH01" && !(instanceFormat && magic == "WBENCH09"))
+    const bool toPartitions=partitionFormat && (magic=="WBENCH01" || magic=="WBENCH09" ||
+                                               magic=="WBENCH13" || magic=="WBENCH15");
+    if (!toPartitions && magic != "WBENCH01" && !(instanceFormat && magic == "WBENCH09"))
         return true;
     original.seek(0);
     QString backup;
     for (int n = 0; n < 100; ++n) {
         backup = path.left(path.endsWith(".wbench", Qt::CaseInsensitive) ? path.size() - 7 : path.size()) +
-                 (instanceFormat ? ".pre-v13" : ".pre-v9") + (n ? QString("-%1").arg(n) : QString()) + ".wbench";
+                 (toPartitions ? ".pre-v17" : instanceFormat ? ".pre-v13" : ".pre-v9") + (n ? QString("-%1").arg(n) : QString()) + ".wbench";
         if (!QFile::exists(backup))
             break;
         backup.clear();
@@ -69,9 +174,16 @@ bool backupLegacy(const QString &path, QString &error, bool instanceFormat) {
 }
 } // namespace
 
-static bool writeProject(QIODevice &file, const World &world, QString &error, bool *hasInstances=nullptr) {
+static bool writeProject(QIODevice &file, const World &world, QString &error, bool *hasInstances=nullptr,
+                         Increment *inc=nullptr) {
     try {
         Environment environment;
+        if (!world.layout.isEmpty()) {
+            World validation;
+            validation.width = world.width; validation.depth = world.depth;
+            validation.originX = world.originX; validation.originZ = world.originZ;
+            if (!validation.restoreLayout(world.layout,error)) return false;
+        }
         if (!validateTerrain(world.heights.instances, error) ||
             !validateTheme(world.theme, world.palette.size(), error) ||
             !validateCreation(world.creation, error) ||
@@ -82,16 +194,21 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
             error = message;
             return false;
         };
-        if (!file.open(QIODevice::WriteOnly))
+        if (!file.isOpen() && !file.open(QIODevice::WriteOnly))
             return fail(file.errorString());
-        if (file.write(QByteArray(HeaderSize, '\0')) != HeaderSize)
+        const bool partitioned=!world.layout.isEmpty();
+        const auto preamble=partitioned ? PayloadStart : HeaderSize;
+        if (!inc && file.write(QByteArray(preamble, '\0')) != preamble)
             return fail(file.errorString());
         QJsonArray blocks;
         uint64_t totalRaw = 0;
         // Compress independent tiles concurrently, but keep offsets, manifest order
         // and all device access on the writer. Bound both queued input and results.
-        struct Packed { QByteArray bytes, sha; };
-        auto pack = [](const QByteArray &raw) { return Packed{qCompress(raw, 1), digest(raw)}; };
+        struct Packed { QByteArray bytes, sha; QJsonObject old; };
+        auto pack = [](const QByteArray &raw, const QByteArray &sha, const QJsonObject &old) {
+            return Packed{old.isEmpty() ? qCompress(raw,1) : QByteArray(),
+                          sha.isEmpty() ? digest(raw) : sha,old};
+        };
         struct Pending { QJsonObject entry; std::future<Packed> data; };
         QThreadPool workers;
         workers.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 2, 1, 8));
@@ -100,13 +217,24 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
             auto &item = pending.front();
             auto packed = item.data.get();
             auto &entry = item.entry;
-            if (packed.bytes.isEmpty() || file.pos() + packed.bytes.size() > MaxFile)
-                return fail("工程分块压缩失败或超过 5 GiB 文件预算");
-            entry["offset"] = double(file.pos());
-            entry["stored"] = packed.bytes.size();
+            if (!packed.old.isEmpty()) {
+                const qint64 offset=qint64(packed.old.value("offset").toDouble());
+                const int length=packed.old.value("stored").toInt();
+                if (!inc->original.seek(offset)) return fail("无法读取已有分块");
+                const auto existing=inc->original.read(length);
+                if (existing.size()!=length || digest(existing).toHex()!=packed.old.value("packedSha256").toString().toLatin1())
+                    return fail("磁盘分块已损坏，未覆盖原工程");
+                for (const auto *k:{"offset","stored","packedSha256"}) entry[k]=packed.old.value(k);
+            } else {
+                if (packed.bytes.isEmpty() || file.pos() + packed.bytes.size() > MaxFile)
+                    return fail("工程分块压缩失败或超过 5 GiB 文件预算");
+                entry["offset"] = double(file.pos()+(inc ? inc->bytes : 0));
+                entry["stored"] = packed.bytes.size();
+                if (partitioned) entry["packedSha256"]=QString::fromLatin1(digest(packed.bytes).toHex());
+                if (file.write(packed.bytes) != packed.bytes.size()) return fail(file.errorString());
+            }
+            if (inc) inc->live+=entry.value("stored").toInt();
             entry["sha256"] = QString::fromLatin1(packed.sha.toHex());
-            if (file.write(packed.bytes) != packed.bytes.size())
-                return fail(file.errorString());
             blocks.append(entry);
             pending.pop_front();
             return true;
@@ -116,9 +244,17 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
             if (raw.isEmpty() || raw.size() > MaxBlock || totalRaw > MaxFile || blocks.size() + pending.size() >= MaxRecords)
                 return fail("工程分块数据超过当前5 GiB/200000块预算，未覆盖原文件");
             entry["raw"] = raw.size();
-            std::packaged_task<Packed()> job([raw, pack] { return pack(raw); });
+            QByteArray sha;
+            QJsonObject old;
+            if (inc) {
+                sha=digest(raw);
+                auto it=inc->reusable.find(sha);
+                if (it!=inc->reusable.end() && !it->isEmpty() && it->front().value("raw").toInt()==raw.size())
+                    old=it->takeFirst();
+            }
+            std::packaged_task<Packed()> job([raw, pack, sha, old] { return pack(raw,sha,old); });
             pending.push_back({entry,job.get_future()});
-            if (raw.size() < 32768 || workers.maxThreadCount()==1)
+            if (!old.isEmpty() || raw.size() < 32768 || workers.maxThreadCount()==1)
                 job();
             else
                 workers.start([job=std::move(job)]() mutable { job(); });
@@ -281,17 +417,19 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
         if (raw.size() > MaxManifest)
             return fail("分块工程索引超过16 MiB预算");
         const auto compressed = qCompress(raw, 1);
-        const qint64 offset = file.pos();
-        if (offset + compressed.size() > MaxFile)
+        const qint64 offset = file.pos()+(inc ? inc->bytes : 0);
+        if (inc) inc->live+=compressed.size()+PayloadStart;
+        if (file.pos() + compressed.size() > MaxFile)
             return fail("工程超过5 GiB文件预算");
         if (file.write(compressed) != compressed.size())
             return fail(file.errorString());
         const bool instanceFormat = metadata["format"].toInt() >= 13;
         if (hasInstances) *hasInstances=instanceFormat;
-        QByteArray header = QByteArray(metadata["format"].toInt() == 15 ? "WBENCH15" : instanceFormat ? "WBENCH13" : "WBENCH09", 8) + QByteArray(12, '\0') + digest(raw);
+        QByteArray header = QByteArray(metadata["format"].toInt() == 17 ? "WBENCH17" : metadata["format"].toInt() == 15 ? "WBENCH15" : instanceFormat ? "WBENCH13" : "WBENCH09", 8) + QByteArray(12, '\0') + digest(raw);
         qToLittleEndian<uint64_t>(uint64_t(offset), header.data() + 8);
         qToLittleEndian<uint32_t>(uint32_t(compressed.size()), header.data() + 16);
-        if (!file.seek(0) || file.write(header) != header.size())
+        if (inc) inc->header=header;
+        else if (!file.seek(0) || file.write(header) != header.size())
             return fail(file.errorString());
 
         return true;
@@ -303,10 +441,30 @@ static bool writeProject(QIODevice &file, const World &world, QString &error, bo
 
 bool saveProject(const QString &path, const World &world, QString &error,
                  const std::function<bool(QString &)> &beforeCommit) {
+    if (!world.layout.isEmpty() && QFileInfo::exists(path)) {
+        try {
+            Increment inc;
+            if (inc.prepare(path)) {
+                // Stage the small delta separately until the edit lease rechecks
+                // the original file. A rejected commit writes zero project bytes.
+                QTemporaryFile delta(QFileInfo(path).absolutePath()+"/.worldbench-XXXXXX.tmp");
+                if (!delta.open()) { error=delta.errorString(); return false; }
+                if (!writeProject(delta,world,error,nullptr,&inc)) return false;
+                const qint64 total=inc.bytes+delta.size();
+                if (total<=MaxFile && total-inc.live<=std::max<qint64>(1<<20,inc.live/3)) {
+                    if (beforeCommit && !beforeCommit(error)) return false;
+                    return inc.append(path,delta,error);
+                }
+            }
+        } catch (const std::bad_alloc &) {
+            error="增量保存内存不足，未覆盖原工程";
+            return false;
+        }
+    }
     QSaveFile file(path);
     bool instanceFormat=false;
     if (!writeProject(file,world,error,&instanceFormat) || (beforeCommit && !beforeCommit(error))) return false;
-    if (!backupLegacy(path,error,instanceFormat)) return false;
+    if (!backupLegacy(path,error,instanceFormat,!world.layout.isEmpty())) return false;
     if (file.commit()) return true;
     error=file.errorString();
     return false;
@@ -324,34 +482,42 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
         };
         if (!file.open(QIODevice::ReadOnly))
             return fail(file.errorString());
-        const auto header = file.read(HeaderSize);
+        auto header = file.read(HeaderSize);
+        Snapshot active;
+        const bool legacy = header.startsWith("WBENCH09") || header.startsWith("WBENCH13") ||
+                            header.startsWith("WBENCH15") || header.startsWith("WBENCH01");
+        if (!legacy && readSnapshot(file,active)) header=active.header;
+        const bool journal=active.slot>=0;
         if (header.left(8) == "WBENCH01") {
             file.close();
             return loadLegacyProject(path, world, error);
         }
-        if (header.size() != HeaderSize || (header.left(8) != "WBENCH09" && header.left(8) != "WBENCH13" && header.left(8) != "WBENCH15") || file.size() > MaxFile)
+        if (header.size() != HeaderSize || (header.left(8) != "WBENCH09" && header.left(8) != "WBENCH13" && header.left(8) != "WBENCH15" && header.left(8) != "WBENCH17") || file.size() > MaxFile)
             return fail("不支持的工程格式或文件超过5 GiB预算");
         const auto offset = qFromLittleEndian<uint64_t>(header.constData() + 8);
         const auto stored = qFromLittleEndian<uint32_t>(header.constData() + 16);
-        if (offset < HeaderSize || offset > uint64_t(file.size()) || stored < 4 ||
-            stored > MaxManifest + 65536 || offset + stored != uint64_t(file.size()) ||
-            !file.seek(qint64(offset)))
-            return fail("分块工程索引位置错误");
-        const auto compressed = file.read(stored);
-        if (compressed.size() != stored || qFromBigEndian<uint32_t>(compressed.constData()) > MaxManifest)
-            return fail("分块工程索引大小错误");
-        QByteArray raw;
-        if (!unpackProjectBlock(compressed, MaxManifest, raw) || digest(raw) != header.mid(20, 32))
-            return fail("分块工程索引校验失败");
+        QByteArray raw=std::move(active.raw);
+        if (!journal) {
+            if (header.startsWith("WBENCH17") || offset < HeaderSize || offset > uint64_t(file.size()) || stored < 4 ||
+                stored > MaxManifest + 65536 || offset + stored != uint64_t(file.size()) ||
+                !file.seek(qint64(offset)))
+                return fail("分块工程索引位置错误");
+            const auto compressed = file.read(stored);
+            if (compressed.size() != stored || qFromBigEndian<uint32_t>(compressed.constData()) > MaxManifest)
+                return fail("分块工程索引大小错误");
+            if (!unpackProjectBlock(compressed, MaxManifest, raw) || digest(raw) != header.mid(20, 32))
+                return fail("分块工程索引校验失败");
+        }
         QJsonParseError parse;
         const auto doc = QJsonDocument::fromJson(raw, &parse);
         if (parse.error != QJsonParseError::NoError || !doc.isObject())
             return fail("分块工程索引JSON错误");
         const auto manifest = doc.object();
         auto metadata = manifest["world"].toObject();
-        if ((!integer(metadata["format"], 9, 9) && !integer(metadata["format"], 11, 11) && !integer(metadata["format"], 13, 13) && !integer(metadata["format"], 15, 15)) ||
+        if ((!integer(metadata["format"], 9, 9) && !integer(metadata["format"], 11, 11) && !integer(metadata["format"], 13, 13) && !integer(metadata["format"], 15, 15) && !integer(metadata["format"], 17, 17)) ||
             ((header.left(8) == "WBENCH13") != (metadata["format"].toInt() == 13)) ||
             ((header.left(8) == "WBENCH15") != (metadata["format"].toInt() == 15)) ||
+            ((header.left(8) == "WBENCH17") != (metadata["format"].toInt() == 17)) ||
             !integer(metadata["width"], 32, 16384) ||
             !integer(metadata["depth"], 32, 16384) || !manifest["blocks"].isArray() ||
             !manifest["hasDense"].isBool() || manifest["blocks"].toArray().size() > MaxRecords)
@@ -413,13 +579,22 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
         }
         const auto paletteSize=metadata["palette"].toArray().size();
         uint64_t expectedOffset = HeaderSize, totalRaw = 0, deltaBytes = 0;
+        std::map<uint64_t,uint64_t> extents;
         for (const auto &value : manifest["blocks"].toArray()) {
             const auto entry = value.toObject();
-            if (!integer(entry["offset"], HeaderSize, qint64(offset)) ||
-                uint64_t(entry["offset"].toDouble()) != expectedOffset ||
+            if (!integer(entry["offset"], journal ? PayloadStart : HeaderSize, qint64(offset)) ||
+                (!journal && uint64_t(entry["offset"].toDouble()) != expectedOffset) ||
                 !integer(entry["stored"], 4, MaxBlock + 65536) || !integer(entry["raw"], 1, MaxBlock))
                 return fail("工程分块索引重叠或大小无效");
             const int length = entry["stored"].toInt(), rawSize = entry["raw"].toInt();
+            if (journal) {
+                const auto at=uint64_t(entry["offset"].toDouble());
+                const auto after=extents.lower_bound(at);
+                if ((after!=extents.end() && after->first<at+length) ||
+                    (after!=extents.begin() && std::prev(after)->second>at)) return fail("工程分块索引重叠");
+                extents.emplace_hint(after,at,at+length);
+                expectedOffset=at;
+            }
             expectedOffset += length;
             totalRaw += rawSize;
             if (expectedOffset > offset || totalRaw > MaxFile || !file.seek(qint64(expectedOffset - length)))
@@ -568,7 +743,7 @@ static bool readProject(QIODevice &file,const QString &path, World &world, QStri
         }
         if (payload.imported && payload.imported->columns.size()!=dense->size())
             return fail("导入地图列缺失");
-        if (expectedOffset != offset)
+        if (!journal && expectedOffset != offset)
             return fail("分块数据缺失或含未索引字节");
         for (size_t id = 0; id < images.size(); ++id) {
             if (tiles[id].size() !=

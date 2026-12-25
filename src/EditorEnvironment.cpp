@@ -126,3 +126,5 @@ bool Editor::endSeaLevelEdit(bool cancel) {
     pushCommand(std::move(c));
     return true;
 }
+
+#include "EditorMap.inc"

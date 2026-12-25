@@ -1,4 +1,5 @@
 #include "ReferenceMesh.h"
+#include "MapMarkerTests.h"
 #include "core/Mesh.h"
 #include "core/MinecraftExport.h"
 #include "core/MinecraftImport.h"
@@ -426,6 +427,7 @@ int main(int argc, char **argv) {
         fixture.setBlock(4, 20, 3, Stone);
         QString base = app.arguments().value(1, tmp.path() + "/fixture");
         check(QDir().mkpath(base), "fixture directory");
+        checkMapMarkers(base,check);
         const auto exported = exportMinecraft(fixture, base + "/minecraft");
         check(exported.ok && exported.chunks == 4, "export four chunks including negatives");
         check(!exportMinecraft(fixture, base + "/minecraft").ok, "refuse overwriting world");

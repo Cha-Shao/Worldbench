@@ -720,7 +720,7 @@ std::shared_ptr<const SeaExclusion> closedSeaBasins(const World &w,const std::fu
                 break;
             }
             for (int k:{i-1,i+1,i-w.width,i+w.width}) {
-                if (state(k)==3) { open=true; break; }
+                if (!w.hasPartition(w.originX+k%w.width,w.originZ+k/w.width) || state(k)==3) { open=true; break; }
                 if (state(k)) continue;
                 mark(k,1);
                 if (w.heights[k]<w.seaLevel) queue.push_back(k);
@@ -760,8 +760,11 @@ int basinLevel(const World &w,int x,int z) {
         pending.pop();
         if (i%w.width==0 || i%w.width==w.width-1 || i<w.width || i>=(w.depth-1)*w.width)
             return std::clamp(level,World::MinY+2,World::MaxY-2);
-        for (int j:{i-1,i+1,i-w.width,i+w.width})
+        for (int j:{i-1,i+1,i-w.width,i+w.width}) {
+            if (!w.hasPartition(w.originX+j%w.width,w.originZ+j/w.width))
+                return std::clamp(level,World::MinY+2,World::MaxY-2);
             if (seen.insert(j).second) pending.emplace(std::max(level,int(w.heights[j])),j);
+        }
     }
     return std::clamp(bottom+1,World::MinY+2,World::MaxY-2);
 }
@@ -849,7 +852,7 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                 if(visits>80000000)throw std::runtime_error("水道采样量过大，请缩小河宽或分段");
                 const double dx=x-p.x,dz=z-p.z;
                 double d=std::sqrt(dx*dx+dz*dz)/p.radius;
-                if(d>=1.)continue;
+                if(d>=1. || !w.hasPartition(x,z))continue;
                 const int col=w.column(x,z);
                 auto &current=hits[col];
                 // A wet basin owns its bed. Give its outlet precedence over
@@ -916,8 +919,11 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
                     open=true;
                     break;
                 }
-                for (int k:{i-1,i+1,i-w.width,i+w.width})
+                for (int k:{i-1,i+1,i-w.width,i+w.width}) {
+                    if (!w.hasPartition(w.originX+k%w.width,w.originZ+k/w.width)) { open=true; break; }
                     if (seen.insert(k).second && ground(k)<y) queue.push_back(k);
+                }
+                if (open) break;
             }
             if (open) continue;
             size_t filled=0;
@@ -1176,10 +1182,13 @@ WaterColumns carveWater(const World &w,const std::function<void()> &checkpoint,W
     Ring ring;
     auto neighbours=[&](int col,auto fn) {
         const int x=col%w.width;
-        if(x+1<w.width)fn(col+1);
-        if(x)fn(col-1);
-        if(col<(w.depth-1)*w.width)fn(col+w.width);
-        if(col>=w.width)fn(col-w.width);
+        auto visit = [&](int k) {
+            if (!w.heights.partitions || w.hasPartition(w.originX+k%w.width,w.originZ+k/w.width)) fn(k);
+        };
+        if(x+1<w.width)visit(col+1);
+        if(x)visit(col-1);
+        if(col<(w.depth-1)*w.width)visit(col+w.width);
+        if(col>=w.width)visit(col-w.width);
     };
     // Only enter edited columns connected to a live reach. A waterfall's
     // vertical curtain must never act as the level for lateral expansion.

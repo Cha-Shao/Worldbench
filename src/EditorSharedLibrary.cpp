@@ -492,7 +492,9 @@ bool Editor::prepareLibraryAsset(const QString &id) {
                 return false;
             }
             if (!sameLibraryContent(libraryPayload(m_world, id), payload)) {
-                emit failure("工程已加载的资产与此库版本不同；请切换至项目资产，或重新导入为独立副本");
+                emit failure(m_projectContentPath.isEmpty()
+                    ? "工程与共享库版本不同，请使用文件菜单中的另存为目录项目，保留当前工程资产"
+                    : "当前资产与项目内的副本不同，已保留两份内容。请检查资产来源");
                 return false;
             }
             m_loadedLibraryVersions[id] = disk.entries()[id].toObject()["record"].toString();
@@ -626,6 +628,12 @@ QString Editor::libraryDeleteReason(const QString &id, const QString &folder) co
         if (it.key() == id || (!folder.isEmpty() && (f == folder || f.startsWith(folder + '/'))))
             ids.insert(it.key());
     }
+    QString reason;
+    if (sceneUse(ids,nullptr,reason)) return reason;
+    if (!folder.isEmpty()) for (const auto &item:projectScenes()) {
+        const auto path=item.toMap()["folder"].toString();
+        if (path==folder || path.startsWith(folder+"/")) return "请先移出文件夹内的场景";
+    }
     for (const auto &t : m_world.heights.instances)
         if (!t.libraryOnly && ids.contains(t.librarySourceId))
             return "当前场景正在使用这个目录内的地形资产，请先移除相应实例";
@@ -656,6 +664,10 @@ bool Editor::renameAssetFolder(const QString &from, const QString &to) {
         return false;
     wb::SharedLibrary store(m_sharedLibraryPath);
     QString error;
+    if (libraryScope()=="project") for(const auto &item:projectScenes()) {
+        const auto folder=item.toMap()["folder"].toString();
+        if (folder==from || folder.startsWith(from+"/")) {emit failure("请先移出文件夹内的场景");return false;}
+    }
     if (!store.moveFolder(from, to, error)) {
         emit failure(error);
         return false;
@@ -784,7 +796,7 @@ void Editor::captureProjectThumbnail(const QString &path) {
         if (!QDir().mkpath(QFileInfo(file).absolutePath())) return;
         QSaveFile cover(file);
         if (cover.open(QIODevice::WriteOnly) && image.save(&cover, "JPEG", 85) && cover.commit())
-            emit changed();
+            { emit projectScenesChanged(); emit changed(); }
     });
 }
 
@@ -825,10 +837,11 @@ void Editor::forgetRecentProject(const QString &path) {
     QSettings().setValue("projects/recent", QJsonDocument(list).toJson(QJsonDocument::Compact));
     emit changed();
 }
-bool Editor::adoptProjectLibrary(const QString &path) {
+bool Editor::adoptProjectLibrary(const QString &path, const QString &projectRoot) {
     QFile marker(QFileInfo(path).dir().filePath(".worldbench-project.json"));
     QString contentPath;
-    if (marker.open(QIODevice::ReadOnly)) {
+    if (!projectRoot.isEmpty()) contentPath=QDir(projectRoot).filePath("Content");
+    else if (marker.open(QIODevice::ReadOnly)) {
         auto meta = QJsonDocument::fromJson(marker.readAll()).object();
         if (meta["schema"] == 1 &&
             meta["project"].toString().compare(QFileInfo(path).fileName(), Qt::CaseInsensitive) == 0)
@@ -844,6 +857,7 @@ bool Editor::adoptProjectLibrary(const QString &path) {
     // Optimistic file versions belong to one library. A standalone copy
     // opened after a directory project can contain the very same asset IDs.
     if (m_sharedLibraryPath!=libraryPath) m_loadedLibraryVersions.clear();
+    ++m_libraryRefreshEpoch;
     m_projectContentPath = contentPath;
     m_sharedLibraryPath = libraryPath;
     m_sharedCatalog = store.catalog;
@@ -933,12 +947,10 @@ bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, cons
     std::erase_if(snapshot.heights.instances, [](const auto &t) { return t.libraryOnly; });
     if (!wb::saveProject(file, snapshot, error))
         return fail(error);
-    QSaveFile marker(folder + "/.worldbench-project.json");
-    auto data = QJsonDocument(QJsonObject{{"schema", 1}, {"project", name + ".wbench"}}).toJson();
-    if (!marker.open(QIODevice::WriteOnly) || marker.write(data) != data.size() || !marker.commit())
-        return fail("写入项目入口失败");
+    if (!writeSceneBook(folder,file,snapshot,content.entries(),copyContent?&m_sceneBook:nullptr,error))
+        return fail(error);
     QSettings().setValue("projects/parent", parentPath);
-    return open(QUrl::fromLocalFile(file));
+    return beginOpen(QUrl::fromLocalFile(file),false,"main");
 }
 bool Editor::createProject(const QUrl &parent, const QString &name, int width, int depth, int seed,
                            int baseHeight, int variation, int seaLevel, bool flat) {
@@ -954,3 +966,5 @@ bool Editor::createProject(const QUrl &parent, const QString &name, int width, i
 bool Editor::copyProject(const QUrl &parent, const QString &name) {
     return flushTerrainDrafts() && writeDirectoryProject(parent, name, m_world, true);
 }
+
+#include "EditorScenesImpl.inc"

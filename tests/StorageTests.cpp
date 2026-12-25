@@ -32,12 +32,115 @@ static void write(const QString &path, const QByteArray &bytes) {
 static QByteArray hash(const QByteArray &raw) {
     return QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
 }
+static void checkPartitions(const QString &path) {
+    using namespace wb;
+    QString error;
+    auto w=World::create({32,18,0,24,0,true,32});
+    const auto region=[](QString id,int x,int z,int width=32,bool unloaded=false) {
+        return QJsonObject{{"id",id},{"x",x},{"z",z},{"width",width},{"depth",32},
+                           {"extend",true},{"unloaded",unloaded}};
+    };
+    const auto a=region("legacy",-16,-16);
+    const auto b=region("b",-80,-16);
+    w.heights.set(w.column(-1,1),33);
+    w.setBlock(-2,24,1,Air);
+    w.setBlock(8,58,1,Glass);
+    w.terrainOverrideKeys[w.key(8,58,1)]=1;
+    auto foundation=std::make_shared<TerrainEdits>(32,32);
+    foundation->heights.set(w.column(4,0),6);
+    foundation->cells[w.key(4,30,0)]=Stone;
+    foundation->updateBounds();
+    w.heights.foundation=foundation;
+    w.refreshTerrainCells();
+    const auto before=w;
+    QJsonObject layout{{"regions",QJsonArray{a,b}},{"outside","void"},
+                       {"seed64","-9223372036854775808"},{"markers",QJsonArray{}}};
+    check(w.applyLayout(layout,error),"append a disjoint negative region");
+    check(w.originX==-80 && w.width==96 && w.hasPartition(-80,0) &&
+          !w.hasPartition(-48,0) && w.height(-48,0)==World::MinY-1 &&
+          w.block(-48,World::MinY,0)==Air && w.naturalBlock(-48,22,0,24)==Air,
+          "gaps have no terrain, foundation or water");
+    check(w.height(-1,1)==33 && w.overrides.contains(w.key(-2,24,1)) && w.block(-2,24,1)==Air &&
+          w.terrainOverrideKeys.contains(w.key(8,58,1)) && w.block(8,58,1)==Glass &&
+          w.heights.foundation->heights.get(w.column(4,0))==6 && w.block(4,30,0)==Stone,
+          "expanded coordinates preserve independent edit layers");
+    check(before.width==32 && before.height(-1,1)==33 && before.block(8,58,1)==Glass &&
+          before.heights.foundation->width==32,"old snapshot is immutable");
+    const auto hit=w.raycast({-46.5f,18.f,.5f},{1,0,0},128);
+    check(hit.valid && hit.x==-16,"DDA crosses a void to reach another region");
+    auto bad=layout;
+    bad["regions"]=QJsonArray{a,region("b",-32,-16)};
+    check(!w.applyLayout(bad,error) && w.layout==layout && w.height(-1,1)==33,
+          "overlap rejected without publication");
+    bad["regions"]=QJsonArray{a,region("b",-81,-16)};
+    check(!w.applyLayout(bad,error) && w.layout==layout,"unaligned origin rejected");
+    bad["regions"]=QJsonArray{a,region("b",16368,-16)};
+    check(!w.applyLayout(bad,error) && w.layout==layout,"span rejected");
+    w.setBlock(-77,30,1,Glass);
+    layout["regions"]=QJsonArray{a,region("b",-48,-16)};
+    check(w.applyLayout(layout,error) && w.block(-45,30,1)==Glass && w.height(-1,1)==33,
+          "move carries edits with their owner");
+    Stroke brush(w);
+    check(brush.stamp({true,-16,24,0},0,3,3,Stone,false),"stamp across seam");
+    auto command=brush.finish("seam");
+    check(w.height(-17,0)>24 && w.height(-15,0)>24,"both sides edited");
+    w.apply(command,false);
+    check(w.height(-17,0)==24 && w.height(-15,0)==24,"one undo restores both sides");
+    layout["regions"]=QJsonArray{a,region("b",-48,-16,32,true)};
+    check(w.applyLayout(layout,error) && !w.visiblePartition(-45,1) && w.hasPartition(-45,1) &&
+          w.block(-45,30,1)==Glass && !w.raycast({-45.f,80,1},{0,-1,0}).valid,
+          "unloaded stays in authoritative data only");
+    check(saveProject(path,w,error),"save the partitioned project");
+    const auto first=read(path);
+    World loaded;
+    check(first.startsWith("WBENCH17") && loadProject(path,loaded,error) && loaded.layout==w.layout &&
+          loaded.block(-45,30,1)==Glass && loaded.block(-2,24,1)==Air && loaded.height(-1,1)==33,
+          "partition, seed, foundation and overrides roundtrip");
+    check(saveProject(path,w,error) && read(path)==first,"no-op save writes nothing");
+    layout["outside"]="ocean";
+    const auto generated=w.generated;
+    check(w.applyLayout(layout,error) && generated==w.generated,"metadata edit reuses generated layer");
+    check(!saveProject(path,w,error,[](QString &){return false;}) && read(path)==first,
+          "rejected edit lease leaves project byte-identical");
+    check(saveProject(path,w,error),"write changed layout");
+    const auto second=read(path);
+    check(second.size()>first.size() && second.mid(8192,first.size()-8192)==first.mid(8192) &&
+          loadProject(path,loaded,error) && loaded.layout==layout,"incremental append publishes new manifest");
+    auto torn=second;
+    torn[4096]='?';
+    write(path,torn);
+    check(loadProject(path,loaded,error) && loaded.layout.value("outside")=="void",
+          "torn second header falls back to first");
+    write(path,second.left(second.size()-10));
+    check(loadProject(path,loaded,error) && loaded.layout.value("outside")=="void",
+          "truncated manifest falls back to first");
+    write(path,second);
+    w.setBlock(0,57,1,Glass);
+    check(saveProject(path,w,error) && loadProject(path,loaded,error) &&
+          loaded.block(0,57,1)==Glass && loaded.layout==layout,"changed cell alternates back to first slot");
+    auto third=read(path);
+    third[0]='?';
+    write(path,third);
+    check(loadProject(path,loaded,error) && loaded.layout==layout && loaded.block(0,57,1)==Air,
+          "torn first header recovers second");
+    third[4096]='?';
+    write(path,third);
+    check(!loadProject(path,loaded,error) && loaded.layout==layout,"both invalid slots reject atomically");
+    layout["regions"]=QJsonArray{a,region("b",-32,-16,16)};
+    check(w.applyLayout(layout,error) && w.hasPartition(-32,0) && !w.hasPartition(-45,0) &&
+          w.block(0,57,1)==Glass,"shrink keeps overlap");
+    auto copy=before;
+    layout["regions"]=QJsonArray{region("legacy",-80,-16)};
+    check(copy.applyLayout(layout,error) && copy.height(-65,1)==33 && copy.block(-56,58,1)==Glass,
+          "first change may move an unpartitioned legacy world");
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir temporary;
     const auto output = app.arguments().value(1, temporary.path());
     QDir().mkpath(output);
     try {
+        checkPartitions(temporary.filePath("partitions.wbench"));
         std::mt19937 random(20261122);
         wb::HeightDeltas deltas;
         std::map<int, int> reference;
@@ -250,6 +353,16 @@ int main(int argc, char **argv) {
         check(!wb::saveProject(locked, small, error) && read(locked) == oldFile,
               "failed backup preserves original target");
 
+        const auto single=output+"/single.wbench";
+        check(wb::saveProject(single,small,error),"create old single-file project");
+        const auto beforeLayout=read(single);
+        auto partitioned=small;
+        QJsonObject area{{"id","main"},{"x",small.originX},{"z",small.originZ},{"width",32},{"depth",32}};
+        check(partitioned.applyLayout({{"regions",QJsonArray{area}}},error) &&
+              wb::saveProject(single,partitioned,error) && read(single).startsWith("WBENCH17") &&
+              read(output+"/single.pre-v17.wbench")==beforeLayout,"keep byte-identical pre-partition project");
+        check(wb::saveProject(single,partitioned,error) && !QFile::exists(output+"/single.pre-v17-1.wbench"),
+              "no duplicate backup on incremental save");
         // Real maximum-edge PNG, retained 16-bit samples, bounds and aggregate rejection.
         QImage png(8192, 8192, QImage::Format_Grayscale16);
         for (int z = 0; z < 8192; ++z) {

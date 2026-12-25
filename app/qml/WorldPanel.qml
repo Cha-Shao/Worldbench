@@ -102,7 +102,7 @@ Pane {
       id:eyeButton
       objectName:"eye_"+node.nodeId
       anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:30;height:28
-      flat:true;leftPadding:0;rightPadding:0;topPadding:0;bottomPadding:0;enabled:!editor.assetBusy && node.nodeId!=="terrain-foundation"
+      flat:true;leftPadding:0;rightPadding:0;topPadding:0;bottomPadding:0;enabled:!editor.assetBusy && node.nodeId!=="terrain-foundation" && node.nodeId!=="scene-sea"
       property bool shown:node.nodeVisible
       onShownChanged:eyeDrawing.requestPaint()
       contentItem:Canvas {
@@ -121,11 +121,34 @@ Pane {
    ColumnLayout {
     width:details.availableWidth;spacing:12
     property var selectedLayer:editor.layerDetails
+    ColumnLayout {
+     Layout.fillWidth:true;Layout.margins:10;spacing:8
+     readonly property bool sea:editor.selectedNode==="scene-sea"
+     visible:sea || editor.selectedNode==="terrain-foundation"
+     Label{text:parent.sea?qsTr("海面高度 · Y"):qsTr("地壳厚度 · 格");font.bold:true;color:Theme.text}
+     WorkbenchSpinBox {
+      objectName:"sceneVerticalValue";Layout.fillWidth:true
+      from:parent.sea?-64:1;to:parent.sea?319:382;editable:true
+      enabled:!editor.commandBusy && !editor.exportBusy
+      value:parent.sea?editor.seaLevel:editor.crustThickness
+      function commitValue(cancelled){
+       if(!cancelled){
+        if(parent.sea)editor.setSeaLevel(value)
+        else editor.setCrustThickness(value,moveContents.checked)
+       }
+       value=Qt.binding(()=>parent.sea?editor.seaLevel:editor.crustThickness)
+      }
+      onValueModified:if(!scrubbing)commitValue(false)
+      onScrubFinished:cancelled=>commitValue(cancelled)
+     }
+     WorkbenchCheckBox{id:moveContents;visible:!parent.sea;checked:true;text:qsTr("数值调整时同步移动地形和实例")}
+     Label{Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary;text:parent.sea?qsTr("海平面独立于河道和湖泊。"):qsTr("地表 Y = ")+(editor.crustThickness-64)+qsTr(" · 选择工具拖动绿色轴整体抬升。")}
+    }
     EnvironmentPanel{Layout.fillWidth:true;visible:editor.selectedNode.indexOf("environment")===0}
     CreationDetails{Layout.fillWidth:true;visible:editor.creationDetails.valid}
     TerrainPanel{Layout.fillWidth:true;visible:editor.terrainDetails.valid}
     ColumnLayout {
-    Layout.fillWidth:true;visible:!editor.creationDetails.valid && !editor.terrainDetails.valid && editor.selectedNode.indexOf("environment")!==0;spacing:12
+    Layout.fillWidth:true;visible:editor.selectedNode!=="scene-sea" && !editor.creationDetails.valid && !editor.terrainDetails.valid && editor.selectedNode.indexOf("environment")!==0;spacing:12
     property var selectedLayer:editor.layerDetails
     readonly property bool legacyLayer:selectedLayer.id==="terrain-base-1"
     PanelHeading {

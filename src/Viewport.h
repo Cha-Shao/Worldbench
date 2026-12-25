@@ -438,6 +438,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     double m_gizmoWorldLength = 1;
     wb::TerrainInstance m_gizmoInitial;
     QString m_gizmoKind;
+    int m_planeDelta = 0;
+    std::optional<QPoint> m_planeAnchor;
     QVector3D m_gizmoVolumeSize;
     QVector3D forward() const;
     QVector3D right() const;

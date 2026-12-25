@@ -15,7 +15,114 @@ Rectangle {
     // Qt delivers editor notifications during a drag. Keep delegates alive for
     // focus, double-click recognition and pointer grabs until the catalog changes.
     property string inventorySignature:JSON.stringify(editor.libraryAssets)
-    readonly property var entries:JSON.parse(inventorySignature)
+    property string selectedScene:""
+    readonly property var sceneCards:scope==="project"?JSON.parse(JSON.stringify(editor.projectScenes)):[]
+    readonly property var entries:JSON.parse(inventorySignature).concat(sceneCards)
+    function openScene(id) {
+        if(id===editor.activeSceneId)return
+        if(editor.modified || editor.structureEditor.anyModified) {
+            saveSwitch.sceneId=id
+            saveSwitch.open()
+        } else editor.openProjectScene(id)
+    }
+    function changeScene(mode) {
+        sceneNameDialog.mode=mode
+        sceneNameDialog.sceneId=sceneMenu.sceneId
+        sceneField.text=mode==="copy"?sceneMenu.sceneLabel+qsTr(" 副本"):mode==="detach"?"":sceneMenu.sceneLabel
+        sceneNameDialog.open()
+    }
+    Dialog {
+        id:saveSwitch;property string sceneId:"";title:qsTr("保存并切换场景")
+        parent:Overlay.overlay;anchors.centerIn:parent;modal:true;width:390;standardButtons:Dialog.Save|Dialog.Cancel
+        Label {width:350;wrapMode:Text.WordWrap;text:qsTr("切换前保存当前场景和资产草稿？未保存成功时会保留当前场景。")}
+        onAccepted:editor.openProjectScene(sceneId,true)
+    }
+    Dialog {
+        id:sceneNameDialog;objectName:"sceneNameDialog";property string mode:"";property string sceneId:""
+        title:mode==="copy"?qsTr("复制场景"):mode==="detach"?qsTr("复制资产并替换选中实例"):qsTr("重命名场景")
+        parent:Overlay.overlay;anchors.centerIn:parent;modal:true;width:360;standardButtons:Dialog.Ok|Dialog.Cancel
+        WorkbenchTextField{id:sceneField;objectName:"sceneNameInput";width:320;maximumLength:128;onAccepted:sceneNameDialog.accept()}
+        onOpened:{sceneField.forceActiveFocus();sceneField.selectAll()}
+        onAccepted:{
+            if(mode==="detach")editor.duplicateForSelection(assetMenu.assetId,sceneField.text.trim())
+            else editor.editProjectScene(sceneId,mode,sceneField.text.trim())
+        }
+    }
+    Dialog {
+        id:deleteScene;property string sceneId:"";title:qsTr("移至场景回收目录")
+        parent:Overlay.overlay;anchors.centerIn:parent;modal:true;width:390;standardButtons:Dialog.Ok|Dialog.Cancel
+        Label {width:350;wrapMode:Text.WordWrap;text:qsTr("把此场景移至项目的 Saved/Trash 文件夹？其他场景和项目资产会保留。")}
+        onAccepted:editor.editProjectScene(sceneId,"delete","")
+    }
+    Dialog {
+        id:referenceDialog;title:qsTr("项目内引用");parent:Overlay.overlay;anchors.centerIn:parent;modal:true
+        width:400;standardButtons:Dialog.Close
+        property var users:[]
+        ListView {
+            width:360;height:Math.min(330,Math.max(1,count)*28);clip:true
+            model:referenceDialog.users.length?referenceDialog.users:[qsTr("暂无引用")]
+            delegate:Label{required property string modelData;width:360;height:28;text:modelData;elide:Text.ElideRight;color:Theme.text}
+            ScrollBar.vertical:WorkbenchScrollBar{}
+        }
+    }
+    Dialog {
+        id:chooseScenes;objectName:"chooseProjectScenes";title:qsTr("导出场景为独立 Minecraft 存档")
+        parent:Overlay.overlay;anchors.centerIn:parent;modal:true;width:430
+        property var ids:[]
+        onOpened:ids=root.sceneCards.map(a=>a.id)
+        contentItem:ColumnLayout {
+            Label{Layout.fillWidth:true;wrapMode:Text.WordWrap;text:qsTr("先保存当前修改。每个勾选的场景会生成一个独立存档。")}
+            ListView {
+                Layout.fillWidth:true;Layout.preferredHeight:Math.min(320,count*32);clip:true
+                model:root.sceneCards
+                delegate:WorkbenchCheckBox {
+                    required property var modelData
+                    text:modelData.name;width:ListView.view.width;height:32
+                    checked:chooseScenes.ids.includes(modelData.id)
+                    onToggled:chooseScenes.ids=checked?chooseScenes.ids.concat([modelData.id]):chooseScenes.ids.filter(id=>id!==modelData.id)
+                }
+                ScrollBar.vertical:WorkbenchScrollBar{}
+            }
+            RowLayout{
+                WorkbenchButton{text:qsTr("全选");onClicked:chooseScenes.ids=root.sceneCards.map(a=>a.id)}
+                WorkbenchButton{text:qsTr("清空");onClicked:chooseScenes.ids=[]}
+                Item{Layout.fillWidth:true}
+                WorkbenchButton{text:qsTr("取消");onClicked:chooseScenes.close()}
+                WorkbenchButton{text:qsTr("选择位置…");enabled:chooseScenes.ids.length>0 && !editor.exportBusy && !editor.commandBusy
+                    onClicked:{exportScenesFolder.currentFolder=editor.dialogFolder("exportParent");exportScenesFolder.open()}}
+            }
+        }
+    }
+    FolderDialog {
+        id:exportScenesFolder;title:qsTr("导出多个世界")
+        onAccepted:{
+            editor.rememberDialogFolder("exportParent",selectedFolder,true)
+            if(editor.exportProjectScenes(selectedFolder,chooseScenes.ids))chooseScenes.close()
+        }
+    }
+    WorkbenchMenu {
+        id:sceneMenu;objectName:"projectSceneMenu"
+        property string sceneId:""
+        property string sceneLabel:""
+        property bool startup:false
+        ContextAction{glyph:"scene";text:qsTr("打开场景");enabled:sceneMenu.sceneId!==editor.activeSceneId;onTriggered:root.openScene(sceneMenu.sceneId)}
+        ContextAction{glyph:"home";text:qsTr("设为默认启动场景");enabled:!sceneMenu.startup;onTriggered:editor.editProjectScene(sceneMenu.sceneId,"default","")}
+        ContextAction{glyph:"edit";text:qsTr("重命名…");onTriggered:root.changeScene("rename")}
+        ContextAction{glyph:"copy";text:qsTr("复制场景…");onTriggered:root.changeScene("copy")}
+        WorkbenchMenu {
+            id:sceneFolderMenu;title:qsTr("移至文件夹")
+            ContextAction{glyph:"folder";text:qsTr("根目录");onTriggered:editor.editProjectScene(sceneMenu.sceneId,"move","")}
+            Instantiator {
+                model:root.folders
+                delegate:ContextAction {required property string modelData;text:modelData;onTriggered:editor.editProjectScene(sceneMenu.sceneId,"move",modelData)}
+                onObjectAdded:(index,object)=>sceneFolderMenu.insertItem(index+1,object)
+                onObjectRemoved:(index,object)=>sceneFolderMenu.removeItem(object)
+            }
+        }
+        ContextAction{glyph:qsTr("输出");text:qsTr("批量导出场景…");onTriggered:chooseScenes.open()}
+        ContextAction{glyph:"trash";text:qsTr("删除场景…");enabled:sceneMenu.sceneId!=="main" && !sceneMenu.startup && sceneMenu.sceneId!==editor.activeSceneId
+            onTriggered:{deleteScene.sceneId=sceneMenu.sceneId;deleteScene.open()}}
+    }
     property string folderSignature:JSON.stringify(editor.libraryFolders)
     readonly property var folders:JSON.parse(folderSignature)
     property var folder:"" // null shows all assets; the empty string is the root.
@@ -24,6 +131,7 @@ Rectangle {
     readonly property string selectedId:editor.selectedLibraryAsset
     property string pendingLocation:""
     onScopeChanged:{
+        selectedScene=""
         editor.selectedLibraryAsset=""
         pendingLocation=""
         folder=""
@@ -34,6 +142,7 @@ Rectangle {
     function locate(id) {
         const asset=entries.find(a=>a.id===id)
         if(!asset)return
+        selectedScene=""
         search.clear()
         filters=[]
         folder=asset.folder||""
@@ -65,7 +174,7 @@ Rectangle {
         for(let i=0;i<grid.count;i++){let item=grid.itemAtIndex(i);if(item&&item.modelData.isFolder){let p=mapToItem(item,point.x,point.y);if(p.x>=0&&p.x<item.width&&p.y>=0&&p.y<item.height)return item.modelData.path}}
         return undefined
     }
-    readonly property var kinds:["open","closed","terrain","riverProfile","graph","material","range","materialRange"]
+    readonly property var kinds:["open","closed","terrain","riverProfile","graph","material","range","materialRange"].concat(scope==="project"?["scene"]:[])
     property var filters:[]
     function toggleFilter(kind){
         filters=filters.includes(kind)?filters.filter(k=>k!==kind):filters.concat([kind])
@@ -101,7 +210,7 @@ Rectangle {
     }
     Connections {
         target:editor
-        function onWorldReset(){editor.selectedLibraryAsset="";root.pendingLocation=""}
+        function onWorldReset(){editor.selectedLibraryAsset="";root.selectedScene="";root.pendingLocation=""}
         function onAssetLocationRequested(id){root.locate(id);finishLocation.restart()}
         function onTerrainBuildFinished(success,message){if(!success)root.terrainFolder=""}
         function onTerrainCreated(id){
@@ -111,6 +220,8 @@ Rectangle {
     }
     WorkbenchMenu {
         id:createMenu;objectName:"assetCreateMenu"
+        ContextAction {glyph:"scene";visible:editor.libraryScope==="project";objectName:"createSceneAction";text:qsTr("新建场景…");onTriggered:editor.requestNewScene(root.folder||"")}
+        ContextAction {glyph:qsTr("输出");visible:editor.libraryScope==="project";text:qsTr("批量导出场景…");onTriggered:chooseScenes.open()}
         ContextAction {glyph:"folder";objectName:"createFolderAction";text:qsTr("新建文件夹…");onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
         MenuSeparator {}
         WorkbenchMenu {
@@ -156,7 +267,7 @@ Rectangle {
         color: Theme.panel; border.color: Theme.border; radius: 3
         Text {
             id: tipText; x: 8; y: 6; width: parent.width - 16; wrapMode: Text.Wrap; color: Theme.text
-            text: root.tooltipCard ? root.tooltipCard.modelData.name + (root.tooltipCard.modelData.isFolder ? qsTr(" · 双击打开，右键管理") : root.viewport ? qsTr(" · 双击编辑，拖入地表放置") : qsTr(" · 双击编辑")) : ""
+            text: root.tooltipCard ? root.tooltipCard.modelData.name + (root.tooltipCard.isScene || root.tooltipCard.modelData.isFolder ? qsTr(" · 双击打开，右键管理") : root.viewport ? qsTr(" · 双击编辑，拖入地表放置") : qsTr(" · 双击编辑")) : ""
         }
     }
     property bool expanded:false
@@ -200,7 +311,7 @@ Rectangle {
     signal importRequested()
     signal graphRequested(bool material)
     function kindName(kind) {
-        return ({graph:qsTr("PCG 范围"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),riverProfile:qsTr("河道截面")})[kind] || kind
+        return ({scene:qsTr("场景"),graph:qsTr("PCG 范围"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),riverProfile:qsTr("河道截面")})[kind] || kind
     }
     color:Theme.window
     property string saveId:""
@@ -236,6 +347,8 @@ Rectangle {
             }
         }
         MenuSeparator {}
+        ContextAction{glyph:"search";text:qsTr("查看项目内引用");visible:editor.libraryScope==="project";onTriggered:{referenceDialog.users=editor.projectAssetReferences(assetMenu.assetId);referenceDialog.open()}}
+        ContextAction{glyph:"copy";text:qsTr("复制并替换选中实例…");visible:editor.libraryScope==="project" && ["assets","terrains","graphs"].includes(assetMenu.collection);onTriggered:root.changeScene("detach")}
         ContextAction{glyph:"edit";text:qsTr("编辑资产");onTriggered:root.editorRequested(assetMenu.assetId)}
         ContextAction{glyph:qsTr("输出");text:qsTr("导出资产…");onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
         ContextAction{text:editor.libraryScope==="shared"?qsTr("复制到项目资产"):qsTr("复制到共享素材库");enabled:editor.libraryScope!=="shared"||!!editor.projectContentPath;onTriggered:editor.copyLibraryAsset(assetMenu.assetId,editor.libraryScope==="shared"?"project":"shared")}
@@ -406,7 +519,7 @@ Rectangle {
                 id:emptySpace
                 onClicked:mouse=>{
                     if(mouse.button===Qt.RightButton)createMenu.popup(emptySpace,mouse.x,mouse.y)
-                    else editor.selectedLibraryAsset=""
+                    else {root.selectedScene="";editor.selectedLibraryAsset=""}
                 }
             }
             GridView {
@@ -420,7 +533,8 @@ Rectangle {
                 ScrollBar.vertical: WorkbenchScrollBar {}
                 delegate:Rectangle {
                     id:card;required property var modelData;objectName:"libraryCard-"+modelData.id
-                    readonly property bool selected:!modelData.isFolder && modelData.id===root.selectedId
+                    readonly property bool isScene:modelData.kind==="scene"
+                    readonly property bool selected:!modelData.isFolder && (isScene ? modelData.id===root.selectedScene : modelData.id===root.selectedId)
                     width:140;height:132;radius:3
                     color:selected?(drag.hovered?Theme.selectionHover:Theme.selection):(drag.hovered?Theme.hover:Theme.panel)
                     border.width:selected?2:1
@@ -450,7 +564,7 @@ Rectangle {
                                 property string completed: ""
                                 onAssetIdChanged: completed = ""
                                 onVersionChanged: completed = ""
-                                source: !visible || !assetId || !version ? "" : completed || editor.requestAssetThumbnail(assetId, version)
+                                source: card.isScene ? card.modelData.thumbnail : !visible || !assetId || !version ? "" : completed || editor.requestAssetThumbnail(assetId, version)
                                 Connections {
                                     target: editor
                                     function onAssetThumbnailReady(id, key, url) {
@@ -464,7 +578,7 @@ Rectangle {
                         Item {
                             width:parent.width;height:16
                             WorkbenchGlyph {anchors.verticalCenter:parent.verticalCenter;width:14;height:14;kind:card.modelData.isFolder?"folder":card.modelData.kind;ink:Theme.accent}
-                            Text {leftPadding:19;anchors.verticalCenter:parent.verticalCenter;text:card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(card.modelData.kind==="riverProfile"?" · "+card.modelData.width+qsTr(" 格"):card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
+                            Text {leftPadding:19;anchors.verticalCenter:parent.verticalCenter;text:card.isScene ? (card.modelData.active?qsTr("当前 · "):"")+(card.modelData.startup?qsTr("默认 · "):"")+qsTr("场景") :card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(card.modelData.kind==="riverProfile"?" · "+card.modelData.width+qsTr(" 格"):card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
                         }
                     }
                     MouseArea {
@@ -479,12 +593,20 @@ Rectangle {
                         onPressed:function(mouse){
                             root.tooltipCard=null
                             root.pendingLocation=""
-                            editor.selectedLibraryAsset=card.modelData.isFolder?"":card.modelData.id
+                            root.selectedScene=card.isScene?card.modelData.id:""
+                            editor.selectedLibraryAsset=card.isScene||card.modelData.isFolder?"":card.modelData.id
+                            if(card.isScene && mouse.button===Qt.RightButton){
+                                sceneMenu.sceneId=card.modelData.id
+                                sceneMenu.sceneLabel=card.modelData.name
+                                sceneMenu.startup=card.modelData.startup
+                                sceneMenu.popup()
+                                return
+                            }
                             if(mouse.button===Qt.RightButton){if(card.modelData.isFolder){folderMenu.path=card.modelData.path;folderMenu.popup()}else{assetMenu.assetId=card.modelData.id;assetMenu.collection=card.modelData.collection;assetMenu.popup()}return;}root.dragCancelled=false;startPoint=Qt.point(mouse.x,mouse.y);dragging=false}
                         onPositionChanged:function(mouse){
                             if(!pressedButtons) root.tooltipCard=card
                             if(!root.dragCancelled&&(pressedButtons&Qt.LeftButton)&&Math.hypot(mouse.x-startPoint.x,mouse.y-startPoint.y)>8){dragging=true;root.dragActive=true}
-                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.modelData.isFolder){let p=root.viewPoint(drag,mouse);root.dragTo(card.modelData.id,p)}
+                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.isScene&&!card.modelData.isFolder){let p=root.viewPoint(drag,mouse);root.dragTo(card.modelData.id,p)}
                         }
                         onReleased:function(mouse){
                             const shouldDrop=dragging&&!root.dragCancelled
@@ -497,11 +619,12 @@ Rectangle {
                             // Committing can replace this delegate. Release the
                             // library's Escape shortcut before changing models.
                             dragging=false;root.dragActive=false
+                            if(card.isScene){if(shouldDrop&&dropFolder!==undefined)editor.editProjectScene(assetId,"move",dropFolder);return}
                             if(shouldDrop&&dropFolder!==undefined){if(root.viewport)root.viewport.clearAssetPreview();if(sourceFolder!==undefined){editor.renameAssetFolder(sourceFolder,(dropFolder?dropFolder+"/":"")+sourceFolder.split("/").pop())}else editor.moveLibraryAsset(assetId,dropFolder);return}
                             if(shouldDrop&&root.viewport&&sourceFolder===undefined){if(inside){root.viewport.forceActiveFocus();root.viewport.dropAsset(assetId,p.x,p.y)}else root.viewport.clearAssetPreview()}
                         }
                         onCanceled:{dragging=false;root.dragActive=false;if(root.viewport)root.viewport.clearAssetPreview()}
-                        onDoubleClicked:{if(card.modelData.isFolder)root.folder=card.modelData.path;else root.editorRequested(card.modelData.id)}
+                        onDoubleClicked:{if(card.isScene)root.openScene(card.modelData.id);else if(card.modelData.isFolder)root.folder=card.modelData.path;else root.editorRequested(card.modelData.id)}
                     }
 
                 }

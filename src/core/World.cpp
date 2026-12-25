@@ -1,5 +1,6 @@
 #include "World.h"
 #include "LiquidSurface.h"
+#include "WorldPartitions.inc"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -148,8 +149,7 @@ std::set<int> affectedChunks(const World &w, const Command &command) {
     return chunks;
 }
 bool World::contains(int x, int y, int z) const {
-    return x >= originX && z >= originZ && x < originX + width && z < originZ + depth && y >= MinY &&
-           y < MaxY;
+    return y >= MinY && y < MaxY && hasPartition(x, z);
 }
 int World::column(int x, int z) const {
     return (z - originZ) * width + x - originX;
@@ -316,6 +316,7 @@ Block World::naturalBlock(int x, int y, int z, int h) const {
     return naturalBlock(x,y,z,h,generated.get());
 }
 Block World::naturalBlock(int x,int y,int z,int h,const GeneratedCreation *layer) const {
+    if (heights.partitions && !hasPartition(x,z)) return Air;
     // Sea fill is suppressed only on the occupied columns. Layer may be a
     // previous snapshot when comparing terrain changes.
     if(y>h && layer && layer->hasMolten && layer->channels->lavaBounds.contains(x,z)) {
@@ -417,7 +418,9 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
         next[a] = std::abs(d[a]) < 1e-8 ? 1e30f : ((c[a] + (step[a] > 0 ? 1 : 0)) - o[a]) / d[a];
     }
     int lastX = originX - 1, lastZ = originZ - 1, columnHeight = MinY;
-    for (int i = 0; i < width + depth + (MaxY - MinY) + 3 && contains(c[0], c[1], c[2]); ++i) {
+    for (int i = 0; i < width + depth + (MaxY - MinY) + 3 &&
+         c[0] >= originX && c[0] < originX + width && c[1] >= MinY && c[1] < MaxY &&
+         c[2] >= originZ && c[2] < originZ + depth; ++i) {
         // Instance blending and sculpt layers are evaluated once per crossed
         // column, not once per Y cell. Explicit air and model faces remain exact.
         if (c[0] != lastX || c[2] != lastZ) {
@@ -426,7 +429,7 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
             columnHeight = generatedOnly ? MinY : terrainOnly ? brushHeight(c[0], c[2]) : height(c[0], c[2]);
         }
         const auto sample = [&](int x, int y, int z) -> Block {
-            if (!contains(x,y,z)) return Air;
+            if (!contains(x,y,z) || !heights.visibleAt(x,z)) return Air;
             if (!generatedOnly)
                 return terrainOnly ? brushBlock(x,y,z,columnHeight) : blockAtHeight(x,y,z,columnHeight);
             if (!generated) return Air;
@@ -547,7 +550,7 @@ void World::apply(const Command &cmd, bool forward) {
     }
 }
 void Stroke::changeCell(int x, int y, int z, Block b, int h) {
-    if (!world.contains(x, y, z) || y == World::MinY)
+    if (!world.contains(x, y, z) || !world.heights.visibleAt(x,z) || y == World::MinY)
         return;
     if (h == -9999) h = world.heights[world.column(x, z)];
     if (world.terrainBlock(x, y, z, h) == b)
@@ -722,7 +725,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
     if (tool <= 1 || tool == 5) {
         for (int z = hit.z - radius; z <= hit.z + radius; ++z)
             for (int x = hit.x - radius; x <= hit.x + radius; ++x) {
-                if (!world.contains(x, 0, z))
+                if (!world.visiblePartition(x, z))
                     continue;
                 const float distance = o.shape == 1
                                            ? float(std::max(std::abs(x - hit.x), std::abs(z - hit.z)))

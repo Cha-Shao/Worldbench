@@ -100,6 +100,20 @@ class Editor : public QObject {
     Q_PROPERTY(QVariantList waterEdges READ waterEdges NOTIFY changed)
     Q_PROPERTY(QVariantList caveMarkers READ caveMarkers NOTIFY changed)
   public:
+#include "EditorScenes.inc"
+    Q_PROPERTY(QVariantMap mapLayout READ mapLayout NOTIFY mapLayoutChanged)
+    Q_PROPERTY(int crustThickness READ crustThickness NOTIFY changed)
+    Q_PROPERTY(bool mapBusy READ mapBusy NOTIFY changed)
+    Q_SIGNAL void mapLayoutChanged();
+    Q_SIGNAL void mapChangeFinished(bool success);
+    QVariantMap mapLayout() const;
+    int crustThickness() const { return m_world.heights.baseHeight - wb::World::MinY; }
+    bool mapBusy() const { return m_mapBusy; }
+    static bool initializeSceneLayout(wb::World &,const QVariantMap &,QString &);
+    Q_INVOKABLE bool createPartitionProject(const QUrl &parent,const QString &name,int width,int depth,
+                                           int seed,int baseHeight,int seaLevel,const QVariantMap &options);
+    Q_INVOKABLE bool updateMapLayout(const QVariantMap &next);
+    Q_INVOKABLE bool setCrustThickness(int thickness,bool whole=true);
     StructureEditor *structureEditor();
     QVariantList libraryAssets() const;
     Q_PROPERTY(QVariantList referenceAssets READ referenceAssets NOTIFY changed)
@@ -170,7 +184,7 @@ class Editor : public QObject {
     // command can consume a half-generated world.
     bool assetBusy() const { return !m_pendingStrokes.empty() || paintBlocked(); }
     bool paintBlocked() const {
-        return m_readingProject || m_creationBusy || m_assetsLoading || m_heightmapLoading || m_regionLoading;
+        return m_mapBusy || m_readingProject || m_creationBusy || m_assetsLoading || m_heightmapLoading || m_regionLoading;
     }
     bool regionBusy() const { return m_regionLoading; }
     int regionProgress() const;
@@ -537,7 +551,7 @@ class Editor : public QObject {
     std::unique_ptr<Editor> m_assetInspector;
     bool m_inspectionOnly = false;
     QString m_sharedLibraryPath, m_globalLibraryPath, m_projectContentPath, m_lastLibraryImportId;
-    bool adoptProjectLibrary(const QString &projectPath);
+    bool adoptProjectLibrary(const QString &projectPath, const QString &projectRoot = {});
     void rememberProject(const QString &path);
     void captureProjectThumbnail(const QString &path);
     QSharedPointer<class QQuickItemGrabResult> m_projectGrab;
@@ -628,6 +642,9 @@ class Editor : public QObject {
         QJsonObject oldPositions, newPositions;
         QString draftId, draftLibrary;
         QJsonObject draftBefore, draftAfter;
+        std::shared_ptr<wb::World> swapWorld;
+        std::optional<QJsonObject> swapLayout;
+        size_t retainedBytes = 0;
     };
     // Only uncommitted library drafts need an explicit flush. Placed instances
     // are already part of the project snapshot.
@@ -641,6 +658,10 @@ class Editor : public QObject {
     QTimer m_layoutTimer;
     QSet<QString> m_pendingPositions;
     void flushPositions();
+    bool m_mapBusy = false;
+    bool runMapChange(const QString &title, std::function<bool(wb::World &,QString &)> edit,bool background);
+    void swapMapState(Entry &entry, bool redo);
+    void trimHistory();
     std::vector<Entry> m_history;
     struct RecentGeneration {
         uint64_t state, resources, cost;
@@ -725,7 +746,7 @@ class Editor : public QObject {
     std::shared_ptr<const wb::AssetLibrary> m_defaultAssets;
     QString m_defaultFingerprint, m_loadingFingerprint;
     struct ProjectRead;
-    bool beginOpen(const QUrl &url, bool interactive);
+    bool beginOpen(const QUrl &url, bool interactive, const QString &requestedScene = {});
     bool finishOpen(ProjectRead &read);
     bool m_readingProject = false;
     bool m_streamingJob = false;

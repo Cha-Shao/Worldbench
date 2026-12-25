@@ -569,12 +569,15 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
     const auto waterColor = surfaceColor(w, Water);
     const bool distantPatch = creationOnly && omitObjects && !isolatedAsset && w.generated;
     std::unordered_map<Block, QVector4D> distantColors;
+    if (w.heights.partitions && !w.visiblePartition(cx*16,cz*16)) return mesh;
     // Evaluate procedural heights once for this chunk and its face-neighbour border.
     int heights[18][18];
     for (int z = 0; z < 18; ++z)
         for (int x = 0; x < 18; ++x)
-            heights[z][x] = w.height(cx * 16 + x - 1, cz * 16 + z - 1);
+            heights[z][x] = w.visiblePartition(cx*16+x-1,cz*16+z-1)
+                            ? w.height(cx*16+x-1,cz*16+z-1) : World::MinY-1;
     auto blockAt = [&](int x, int y, int z) -> Block {
+        if (w.heights.partitions && !w.visiblePartition(x,z)) return Air;
         if (isolatedAsset) {
             if (!w.contains(x, y, z) || !w.generated)
                 return Air;
@@ -647,7 +650,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
             maxY = std::max(maxY, w.columnTop(x,z,heights[z - cz * 16 + 1][x - cx * 16 + 1]) + 1);
     for (int z = cz * 16; z < cz * 16 + 16; ++z)
         for (int x = cx * 16; x < cx * 16 + 16; ++x) {
-            if (!w.contains(x, 0, z))
+            if (!w.visiblePartition(x, z))
                 continue;
             const int lx = x - cx * 16, lz = z - cz * 16;
             const int surface =

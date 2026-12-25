@@ -278,7 +278,8 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         // back to shape reconstruction for manual edits or skipped scenes.
         const auto &owners = w.generated->replayOwners;
         bool indexed = false;
-        if (previousScene && previousScene->generated && w.creation.presets.empty() &&
+        if ((!w.heights.partitions || !w.heights.partitions->sparse) &&
+            previousScene && previousScene->generated && w.creation.presets.empty() &&
             previousScene->creation.presets.empty() && w.overrides.empty() && previousScene->editedCells.empty() &&
             previousScene->assets == w.assets && w.generated->replaySource == previousScene->generated->objectIdentity &&
             previousScene->objects.size() == owners.size() &&
@@ -318,6 +319,13 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                     if (w.generated->objects[owner].id == onlyPlacement && !w.explicitOverride(key))
                         keys[owner].push_back(key);
     }
+    if (w.heights.partitions && w.heights.partitions->sparse)
+        for (auto &cells : keys)
+            std::erase_if(cells, [&](uint64_t key) {
+                int x,y,z;
+                w.decode(key,x,y,z);
+                return !w.visiblePartition(x,z);
+            });
     std::unordered_map<int, int> heights;
     size_t meshBytes = 0;
     if (!objectBudget)
@@ -493,7 +501,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                 w.decode(key, x, y, z);
                 const auto block = sample(x, y, z);
                 auto ownNeighbor = [&](int nx, int ny, int nz) -> Block {
-                    if (!w.contains(nx, ny, nz))
+                    if (!w.contains(nx, ny, nz) || !w.visiblePartition(nx,nz))
                         return Air;
                     const auto neighborKey = w.key(nx, ny, nz);
                     const auto owner = w.generated->objectCells.get(neighborKey);

@@ -67,6 +67,7 @@ void HeightField::configure(const WorldOptions &o, int x, int z) {
     variation = o.variation;
     flat = o.flat;
     generator = o.generator;
+    partitions.reset();
     dense.reset();
     instances.clear();
     layers = {SculptLayer{}};
@@ -95,7 +96,7 @@ int16_t HeightField::base(int i) const {
     if (!soloTarget.isEmpty() && soloTarget != "terrain-foundation")
         value = -63;
     for (const auto &instance : instances)
-        if (!instance.libraryOnly && (soloTarget.isEmpty() || soloTarget == instance.id)) {
+        if (!instance.libraryOnly && (soloTarget.isEmpty() || soloTarget == instance.id) && allowsTerrain(instance, x, z)) {
             if (soloTarget == instance.id) {
                 double surface, u, v, alpha;
                 if (instance.surface(x, z, surface, u, v, alpha))
@@ -170,7 +171,7 @@ bool HeightField::operator==(const HeightField &o) const {
                               : originX == o.originX && originZ == o.originZ && seed == o.seed &&
                                     baseHeight == o.baseHeight && variation == o.variation &&
                                     flat == o.flat && (flat || !variation || generator == o.generator);
-    if (sameBase && instances == o.instances && soloTarget == o.soloTarget &&
+    if (sameBase && partitions == o.partitions && instances == o.instances && soloTarget == o.soloTarget &&
         (foundation == o.foundation || (foundation && o.foundation && *foundation == *o.foundation)))
         return layers == o.layers;
     for (int i = 0; i < int(size()); ++i)

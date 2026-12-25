@@ -4,6 +4,7 @@
 #include "HeightDeltas.h"
 #include "Heightmap.h"
 #include "WorldCreation.h"
+#include "WorldPartitions.h"
 #include <QRect>
 #include <QString>
 #include <QVector3D>
@@ -107,6 +108,12 @@ class HeightField {
   public:
     int width = 0, depth = 0, originX = 0, originZ = 0, seed = 0, baseHeight = 0, variation = 0;
     bool flat = true;
+    std::shared_ptr<const WorldPartitions> partitions;
+    bool allowsTerrain(const TerrainInstance &instance, int x, int z) const {
+        return !partitions || partitions->acceptsTerrain(x,z,instance.x + instance.width / 2,
+                                                       instance.z + instance.depth / 2);
+    }
+    bool visibleAt(int x, int z) const { return !partitions || partitions->visible(x,z); }
     int generator = 0;
     std::shared_ptr<const std::vector<int16_t>> dense;
     std::vector<TerrainInstance> instances;
@@ -173,6 +180,18 @@ class World {
     static constexpr int MinY = -64, MaxY = 320, ChunkSize = 16, LavaReach = 18;
     int width = 128, depth = 128, originX = -64, originZ = -64, seed = 2026, seaLevel = 12;
     HeightField heights;
+    QJsonObject layout;
+    // applyLayout is transactional. restoreLayout is for loading an already
+    // indexed payload, whose keys are expressed in its saved bounding box.
+    bool applyLayout(const QJsonObject &next, QString &error);
+    bool restoreLayout(const QJsonObject &next, QString &error);
+    bool hasPartition(int x, int z) const {
+        return x >= originX && z >= originZ && x < originX + width && z < originZ + depth &&
+               (!heights.partitions || heights.partitions->owner(x,z) >= 0);
+    }
+    bool visiblePartition(int x, int z) const {
+        return heights.partitions ? heights.partitions->visible(x,z) : hasPartition(x,z);
+    }
     SurfaceTheme theme;
     Environment environment;
     VoxelPages<Block> overrides{128, 128};

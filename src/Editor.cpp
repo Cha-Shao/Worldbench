@@ -1046,7 +1046,7 @@ void Editor::setMaterial(int v) {
     emit changed();
 }
 QString Editor::projectName() const {
-    return m_path.isEmpty() ? "未命名工程" : QFileInfo(m_path).completeBaseName() + (projectReadOnly() ? "（只读）" : "");
+    return m_path.isEmpty() ? "未命名工程" : activeSceneName() + (projectReadOnly() ? "（只读）" : "");
 }
 QString Editor::sceneStats() const {
     return QString("%1 × %2 方块 · 精确 %3 区块 / %5 远景块 · %4 万三角形")
@@ -1280,62 +1280,66 @@ void Editor::pushCommand(wb::Command c, bool notify) {
         const auto next = m_nextState++;
         m_history.push_back({std::move(c), m_state, next});
         m_state = next;
-        // Bound history by both stroke count and delta payload size.
-        auto bytes = [&] {
-            size_t b = 0;
-            std::set<const wb::HeightmapData *> images;
-            std::set<const void *> layerMaps, structureData;
-            for (const auto &a : m_world.creation.assets)
-                structureData.insert(a.blocks.identity());
-            // Only charge history for retained data beyond the live world.
-            for (const auto &layer : m_world.heights.layers)
-                layer.deltas->uniqueBytes(layerMaps);
-            for (const auto &instance : m_world.heights.instances)
-                for (const auto &image : instance.rasters())
-                    if (image)
-                        images.insert(image.get());
-            for (const auto &e : m_history) {
-                for (const auto &edits : {e.command.editsBefore, e.command.editsAfter})
-                    if (edits) b += edits->heights.uniqueBytes(layerMaps) + edits->cells.size() * 48;
-                for (const auto &state : {e.command.creationBefore, e.command.creationAfter})
-                    if (state) {
-                        b += state->graphs.size() * 1024 + state->volumes.size() * 256 +
-                             state->presets.size() * 256;
-                        if (!state->bedEdits.isEmpty() && layerMaps.insert(&state->bedEdits.cbegin().value()).second)
-                            b += state->bedEdits.size() * (sizeof(wb::BedEdit) + 64);
-                        for (const auto &a : state->assets)
-                            if (structureData.insert(a.blocks.identity()).second)
-                                b += a.blocks.size() * 80;
-                    }
-                for (const auto &theme : {e.command.themeBefore, e.command.themeAfter})
-                    if (theme)
-                        b += theme->bands.size() * 256;
-                b += e.command.cells.size() * sizeof(wb::CellChange) +
-                     e.command.heights.size() * sizeof(wb::HeightChange);
-                for (const auto &map : {e.command.deltaBefore, e.command.deltaAfter})
-                    if (map)
-                        b += map->uniqueBytes(layerMaps);
-                for (const auto &list : {e.command.layersBefore, e.command.layersAfter})
-                    if (list)
-                        for (const auto &l : *list)
-                            b += l.deltas->uniqueBytes(layerMaps);
-                for (const auto &list : {e.command.terrainBefore, e.command.terrainAfter})
-                    if (list)
-                        for (const auto &instance : *list)
-                            for (const auto &image : instance.rasters())
-                                if (image && images.insert(image.get()).second)
-                                    b += image->values.size() * 2 +
-                                         image->bounds.size() * sizeof(wb::HeightmapData::Bounds);
-            }
-            return b;
-        };
-        while (m_history.size() > 64 || (m_history.size() > 1 && bytes() > 32 * 1024 * 1024))
-            m_history.erase(m_history.begin());
-        m_cursor = int(m_history.size());
+        trimHistory();
         m_status = "笔划已应用 · Ctrl+Z 撤销";
     }
     if (notify)
         emit changed();
+}
+void Editor::trimHistory() {
+    // Bound history by both stroke count and delta payload size.
+    auto bytes = [&] {
+        size_t b = 0;
+        std::set<const wb::HeightmapData *> images;
+        std::set<const void *> layerMaps, structureData;
+        for (const auto &a : m_world.creation.assets)
+            structureData.insert(a.blocks.identity());
+        // Only charge history for retained data beyond the live world.
+        for (const auto &layer : m_world.heights.layers)
+            layer.deltas->uniqueBytes(layerMaps);
+        for (const auto &instance : m_world.heights.instances)
+            for (const auto &image : instance.rasters())
+                if (image)
+                    images.insert(image.get());
+        for (const auto &e : m_history) {
+            b += e.retainedBytes;
+            for (const auto &edits : {e.command.editsBefore, e.command.editsAfter})
+                if (edits) b += edits->heights.uniqueBytes(layerMaps) + edits->cells.size() * 48;
+            for (const auto &state : {e.command.creationBefore, e.command.creationAfter})
+                if (state) {
+                    b += state->graphs.size() * 1024 + state->volumes.size() * 256 +
+                         state->presets.size() * 256;
+                    if (!state->bedEdits.isEmpty() && layerMaps.insert(&state->bedEdits.cbegin().value()).second)
+                        b += state->bedEdits.size() * (sizeof(wb::BedEdit) + 64);
+                    for (const auto &a : state->assets)
+                        if (structureData.insert(a.blocks.identity()).second)
+                            b += a.blocks.size() * 80;
+                }
+            for (const auto &theme : {e.command.themeBefore, e.command.themeAfter})
+                if (theme)
+                    b += theme->bands.size() * 256;
+            b += e.command.cells.size() * sizeof(wb::CellChange) +
+                 e.command.heights.size() * sizeof(wb::HeightChange);
+            for (const auto &map : {e.command.deltaBefore, e.command.deltaAfter})
+                if (map)
+                    b += map->uniqueBytes(layerMaps);
+            for (const auto &list : {e.command.layersBefore, e.command.layersAfter})
+                if (list)
+                    for (const auto &l : *list)
+                        b += l.deltas->uniqueBytes(layerMaps);
+            for (const auto &list : {e.command.terrainBefore, e.command.terrainAfter})
+                if (list)
+                    for (const auto &instance : *list)
+                        for (const auto &image : instance.rasters())
+                            if (image && images.insert(image.get()).second)
+                                b += image->values.size() * 2 +
+                                     image->bounds.size() * sizeof(wb::HeightmapData::Bounds);
+        }
+        return b;
+    };
+    while (m_history.size() > 64 || (m_history.size() > 1 && bytes() > 32 * 1024 * 1024))
+        m_history.erase(m_history.begin());
+    m_cursor = int(m_history.size());
 }
 void Editor::undo() {
     if (assetBusy())
@@ -1348,7 +1352,8 @@ void Editor::undo() {
     if (assetBusy()) return;
     if (!canUndo())
         return;
-    const auto &e = m_history[m_cursor - 1];
+    auto &e = m_history[m_cursor - 1];
+    if (e.swapWorld || e.swapLayout) { --m_cursor; swapMapState(e,false); return; }
     if (!e.draftId.isEmpty()) {
         if (!applyTerrainDraft(e,false)) return;
         --m_cursor;
@@ -1385,7 +1390,8 @@ void Editor::redo() {
     if (assetBusy()) return;
     if (!canRedo())
         return;
-    const auto &e = m_history[m_cursor];
+    auto &e = m_history[m_cursor];
+    if (e.swapWorld || e.swapLayout) { ++m_cursor; swapMapState(e,true); return; }
     if (!e.draftId.isEmpty()) {
         if (!applyTerrainDraft(e,true)) return;
         ++m_cursor;
@@ -1448,6 +1454,7 @@ void Editor::resetHistory() {
     ++m_epoch;
     ++m_revision;
     m_resourceRevision = m_savedResourceRevision = 0;
+    emit mapLayoutChanged();
 }
 void Editor::newWorld() {
     createWorld(128, 2026, 24, 12, 12, true);
@@ -1476,6 +1483,8 @@ bool Editor::createWorld(int width, int seed, int baseHeight, int variation, int
     m_material = wb::Stone;
     m_path.clear();
     adoptProjectLibrary({});
+    m_sceneBook={};
+    emit projectScenesChanged();
     m_projectSession.reset();
     resetHistory();
     m_scene = std::make_shared<wb::MeshScene>();
@@ -1507,6 +1516,7 @@ bool Editor::save(const QUrl &url) {
     path = wb::ProjectSession::canonicalPath(path);
     QString error;
     const bool sameFile = !m_path.isEmpty() && wb::ProjectSession::samePath(path, m_path);
+    if (!sameFile && !protectProjectSave(path,error)) {emit failure(error);return false;}
     if (sameFile && !m_projectSession) {
         emit failure("此工程以只读方式打开，不能覆盖原文件；请使用另存为保存到新路径");
         return false;
@@ -1528,8 +1538,18 @@ bool Editor::save(const QUrl &url) {
     if (auto *viewport = qobject_cast<Viewport *>(m_cameraController.data()))
         m_world.savedCamera = viewport->cameraState();
     if (!flushTerrainDrafts()) return false;
+    std::unique_ptr<QLockFile> sceneLease;
+    if (sameFile && !m_sceneBook.root.isEmpty()) {
+        sceneLease=std::make_unique<QLockFile>(QDir(m_sceneBook.root).filePath(".worldbench-scenes.lock"));
+        if (!m_sceneBook.lock(*sceneLease,error)) {emit failure(error);return false;}
+    }
     auto portableWorld = m_world;
     std::erase_if(portableWorld.heights.instances, [&](const auto &t) { return t.libraryOnly && m_sharedCatalog["entries"].toObject().contains(t.id); });
+    QJsonObject pendingIndex;
+    if (sceneLease && (!prepareActiveScene(portableWorld,pendingIndex,error) || !m_sceneBook.backup(error))) {
+        emit failure(error);
+        return false;
+    }
     if (!wb::saveProject(path, portableWorld, error, [session](QString &message) { return session->unchanged(message); })) {
         emit failure(error);
         return false;
@@ -1538,7 +1558,19 @@ bool Editor::save(const QUrl &url) {
     if (nextSession)
         m_projectSession = std::move(nextSession);
     m_path = path;
-    rememberProject(path);
+    if (sceneLease && (m_sceneBook.legacy() || pendingIndex!=m_sceneBook.index)) {
+        if (!m_sceneBook.publish(pendingIndex,error)) {
+            emit failure("场景已写入，项目清单尚未更新。请保留工程并重试。"+error);
+            return false;
+        }
+        emit projectScenesChanged();
+    }
+    if (!sameFile && !m_sceneBook.root.isEmpty()) {
+        m_sceneBook={};
+        adoptProjectLibrary({});
+        emit projectScenesChanged();
+    }
+    rememberProject(projectEntry());
     m_savedState = m_state;
     m_savedResourceRevision = m_resourceRevision;
     m_status = "已保存：" + path;
@@ -1554,6 +1586,7 @@ struct Editor::ProjectRead {
     QByteArray stamp;
     bool reuseSession = false;
     std::unique_ptr<wb::ProjectSession> session;
+    SceneBook book;
 
     void run() try {
         if (!reuseSession) {
@@ -1567,6 +1600,7 @@ struct Editor::ProjectRead {
             if (error.isEmpty()) error = "工程读取失败";
             return;
         }
+        if (!Editor::resolveSceneLinks(book,next,error) || !book.unchanged(error)) return;
         if (!wb::ProjectSession::stamp(path, stamp, error) || before != stamp)
             error = "读取期间磁盘工程发生变化，未替换当前工程，请重试。" + error;
     } catch (const std::exception &e) {
@@ -1637,7 +1671,10 @@ bool Editor::importMinecraft(const QUrl &folder,const QUrl &parent,const QString
                 temporary->setAutoRemove(false);
                 read->path=QDir(target).filePath(name+".wbench");
                 read->session=std::make_unique<wb::ProjectSession>(read->path);
-                if (read->session->acquire(read->error)) read->stamp=read->session->baseline();
+                if (read->session->acquire(read->error)) {
+                    read->stamp=read->session->baseline();
+                    read->book.read(read->path,"main",read->error);
+                }
             }
         }
         bool ok=finishOpen(*read);
@@ -1669,10 +1706,7 @@ bool Editor::importMinecraft(const QUrl &folder,const QUrl &parent,const QString
             if (!wb::saveProject(path,read->next,read->error,[&](QString &message){
                 if (cancel->load()) {message="已取消导入";return false;}return true;
             })) return;
-            const auto data=QJsonDocument(QJsonObject{{"schema",1},{"project",name+".wbench"}}).toJson();
-            QSaveFile marker(dir.filePath(".worldbench-project.json"));
-            if (!marker.open(QIODevice::WriteOnly) || marker.write(data)!=data.size() || !marker.commit())
-                read->error="无法写入导入工程入口";
+            if (!writeSceneBook(dir.path(),path,read->next,{},nullptr,read->error)) return;
             progress(100,"校验工程目录");
         } catch (const std::exception &e) { read->error=QString::fromUtf8(e.what()); }
     }));
@@ -1696,7 +1730,8 @@ int Editor::projectMeshProgress() const {
     return std::clamp(int(100. * m_surfaceCompleted->load() / m_surfaceTotal), 0, 99);
 }
 
-bool Editor::beginOpen(const QUrl &url, bool interactive) {
+bool Editor::beginOpen(const QUrl &url, bool interactive, const QString &requestedScene) {
+    if (generatingTerrain()) {emit failure("请等待地形构建结束或取消后再切换场景");return false;}
     if(m_structureEditor&&m_structureEditor->anyModified()){emit failure("请先保存或放弃建筑草稿，再打开工程");return false;}
     if (exportBusy() || assetBusy())
         return false;
@@ -1709,6 +1744,7 @@ bool Editor::beginOpen(const QUrl &url, bool interactive) {
     if (assetBusy()) return false;
     auto read = std::make_shared<ProjectRead>();
     read->path = wb::ProjectSession::canonicalPath(url.toLocalFile());
+    if (!read->book.read(read->path, requestedScene, read->error)) {emit failure(read->error);return false;}
     read->reuseSession = m_projectSession && wb::ProjectSession::samePath(read->path, m_path);
     if (!interactive) {
         read->run();
@@ -1734,19 +1770,23 @@ bool Editor::beginOpen(const QUrl &url, bool interactive) {
 }
 
 bool Editor::finishOpen(ProjectRead &read) {
-    auto &[next, path, error, after, reuseSession, nextSession] = read;
+    auto &[next, path, error, after, reuseSession, nextSession, book] = read;
     if (!error.isEmpty() || !prepareLibraryNames(next.creation, next.heights.instances, true, error)) {
         emit failure(error);
         return false;
     }
-    if (!adoptProjectLibrary(path))
+    if (!adoptProjectLibrary(path,book.root))
         return false;
     if (!reuseSession)
         m_projectSession = std::move(nextSession);
     if (m_projectSession)
         m_projectSession->setBaseline(after);
-    { QString libraryError; if (!publishLibraryChanges(m_world, next, libraryError, true)) emit failure("工程已读取，但共享资产库迁移失败：" + libraryError); }
-    m_loadedLibraryVersions.clear();
+    if (m_projectSession && (book.root.isEmpty() || book.legacy())) {
+        QString libraryError;
+        if (!publishLibraryChanges(m_world,next,libraryError,true))
+            emit failure("工程已读取，但资产库迁移失败：" + libraryError);
+    }
+    m_loadedLibraryVersions=book.versions;
     m_world = std::move(next);
     m_previewX = m_world.originX + m_world.width / 2;
     m_previewZ = m_world.originZ + m_world.depth / 2;
@@ -1755,7 +1795,9 @@ bool Editor::finishOpen(ProjectRead &read) {
     m_material = wb::Stone;
     emit catalogChanged();
     m_path = path;
-    rememberProject(path);
+    m_sceneBook=std::move(book);
+    rememberProject(projectEntry());
+    emit projectScenesChanged();
     emit projectStage(45, "恢复场景与相机位置");
     resetHistory();
     m_scene = std::make_shared<wb::MeshScene>();

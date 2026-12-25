@@ -63,7 +63,54 @@ def unpack(data, bits, count):
     return [(data[i // per] >> ((i % per) * bits)) & ((1 << bits) - 1) for i in range(count)]
 
 
+def verify_marker_worlds(base):
+    def level(directory):
+        return Nbt(gzip.decompress((base / directory / "level.dat").read_bytes())).root()["Data"]
+
+    def chunk(cx, cz):
+        region = (base / "marked/region" / f"r.{cx // 32}.{cz // 32}.mca").read_bytes()
+        index = 4 * (cx % 32 + cz % 32 * 32)
+        pos = int.from_bytes(region[index:index+3], "big") * 4096
+        if not pos:
+            return None
+        length = int.from_bytes(region[pos:pos+4], "big")
+        assert region[pos+4] == 2
+        return Nbt(zlib.decompress(region[pos+5:pos+4+length])).root()
+
+    def generator(directory):
+        return level(directory)["WorldGenSettings"]["dimensions"]["minecraft:overworld"]["generator"]
+
+    marked = level("marked")
+    assert [marked[k] for k in ("SpawnX", "SpawnY", "SpawnZ", "SpawnAngle")] == [30, 25, 2, -90.0]
+    assert marked["GameRules"]["spawnRadius"] == "0"
+    assert marked["WorldGenSettings"]["seed"] == -(2 ** 63)
+    assert generator("marked") == {"type": "minecraft:noise", "settings": "minecraft:overworld",
+        "biome_source": {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"}}
+    assert chunk(-1, 0) is None and chunk(0, -1) is None
+    assert all(s["block_states"]["palette"] == [{"Name": "minecraft:air"}] for s in chunk(0, 0)["sections"])
+    sea = chunk(-1, -1)
+    assert set(unpack(sea["Heightmaps"]["WORLD_SURFACE"], 9, 256)) == {77}
+    assert set(unpack(sea["Heightmaps"]["OCEAN_FLOOR"], 9, 256)) == {45}
+    assert any(v["Name"] == "minecraft:gravel" for s in sea["sections"] for v in s["block_states"]["palette"])
+    assert chunk(-2, -1)["sections"][0]["biomes"]["palette"] == ["minecraft:snowy_plains"]
+    for s in chunk(-3, -1)["sections"]:
+        b = s["biomes"]
+        assert [b["palette"][v] for v in unpack(b["data"], 1, 64)] == [
+            "minecraft:cherry_grove" if i % 4 + i // 4 % 4 <= 3 else "minecraft:snowy_plains" for i in range(64)]
+    selection = level("marker-selection")
+    assert -48 <= selection["SpawnX"] <= -17
+    guard = (base / "marker-selection/WorldGuard/regions.yml").read_text(encoding="utf-8")
+    assert "'fort':" in guard and "north_port" not in guard
+    ocean = generator("marker-ocean")["settings"]
+    assert ocean["biome"] == "minecraft:ocean" and sum(l["height"] for l in ocean["layers"]) == 77
+    assert ocean["layers"][-1] == {"height": 32, "block": "minecraft:water"}
+    assert generator("marker-void")["settings"]["layers"] == [{"height": 1, "block": "minecraft:air"}]
+    assert level("marker-void")["SpawnX"] in (-17, 16)
+    print("PASS disjoint partitions, negative chunks, explicit fills, WorldGuard, biomes, spawn and all generators")
+
+
 def verify(base):
+    verify_marker_worlds(base)
     meta = json.loads((base / "expected.json").read_text())
     expected = (base / "expected_blocks.bin").read_bytes()
     size, origin, low, high = (meta[k] for k in ("size", "origin", "minY", "maxY"))

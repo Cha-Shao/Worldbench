@@ -70,6 +70,51 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QJsonArray reports;
+        {
+            auto sparse=wb::World::create({32,7,0,12,0,true,32});
+            auto region=[](QString id,int x,bool unloaded=false) {
+                return QJsonObject{{"id",id},{"x",x},{"z",-16},{"width",32},{"depth",32},{"unloaded",unloaded}};
+            };
+            QJsonObject layout{{"outside","void"},{"regions",QJsonArray{region("a",-16),
+                region("b",48),region("hidden",80,true),region("c",368)}}};
+            QString error;
+            check(sparse.applyLayout(layout,error),"setup partitioned surface");
+            const auto colors=wb::surfaceMaterials(sparse);
+            const auto pages=wb::planSurfaceTiles(sparse,128);
+            check(pages.size()>=3,"sparse layout keeps dense patch indices");
+            for (bool interactive : {false,true}) {
+                auto make=[&](const auto &tile) {
+                    return interactive ? wb::buildInteractiveSurfaceMesh(sparse,tile,colors,7,nullptr,32)
+                                       : wb::buildSurfaceMesh(sparse,tile,colors,7);
+                };
+                const auto mixed=make(pages.front());
+                check(mixed && !mixed->opaqueIndices.empty() && mixed->water.empty(),"sparse patch is renderable");
+                double area=0;
+                for (size_t i=0;i<mixed->opaqueIndices.size();i+=3) {
+                    const auto &a=mixed->opaque.at(mixed->opaqueIndices[i]);
+                    const auto &b=mixed->opaque.at(mixed->opaqueIndices[i+1]);
+                    const auto &c=mixed->opaque.at(mixed->opaqueIndices[i+2]);
+                    const double size=std::abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x))*.5;
+                    area+=size;
+                    if (size>1.e-6)
+                        check((std::max({a.x,b.x,c.x})<=16.001f || std::min({a.x,b.x,c.x})>=47.999f)
+                              && std::max({a.x,b.x,c.x})<=80.001f,"triangles never span gap or unloaded region");
+                }
+                check(std::abs(area-2*32*32)<.02,"mixed tile preserves surface area");
+                const auto hole=make(pages[1]);
+                check(hole && !hole->sampleCount && hole->opaque.empty() && hole->water.empty(),
+                      "void tile skips height samples and geometry");
+                layout["outside"]="ocean";
+                check(sparse.applyLayout(layout,error),"ocean gap preview");
+                const auto water=make(pages[1]);
+                check(water && !water->sampleCount && water->water.size()==6,
+                      "empty ocean tile costs two triangles");
+                const auto mixedWater=make(pages.front());
+                for (auto v:mixedWater->water) check(v.x<=80,"ocean preview skips unloaded land");
+                layout["outside"]="void";
+                check(sparse.applyLayout(layout,error),"restore void preview");
+            }
+        }
         for (int fixture = 0; fixture < 10; ++fixture) {
             const int n = 32;
             wb::SurfaceGrid g{n, std::vector<float>((n + 1) * (n + 1))};

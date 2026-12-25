@@ -1,4 +1,5 @@
 #include "MinecraftExport.h"
+#include "MapMarkerData.h"
 #include <QByteArray>
 #include <QDateTime>
 #include <QDir>
@@ -8,12 +9,87 @@
 #include <QUuid>
 #include <QtEndian>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <map>
 #include <stdexcept>
 
 namespace wb {
+bool validateMapMarkers(const QJsonObject &layout, QString &error) {
+    return mapdata::Markers{}.parse(layout,error);
+}
+bool validateMapSpawn(const World &world, QString &error) {
+    mapdata::Markers m;
+    int y=0;
+    return m.parse(world.layout,error) && (!m.spawn || mapdata::spawnLocation(world,*m.spawn,y,error));
+}
 namespace {
+using mapdata::Exterior;
+enum class Body : uint8_t { Omit, Edited, Ocean, Void };
+
+// One byte per candidate chunk during export (1 MiB at 16K), rather than a
+// dense voxel volume. Edited chunks always win, including unloaded regions.
+struct Coverage {
+    QRect chunks;
+    std::vector<Body> bodies;
+    int total=0;
+    QPoint nearest;
+    Body &at(int x,int z) {
+        return bodies[size_t(z-chunks.top())*chunks.width()+x-chunks.left()];
+    }
+    Coverage(const World &w,QRect requested,QRect exported,const mapdata::Markers &marks,std::atomic_bool *cancelled)
+        : chunks(exported.x()/16,exported.y()/16,exported.width()/16,exported.height()/16),
+          bodies(size_t(chunks.width())*chunks.height(),Body::Omit) {
+        // Fill markers round outwards to whole Minecraft chunks. These are
+        // restricted to the scene envelope (or the selected export area).
+        for (const auto &f:marks.fills) {
+            const QRect r=f.bounds.intersected(exported);
+            if (r.isEmpty()) continue;
+            const auto mode=mapdata::exterior(f.data["mode"].toString());
+            const Body body=mode==marks.outside?Body::Omit:mode==Exterior::Ocean?Body::Ocean:Body::Void;
+            for (int z=floorDiv(r.top(),16);z<=floorDiv(r.bottom(),16);++z) {
+                if (cancelled && cancelled->load()) throw std::runtime_error("导出已取消");
+                auto &first=at(floorDiv(r.left(),16),z);
+                std::fill_n(&first,floorDiv(r.right(),16)-floorDiv(r.left(),16)+1,body);
+            }
+        }
+        qint64 best=-1;
+        const auto center=requested.center();
+        for (int cz=chunks.top();cz<=chunks.bottom();++cz) {
+            if (cancelled && cancelled->load()) throw std::runtime_error("导出已取消");
+            for (int cx=chunks.left();cx<=chunks.right();++cx) {
+                auto &b=at(cx,cz);
+                if (w.hasPartition(cx*16,cz*16)) {
+                    b=Body::Edited;
+                    // Keep the old exact center on rectangular maps. Never
+                    // choose the ungenerated hole of a ring-shaped project.
+                    const auto part=QRect(cx*16,cz*16,16,16).intersected(requested);
+                    const QPoint p(std::clamp(center.x(),part.left(),part.right()),
+                                   std::clamp(center.y(),part.top(),part.bottom()));
+                    const auto v=p-center;
+                    const qint64 distance=qint64(v.x())*v.x()+qint64(v.y())*v.y();
+                    if (best<0 || distance<best) {
+                        best=distance;
+                        nearest=p;
+                    }
+                }
+                if (b!=Body::Omit) ++total;
+            }
+        }
+        if (best<0) throw std::runtime_error("导出范围内没有已创建的分区");
+    }
+};
+
+struct OceanLayers {
+    int stone=0, gravel=0, water=0;
+    explicit OceanLayers(int seaLevel) {
+        // Leave a bedrock floor even if the sea has been lowered to MinY.
+        const int available=std::clamp(seaLevel-World::MinY,0,World::MaxY-World::MinY-1);
+        water=std::min(32,std::max(available-1,available?1:0));
+        gravel=std::min(4,available-water);
+        stone=available-water-gravel;
+    }
+};
 struct Nbt {
     QByteArray b;
     void u8(uint8_t v) { b.append(char(v)); }
@@ -111,11 +187,15 @@ void paletteEntry(Nbt &n, const BlockState &b) {
     }
     n.end();
 }
-QByteArray chunk(const World &w, int cx, int cz) {
+QByteArray chunk(const World &w, int cx, int cz, Body body,
+                 const std::vector<const mapdata::Shape *> &markers) {
+    const bool edited=body==Body::Edited, ocean=body==Body::Ocean;
+    const OceanLayers layers(w.seaLevel);
     int columnHeights[16][16];
-    for (int z = 0; z < 16; ++z)
-        for (int x = 0; x < 16; ++x)
-            columnHeights[z][x] = w.height(cx * 16 + x, cz * 16 + z);
+    if (edited)
+        for (int z = 0; z < 16; ++z)
+            for (int x = 0; x < 16; ++x)
+                columnHeights[z][x] = w.height(cx * 16 + x, cz * 16 + z);
     Nbt n;
     n.compound("");
     n.integer("DataVersion", 3465);
@@ -130,7 +210,13 @@ QByteArray chunk(const World &w, int cx, int cz) {
     std::vector<int> quart;
     for (int z=2;z<16;z+=4)
         for (int x=2;x<16;x+=4) {
-            const auto id=w.biomeAt(cx*16+x,cz*16+z);
+            const int wx=cx*16+x, wz=cz*16+z;
+            uint8_t id=edited?w.biomeAt(wx,wz):uint8_t(ocean?6:0);
+            for (const auto *shape:markers)
+                if (shape->contains(wx,wz)) {
+                    id=uint8_t(shape->biome);
+                    break;
+                }
             auto it=std::find(biomes.begin(),biomes.end(),id);
             quart.push_back(int(it-biomes.begin()));
             if (it==biomes.end()) biomes.push_back(id);
@@ -146,7 +232,17 @@ QByteArray chunk(const World &w, int cx, int cz) {
         std::vector<Block> palette;
         std::vector<int> values;
         values.reserve(4096);
-        for (int y = 0; y < 16; ++y)
+        if (!edited) {
+            for (int y=0;y<16;++y) {
+                const int h=sy*16+y-World::MinY;
+                const Block b=!ocean?Air:h==0?Bedrock:h<=layers.stone?Stone:
+                    h<=layers.stone+layers.gravel?BlockCount:h<=w.seaLevel-World::MinY?Water:Air;
+                auto it=std::find(palette.begin(),palette.end(),b);
+                const int slot=int(it-palette.begin());
+                if (it==palette.end()) palette.push_back(b);
+                values.insert(values.end(),256,slot);
+            }
+        } else for (int y = 0; y < 16; ++y)
             for (int z = 0; z < 16; ++z)
                 for (int x = 0; x < 16; ++x) {
                     Block b = w.blockAtHeight(cx * 16 + x, sy * 16 + y, cz * 16 + z, columnHeights[z][x]);
@@ -158,8 +254,12 @@ QByteArray chunk(const World &w, int cx, int cz) {
                 }
         n.compound("block_states");
         n.list("palette", 10, int(palette.size()));
-        for (Block b : palette)
-            paletteEntry(n, w.palette[b]);
+        for (Block b : palette) {
+            if (!edited && b==BlockCount) {
+                n.text("Name","minecraft:gravel");
+                n.end();
+            } else paletteEntry(n,w.palette[b]);
+        }
         if (palette.size() > 1) {
             int bits = 4;
             while ((1u << bits) < palette.size())
@@ -175,7 +275,10 @@ QByteArray chunk(const World &w, int cx, int cz) {
         n.end();
     }
     std::vector<int> surface(256), floor(256);
-    for (int z = 0; z < 16; ++z)
+    if (ocean) {
+        std::fill(surface.begin(),surface.end(),w.seaLevel-World::MinY+1);
+        std::fill(floor.begin(),floor.end(),1+layers.stone+layers.gravel);
+    } else if (edited) for (int z = 0; z < 16; ++z)
         for (int x = 0; x < 16; ++x) {
             bool s = false, f = false;
             for (int y = World::MaxY - 1; y >= World::MinY; --y) {
@@ -201,7 +304,7 @@ QByteArray chunk(const World &w, int cx, int cz) {
     n.longs("OCEAN_FLOOR", pack(floor, 9));
     n.end();
     std::vector<QByteArray> blockEntities;
-    if (w.generated)
+    if (edited && w.generated)
         for (auto &[key, raw] : w.generated->blockEntities) {
             int x, y, z;
             w.decode(key, x, y, z);
@@ -227,7 +330,8 @@ QByteArray chunk(const World &w, int cx, int cz) {
     n.end();
     return n.b;
 }
-QByteArray level(const World &w, const QString &name, QRect area) {
+QByteArray level(const World &w, const QString &name, QRect area, const Coverage &coverage,
+                 const mapdata::Markers &markers) {
     Nbt n;
     n.compound("");
     n.compound("Data");
@@ -246,8 +350,19 @@ QByteArray level(const World &w, const QString &name, QRect area) {
     n.byte("initialized", 1);
     n.byte("Difficulty", 1);
     n.byte("DifficultyLocked", 0);
-    int sx = area.center().x(), sz = area.center().y(), spawnY = w.height(sx, sz) + 3;
-    for (int y = World::MaxY - 1; y >= World::MinY; --y)
+    int sx=coverage.nearest.x(), sz=coverage.nearest.y(), spawnY=w.height(sx,sz)+3;
+    // A full export must report a stale spawn after its partition is removed.
+    const bool manual=markers.spawn && (area==QRect(w.originX,w.originZ,w.width,w.depth) ||
+                                        area.contains(markers.spawn->points.front()));
+    if (manual) {
+        const auto &spawn=*markers.spawn;
+        sx=spawn.points.front().x();
+        sz=spawn.points.front().y();
+        QString error;
+        if (!mapdata::spawnLocation(w,spawn,spawnY,error)) throw std::runtime_error(error.toStdString());
+        n.tag(5,"SpawnAngle");
+        n.i32(std::bit_cast<int32_t>(float(spawn.data["yaw"].toInt())));
+    } else for (int y = World::MaxY - 1; y >= World::MinY; --y)
         if (w.block(sx, y, sz) != Air) {
             spawnY = std::min(World::MaxY - 1, y + 3);
             break;
@@ -263,6 +378,7 @@ QByteArray level(const World &w, const QString &name, QRect area) {
     n.byte("raining", 0);
     n.byte("thundering", 0);
     n.compound("GameRules");
+    if (manual) n.text("spawnRadius","0");
     n.text("doMobSpawning", "false");
     n.text("doDaylightCycle", "false");
     n.end();
@@ -272,21 +388,44 @@ QByteArray level(const World &w, const QString &name, QRect area) {
     n.list("Disabled", 8, 0);
     n.end();
     n.compound("WorldGenSettings");
-    n.lng("seed", w.seed);
-    n.byte("generate_features", 0);
+    n.lng("seed", markers.seed);
+    n.byte("generate_features", markers.outside==Exterior::Vanilla);
     n.byte("bonus_chest", 0);
     n.compound("dimensions");
     n.compound("minecraft:overworld");
     n.text("type", "minecraft:overworld");
     n.compound("generator");
-    n.text("type", "minecraft:flat");
-    n.compound("settings");
-    n.text("biome", "minecraft:plains");
-    n.byte("lakes", 0);
-    n.byte("features", 0);
-    n.list("layers", 10, 0);
-    n.list("structure_overrides", 8, 0);
-    n.end();
+    if (markers.outside==Exterior::Vanilla) {
+        n.text("type","minecraft:noise");
+        n.text("settings","minecraft:overworld");
+        n.compound("biome_source");
+        n.text("type","minecraft:multi_noise");
+        n.text("preset","minecraft:overworld");
+        n.end();
+    } else {
+        const bool ocean=markers.outside==Exterior::Ocean;
+        n.text("type","minecraft:flat");
+        n.compound("settings");
+        n.text("biome",ocean?"minecraft:ocean":"minecraft:the_void");
+        n.byte("lakes",0);
+        n.byte("features",0);
+        const OceanLayers layers(w.seaLevel);
+        n.list("layers",10,ocean?1+(layers.stone>0)+(layers.gravel>0)+(layers.water>0):1);
+        auto layer=[&](const char *id,int height) {
+            if (!height) return;
+            n.text("block",id);
+            n.integer("height",height);
+            n.end();
+        };
+        if (ocean) {
+            layer("minecraft:bedrock",1);
+            layer("minecraft:stone",layers.stone);
+            layer("minecraft:gravel",layers.gravel);
+            layer("minecraft:water",layers.water);
+        } else layer("minecraft:air",1);
+        n.list("structure_overrides",8,0);
+        n.end();
+    }
     n.end();
     n.end();
     for (bool nether : {true, false}) {
@@ -378,15 +517,28 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
         // Keep the requested center for spawn so rectangular maps do not shift it.
         const QRect exportedArea(QPoint(minCX * 16, minCZ * 16),
                      QPoint((maxCX + 1) * 16 - 1, (maxCZ + 1) * 16 - 1));
-        const int total = (maxCX - minCX + 1) * (maxCZ - minCZ + 1);
+        mapdata::Markers marks;
+        marks.seed=w.seed;
+        QString issue;
+        if (!marks.parse(w.layout,issue)) throw std::runtime_error(issue.toStdString());
+        Coverage coverage(w,area,exportedArea,marks,cancelled);
+        const QByteArray levelData=level(w,QFileInfo(result.path).fileName(),area,coverage,marks);
         for (int rz = floorDiv(minCZ, 32); rz <= floorDiv(maxCZ, 32); ++rz)
             for (int rx = floorDiv(minCX, 32); rx <= floorDiv(maxCX, 32); ++rx) {
                 QByteArray region(8192, 0);
+                std::vector<const mapdata::Shape *> local, nearby;
+                for (auto it=marks.biomes.crbegin();it!=marks.biomes.crend();++it)
+                    if (it->bounds.intersects(QRect(rx*512,rz*512,512,512))) local.push_back(&*it);
                 for (int cz = std::max(minCZ, rz * 32); cz <= std::min(maxCZ, rz * 32 + 31); ++cz)
                     for (int cx = std::max(minCX, rx * 32); cx <= std::min(maxCX, rx * 32 + 31); ++cx) {
                         if (cancelled && cancelled->load())
                             throw std::runtime_error("导出已取消");
-                        const QByteArray data = qCompress(chunk(w, cx, cz), 6).mid(4);
+                        const auto body=coverage.at(cx,cz);
+                        if (body==Body::Omit) continue;
+                        nearby.clear();
+                        for (auto *shape:local)
+                            if (shape->bounds.intersects(QRect(cx*16,cz*16,16,16))) nearby.push_back(shape);
+                        const QByteArray data=qCompress(chunk(w,cx,cz,body,nearby),6).mid(4);
                         const int sectors = (int(data.size()) + 5 + 4095) / 4096;
                         if (sectors > 255)
                             throw std::runtime_error("区块超过普通 Region 记录容量");
@@ -402,9 +554,10 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
                         region += record;
                         ++result.chunks;
                         if (progress)
-                            progress(result.chunks, total);
+                            progress(result.chunks, coverage.total);
                     }
-                write(temp + QString("/region/r.%1.%2.mca").arg(rx).arg(rz), region);
+                if (region.size()>8192)
+                    write(temp + QString("/region/r.%1.%2.mca").arg(rx).arg(rz), region);
             }
         if (w.generated && !w.generated->entities.empty()) {
             if (!QDir().mkpath(temp + "/entities"))
@@ -412,7 +565,7 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
             std::map<std::pair<int, int>, std::map<std::pair<int, int>, std::vector<QByteArray>>> regions;
             for (auto &e : w.generated->entities) {
                 int x = int(std::floor(e.position.x())), z = int(std::floor(e.position.z()));
-                if (!exportedArea.contains(x, z))
+                if (!exportedArea.contains(x, z) || !w.hasPartition(x,z))
                     continue;
                 int cx = floorDiv(x, 16), cz = floorDiv(z, 16);
                 regions[{floorDiv(cx, 32), floorDiv(cz, 32)}][{cx, cz}].push_back(e.nbt);
@@ -449,7 +602,12 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
                 write(temp + QString("/entities/r.%1.%2.mca").arg(r.first).arg(r.second), region);
             }
         }
-        write(temp + "/level.dat", level(w, QFileInfo(result.path).fileName(), area));
+        const auto guards=mapdata::regionFile(marks.guards,exportedArea,area!=bounds);
+        if (!guards.isEmpty()) {
+            if (!QDir().mkpath(temp+"/WorldGuard")) throw std::runtime_error("无法创建 WorldGuard 目录");
+            write(temp+"/WorldGuard/regions.yml",guards);
+        }
+        write(temp+"/level.dat",levelData);
         if (cancelled && cancelled->load())
             throw std::runtime_error("导出已取消");
         if (!QDir().rename(temp, result.path))

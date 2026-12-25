@@ -2,6 +2,7 @@ import "Theme.js" as Theme
 import QtQuick
 import QtQuick.Controls
 Rectangle {
+ signal mapRequested(string mode)
  color: Theme.window
  Column {
   anchors.top: parent.top; anchors.topMargin:8; anchors.horizontalCenter:parent.horizontalCenter; spacing:4
@@ -38,6 +39,25 @@ Rectangle {
    ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:qsTr("路网 · 沿线放置结构");Accessible.name:ToolTip.text
    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:"road";ink:"#ebc598"}}
    onClicked:editor.beginPlacement(checked?"":"@road")
+  }
+  Repeater {
+   model:[["partitions",qsTr("分区 · 顶视图扩图")],["markers",qsTr("标记 · 区域、群系与出生点")]]
+   delegate:WorkbenchButton{
+    required property var modelData
+    objectName:"tool_"+modelData[0];width:36;height:36;flat:true;enabled:!editor.commandBusy
+    ToolTip.visible:hovered;ToolTip.text:modelData[1];Accessible.name:ToolTip.text
+    contentItem:Canvas {
+     property bool pin:parent.modelData[0]==="markers"
+     onPaint:{
+      const c=getContext("2d");c.reset();c.translate(width/2,height/2);c.strokeStyle=pin?"#efbb80":"#83cebe";c.lineWidth=1.6
+      if(pin){
+       c.beginPath();c.arc(0,-3,7,Math.PI*.2,Math.PI*.8,true);c.lineTo(0,10);c.closePath();c.stroke()
+       c.beginPath();c.arc(0,-3,2.5,0,Math.PI*2);c.stroke()
+      }else for(let x of [-9,1])for(let y of [-9,1])c.strokeRect(x,y,8,8)
+     }
+    }
+    onClicked:mapRequested(modelData[0])
+   }
   }
   WorkbenchButton{width:36;height:30;text:"F";ToolTip.visible:hovered;ToolTip.text:qsTr("聚焦选中实例或地形落点");onClicked:if(editor.cameraController)editor.cameraController.focusTarget()}
  }
