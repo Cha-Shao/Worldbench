@@ -33,7 +33,7 @@ def bake(qsb: str, dxc: str, output: Path) -> None:
             else:
                 hooks.append("wbReflect")
             for hook in hooks:
-                pattern = rf"^float3? {hook}\([^)]*\)\s*\{{[^{{}}]*\}}"
+                pattern = rf"^float[34]? {hook}\([^)]*\)\s*\{{[^{{}}]*\}}"
                 hlsl, count = re.subn(pattern, "", hlsl, flags=re.MULTILINE)
                 if count != 1 or not re.search(rf"\b{hook}\(", hlsl):
                     raise ValueError(f"{name} missing shader hook {hook}")

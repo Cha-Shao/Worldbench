@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
         std::vector<double> cpu;
         std::vector<Dx12Interop::Draw> draws;
         QImage atlas, sky;
-        std::array<float, 200> scene{};
+        std::array<float, SceneFloats> scene{};
         std::array<float, 24> post{};
         std::vector<Vertex> lines;
         std::shared_ptr<const SeaExclusion> sea;
@@ -630,6 +630,23 @@ int main(int argc, char **argv) {
                 };
                 visible[1]=floor(1);
                 auto dark=pixel(ice ? "ice-cold" : "glass-cold");
+                // Only the reflected segment comes close to this red light.
+                scene[58]=scene[200]=1;
+                scene[205]=-1.65f; scene[206]=4.2f; scene[207]=127;
+                scene[55]=1;
+                scene[200]=0;
+                const auto clear=pixel(ice ? "ice-clear" : "glass-clear");
+                scene[200]=1;
+                scene[55]=.5f;
+                const auto mist=pixel(ice ? "ice-mist" : "glass-mist");
+                scene[55]=1;
+                const auto fog=pixel(ice ? "ice-fog" : "glass-fog");
+                check(fog.red()>mist.red()+2 && mist.red()>clear.red()+1 &&
+                      fog.green()<=clear.green()+2, "reflected haze must preserve lamp tint and density");
+                scene[205]=-4.5f; scene[206]=11.f;
+                const auto blocked=pixel(ice ? "ice-blocked" : "glass-blocked");
+                check(std::abs(blocked.red()-clear.red())<=1,"haze behind an opaque reflection hit");
+                scene[58]=scene[200]=scene[55]=scene[205]=scene[206]=scene[207]=0;
                 visible[1]=floor(Vertex::ExposedLava);
                 auto hot=pixel(ice ? "ice-lava" : "glass-lava");
                 check(hot.red()>dark.red()+25 && hot.red()>hot.blue()+16,
@@ -703,6 +720,22 @@ int main(int argc, char **argv) {
                 expect(both,reflectedGreen.red(),reflectedGreen.green(),reflectedGreen.blue(),
                        "mixed stream or exit face error");
             }
+            // At 2:1 incidence the straight ray meets x=-4 at z=2.
+            // An entering dielectric shifts it toward the normal by ~.43.
+            camera(2,1);
+            for (float tag : {Vertex::GlassSurface, Vertex::IceSurface}) {
+                const bool ice = tag == Vertex::IceSurface;
+                auto target = pane(tag);
+                draws[1].transform.translate(2,0,0);
+                visible = {quad(0,0,5,Vertex::GlassSurface,.24f,.35f,.45f,true),target,
+                           quad(-3.57f,2,.16f,1,0,0,1,false)};
+                const auto shifted = pixel(ice ? "refract-ice" : "refract-glass");
+                visible[2] = quad(-3.57f,2,.16f,1,0,0,0,false);
+                const auto black = pixel(ice ? "refract-ice-black" : "refract-glass-black");
+                check(shifted.blue()>black.blue()+2,"refracted ray missed the offset backing");
+                draws[1].transform.setToIdentity();
+            }
+            camera(4,1);
             // Rotate the mirror onto the horizontal XZ plane and keep the
             // target out of ReflectionPass. Only DXR can put its color here.
             draws.resize(2);
@@ -752,6 +785,14 @@ int main(int argc, char **argv) {
                 const auto reflectedGreen = pixel(ice ? "green-ice-in-water" : "green-glass-in-water");
                 check(reflectedRed.red()>reflectedGreen.red()+4 && reflectedGreen.green()>reflectedRed.green()+4,
                       "water did not reflect the blended mesh");
+                scene[47]=scene[51]=scene[55]=scene[58]=1;
+                const auto clear=pixel(ice ? "water-ice-clear" : "water-glass-clear");
+                scene[200]=1;
+                scene[204]=-4; scene[205]=1; scene[207]=127;
+                const auto fog=pixel(ice ? "water-ice-fog" : "water-glass-fog");
+                check(fog.red()>clear.red()+8 && std::abs(fog.green()-clear.green())<=1,
+                      "water missing local scattered light");
+                scene[47]=scene[51]=scene[55]=scene[58]=scene[200]=scene[204]=scene[205]=scene[207]=0;
             }
             draws.resize(2);
             scene = {};

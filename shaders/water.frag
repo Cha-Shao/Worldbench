@@ -1,11 +1,13 @@
 #version 440
+#extension GL_GOOGLE_include_directive : require
 layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 faceNormal;
 layout(location=2) in vec4 baseColor;
 layout(location=3) in vec2 textureUV;
 layout(binding=4) uniform sampler2D reflectionColor;
 layout(location=0) out vec4 fragColor;
-layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;float navigationRays;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;} u;
+layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;float navigationRays;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;vec4 lightCount;vec4 lamps[24];vec4 lightMasks[7];} u;
+#include "haze.glsl"
 
 layout(binding=2) uniform sampler2D shadowNear;
 layout(binding=3) uniform sampler2D shadowFar;
@@ -65,7 +67,7 @@ vec2 waterGradient(vec2 p) {
 #ifdef WB_DXR
 // The Windows shader bake replaces these typed hooks with inline DXR queries.
 float wbSun(vec3 p, vec3 n, float raster) { return raster; }
-vec3 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return sky; }
+vec4 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return vec4(sky,0.); }
 #endif
 void main(){
     vec3 n=normalize(faceNormal);
@@ -134,7 +136,9 @@ void main(){
         if(abs(worldPos.y-u.waterFog.w)<.05 && projected.w>0.0 && edge>0.0)
             reflected=mix(reflected,textureGrad(reflectionColor,uv,reflectionDx*1.5,reflectionDy*1.5).rgb,smoothstep(0.0,.025,edge));
 #ifdef WB_DXR
-        reflected=wbReflect(worldPos,n,reflectedRay,reflected);
+        vec4 traced=wbReflect(worldPos,n,reflectedRay,reflected);
+        // A miss already carries scattering from the planar capture.
+        reflected=traced.rgb+wbScatter(worldPos,reflectedRay,traced.w,0xffffffu);
 #endif
         col=mix(col,reflected*u.waterReflectionTint.rgb,.55+.40*fresnel);
     }
@@ -157,6 +161,7 @@ void main(){
         fogColor=fogColor/(vec3(1)+fogColor*.35);
         col=mix(col,fogColor,fog);
     }
+    if (u.lightCount.x > 0.) col+=wbScatter(u.camera.xyz,-view,distance(worldPos,u.camera.xyz),wbTile(-view));
     if(u.camera.w>.5 && u.waterFoamColor.w>.5 && seaExcluded(worldPos.xz)) discard;
     if(u.waterFog.z>.5 && u.camera.y<u.water.w && !(u.camera.w>.5 && u.waterReflectionTint.w>.5)){
         float fog=1.0-exp(-u.waterFog.x*max(0.0,distance(worldPos,u.camera.xyz)-u.waterFog.y));

@@ -44,7 +44,7 @@ constexpr UINT Irradiance = 5, Receiver = 6, TargetCount = 7;
 constexpr UINT alignUp(UINT n, UINT alignment) {
     return (n + alignment - 1) & ~(alignment - 1);
 }
-using Scene = std::array<float, 200>; // shaders/voxel.vert Scene block (std140)
+using Scene = std::array<float, SceneFloats>; // shaders/voxel.vert Scene block (std140)
 using Offset = std::array<float, 3>;
 enum Pass { Opaque, Transparent, WaterPass, SkyDome, Shadow, Post, BoundsLines, BoundsFill, PassCount };
 
@@ -637,8 +637,9 @@ struct Dx12Interop::Impl {
             state.SampleDesc.Count = state.NumRenderTargets = 1;
             state.RTVFormats[0] = pass == Shadow ? DXGI_FORMAT_R32_FLOAT : Format;
             state.DSVFormat = DXGI_FORMAT_D32_FLOAT;
-            verify(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipelines[pass])),
-                   "graphics PSO");
+            const HRESULT created = device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipelines[pass]));
+            if (FAILED(created)) qWarning() << "DX12 failed graphics pass" << int(pass);
+            verify(created, "graphics PSO");
             if (pass != Shadow && pass != Post) {
                 state.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
                 // The opaque shader writes linear eye depth into A. Bounds,

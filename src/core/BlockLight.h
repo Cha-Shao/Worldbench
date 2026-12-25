@@ -34,6 +34,26 @@ struct BlockLight {
     }
 };
 
+// Bin exposed emitters during mesh construction, never by rescanning
+// visible triangles on the render thread. Keep unlike hues separate.
+struct HazeBins {
+    struct Bin { QVector3D center; float sum = 0; };
+    std::map<std::array<int,4>, Bin> bins;
+    void add(const World &w, Block b, int x, int y, int z, float strength) {
+        if (strength <= 0) return;
+        auto &bin = bins[{floorDiv(x,3),floorDiv(y,3),floorDiv(z,3),BlockLight::tint(w.palette[b].name)}];
+        bin.center += QVector3D(x+.5f,y+.5f,z+.5f)*strength;
+        bin.sum += strength;
+    }
+    void finish(ChunkMesh &mesh) const {
+        mesh.emitters.reserve(bins.size());
+        for (const auto &[key, bin] : bins) {
+            const auto rgb = BlockLight{0,uint8_t(key[3])}.color();
+            mesh.emitters.push_back({bin.center/bin.sum,rgb*std::min(2.f,bin.sum)});
+        }
+    }
+};
+
 // Spatially indexed emitters. No ray storage or per-frame work for unlit meshes.
 // Chunks, instanced models, structure previews and sculpt tiles use the same solver.
 struct VoxelLights {

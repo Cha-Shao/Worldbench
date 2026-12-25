@@ -6,7 +6,8 @@ layout(location=3) in vec2 textureUV;
 layout(location=4) flat in vec2 atlasTile;
 layout(binding=1) uniform sampler2D atlas;
 layout(location=0) out vec4 fragColor;
-layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;float navigationRays;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;} u;
+layout(std140,binding=0) uniform Scene {mat4 mvp;vec4 camera;vec4 brush;vec4 params;vec4 selection;vec4 flags;vec4 sunDirection;vec4 skyColor;vec4 groundColor;vec4 sunColor;vec4 horizonColor;vec4 envFlags;mat4 inverseView;mat4 shadowNearMatrix;mat4 shadowFarMatrix;mat4 reflectionMatrix;vec4 water;vec4 effects;vec4 shadowData;vec4 skyEffects;float skyTextureEnabled;float textureAnisotropy;float transparentWater;float navigationRays;vec4 waterFog;vec4 waterFogColor;vec4 waterTint;vec4 waterReflectionTint;vec4 waterFoamColor;vec4 renderData;mat4 model;mat4 brushInverse;vec4 lightCount;vec4 lamps[24];vec4 lightMasks[7];} u;
+#include "haze.glsl"
 
 layout(binding=2) uniform sampler2D shadowNear;
 layout(binding=3) uniform sampler2D shadowFar;
@@ -89,7 +90,7 @@ vec4 filteredTexture(){
 #ifdef WB_DXR
 // The Windows shader bake replaces these typed hooks with inline DXR queries.
 float wbSun(vec3 p, vec3 n, float raster) { return raster; }
-vec3 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return sky; }
+vec4 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return vec4(sky,0.); }
 vec3 wbBounce(vec3 p, vec3 n, vec3 ambient, vec2 pixel) { return ambient; }
 #endif
 void main(){
@@ -177,9 +178,11 @@ void main(){
         // internal reflections analytically without drawing back faces.
         float transmission = ice ? .68 : 1.;
         fresnel += transmission*fresnel*(1.-fresnel)/(1.+fresnel);
-        vec3 reflection = wbEnvironmentReflection(reflect(ray,normal),ice,visibility);
+        vec3 reflectedRay = reflect(ray,normal);
+        vec3 reflection = wbEnvironmentReflection(reflectedRay,ice,visibility);
 #ifdef WB_DXR
-        reflection = wbReflect(worldPos,normal,reflect(ray,normal),reflection);
+        vec4 traced = wbReflect(worldPos,normal,reflectedRay,reflection);
+        reflection = traced.rgb + 3.5*wbScatter(worldPos,reflectedRay,traced.w,0xffffffu);
 #endif
         // Work in premultiplied contributions, then recover straight RGB
         // for both renderers' SRC_ALPHA blend. Reflection must not be
@@ -211,6 +214,10 @@ void main(){
         // them. The marker excludes only the visible top, never sea lanterns.
         if(u.camera.y>=u.water.w)transmission=mix(transmission,1.0,dryLava);
         col=mix(u.waterFogColor.rgb,col,transmission);
+    }
+    if (u.lightCount.x > 0.) {
+        vec3 delta = worldPos-u.camera.xyz;
+        col += wbScatter(u.camera.xyz,normalize(delta),length(delta),wbTile(delta));
     }
     if(u.params.x>0.5){
         vec3 delta=abs((u.brushInverse*vec4(worldPos-u.brush.xyz,0)).xyz);

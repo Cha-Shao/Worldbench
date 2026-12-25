@@ -179,7 +179,7 @@ float3 wbDisplay(float3 light) {
 }
 
 // Secondary highlights terminate at the environment. The transmitted
-// portion continues along the original reflected direction.
+// portion leaves parallel to the original ray with a refractive offset.
 float3 wbDistantLight(float3 ray) {
     float3 horizon = u_sunColor.w < .5 ? float3(1.1,1.2,1.3) : u_horizonColor.rgb;
     float3 sky = u_sunColor.w < .5 ? float3(.46,.69,.95) : u_skyColor.rgb;
@@ -189,7 +189,7 @@ float3 wbDistantLight(float3 ray) {
     return wbDisplay(color);
 }
 
-float3 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
+float4 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
     float d = distance(p,u_camera.xyz);
     // Water already supplies the projected distant scene on a local miss.
 #ifndef WB_WATER_PASS
@@ -200,7 +200,12 @@ float3 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
         sky = pow(max(0.,radiance/(1.+radiance)), 1./2.2) + max(0.,sky-1.);
     }
 #endif
-    if (d >= 112.) return sky;
+    if (d >= 112.) return float4(sky,0.);
+#ifdef WB_WATER_PASS
+    float scatterDistance = 0.;
+#else
+    float scatterDistance = 96.;
+#endif
     ray = normalize(ray);
     RayDesc r = wbRay(p,normalize(normal),ray,96.);
     float3 sum = 0.;
@@ -226,6 +231,7 @@ float3 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
         }
         if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
         float t = q.CommittedRayT();
+        scatterDistance = t;
         float lod = clamp(log2(max(1.,t*.09)),0.,3.);
         WbHit hit = wbMaterial(q.CommittedInstanceID(), q.CommittedGeometryIndex(),
                                q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics(), lod);
@@ -259,10 +265,20 @@ float3 wbReflect(float3 p, float3 normal, float3 ray, float3 sky) {
         // through a pane that misses all solids must not count it twice.
         if (layer == 0) background = lerp(sky,wbDistantLight(ray),weight);
 #endif
+        // Approximate a parallel slab. Snell bending at entry and exit
+        // restores the direction with a lateral shift. Reuse the next
+        // layer query, without skipping geometry directly behind the pane.
+        if (hit.fresnel > 0. && t < 32.) {
+            float cosine = saturate(-dot(N,ray));
+            float3 inside = refract(ray,N,hit.transmission < .9 ? .763 : .667);
+            float fade = smoothstep(.12,.5,cosine)*(1.-smoothstep(20.,32.,t));
+            float3 lateral = inside/max(.25,-dot(N,inside))-ray/max(.12,cosine);
+            r.Origin += lateral * (fade*min(1.,.45/max(.001,length(lateral))));
+        }
         r.TMin = t + .001;
         if (through < .005 || r.TMin >= r.TMax) break;
     }
-    return lerp(sum + through * background,sky,smoothstep(80.,112.,d));
+    return float4(lerp(sum + through * background,sky,smoothstep(80.,112.,d)),scatterDistance);
 }
 
 // Ten bits of octahedral normal, plus one so that zero denotes an empty pixel.

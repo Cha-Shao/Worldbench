@@ -21,7 +21,7 @@
 #include <rhi/qrhi_platform.h>
 
 namespace {
-constexpr int UniformFloats = 200;
+constexpr int UniformFloats = wb::SceneFloats;
 using Uniforms = std::array<float, UniformFloats>;
 
 QShader shader(const char *name) {
@@ -910,6 +910,73 @@ class Renderer final : public QQuickRhiItemRenderer {
         projection.ortho(cx - half, cx + half, cy - half, cy + half, -hi.z() - 4.f, -lo.z() + 4.f);
         return {projection * light, std::max(.12f, texel * .65f) / (hi.z() - lo.z() + 8.f)};
     }
+    // Rank once per frame for both eyes and every object. A continuous
+    // cutoff prevents the tail of the list popping during camera motion.
+    struct LocalLights {
+        struct Candidate { float score; QVector3D p, flux; };
+        std::array<Candidate,wb::HazeLights+1> lights{};
+        int count = 0;
+        void add(const wb::ChunkMesh &mesh, const QVector3D &eye, const QMatrix4x4 &pose) {
+            for (const auto &light : mesh.emitters) {
+                const auto p = pose.map(light.center);
+                const float d2 = (p-eye).lengthSquared();
+                if (d2 >= 96*96) continue;
+                const float power = std::max({light.flux.x(), light.flux.y(), light.flux.z()});
+                const float fade = std::clamp((96*96-d2)/4096.f,0.f,1.f);
+                const float score = power * fade / (25.f + d2);
+                int i = count;
+                if (count == int(lights.size()) && lights[--i].score >= score) continue;
+                while (i && lights[i-1].score < score) {
+                    lights[i] = lights[i-1];
+                    --i;
+                }
+                lights[i] = {score,p,light.flux*fade};
+                count = std::min(count+1,int(lights.size()));
+            }
+        }
+        // Conservative sphere/plane tests for 16 columns and 12 rows.
+        // Two masks select any tile; no texture allocation or readback.
+        std::array<uint32_t,28> masks{};
+        void project(const QMatrix4x4 &view, float haze) {
+            const float radius = 2.4f + 2.6f*haze;
+            for (int axis=0; axis<2; ++axis) {
+                const int cells = axis ? 12 : 16;
+                auto plane = [&](int edge) {
+                    auto p = view.row(axis) - view.row(3)*(2.f*edge/cells-1.f);
+                    return p / std::max(1.e-6f,p.toVector3D().length());
+                };
+                auto low = plane(0);
+                for (int j=0; j<cells; ++j) {
+                    auto high = plane(j+1);
+                    auto &mask = masks[axis*16+j];
+                    for (int i=0; i<std::min(wb::HazeLights,count); ++i) {
+                        const auto p = QVector4D(lights[i].p,1);
+                        if (QVector4D::dotProduct(low,p) >= -radius &&
+                            QVector4D::dotProduct(high,p) <= radius)
+                            mask |= 1u<<i;
+                    }
+                    low = high;
+                }
+            }
+        }
+        void pack(Uniforms &u) const {
+            if (!count) return;
+            u[201] = 1.f;
+            std::copy(masks.begin(),masks.end(),u.begin()+204+4*wb::HazeLights);
+            const float cutoff = lights.back().score;
+            u[200] = float(std::min(wb::HazeLights,count));
+            for (int i=0; i<int(u[200]); ++i) {
+                const auto &[score,p,flux] = lights[i];
+                const float fade = cutoff > 0 ? std::min(1.f, 5.f*(score/cutoff-1.f)) : 1.f;
+                int rgb = 0;
+                for (int c=0; c<3; ++c) {
+                    u[204+i*4+c] = p[c];
+                    rgb |= std::clamp(qRound(flux[c]*fade*127.f),0,255) << (8*c);
+                }
+                u[207+i*4] = float(rgb);
+            }
+        }
+    } m_lights;
     Uniforms sceneUniform(const QMatrix4x4 &view, QVector3D camera, bool reflection, bool shadows,
                           const std::array<ShadowView, 2> &shadowViews) {
         Uniforms u{};
@@ -1005,6 +1072,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         // raster height for emitter coverage during navigation scaling.
         u[167] = (m_blockGrid ? 1.f : -1.f) * renderTarget()->pixelSize().height();
         u[164] = 1.f / m_shadowSizes[1];
+        m_lights.pack(u);
         QMatrix4x4 identity;
         std::memcpy(u.data() + 168, identity.constData(), 64);
         return u;
@@ -1642,10 +1710,16 @@ class Renderer final : public QQuickRhiItemRenderer {
             rayVolume.scale(1.f / 128.f);
             rayVolume.translate(-m_camera);
         }
+        m_lights = {};
+        const bool haze = m_environment.enabled && m_environment.atmosphere && m_environment.haze > 0;
         auto collect = [&](const wb::MeshPtr &mesh) {
             if (!mesh)
                 return;
             retained.insert(mesh);
+            if (haze && !mesh->emitters.empty()) {
+                auto pose = m_objectTransforms.find(mesh);
+                m_lights.add(*mesh,m_camera,pose == m_objectTransforms.end() ? QMatrix4x4{} : pose->second);
+            }
             const bool mainVisible = isVisible(mesh, m_matrix);
             const bool reflectedVisible = collectMirror && isVisible(mesh, reflectedView);
             bool needed=mainVisible || reflectedVisible;
@@ -1716,6 +1790,12 @@ class Renderer final : public QQuickRhiItemRenderer {
         };
         for (const auto &[key, batch] : scatter) {
             const auto &[mesh,positions] = batch;
+            if (haze && !mesh->emitters.empty())
+                for (const auto &offset : positions) {
+                    QMatrix4x4 pose;
+                    pose.translate(offset);
+                    m_lights.add(*mesh,m_camera,pose);
+                }
             if (!upload(mesh, updates)) {
                 if (m_metrics) m_metrics->uploadFailed = true;
                 continue;
@@ -1799,6 +1879,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             return !retained.contains(pair.first) && !m_sceneMeshes.contains(pair.first);
         });
         rebuildPipelines();
+        if (m_lights.count) m_lights.project(m_matrix,m_environment.haze/100.f);
         auto main = sceneUniform(m_matrix, m_camera, false, shadows, shadowViews);
         if (!reflection)
             main[126] = 0;

@@ -641,6 +641,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                 if (const auto *page = w.generated->cells.page(gz * w.chunksX() + gx))
                     markCells(*page);
             }
+    HazeBins haze;
     for (int z = cz * 16; z < cz * 16 + 16; ++z)
         for (int x = cx * 16; x < cx * 16 + 16; ++x)
             maxY = std::max(maxY, w.columnTop(x,z,heights[z - cz * 16 + 1][x - cx * 16 + 1]) + 1);
@@ -690,6 +691,7 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                 const bool generatedSolid =
                     distantPatch && w.generated->geometryCells.contains(w.key(x, y, z)) &&
                     !w.generated->objectCells.contains(w.key(x, y, z)) && !w.explicitOverride(w.key(x, y, z));
+                const auto start = vertices.size();
                 for (const auto &face : m.faces) {
                     if (distantPatch && !generatedSolid) {
                         // The continuous terrain already represents an undisturbed hillside.
@@ -756,8 +758,13 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                                             distantPatch ? -1.f : face.uv[t].y()});
                     }
                 }
+                if (m.emission > 0 && (vertices.size() != start || m.faces.empty())) {
+                    const auto *source = w.palette[b].name == "minecraft:lava" ? w.moltenColumn(x,z) : nullptr;
+                    haze.add(w,b,x,y,z,m.emission*(source ? source->glow*.01f : 1.f));
+                }
             }
         }
+    haze.finish(*mesh);
     if (!mesh->opaque.empty()) {
         BlockLightField light{cx * 16 - BlockLightField::power, cz * 16 - BlockLightField::power, {}};
         light.bake(w, isolatedAsset, *mesh);

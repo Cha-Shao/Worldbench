@@ -134,7 +134,7 @@ int main(int argc, char **argv) {
             check(!missing && highest-lowest<55,"subpixel lamps disappeared or pulsed");
             return 0;
         }
-        if (app.arguments().contains("--pool-optics")) {
+        if (app.arguments().contains("--pool-optics") || app.arguments().contains("--light-lab")) {
             const auto stats=v->renderMetrics();
             const int expected=qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") ? 3 :
                 qEnvironmentVariableIntValue("WB_DX12_INTEROP");
@@ -165,6 +165,42 @@ int main(int argc, char **argv) {
                 check(result.save(base+name+".png"),"save optics evidence");
                 return result;
             };
+            const int lab=app.arguments().indexOf("--light-lab");
+            if (lab>0) {
+                wb::World w;
+                QString error;
+                check(wb::loadProject(app.arguments().value(lab+1),w,error) && w.width==256 &&
+                      w.depth==256 && w.creation.presets.size()==39 && w.environment.night,
+                      "LightLab project required");
+                if (lab+2<app.arguments().size()) w.resourcePaths={app.arguments().at(lab+2)};
+                w.environment.atmosphere=true;
+                w.environment.cloudSpeed=0;
+                w.environment.waterWaves=false;
+                const QJsonArray start{.5,19,20};
+                for (int h : {0,50,100}) {
+                    w.environment.haze=h;
+                    capture(w,QString("lab-%1").arg(h),start,-15);
+                    // Sample end-to-end redraw intervals, not GPU-only timings.
+                    std::vector<double> times;
+                    for (int i=0;i<45;++i) {
+                        const int before=v->frameCounter()->load();
+                        QElapsedTimer timer;
+                        timer.start();
+                        v->update();
+                        while (v->frameCounter()->load()==before && timer.elapsed()<2000)
+                            QCoreApplication::processEvents(QEventLoop::AllEvents,2);
+                        check(v->frameCounter()->load()>before,"LightLab redraw timeout");
+                        if (i>=5) times.push_back(timer.nsecsElapsed()/1.e6);
+                    }
+                    std::sort(times.begin(),times.end());
+                    std::cout<<"LightLab mode "<<expected<<" haze "<<h<<" redraw median/P95 ms "
+                             <<times[20]<<" / "<<times[37]<<" rays "<<stats->rayFrames.load()<<std::endl;
+                }
+                capture(w,"lab-glass",{6,17,10},-12);
+                capture(w,"lab-wall",{-96,17,13},-10);
+                capture(w,"lab-dense",{46,23,-45},-24);
+                return 0;
+            }
             auto pool=wb::World::create({128,42,-20,12,0,true});
             auto ice=pool.intern({"minecraft:ice",{}});
             pool.environment.enabled=true;

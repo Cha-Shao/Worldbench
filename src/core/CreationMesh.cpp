@@ -27,7 +27,7 @@ void bounds(ChunkMesh &mesh) {
     mesh.center = (mesh.lower + mesh.upper) * .5f;
 }
 template <class Sample>
-void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sample sample) {
+void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sample sample, HazeBins *haze = nullptr) {
     if (w.isAir(b))
         return;
     const auto &model = *w.models[b];
@@ -36,6 +36,7 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
     auto &out = water ? mesh.water : model.translucent ? mesh.transparent : mesh.opaque;
     if ((mesh.opaque.size() + mesh.transparent.size()) * sizeof(Vertex) > 128ull * 1024 * 1024)
         throw std::runtime_error("单资产显示网格超过128MiB预算");
+    const auto start = out.size();
     for (const auto &face : model.faces) {
         float base = 0;
         if (face.cull >= 0) {
@@ -55,6 +56,8 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
                            face.uv[t].x(), face.uv[t].y()});
         }
     }
+    if (haze && model.emission > 0 && (out.size() != start || model.faces.empty()))
+        haze->add(w,b,x,y,z,model.emission);
 }
 // A one-block light can be smaller than the allowed geometric error.
 // Keep emitters and a sparse set of the brightest receivers per 4-cell region.
@@ -239,6 +242,7 @@ MeshPtr nextLevel(const MeshPtr &previous, float ratio, float tolerance) {
     mesh->lower = previous->lower;
     mesh->upper = previous->upper;
     mesh->center = previous->center;
+    mesh->emitters = previous->emitters;
     mesh->revision = previous->revision;
     mesh->opaqueIndices.resize(indices.size());
     float error = 0;
@@ -320,7 +324,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         objectBudget = terrainMemoryBudget(physicalMemoryBytes(), 50);
     auto bytes = [](const MeshPtr &mesh) {
         return (mesh->opaque.size() + mesh->transparent.size() + mesh->water.size()) * sizeof(Vertex) +
-               mesh->opaqueIndices.size() * sizeof(uint32_t);
+               mesh->opaqueIndices.size() * sizeof(uint32_t) + mesh->emitters.size() * sizeof(ChunkMesh::Emitter);
     };
     auto account = [&](const MeshPtr &mesh) {
         meshBytes += bytes(mesh);
@@ -357,6 +361,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                 v.y += offset.y();
                 v.z += offset.z();
             }
+        for (auto &light : mesh->emitters) light.center += offset;
         mesh->center += offset;
         mesh->lower += offset;
         mesh->upper += offset;
@@ -482,6 +487,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         for (const auto &[section, cells] : sections) {
             auto mesh = std::make_shared<ChunkMesh>();
             mesh->revision = revision;
+            HazeBins haze;
             for (auto key : cells) {
                 int x, y, z;
                 w.decode(key, x, y, z);
@@ -501,8 +507,9 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                 // Complete exterior faces remain available while a cached object
                 // moves away from terrain or another object. Depth testing hides
                 // the contact faces in the committed scene.
-                cellMesh(w, *mesh, x, y, z, block, ownNeighbor);
+                cellMesh(w, *mesh, x, y, z, block, ownNeighbor, &haze);
             }
+            haze.finish(*mesh);
             lights.illuminate(w, *mesh, [&](int x, int y, int z) -> Block {
                 if(!w.contains(x,y,z))
                     return Air;
@@ -603,6 +610,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
                     const auto &o = result[i];
                     auto &src = *o.lods[std::min(level, o.lods.size() - 1)];
                     uint32_t offset = uint32_t(batch->opaque.size());
+                    batch->emitters.insert(batch->emitters.end(),src.emitters.begin(),src.emitters.end());
                     batch->opaque.insert(batch->opaque.end(), src.opaque.begin(), src.opaque.end());
                     for (auto idx : src.opaqueIndices)
                         batch->opaqueIndices.push_back(offset + idx);
@@ -724,9 +732,10 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
         return it == blocks.end() ? Air : it->second;
     };
     auto mesh = std::make_shared<ChunkMesh>();
+    HazeBins haze;
     for (const auto &b : asset.blocks) {
         if (tints.empty()) {
-            cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), sample);
+            cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), sample, &haze);
             continue;
         }
         auto opaque = mesh->opaque.size(), transparent = mesh->transparent.size(), water = mesh->water.size();
@@ -735,7 +744,7 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
         auto previewSample = [&](int x, int y, int z) {
             return tint == tints.end() && tints.contains({x, y, z}) ? Air : sample(x, y, z);
         };
-        cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), previewSample);
+        cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), previewSample, tint == tints.end() ? &haze : nullptr);
         if (tint != tints.end()) {
             auto color = [&](auto &vertices, size_t begin) {
                 for (size_t i = begin; i < vertices.size(); ++i) {
@@ -759,6 +768,7 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
             mesh->water.resize(water);
         }
     }
+    haze.finish(*mesh);
     lights.illuminate(w, *mesh, sample);
     bounds(*mesh);
     return mesh;
@@ -893,9 +903,11 @@ std::vector<MeshPtr> sculptMeshes(SculptMeshCache &c, World &world, const Struct
             auto p = t.cells.find(c.slot(x, y, z));
             return p == t.cells.end() ? Air : p->second;
         };
+        HazeBins haze;
         for (auto [i, b] : t.cells)
             cellMesh(*c.world, *mesh, tx * 16 + i / 256, ty * 16 + (i / 16) % 16, tz * 16 + i % 16, b,
-                     sample);
+                     sample, &haze);
+        haze.finish(*mesh);
         c.lights.illuminate(*c.world, *mesh, sample);
         bounds(*mesh);
         t.mesh = std::move(mesh);
@@ -909,7 +921,7 @@ std::vector<MeshPtr> sculptMeshes(SculptMeshCache &c, World &world, const Struct
         auto count = m.opaque.size() + m.transparent.size() + m.water.size();
         if (!count)
             continue;
-        bytes += count * sizeof(Vertex);
+        bytes += count * sizeof(Vertex) + m.emitters.size() * sizeof(ChunkMesh::Emitter);
         if (bytes > 128ull * 1024 * 1024)
             throw std::runtime_error("雕刻预览超过128MiB预算");
         meshes.push_back(t.mesh);
