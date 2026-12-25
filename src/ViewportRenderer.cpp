@@ -913,7 +913,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     // Rank once per frame for both eyes and every object. A continuous
     // cutoff prevents the tail of the list popping during camera motion.
     struct LocalLights {
-        struct Candidate { float score; QVector3D p, flux; bool single; };
+        struct Candidate { float score; QVector3D p, flux; };
         std::array<Candidate,wb::HazeLights+1> lights{};
         int count = 0;
         void add(const wb::ChunkMesh &mesh, const QVector3D &eye, const QMatrix4x4 &pose) {
@@ -930,7 +930,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     lights[i] = lights[i-1];
                     --i;
                 }
-                lights[i] = {score,p,light.flux*fade,light.single};
+                lights[i] = {score,p,light.flux*fade};
                 count = std::min(count+1,int(lights.size()));
             }
         }
@@ -963,13 +963,10 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (!count) return;
             u[201] = 1.f;
             std::copy(masks.begin(),masks.end(),u.begin()+204+4*wb::HazeLights);
-            // Never point a shadow ray at an artificial bin centroid,
-            // which can lie in a different block or inside a wall.
-            uint32_t singles = 0;
             const float cutoff = lights.back().score;
             u[200] = float(std::min(wb::HazeLights,count));
             for (int i=0; i<int(u[200]); ++i) {
-                const auto &[score,p,flux,single] = lights[i];
+                const auto &[score,p,flux] = lights[i];
                 const float fade = cutoff > 0 ? std::min(1.f, 5.f*(score/cutoff-1.f)) : 1.f;
                 int rgb = 0;
                 for (int c=0; c<3; ++c) {
@@ -977,9 +974,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     rgb |= std::clamp(qRound(flux[c]*fade*127.f),0,255) << (8*c);
                 }
                 u[207+i*4] = float(rgb);
-                if (single && rgb) singles |= 1u<<i;
             }
-            u[202] = float(singles);
         }
     } m_lights;
     Uniforms sceneUniform(const QMatrix4x4 &view, QVector3D camera, bool reflection, bool shadows,
@@ -1717,12 +1712,11 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         m_lights = {};
         const bool haze = m_environment.enabled && m_environment.atmosphere && m_environment.haze > 0;
-        const bool localShadows = traceExtras && m_environment.enabled && m_environment.shadows;
         auto collect = [&](const wb::MeshPtr &mesh) {
             if (!mesh)
                 return;
             retained.insert(mesh);
-            if ((haze || localShadows) && !mesh->emitters.empty()) {
+            if (haze && !mesh->emitters.empty()) {
                 auto pose = m_objectTransforms.find(mesh);
                 m_lights.add(*mesh,m_camera,pose == m_objectTransforms.end() ? QMatrix4x4{} : pose->second);
             }
@@ -1796,7 +1790,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         };
         for (const auto &[key, batch] : scatter) {
             const auto &[mesh,positions] = batch;
-            if ((haze || localShadows) && !mesh->emitters.empty())
+            if (haze && !mesh->emitters.empty())
                 for (const auto &offset : positions) {
                     QMatrix4x4 pose;
                     pose.translate(offset);
@@ -1885,10 +1879,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             return !retained.contains(pair.first) && !m_sceneMeshes.contains(pair.first);
         });
         rebuildPipelines();
-        if (haze && m_lights.count) m_lights.project(m_matrix,m_environment.haze/100.f);
+        if (m_lights.count) m_lights.project(m_matrix,m_environment.haze/100.f);
         auto main = sceneUniform(m_matrix, m_camera, false, shadows, shadowViews);
-        // Independent of the solar cascade switch and atmospheric density.
-        main[203] = localShadows && main[202] > 0 ? 1.f : 0.f;
         if (!reflection)
             main[126] = 0;
         updates->updateDynamicBuffer(m_uniform.get(), 0, UniformFloats * 4, main.data());

@@ -4,7 +4,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-当前正式版本为 **[1.0.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.0.0)**（见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.12）。支持目录项目、项目与共享 `.wbasset` 资产库、地形实例分层编辑、可调海平面和柏林丘陵。Minecraft 资源与导出基线为 **1.20.1**。通过「帮助 → 检查更新」获取 [GitHub 预发布版](https://github.com/DanielFQZ/Worldbench/releases)。开发进度以 [DEVELOPMENT.md](DEVELOPMENT.md) 为准。
+当前正式版本为 **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**。新增地形节点编辑、河湖与岩浆、结构路网、可共享快捷键预设和可选的 Wicked · DXR 近景光追。Minecraft 资源与导出基线为 **1.20.1**。已有用户可通过「帮助 → 检查更新」升级。开发记录见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.88。
 
 ## 已实现能力
 
@@ -61,7 +61,7 @@ Worldbench is an open-source 3D terrain and asset editor for large Minecraft wor
 
 ## Current version
 
-The current stable release is **[1.0.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.0.0)** (DEVELOPMENT.md §12.12). Features include directory projects, project/shared `.wbasset` libraries, terrain-instance editing, editable sea level and Perlin hills. Minecraft resources and export target **1.20.1**. Use Help → Check for Updates to get [GitHub prereleases](https://github.com/DanielFQZ/Worldbench/releases). See [DEVELOPMENT.md](DEVELOPMENT.md) for current development status.
+The current stable release is **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**. It adds node-based terrain editing, rivers, lakes and lava, structure-based road networks, shareable keymaps and optional near-field ray tracing with Wicked · DXR. Minecraft resources and export target **1.20.1**. Use Help → Check for Updates to upgrade. See [DEVELOPMENT.md](DEVELOPMENT.md) §12.88 for release details.
 
 ## Features
 

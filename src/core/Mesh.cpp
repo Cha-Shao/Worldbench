@@ -129,17 +129,13 @@ struct VoxelVolume {
     // Sample a finite emitter in a local fixed-point grid. The ray starts
     // in the free cell and ends inside the source. At a corner, every
     // incident side must be open, just as for the centre ray.
-    bool openTo(Key p, Key d, int axis, int a, int b, Key normal) {
+    bool openTo(Key p, Key d, int axis, int a, int b) {
         Key next{4,4,4}, span{8*d[0],8*d[1],8*d[2]}, step{};
         span[(axis+1)%3] += a;
         span[(axis+2)%3] += b;
         int remaining = 0;
         for (int j=0; j<3; ++j) {
-            // Start one eighth of a block above the actual receiving
-            // plane. Sampling half a block away detaches contact shadows.
-            span[j] += 3*normal[j];
             step[j] = span[j] > 0 ? 1 : -1;
-            next[j] += 3*normal[j]*step[j];
             span[j] = std::abs(span[j]);
             remaining += std::abs(d[j]);
         }
@@ -169,17 +165,18 @@ struct VoxelVolume {
         }
         return true;
     }
-    float visibility(Key p, Key d, Key normal, bool area) {
-        if (!area) return float(trace(p,d,true).block == Air);
+    float visibility(Key p, Key d, bool area) {
+        const bool center = trace(p,d,true).block == Air;
+        if (!area) return float(center);
         int axis = 0;
         for (int i=1;i<3;++i)
             if (std::abs(d[i]) > std::abs(d[axis])) axis=i;
-        if (std::abs(d[axis]) < 2) return float(trace(p,d,true).block == Air);
-        int lit = 4*int(openTo(p,d,axis,0,0,normal));
-        for (int a : {-1,1})
-            for (int b : {-1,1})
-                lit += openTo(p,d,axis,a,b,normal);
-        return float(lit)*.125f;
+        if (std::abs(d[axis]) < 2) return float(center);
+        int lit = int(center);
+        for (int a : {-3,3})
+            for (int b : {-3,3})
+                lit += openTo(p,d,axis,a,b);
+        return float(lit)*.2f;
     }
     QVector3D albedo(Block b) {
         auto [it, added] = reflectance.try_emplace(b);
@@ -266,7 +263,7 @@ struct ReceiverLights {
             if (s.lamp.hue == 0 && strength <= molten)
                 continue;
             // Dense fields still get the area term for their closest lights.
-            const float coverage = volume.visibility(p, d, n, area && i < 4);
+            const float coverage = volume.visibility(p, d, area && i < 4);
             if (!coverage) continue;
             if (s.lamp.hue == 0)
                 molten = std::max(molten, strength * coverage);

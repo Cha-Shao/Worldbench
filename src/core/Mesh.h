@@ -36,7 +36,7 @@ struct Vertex {
 // Shared std140 layout, including packed local scattering sources.
 inline constexpr int HazeLights = 24, SceneFloats = 232 + 4 * HazeLights;
 struct ChunkMesh {
-    struct Emitter { QVector3D center, flux; bool single = true; };
+    struct Emitter { QVector3D center, flux; };
     std::vector<Emitter> emitters;
     struct SurfaceBase {
         std::vector<Vertex> vertices;

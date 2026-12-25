@@ -29,7 +29,7 @@ def bake(qsb: str, dxc: str, output: Path) -> None:
                     raise ValueError(f"{name} texture ABI changed: {texture}")
             hooks = ["wbSun"]
             if material == "voxel":
-                hooks.extend(("wbBounce", "wbLocalShadow"))
+                hooks.append("wbBounce")
             else:
                 hooks.append("wbReflect")
             for hook in hooks:

@@ -99,6 +99,13 @@ public:
             check(service.parseRelease(manifest(), true) && !service.updateAvailable() && service.status().contains("最新版本"), "current version has explicit feedback");
             service.m_currentVersion = "0.26.4";
             check(service.parseRelease(manifest(), true) && !service.updateAvailable(), "older static feed never downgrades");
+            const auto stable = manifest().replace("0.26.3-pre.2", "1.1.0");
+            service.m_currentVersion = "1.1.0-pre.73";
+            check(service.parseRelease(stable, true) && service.updateAvailable() && service.latestVersion() == "v1.1.0",
+                  "final release supersedes the last preview");
+            service.m_currentVersion = "1.1.0";
+            check(service.parseRelease(manifest().replace("0.26.3-pre.2", "1.1.0-pre.73"), true) && !service.updateAvailable(),
+                  "cached preview cannot replace the final release");
         }
         for (const auto response : {Response{404, "not found", {}}, Response{200, "invalid", {}},
                                     Response{200, "{\"schema\":2,\"releases\":[]}", {}}}) {
