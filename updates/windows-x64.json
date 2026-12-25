@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.70",
+      "tag_name": "v1.1.0-pre.71",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.70",
-      "body": "请先保存工程，再通过「帮助 → 检查更新」升级到 1.1.0-pre.70。\n\n- 水和岩浆的露天液面降低 1/8 格。堆叠液体保持连续，拾取跟随可见液面，存档和导出仍使用整数方块坐标。\n- 三种渲染模式的方块灯改用按距离渐暗的彩色光照、部分遮挡和漫反射。相邻地面共享角点亮度，减少灯柱和台阶周围的方格与硬边。\n- 修复手工水池选错倒影高度、倒影受到额外水雾影响，以及冰与玻璃缺失于水面倒影的问题。\n- 近景 Wicked · DXR 支持冰与玻璃相互映照，最多合成两层透明入射面和后方实体。普通 Wicked 与 Qt 的冰和玻璃使用环境反射。多水位同屏共用一个主平面倒影。\n\n测试时请开启「环境预览」中的光照和水面反射，在偏好设置中勾选间接光。点击底栏切换渲染模式，靠近场景后确认显示「Wicked · DXR」。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.70/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.70/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.71",
+      "body": "请先保存工程，再通过「帮助 → 检查更新」升级到 1.1.0-pre.71。\n\n- 对照 Java 1.20.1 全部 24135 个方块状态，补齐 88 种光源的发光等级与状态判断。开发文档 §12.85 含完整清单。\n- 岩浆块亮纹和深色外壳分开显示，周围照明保留 3 级。改善近景 DXR 中冰与玻璃对熔岩的反射，并提高静止近景的漫反射采样。\n- 远景简化保留小灯和周围受光面，减少飞过地堡时的闪烁。修复程序化夜空的云层直线接缝。\n\n测试时请开启「环境预览」中的光照和水面反射，在偏好设置中勾选间接光。点击底栏切换渲染模式，靠近场景后确认显示「Wicked · DXR」。\n\n[本版测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.71/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/v1.1.0-pre.71/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.70-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.70/Worldbench-1.1.0-pre.70-setup.exe",
-          "size": 51499392,
-          "digest": "sha256:4c5024eedfe0c69452c40b3a678397a3f1c7d819b05f3bee2746bf5a6af143f7"
+          "name": "Worldbench-1.1.0-pre.71-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.71/Worldbench-1.1.0-pre.71-setup.exe",
+          "size": 51499160,
+          "digest": "sha256:758877ec62e8b81a5c7b31e34504bdf41fa8078591e58b23d248987b136c8a5c"
         },
         {
-          "name": "Worldbench-1.1.0-pre.70-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.70/Worldbench-1.1.0-pre.70-win-x64.zip",
-          "size": 66808538,
-          "digest": "sha256:43f96a2b4c00ec0bd93609719ba8cfa77dbc31ffad4e393309c3cac378f020a6"
+          "name": "Worldbench-1.1.0-pre.71-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.71/Worldbench-1.1.0-pre.71-win-x64.zip",
+          "size": 66815585,
+          "digest": "sha256:36f5e609ef64401f4697d572da31a79aa75759030befb74be6e2a1f641b8db05"
         }
       ]
     }
